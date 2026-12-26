@@ -7,6 +7,9 @@ on:
       mac_id:
         value: ${{ jobs.macos-arm64.outputs.mac_id }}
     inputs:
+      mini_artifact:
+        type: string
+        default: ''
       package_mac:
         type: boolean
         default: true
@@ -31,7 +34,7 @@ permissions:
 
 jobs:
   macos-arm64:
-    if: github.event_name != 'pull_request' || inputs.package_mac
+    if: github.event_name == 'workflow_dispatch' && !inputs.version || inputs.package_mac
     runs-on: macos-15
     outputs:
       mac_id: ${{ steps.mac_upload.outputs.artifact-id }}
@@ -65,20 +68,42 @@ jobs:
       - name: Use the product deployment target for native code
         run: echo "MACOSX_DEPLOYMENT_TARGET=$(jq -r '.bundle.macOS.minimumSystemVersion' apps/desktop/tauri.conf.json)" >> "$GITHUB_ENV"
       - name: Build workspace, frontend, and Tauri host
+        if: ${{ !inputs.mini_artifact }}
         run: bash "$RUNNER_TEMP/mac-candidate.sh" build
       - name: Install Mac disk image builder
         if: hashFiles('packaging/desktop/macos/requirements.txt') != ''
         run: python3 -m pip install -r packaging/desktop/macos/requirements.txt
       - name: Package Crewden-Desktop-arm64.dmg and split archives
+        if: ${{ !inputs.mini_artifact }}
         env: &usage
           CREWDEN_RELEASE_IM_IMAGE: ${{ inputs.im_image }}
           CREWDEN_USAGE_RECEIVER_URL: ${{ github.event_name == 'pull_request' && 'https://stats.example.test/im/v1/usage/ingest' || inputs.usage_distribution == 'enabled' && vars.CREWDEN_USAGE_RECEIVER_URL || '' }}
           CREWDEN_USAGE_WRITE_TOKEN: ${{ github.event_name == 'pull_request' && 'candidate-only' || inputs.usage_distribution == 'enabled' && vars.CREWDEN_USAGE_WRITE_TOKEN || '' }}
         run: bash "$RUNNER_TEMP/mac-candidate.sh" package
       - name: Verify and start the app copied from the candidate DMG
+        if: ${{ !inputs.mini_artifact }}
         run: bash "$RUNNER_TEMP/mac-candidate.sh" verify
       - name: Smoke-test packaged Crewden.app seed extraction and bundled Node 24.22.1
+        if: ${{ !inputs.mini_artifact }}
         run: bash "$RUNNER_TEMP/mac-candidate.sh" lifecycle
+      - uses: actions/download-artifact@v4
+        if: inputs.mini_artifact
+        with:
+          artifact-ids: ${{ inputs.mini_artifact }}
+          merge-multiple: true
+          path: mini
+      - name: Verify Mini DMG and exercise the installed app on macOS 15
+        if: inputs.mini_artifact
+        env:
+          EXPECTED_SHA: ${{ inputs.commit }}
+        run: |
+          set -euo pipefail
+          out=dist/desktop-macos-release
+          mkdir -p "$out"
+          tar -xf mini/candidate.tar -C "$out"
+          jq -e --arg sha "$EXPECTED_SHA" --arg version "$RELEASE_VERSION" \
+            '.source_commit==$sha and .version==$version' "$out/manifest.desktop-darwin-arm64.json"
+          python3 packaging/desktop/macos/distribution.py verify "$out" --mode unnotarized --lifecycle
       - uses: actions/upload-artifact@v4
         id: mac_upload
         with:
@@ -88,7 +113,7 @@ jobs:
           compression-level: 0
 
   windows-x64:
-    if: github.event_name != 'pull_request' || inputs.package_win
+    if: github.event_name == 'workflow_dispatch' && !inputs.version || inputs.package_win
     runs-on: windows-2022
     env:
       RELEASE_VERSION: ${{ inputs.version }}
