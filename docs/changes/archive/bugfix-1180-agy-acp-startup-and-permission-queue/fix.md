@@ -59,8 +59,26 @@
 
 ## 修复
 
-<!-- 待实施完成后回填。 -->
+- 提交记录：`e3f29a654`（核心修复与首轮回归测试）、`9d89284e5`（独立代码审查 F1–F4 收口与并发边界回归测试）。
+- **`packages/cli-runtime/src/drivers/acp-driver.ts` & `packages/cli-runtime/src/drivers/acp-driver-helpers.ts`**：
+  1. **Antigravity 降级启动有界重启重试与明确诊断**：在 `runAcpV1Worker` 中，当 `isAntigravity && mode` 且 `session/new` / `session/resume` / `session/load` 返回的 `availableModes` 缺失目标模式（如网络瞬时 `EOF` 导致 `agy` 启动降级）时，抛出内部哨兵 `AntigravityDegradedStartupError`，先可靠关闭降级子进程，再按 `[200ms, 400ms]` 退避重拉最多共 3 次（`AbortSignal` 取消立即中止）；未登录等认证错、RPC 错、非 Antigravity 驱动或验证探测均 1 次即失败；耗尽重试后报错明确列出实际 `availableModes` 与重试次数，保住绝不静默回退 `default` 的不变量。
+  2. **审批等待期非阻塞 FIFO 队列 + 竞态兜底**：
+     - 追踪当前未写回执的 `session/request_permission` 请求集合 `pendingPermissionIds`，权限回执通过 `proc.write` 真正落入 stdin 后再移出并唤醒刷新。
+     - 只要存在待批权限、正在刷新队列或队列/重试定时器非空，`cli.send()` 立即分配单调序号 `seq` 并以非阻塞方式入队返回 `undefined`（不阻塞 `LocalWorkers.runRootCommand` 根锁与 30s 超时）；审批回执完成后按 FIFO 顺序刷出。
+     - 防竞态兜底：若 `agy` 仍返回 `waiting for a permission or question answer`，绝不污染当前活跃轮次的 `stats.outcome` 或 token 统计，而是按 `seq` 升序放回队头并做 `[150, 300, 600, 1200]ms` 有界退避重试；若主 prompt 仍在运行且短退避耗尽，标记 `parked` 静默等待后续权限结束或当前 prompt 结算后立即解泊重发（含拒绝审批导致原 prompt 立刻 `cancelled` 时继续无缝派发已排队的追问）；普通非权限类 steer 错误保持原行为立即失败。
+     - `stop()` / `close()` / `proc.onExit` 立即清空待发队列与定时器；当 `stop()` 命中 `events.active && inFlightPrompts === 0`（处于退避等待窗口）时立即刷出草稿并以 `interrupted` 结束轮次，避免等待 60s 超时。
+  3. **轮次未结束前 `exited (0)` 诊断清晰化**：通过 `formatAcpUnexpectedExitError` 匹配裸 `exited (0)` 及带 stderr 的 `exited (0): ...`，保持 `state = 'failed'` 不变（绝不误标 `completed`），补充 `(process exited before completing the active turn; it may have been terminated externally)` 说明。
+  4. **单文件行数治理**：拆分纯辅助逻辑与统计构造至 `acp-driver-helpers.ts`（366 行），`acp-driver.ts` 保持 796 行（< 800 行上限）。
+- **`packages/cli-runtime/tests/acp-driver-stability.test.ts`**：新增 11 项回归测试，覆盖降级 `session/new` 与 `session/resume` 重试、耗尽诊断、认证错不重试、`AbortSignal` 中止退避、审批期非阻塞 FIFO 入队（允许与拒绝取消原 prompt 两种分支）、瞬时权限等待报错不污染主轮次、连续两条追问被拒保持 FIFO 顺序、退避窗口调用 `stop()` 立即中断、以及裸/带 stderr 的中途 `exited (0)` 失败诊断。
 
 ## 验证
 
-<!-- 待实施完成后回填。 -->
+- **红测复现**：先编写 `packages/cli-runtime/tests/acp-driver-stability.test.ts` 并在修复前运行，复现启动缺 `auto` 0-turn 报错、审批等待期并发发 `session/prompt` 击穿主轮次、以及中途 `exited (0)` 缺少上下文诊断。
+- **构建、类型与定向/回归测试**（受审提交 `9d89284e5`）：
+  - `pnpm --filter @nano/dsh-integration... build`、`pnpm --filter @nano/cli-runtime typecheck`、`pnpm --filter @nano/dsh-integration typecheck` 全部通过；
+  - `pnpm vitest run packages/cli-runtime/tests/acp-driver-stability.test.ts`：11/11 通过；
+  - `pnpm vitest run packages/cli-runtime/tests/main-engine-recovery.test.ts packages/dsh-integration/tests/local-worker-antigravity.test.ts packages/dsh-integration/tests/local-worker-permissions.test.ts packages/dsh-integration/tests/external-worker-approval.test.ts packages/dsh-integration/tests/local-worker-conformance.test.ts`：49/49 通过（合计 6 文件 60/60 通过）。
+- **仓库门禁检查**：
+  - `python3 scripts/check_source_size.py --base origin/develop`：0 阻断（`acp-driver.ts` 796 行，`acp-driver-helpers.ts` 366 行）；
+  - `python3 -m pytest tests/contract/test_runtime_dependency_contract.py`：17/17 通过；
+  - `python3 scripts/check_platform_parity.py --base origin/develop`、`./scripts/docs-check`、`python3 scripts/check_change_unit_archived.py`、`git diff --check` 全部通过。
