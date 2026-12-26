@@ -553,6 +553,14 @@ def test_standby_exclusive_decision(dispatch, monkeypatch, winner):
         d.compete(key, entry)
         d.pool.submit.assert_not_called()
         parent["steps"] = [dict(name="Resolve Mac standby", status="in_progress")]
+        monkeypatch.setattr(c, "ready", lambda _: False)
+        for _ in range(3):
+            x.now += 95
+            d.compete(key, entry)
+            d.pool.submit.assert_not_called()
+        assert notify.call_count == 4
+        notify.assert_called_with(x.run, x.job, "offer")
+        monkeypatch.setattr(c, "ready", lambda _: True)
         d.compete(key, entry)
         d.pool.submit.assert_called_once()
         return

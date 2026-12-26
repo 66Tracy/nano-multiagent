@@ -553,8 +553,10 @@ class Dispatcher:
             return
         if entry.offered and not armed:
             return
-        if not entry.offered and elapsed - entry.heartbeat >= 90:
-            notify(run, job, "standby")
+        # The spare can still be queued if the local slot became busy again
+        # between offer and acknowledgement. Neither side has a grant yet.
+        if elapsed - entry.heartbeat >= 90:
+            notify(run, job, "offer" if entry.offered else "standby")
             entry.heartbeat = elapsed
         if not entry.child:
             if not current(run, job, job["name"].split()[3]):
