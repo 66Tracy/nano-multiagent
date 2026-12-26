@@ -69,16 +69,16 @@
      - `stop()` / `close()` / `proc.onExit` 立即清空待发队列与定时器；当 `stop()` 命中 `events.active && inFlightPrompts === 0`（处于退避等待窗口）时立即刷出草稿并以 `interrupted` 结束轮次，避免等待 60s 超时。
   3. **轮次未结束前 `exited (0)` 诊断清晰化**：通过 `formatAcpUnexpectedExitError` 匹配裸 `exited (0)` 及带 stderr 的 `exited (0): ...`，保持 `state = 'failed'` 不变（绝不误标 `completed`），补充 `(process exited before completing the active turn; it may have been terminated externally)` 说明。
   4. **单文件行数治理**：拆分纯辅助逻辑与统计构造至 `acp-driver-helpers.ts`（366 行），`acp-driver.ts` 保持 796 行（< 800 行上限）。
-- **`packages/cli-runtime/tests/acp-driver-stability.test.ts`**：新增 11 项回归测试，覆盖降级 `session/new` 与 `session/resume` 重试、耗尽诊断、认证错不重试、`AbortSignal` 中止退避、审批期非阻塞 FIFO 入队（允许与拒绝取消原 prompt 两种分支）、瞬时权限等待报错不污染主轮次、连续两条追问被拒保持 FIFO 顺序、退避窗口调用 `stop()` 立即中断、以及裸/带 stderr 的中途 `exited (0)` 失败诊断。
+- **`packages/cli-runtime/tests/acp-driver-startup-and-exit.test.ts` & `packages/cli-runtime/tests/acp-driver-permission-queue.test.ts`**（按行为拆分为两个 <400 行测试文件）：新增 9 项回归测试，覆盖降级 `session/new` 与 `session/resume` 重试、耗尽诊断、认证错不重试、`AbortSignal` 中止退避、审批期非阻塞 FIFO 入队（允许与拒绝取消原 prompt 两种分支）、瞬时权限等待报错不污染主轮次并保持连续双追问 FIFO 顺序、审批等待期与退避窗口调用 `stop()` 立即中断、以及裸/带 stderr 的中途 `exited (0)` 失败诊断。
 
 ## 验证
 
-- **红测复现**：先编写 `packages/cli-runtime/tests/acp-driver-stability.test.ts` 并在修复前运行，复现启动缺 `auto` 0-turn 报错、审批等待期并发发 `session/prompt` 击穿主轮次、以及中途 `exited (0)` 缺少上下文诊断。
-- **构建、类型与定向/回归测试**（受审提交 `9d89284e5`）：
+- **红测复现**：先编写复现用例并在修复前运行，复现启动缺 `auto` 0-turn 报错、审批等待期并发发 `session/prompt` 击穿主轮次、以及中途 `exited (0)` 缺少上下文诊断。
+- **构建、类型与定向/回归测试**：
   - `pnpm --filter @nano/dsh-integration... build`、`pnpm --filter @nano/cli-runtime typecheck`、`pnpm --filter @nano/dsh-integration typecheck` 全部通过；
-  - `pnpm vitest run packages/cli-runtime/tests/acp-driver-stability.test.ts`：11/11 通过；
-  - `pnpm vitest run packages/cli-runtime/tests/main-engine-recovery.test.ts packages/dsh-integration/tests/local-worker-antigravity.test.ts packages/dsh-integration/tests/local-worker-permissions.test.ts packages/dsh-integration/tests/external-worker-approval.test.ts packages/dsh-integration/tests/local-worker-conformance.test.ts`：49/49 通过（合计 6 文件 60/60 通过）。
+  - `pnpm vitest run packages/cli-runtime/tests/acp-driver-startup-and-exit.test.ts packages/cli-runtime/tests/acp-driver-permission-queue.test.ts`：2 文件 9/9 通过；
+  - `pnpm vitest run packages/cli-runtime/tests/main-engine-recovery.test.ts packages/dsh-integration/tests/local-worker-antigravity.test.ts packages/dsh-integration/tests/local-worker-permissions.test.ts packages/dsh-integration/tests/external-worker-approval.test.ts packages/dsh-integration/tests/local-worker-conformance.test.ts`：49/49 通过（合计 7 文件 58/58 通过）。
 - **仓库门禁检查**：
   - `python3 scripts/check_source_size.py --base origin/develop`：0 阻断（`acp-driver.ts` 796 行，`acp-driver-helpers.ts` 366 行）；
-  - `python3 -m pytest tests/contract/test_runtime_dependency_contract.py`：17/17 通过；
-  - `python3 scripts/check_platform_parity.py --base origin/develop`、`./scripts/docs-check`、`python3 scripts/check_change_unit_archived.py`、`git diff --check` 全部通过。
+  - `NANO_TEST_BASE_REF=origin/develop python3 -m pytest tests/contract/test_test_naming_and_size_contract.py tests/contract/test_runtime_dependency_contract.py`：全部通过；
+  - `python3 scripts/check_platform_parity.py --base origin/develop`、`./scripts/docs-check`、`python3 scripts/check_change_unit_archived.py --base-ref origin/develop --head-ref unit/bugfix-1180-agy-acp-startup-and-permission-queue`、`git diff --check` 全部通过。
