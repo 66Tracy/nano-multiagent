@@ -200,6 +200,21 @@ CREATE TABLE IF NOT EXISTS thread_deliveries (
     unread INTEGER NOT NULL DEFAULT 1,
     PRIMARY KEY(message_id,user_id)
 );
+CREATE TABLE IF NOT EXISTS thread_titles (
+    conversation_id TEXT NOT NULL,
+    root_message_id TEXT NOT NULL,
+    title TEXT NOT NULL DEFAULT '',
+    source TEXT NOT NULL DEFAULT 'auto' CHECK (source IN ('auto', 'manual')),
+    status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'ready', 'failed')),
+    claimed_agent_id TEXT,
+    generation TEXT NOT NULL,
+    attempts INTEGER NOT NULL DEFAULT 0,
+    retry_at INTEGER NOT NULL DEFAULT 0,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (conversation_id, root_message_id),
+    FOREIGN KEY (conversation_id) REFERENCES conversations(id) ON DELETE CASCADE,
+    FOREIGN KEY (root_message_id) REFERENCES messages(id) ON DELETE CASCADE
+);
 CREATE TABLE IF NOT EXISTS message_images (
     image_id TEXT PRIMARY KEY,
     conversation_id TEXT NOT NULL,

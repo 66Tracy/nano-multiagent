@@ -632,6 +632,7 @@ export interface UnreadThreadSummary {
   unread_count: number;
   root_created_at: string;
   latest_reply_at: string;
+  thread_title?: string;
 }
 
 export interface ChatMessage {
@@ -647,6 +648,8 @@ export interface ChatMessage {
   thread?: {
     reply_count: number;
     unread_count?: number;
+    title?: string;
+    title_source?: import('./thread-title.js').ThreadTitleSource;
     recent_replies?: {id: string; sender_user_id: string; display_name: string; preview: string}[];
     latest_preview?: string;
     latest_at?: string;

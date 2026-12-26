@@ -6,6 +6,7 @@ import {
   type NodeReply,
 } from '@nano/product-contracts/node-rpc';
 import { type AgentSignatures } from './agent-signatures.js';
+import { type ThreadTitleHandler } from './thread-titles.js';
 import { dispatchNodeCommand } from './node-rpc.js';
 import { readFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
@@ -38,6 +39,7 @@ interface CommandServices {
   runtime: RuntimePartitions;
   relay: WebRelayConnection;
   signatures: AgentSignatures;
+  threadTitles: ThreadTitleHandler;
   verification: RuntimeVerification;
   operations: ConfigurationOperations;
   workers: WorkerCatalog;
@@ -66,6 +68,7 @@ export function createNodeCommands(services: CommandServices) {
     runtime,
     relay,
     signatures,
+    threadTitles,
     verification,
     operations,
     workers,
@@ -261,6 +264,7 @@ export function createNodeCommands(services: CommandServices) {
       return { content };
     },
     'node.agent.signature.request': (input) => signatures.generate(input),
+    'node.thread.title.request': (input) => threadTitles.generate(input),
     'node.agent.role.request': (input) =>
       handleNodeAgentRoleRequest(input, (agentId) => configuration.roleHome(agentId)),
     'node.cron.jobs.request': async (input) => ({ jobs: await scheduleJobs(workspaceAgent(input).agentId) }),

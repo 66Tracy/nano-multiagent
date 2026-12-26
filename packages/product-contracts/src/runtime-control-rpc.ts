@@ -93,6 +93,7 @@ export const hostControl = {
   'configuration.catalog':rpc(catalogInput,catalog),
   'configuration.preview':rpc(inspectionInput,preview),
   'configuration.signature':rpc(input({...agent,revision:id,system:id,data:id}),z.object({text})),
+  'runtime.oneshot_text':rpc(input({...agent,revision:id,system:id,data:id,timeoutMs:count.optional()}),z.object({text})),
   'configuration.role':rpc(input({...agent,workspace:id.optional(),agentHome:id.optional(),update:z.object({content:text,version:text.nullable()}).optional()}),
     z.union([z.object({content:text,version:text.nullable()}),z.object({error:id})])),
   'configuration.usage':rpc(input(agent),z.object({checked_at:text,active_schedules:count,busy:z.array(changed)})),

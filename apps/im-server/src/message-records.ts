@@ -12,6 +12,7 @@ import { all, fail, now, transaction } from './context.js';
 import { chatAllowed, type ProviderFacts } from './collaboration.js';
 import { isExternalPeerInboundMessage } from './notification-projector.js';
 import { discardThreadUnread, listUnread, recordThreadDelivery, threadAddressesAgent } from './threads.js';
+import { readStoredThreadTitle, resolveThreadTitle } from './thread-titles.js';
 import { syncMessageFts } from './lexical-search.js';
 
 function publicSnapshot(json: string | null): InteractionSnapshot | null {
@@ -264,7 +265,16 @@ export class MessageRecords {
       const row = this.db.prepare(
         'SELECT unread_count FROM thread_follows WHERE conversation_id=? AND root_message_id=? AND user_id=?',
       ).get(message.conversation_id, message.id, viewerId) as { unread_count?: number } | undefined;
-      next = { ...next, thread: { ...message.thread, unread_count: Number(row?.unread_count ?? 0) } };
+      const resolvedTitle = resolveThreadTitle(this.db, message.conversation_id, message.id, viewerId);
+      next = {
+        ...next,
+        thread: {
+          ...message.thread,
+          unread_count: Number(row?.unread_count ?? 0),
+          ...(resolvedTitle.title ? { title: resolvedTitle.title } : {}),
+          title_source: resolvedTitle.title_source,
+        },
+      };
     }
     if (!next.receipts_requested || next.sender_user_id !== viewerId) return next;
     const receipts = pageReceipts ?? this.receiptsByMessage([next.id]).get(next.id) ?? [];
@@ -471,7 +481,7 @@ export class MessageRecords {
     };
     return {...message,process_summary:summary};
   }
-  private threadSummary(id:string):Pick<ChatMessage,'thread'> {
+  private threadSummary(conversationId:string, id:string):Pick<ChatMessage,'thread'> {
     const count=this.db.prepare("SELECT count(*) AS count FROM messages WHERE thread_root_id=? AND coalesce(json_extract(system_notice_json,'$.kind'),'')!='thread_unfollowed'").get(id) as {count:number};
     if(!count.count)return {};
     const newest = this.db.prepare(`SELECT m.id, m.sender_user_id, coalesce(nullif(m.sender_display_name,''),u.display_name,m.sender_user_id) AS display_name,
@@ -509,7 +519,17 @@ export class MessageRecords {
       if (row.sender_source_id) actor.avatar_id = externalAvatarId(`external:${row.conversation_id}:${row.sender_source_id}`);
       return {id:actor.avatar_id ?? actor.user_id, display_name:actor.display_name, actor};
     });
-    return {thread:{reply_count:count.count, latest_preview:rowPreview(latest).slice(0,80), latest_at:latest.created_at, recent_replies, participants}};
+    const storedTitle = readStoredThreadTitle(this.db, conversationId, id);
+    return {
+      thread: {
+        reply_count: count.count,
+        ...(storedTitle ? { title: storedTitle.title, title_source: storedTitle.title_source } : {}),
+        latest_preview: rowPreview(latest).slice(0, 80),
+        latest_at: latest.created_at,
+        recent_replies,
+        participants,
+      },
+    };
   }
   private projectMessage(m:Omit<MessageRecord,'caller_payload_json'>, loaded?:HistoryFacts):ChatMessage {
     const {id}=m;
@@ -537,7 +557,7 @@ export class MessageRecords {
           })()
         : {}),
       ...(m.thread_root_id?{thread_root_message_id:m.thread_root_id}:{}),
-      ...(!m.thread_root_id && (!loaded || loaded.has_replies) ? this.threadSummary(m.id) : {}),
+      ...(!m.thread_root_id && (!loaded || loaded.has_replies) ? this.threadSummary(m.conversation_id, m.id) : {}),
       attachments:JSON.parse(m.attachments_json??'[]'),
       ...(m.sticker_json ? {sticker:JSON.parse(m.sticker_json) as MessageSticker} : {}),
       ...(m.task_cards_json ? {task_cards:JSON.parse(m.task_cards_json)} : {}),

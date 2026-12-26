@@ -396,6 +396,7 @@ extension IMHTTPRoute {
         .init("/im/v1/conversations/:conversation_id/messages/:message_id/interaction-state", ["GET": .none, "HEAD": .none, "PUT": .json]),
         .init("/im/v1/conversations/:conversation_id/messages/:message_id/retry-processing", ["POST": .json]),
         .init("/im/v1/conversations/:conversation_id/threads/:root_id/follow", ["POST": .json]),
+        .init("/im/v1/conversations/:conversation_id/threads/:root_id/title", ["PATCH": .json]),
         .init("/im/v1/agents/:agent_id/channel-removals/:channel_id/actions/retry", ["POST": .json]),
         .init("/im/v1/agents/:agent_id/channels/:channel_id/actions/reconnect", ["POST": .json]),
         .init("/im/v1/agents/:agent_id/event-sources/:source_id/oauth/gmail/start", ["POST": .json]),
@@ -676,6 +677,7 @@ struct UserStreamNotificationHint: Codable, Sendable, Equatable {
     var conversation_title: String?
     var conversation_unread: Int?
     var thread_root_message_id: String?
+    var thread_title: String?
     var agent_id: String?
     var sender_name: String?
     var preview_text: String?

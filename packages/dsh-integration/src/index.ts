@@ -1082,6 +1082,46 @@ export default class NanoRuntime {
       if (assembly.finish.kind !== 'stop' || blocks.some(block => block.type === 'tool-call')) throw new Error('Signature unavailable');
       return {text:blocks.filter(block => block.type === 'text').map(block => block.text).join('')};
     });
+    handle('runtime.oneshot_text', async value => {
+      const {agentId, revision, system, data, timeoutMs} = value as {
+        agentId: string; revision: string; system: string; data: string; timeoutMs?: number;
+      };
+      const config = this.configurations.get(`nano:${agentId}:${revision}`);
+      if (!config || config.revision !== revision)
+        throw new Error('Oneshot text unavailable');
+      lifecycle.assertEnabled(agentId);
+      const {provider, model, reasoningEffort} = config;
+      const clampedTimeout = typeof timeoutMs === 'number' && Number.isFinite(timeoutMs)
+        ? Math.min(55_000, Math.max(5_000, Math.trunc(timeoutMs)))
+        : 45_000;
+      const signal = AbortSignal.timeout(clampedTimeout);
+      let resolvedEffort = reasoningEffort ? ReasoningEffortId(reasoningEffort) : undefined;
+      try {
+        const info = await ctx.llm.resolveModelInfo(provider, model, signal);
+        const lowEffort = info.reasoning?.efforts.find(effort => effort.id === 'low')?.id
+          ?? info.reasoning?.defaultEffort
+          ?? info.reasoning?.efforts[0]?.id;
+        if (lowEffort) resolvedEffort = ReasoningEffortId(lowEffort);
+      } catch {
+        // Fallback to configured reasoningEffort when provider metadata lookup is unavailable.
+      }
+      const assembly = new BlockAssembler();
+      // Direct model call only. No Agent Loop, session, workspace prompt or tools.
+      for await (const chunk of ctx.llm.stream({
+        provider,
+        model,
+        system,
+        reasoningEffort: resolvedEffort,
+        messages: [{role: 'user', content: [{type: 'text', text: data}]}],
+        maxTokens: 2048,
+        signal,
+      })) assembly.push(chunk);
+      const blocks = assembly.blocks();
+      if (assembly.finish.kind !== 'stop' || blocks.some(block => block.type === 'tool-call')) {
+        throw new Error('Oneshot text unavailable');
+      }
+      return {text: blocks.filter(block => block.type === 'text').map(block => block.text).join('')};
+    });
     handle('configuration.role', async value => {
       const { agentId, agentHome, workspace, update } = value as { agentId: string; agentHome?: string; workspace?: string; update?: {content: string; version: string | null} };
       const config = [...this.configurations.values()].find(config => config.agentId === agentId);

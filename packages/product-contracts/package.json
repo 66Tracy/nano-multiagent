@@ -84,6 +84,10 @@
       "types": "./lib/index.d.ts",
       "default": "./lib/index.js"
     },
+    "./thread-title": {
+      "types": "./lib/thread-title.d.ts",
+      "default": "./lib/thread-title.js"
+    },
     "./approval": {
       "types": "./lib/approval.d.ts",
       "default": "./lib/approval.js"
