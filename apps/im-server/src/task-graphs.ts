@@ -1404,7 +1404,7 @@ export class TaskGraphService {
    * Args:
    *   actor: Authenticated Agent identity requesting expiry sweep.
    *   nowIso: Effective ISO timestamp (server clock in production; logical clock only in isolated E2E).
-   *   restrictedConversationId: When present (e.g. PA direct-write boundary), restrict mutations to this conversation.
+   *   restricted: Optional conversation ID or pure-owner-private policy limiting expiry mutations for PAs.
    * Returns:
    *   Count and identifiers of expired waiting nodes closed in this pass.
    */
