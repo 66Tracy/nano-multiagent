@@ -11,12 +11,12 @@
 
 ---
 
-## 审查编组结果汇总
+## 审查结果汇总
 
-| 审查编组 | 能力 | 执行者 | Round 1 | Round 2（终裁） | 存活阻断项 |
+| 审查编组 | 能力 | 执行者 | Round 1 | 判断 | 存活阻断项 |
 |---|---|---|---|---|---|
-| Group 1 · 代码与契约审查 | `change-code-review` | 独立审查子代理 `aceb1ef9-2879-43fc-9327-dd1cf4b5ed52` | `Changes Requested`（1 CRITICAL, 2 WARNING） | **`Approved`** | `0 CRITICAL / 0 WARNING` |
-| Group 2 · 前端体验与端到端旅程审查 | `frontend-experience-review` + `product-journey-review` | 独立审查子代理 `7fed448b-4566-4989-835d-d873e351e481` | `Changes Requested`（1 CRITICAL, 0 WARNING） | **`Approved`** | `0 CRITICAL / 0 WARNING` |
+| Group 1 · 代码与契约审查 | `change-code-review` | 独立审查子代理 `aceb1ef9-2879-43fc-9327-dd1cf4b5ed52` | `Changes Requested`（1 CRITICAL, 2 WARNING） | `pass` (`Approved`) | `0 CRITICAL / 0 WARNING` |
+| Group 2 · 前端体验与端到端旅程审查 | `frontend-experience-review` + `product-journey-review` | 独立审查子代理 `7fed448b-4566-4989-835d-d873e351e481` | `Changes Requested`（1 CRITICAL, 0 WARNING） | `pass` (`Approved`) | `0 CRITICAL / 0 WARNING` |
 
 ---
 
