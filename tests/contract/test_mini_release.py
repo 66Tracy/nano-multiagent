@@ -198,3 +198,74 @@ cp phases dist/desktop-macos-release/test.dmg
     assert subprocess.run(args, cwd=source, env=env).returncode == 7
     assert len(list(output.iterdir())) == 2
     assert (source / "content").read_text() == "dirty"
+
+
+def test_mini_release_priority_and_handoff(tmp_path, monkeypatch):
+    from unittest.mock import Mock
+    from scripts.mini_ios import controller as c, release
+    import pytest
+
+    monkeypatch.setattr(c, "ROOT", tmp_path)
+    (tmp_path / "release-enabled").touch()
+    sha = "b" * 40
+    image = "ghcr.io/mrchen116/crewden-im@sha256:" + "a" * 64
+    run = dict(
+        id=42,
+        workflow_id=release.WORKFLOW,
+        event="workflow_dispatch",
+        head_branch="develop",
+        head_sha=sha,
+        run_attempt=1,
+        status="in_progress",
+        path=".github/workflows/node-release.yml",
+        actor={"id": c.OWNER},
+        triggering_actor={"id": c.OWNER},
+        repository={"id": c.REPO_ID},
+        head_repository={"id": c.REPO_ID},
+    )
+    assert not release.eligible(dict(run, event="pull_request"))
+    assert not release.eligible(dict(run, triggering_actor={"id": 1}))
+    assert not release.eligible(dict(run, head_branch="other"))
+    job = dict(
+        id=5,
+        status="in_progress",
+        name=f"MiniMac {sha} 2.15.0 enabled {image}",
+        steps=[dict(name="Wait for Mini", status="in_progress")],
+    )
+    api = Mock(side_effect=[dict(workflow_runs=[run]), dict(jobs=[job])])
+    monkeypatch.setattr(c, "api", api)
+    monkeypatch.setattr(c, "age", lambda _: 2)
+    monkeypatch.setattr(c, "ready", lambda _: True)
+    d = c.Dispatcher(Mock())
+    d.poll_release(["archive"])
+    d.pool.submit.assert_not_called()
+    assert not d.available("ios", [])
+    d.poll_release([])
+    request = d.pool.submit.call_args.args[-1]
+    assert request[-1] == (sha, "2.15.0", "enabled", image)
+    assert not d.available("desktop", [])
+    assert "release/42/1" in d.seen
+    monkeypatch.setattr(release, "capacity", lambda _: True)
+    monkeypatch.setattr(release, "STORE", tmp_path)
+    (tmp_path / "volume-uuid").write_text("test")
+    import plistlib
+
+    monkeypatch.setattr(
+        release.subprocess,
+        "check_output",
+        lambda *a, **kw: plistlib.dumps({"VolumeUUID": "test"}),
+    )
+    job["steps"][0]["name"] = "Receive Mini build"
+    api = Mock(return_value=job)
+    monkeypatch.setattr(release, "build", Mock(side_effect=RuntimeError("cargo")))
+    with pytest.raises(RuntimeError):
+        release.execute(api, tmp_path, request)
+    assert api.call_args.kwargs["description"] == "fail"
+    monkeypatch.setattr(release, "build", Mock(return_value=None))
+    release.execute(api, tmp_path, request)
+    assert api.call_args.kwargs["description"] == "cloud"
+    monkeypatch.setattr(release, "build", Mock(return_value=tmp_path / "candidate.tar"))
+    monkeypatch.setattr(release, "transfer", Mock(return_value="asset:12:" + sha))
+    release.execute(api, tmp_path, request)
+    assert api.call_args.kwargs["description"].startswith("asset:12:")
+    assert api.call_args.kwargs["context"] == "Mini release 42/1"
