@@ -6,6 +6,8 @@ import { Link, useLocation, useNavigate, useParams, useSearchParams } from "reac
 import { useIsMobile } from "../../hooks/use-is-mobile";
 import { useTranslation } from "../../i18n";
 import { isTeamAdmin, useAuthStore } from "../auth/auth-store";
+import { useSoloWorkspaceState } from "../../desktop/solo-mode";
+import { openSoloTeamInviteDialog } from "../team-invite/solo-team-invite-store";
 import { createConversation } from "../chat/chat-api";
 import { Avatar, AvatarIdentities } from "../chat/components/avatar";
 import { contactActor, contactAvatarActor, getPerson, listPeople, type Contact } from "../chat/contacts-api";
@@ -85,6 +87,7 @@ export function PeopleDirectoryPage() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const user = useAuthStore((s) => s.user);
+  const { isSoloOwnerSession, isSoloPersonalOnly } = useSoloWorkspaceState();
   const active = user?.membership_status === "active";
   const search = params.get("q") ?? "";
   const [term, setTerm] = useState(search.trim());
@@ -155,6 +158,16 @@ export function PeopleDirectoryPage() {
           <h1>{t("people.title")}
             {directory.data && <small>{t(directory.hasNextPage ? "people.loadedCount" : "people.count", {count:people.length})}</small>}
           </h1>
+          {isSoloOwnerSession && !isSoloPersonalOnly && (
+            <button
+              type="button"
+              className="im-btn"
+              data-testid="people-invite-teammates-btn"
+              onClick={() => openSoloTeamInviteDialog()}
+            >
+              {zh ? "邀请同事" : "Invite teammates"}
+            </button>
+          )}
           {isTeamAdmin(user) && <Link to="/settings/company">{t("people.manageMembers")}</Link>}
           <label>
             <Search size={16} aria-hidden />

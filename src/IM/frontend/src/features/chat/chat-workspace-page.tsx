@@ -22,6 +22,7 @@ import { useTranslation } from "../../i18n";
 import { AvatarIdentities, contactPresenceStatus } from "./components/avatar";
 import { avatarDotForStatus, isAgentUnavailableForHandling, resolveContactStatus } from "./agent-presence";
 import {
+  createConversation,
   getMessageDetail,
   joinConversation,
   listPublicConversations,
@@ -55,6 +56,8 @@ import { useChatArtifacts } from "./use-chat-artifacts";
 import { useChatGroups } from "./use-chat-groups";
 import { useChatDrafts } from "./use-chat-drafts";
 import { useChatSidebar } from "./use-chat-sidebar";
+import { listContacts } from "./contacts-api";
+import { openSoloTeamInviteDialog } from "../team-invite/solo-team-invite-store";
 
 export { mergeMessageWithExisting } from "./workspace-timeline";
 /**
@@ -89,6 +92,7 @@ export function ChatWorkspacePage() {
   const [showWorkspaceSwitch, setShowWorkspaceSwitch] = useState(false);
   const [showGroupSettings, setShowGroupSettings] = useState(false);
   const [workspaceError, setWorkspaceError] = useState<ChatWorkspaceError | null>(null);
+  const openAgentHandledRef = useRef<string | null>(null);
   const [draftSeed, setDraftSeed] = useState<{ id: string; conversationId: string; text: string; focusOnly?: boolean } | null>(null);
   // feat-445-M1: fork success toast (top-left, auto-fade); null = hidden.
   const [forkToast, setForkToast] = useState<boolean>(false);
@@ -106,6 +110,42 @@ export function ChatWorkspacePage() {
   const isSoloLocalFailed = soloStartupActive && soloStartupState === "failed";
   const membershipStatus = useAuthStore((s) => s.user?.membership_status);
   const isSingleMemberOwner = useAuthStore((s) => s.user?.team_role === "owner" && s.user.team?.active_member_count === 1 && !s.user.team.invite_enabled && !s.user.team.public_application_enabled && s.user.team.pending_request_count === 0);
+
+  // Consume `/chat?openAgent=<agent_id>` once (used by OAuth invite registration handoff).
+  useEffect(() => {
+    if (!isOnlineAuth || membershipStatus !== "active") return;
+    const params = new URLSearchParams(location.search);
+    const targetAgentId = (params.get("openAgent") ?? "").trim();
+    if (!targetAgentId || openAgentHandledRef.current === targetAgentId) return;
+    openAgentHandledRef.current = targetAgentId;
+    let active = true;
+    const controller = new AbortController();
+    void (async () => {
+      try {
+        const agents = await listContacts("", "agent", controller.signal);
+        const matched = agents.find((item) => item.agent_id === targetAgentId);
+        if (!active) return;
+        if (!matched) {
+          navigate("/chat", { replace: true });
+          return;
+        }
+        const chat = await createConversation({
+          type: "direct",
+          title: matched.display_name || matched.agent_id || targetAgentId,
+          participants: [{ type: "agent", id: matched.agent_id ?? targetAgentId }],
+        });
+        if (!active) return;
+        await queryClient.invalidateQueries({ queryKey: ["chat", "conversations"] });
+        navigate(`/chat/${encodeURIComponent(chat.id)}`, { replace: true });
+      } catch {
+        if (active) navigate("/chat", { replace: true });
+      }
+    })();
+    return () => {
+      active = false;
+      controller.abort();
+    };
+  }, [isOnlineAuth, location.search, membershipStatus, navigate, queryClient]);
   const {
     personalAgent, showPersonalAgentError, rawPersonalBinding, personalSetupPending,
     personalBinding, isPersonalConversation, listCacheCheckedFor, conversationsQuery,
@@ -503,7 +543,7 @@ export function ChatWorkspacePage() {
           onDiscover={soloState.isSoloPersonalOnly ? undefined : () => setShowPublicGroups(true)}
           onNewGroup={() => setShowNewGroup(true)}
           soloMode={soloState.isSoloPersonalOnly}
-          onInviteOrPair={soloState.isSoloOwnerSession ? () => navigate("/settings/remote-access") : undefined}
+          onInviteOrPair={soloState.isSoloOwnerSession ? () => openSoloTeamInviteDialog() : undefined}
           onJoinTeam={soloState.isSoloHostDesktop ? () => setShowWorkspaceSwitch(true) : undefined}
           contacts={contactsQuery.data}
           onStartDirectChat={openDirectChatWithContact}

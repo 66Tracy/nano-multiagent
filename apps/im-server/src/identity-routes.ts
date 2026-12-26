@@ -1017,8 +1017,53 @@ export function registerIdentityRoutes(app: FastifyInstance, ctx: ImContext) {
         return identityHttp.invitePreview.response.parse({ valid: false, team_name });
       }
       const creator = identity.get("SELECT display_name FROM users WHERE id=?", creatorId);
+      const requestedAgent = input.agent?.trim();
+      let agent: { agent_id: string; display_name: string; signature?: string; avatar_variant?: number | null } | undefined;
+      if (requestedAgent) {
+        const candidate = identity.get(
+          `SELECT p.agent_id, p.display_name, s.signature, p.avatar_variant, p.owner_id
+           FROM agent_profiles p
+           LEFT JOIN agent_signatures s ON s.agent_id = p.agent_id AND s.owner_id = p.owner_id
+           LEFT JOIN agent_lifecycle l ON l.agent_id = p.agent_id
+           LEFT JOIN personal_agent_bindings b ON b.agent_id = p.agent_id
+           WHERE p.agent_id = ?
+             AND p.is_stale = 0
+             AND p.space_id = 'company:default'
+             AND COALESCE(p.collaboration_scope, 'team') = 'team'
+             AND COALESCE(l.desired, 'enabled') = 'enabled'
+             AND b.agent_id IS NULL
+             AND NOT EXISTS (SELECT 1 FROM agent_deletions d WHERE d.agent_id = p.agent_id)
+           LIMIT 1`,
+          requestedAgent,
+        );
+        if (candidate?.agent_id && candidate.owner_id) {
+          const owner = identity.get(
+            `SELECT membership_status FROM users
+             WHERE owner_id = ?
+               AND username NOT LIKE 'agent:%'
+               AND username NOT LIKE 'shadow:%'
+               AND username != 'system'
+             ORDER BY rowid LIMIT 1`,
+            candidate.owner_id,
+          );
+          if (owner?.membership_status === 'active') {
+            const signature = typeof candidate.signature === 'string' && candidate.signature.trim()
+              ? candidate.signature.trim()
+              : undefined;
+            agent = {
+              agent_id: String(candidate.agent_id),
+              display_name: String(candidate.display_name || candidate.agent_id),
+              ...(signature ? { signature } : {}),
+              avatar_variant: typeof candidate.avatar_variant === 'number' ? candidate.avatar_variant : null,
+            };
+          }
+        }
+      }
       return identityHttp.invitePreview.response.parse({
-        valid: true, team_name, inviter_display_name: creator?.display_name?.trim() || undefined,
+        valid: true,
+        team_name,
+        inviter_display_name: creator?.display_name?.trim() || undefined,
+        ...(agent ? { agent } : {}),
       });
     },
   });

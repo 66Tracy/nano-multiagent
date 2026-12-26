@@ -5,6 +5,7 @@ import { createPortal } from "react-dom";
 import { bindAnchoredPopover } from "../../chat/components/bind-anchored-popover";
 import * as Label from "@radix-ui/react-label";
 import { useSoloWorkspaceState } from "../../../desktop/solo-mode";
+import { openSoloTeamInviteDialog } from "../../team-invite/solo-team-invite-store";
 import { useTranslation } from "../../../i18n";
 import type { AgentConfig, AgentFeature } from "./im-agent-config-api";
 
@@ -207,6 +208,7 @@ export function AgentFeatureField({
 type CollaborationScope = AgentConfig["collaboration_scope"];
 
 interface ScopeFieldProps {
+  agentId?: string;
   value: CollaborationScope;
   savedScope?: CollaborationScope;
   workMode?: AgentConfig["work_mode"];
@@ -221,6 +223,7 @@ interface ScopeFieldProps {
 }
 
 export function CollaborationScopeField({
+  agentId,
   value,
   savedScope,
   personal,
@@ -233,8 +236,9 @@ export function CollaborationScopeField({
   readOnly,
   onChange,
 }: ScopeFieldProps) {
-  const { t } = useTranslation();
-  const { isSoloPersonalOnly } = useSoloWorkspaceState();
+  const { t, i18n } = useTranslation();
+  const zh = i18n.language.startsWith("zh");
+  const { isSoloPersonalOnly, isSoloOwnerSession } = useSoloWorkspaceState();
   const privacy = personal ? (
     <PersonalAgentPrivacyNote
       runtime={mainRuntime}
@@ -247,7 +251,32 @@ export function CollaborationScopeField({
       onSwitchToPrivate={!readOnly ? () => onChange("owner_only") : undefined}
     />
   ) : null;
-  if (isSoloPersonalOnly) return null;
+  const canShareDigitalEmployee = Boolean(agentId && !personal && isSoloOwnerSession);
+  if (isSoloPersonalOnly) {
+    if (!canShareDigitalEmployee) return null;
+    return (
+      <div className="im-agent-field" data-testid="solo-agent-share-row">
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
+          <div>
+            <Label.Root>{t("agents.form.behavior.scope")}</Label.Root>
+            <p className="im-settings-feature-help" style={{ marginTop: 3 }}>
+              {zh ? "当前：私有（仅自己可见）。" : "Current: Private (only visible to you)."}
+            </p>
+          </div>
+          <button
+            type="button"
+            className="im-btn"
+            data-testid="agent-share-with-teammates-btn"
+            disabled={Boolean(offline)}
+            title={offline ? (zh ? "节点离线，暂无法开放共享" : "Node is offline") : undefined}
+            onClick={() => openSoloTeamInviteDialog({ agentId })}
+          >
+            {zh ? "分享给同事" : "Share with teammates"}
+          </button>
+        </div>
+      </div>
+    );
+  }
   const single = workMode === "single_thread";
   const help = {
     team: personal ? "agents.form.behavior.teamPaHelp"
@@ -257,7 +286,22 @@ export function CollaborationScopeField({
   };
   return (
     <div className="im-agent-field">
-      <Label.Root htmlFor="collaboration-scope">{t("agents.form.behavior.scope")}</Label.Root>
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10 }}>
+        <Label.Root htmlFor="collaboration-scope">{t("agents.form.behavior.scope")}</Label.Root>
+        {canShareDigitalEmployee && (
+          <button
+            type="button"
+            className="im-btn"
+            data-testid="agent-share-with-teammates-btn"
+            disabled={Boolean(offline && value !== "team")}
+            onClick={() => openSoloTeamInviteDialog({ agentId })}
+          >
+            {value === "team"
+              ? (zh ? "获取分享链接" : "Get share link")
+              : (zh ? "分享给同事" : "Share with teammates")}
+          </button>
+        )}
+      </div>
       <select
         disabled={readOnly}
         id="collaboration-scope"
