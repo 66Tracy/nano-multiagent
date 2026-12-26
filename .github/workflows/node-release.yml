@@ -489,7 +489,7 @@ jobs:
 
 
   promote-latest:
-    if: inputs.promote_latest
+    if: always() && !cancelled() && inputs.promote_latest && needs.source.result == 'success' && needs.publish.result == 'success'
     needs: [source, publish]
     runs-on: ubuntu-latest
     permissions:
