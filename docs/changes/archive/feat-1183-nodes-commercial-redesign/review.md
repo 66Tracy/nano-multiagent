@@ -1,10 +1,16 @@
 # Review: feat-1183-nodes-commercial-redesign
 
+- **Reviewed HEAD**: `a3e80b489`
+- **Base**: `origin/develop` (`09e42910e`)
+
 ## 评审结论
 
-- **Gate 2 独立设计与体验审查**（`change-design-reviewer`）：Round 2 **Approved**（`0 CRITICAL / 0 WARNING`，记录于 `design-review.md`）。
-- **Stage 4 Group 1 独立代码与 Delta-Spec 审查**（`change-code-review`）：Round 2 **Approved**（`0 CRITICAL / 0 WARNING`）。
-- **Stage 4 Group 2 独立前端体验与真实产品旅程审查**（`frontend-experience-review` + `product-journey-review`）：Round 1 **Approved**（`0 CRITICAL / 0 WARNING`，实测 `1280×800`、`900×640`、`390×844` 三视口，共 33 张实机截图，`0 pageErrors`）。
+| 审查项 | 执行角色 / 能力 | 轮次 | 判断 | 摘要 |
+| --- | --- | --- | --- | --- |
+| Gate 2 设计与原型审查 | `change-design-reviewer` | Round 2 | Approved | `0 CRITICAL / 0 WARNING`，详见 `design-review.md` |
+| 代码与 Delta-Spec 审查 | `change-code-review` | Round 2 | Approved | `0 CRITICAL / 0 WARNING`，Round 1 的 1 CRITICAL / 6 WARNING 全部修复并复审通过 |
+| 前端体验审查 | `frontend-experience-review` | Round 1 | Approved | `0 CRITICAL / 0 WARNING`，`1280×800`、`900×640`、`390×844` 三视口实机视觉与交互验收通过（33 张截图，0 pageErrors） |
+| 真实产品旅程审查 | `product-journey-review` | Round 1 | Approved | `0 CRITICAL / 0 WARNING`，隔离实机 `--profile daily` 端到端链路与 3 条 H.264 效果录屏全部通过 |
 
 ## 交付摘要
 
