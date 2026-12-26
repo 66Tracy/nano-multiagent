@@ -8,6 +8,11 @@ import re
 import subprocess
 import sys
 
+try:
+    from scripts.ci_pr_diff import load_manifest
+except ModuleNotFoundError:
+    from ci_pr_diff import load_manifest
+
 CI_PATHS = (".github/", "scripts/ci_", "scripts/mini_ios/", "src/IM/ios/scripts/")
 # Only ordinary application sources may defer 15. Package inputs and native
 # integration paths stay on both versions even when mixed with ordinary edits.
@@ -163,27 +168,42 @@ def main() -> None:
         return
 
     event = env["GITHUB_EVENT_NAME"]
-    paths = []
+    paths: list[str] = []
+    scan_revisions: list[str] = []
     if event == "pull_request":
-        try:
-            paths = (
-                subprocess.check_output(
-                    [
-                        "git",
-                        "diff",
-                        "--no-renames",
-                        "--name-only",
-                        "-z",
-                        env["PR_BASE"],
-                        env["GITHUB_SHA"],
-                        "--",
-                    ]
+        manifest_raw = env.get("CHANGE_MANIFEST", "").strip()
+        if manifest_raw:
+            try:
+                manifest = load_manifest(Path(manifest_raw))
+                paths = list(manifest.changed_paths)
+                scan_revisions = list(
+                    dict.fromkeys(
+                        [manifest.merge_base, manifest.head_sha, manifest.tested_sha]
+                    )
                 )
-                .decode()
-                .split("\0")[:-1]
-            )
-        except (subprocess.SubprocessError, UnicodeError):
-            print("::warning::Cannot classify Mac paths, keeping hosted 15")
+            except (RuntimeError, OSError):
+                print("::warning::Cannot read PR change manifest, keeping hosted 15")
+        else:
+            try:
+                paths = (
+                    subprocess.check_output(
+                        [
+                            "git",
+                            "diff",
+                            "--no-renames",
+                            "--name-only",
+                            "-z",
+                            env["PR_BASE"],
+                            env["GITHUB_SHA"],
+                            "--",
+                        ]
+                    )
+                    .decode()
+                    .split("\0")[:-1]
+                )
+                scan_revisions = [env["PR_BASE"], env["GITHUB_SHA"]]
+            except (subprocess.SubprocessError, UnicodeError):
+                print("::warning::Cannot classify Mac paths, keeping hosted 15")
     safe = bool(paths) and not any(p.startswith(CI_PATHS) for p in paths)
     # A trusted Mini PR runs the same 26 suite even when unrelated nightly jobs fail.
     mini = safe and env.get("MINI_DESKTOP") == "true"
@@ -194,11 +214,7 @@ def main() -> None:
         paths,
         env["PACKAGE_MAC"] == "true",
     )
-    if (
-        mac26
-        and not mac15
-        and native_source([env["PR_BASE"], env["GITHUB_SHA"]], paths)
-    ):
+    if mac26 and not mac15 and native_source(scan_revisions, paths):
         mac15 = True
     with Path(env["GITHUB_OUTPUT"]).open("a") as out:
         for key, value in (("mac15", mac15), ("mac26", mac26), ("mini_safe", safe)):
