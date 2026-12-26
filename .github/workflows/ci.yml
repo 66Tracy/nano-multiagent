@@ -381,13 +381,21 @@ jobs:
           esac
           base="repos/$GITHUB_REPOSITORY"
           ticket="$GITHUB_RUN_ID/$GITHUB_RUN_ATTEMPT/$GITHUB_SHA/$lane/$flag"
+          last_contact=$SECONDS
           while (( SECONDS < 3300 )); do
+            if (( SECONDS - last_contact > 240 )); then
+              echo "::error::Lost contact with Mini, no confirmed test result"
+              exit 1
+            fi
             if ! result=$(timeout 12 gh api "$base/commits/$HEAD_SHA/statuses?per_page=100" |
-              jq -r --arg key "$context" 'first(.[] | select(.creator.id==45305047 and .context==$key) | .description) // empty'); then
+              jq -r --arg key "$context" 'first(.[] | select(.creator.id==45305047 and .context==$key) | if .description=="claimed" or .description=="offer" or .description=="standby" then "seen:"+(.created_at|fromdateiso8601|tostring) else .description end) // empty'); then
               sleep 10; continue
             fi
             case "$result" in
-              standby|offer|claimed|'') sleep 10 ;;
+              seen:*)
+                last_contact=$((SECONDS - $(date +%s) + ${result#seen:}))
+                sleep 10 ;;
+              '') sleep 10 ;;
               fail) exit 1 ;;
               pass) echo route=mini >> "$GITHUB_OUTPUT"; exit 0 ;;
               cloud:*) echo route=hosted >> "$GITHUB_OUTPUT"; exit 0 ;;

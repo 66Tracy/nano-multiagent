@@ -1342,6 +1342,14 @@ mod tests {
         })
         .unwrap();
 
+        // The source-mode startup poll must not overwrite the injected updater
+        // failure while the fake Node processes exercise the relocation.
+        crate::updater::write_updater_prefs(
+            &paths,
+            &crate::config::UpdaterPrefsFile { auto_update: false },
+        )
+        .unwrap();
+
         // Seed private same-origin release trust matching `old_origin`.
         let old_origin = "http://192.168.20.10:8000";
         let new_origin = "http://192.168.20.20:8000";
