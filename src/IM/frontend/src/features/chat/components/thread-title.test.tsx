@@ -139,19 +139,70 @@ describe("feat-1182 thread title UX & notifications", () => {
       expect(escEvent.defaultPrevented).toBe(true);
       expect(windowEscapeDefaultPrevented.every(Boolean)).toBe(true);
 
-      // Re-open, reject blank save, then save valid manual title.
+      // Re-open, reject blank save (inline error right beneath header), then clear error on edit and save valid manual title.
       fireEvent.click(screen.getByTestId("thread-title-edit-btn"));
       const input2 = screen.getByTestId("thread-title-input") as HTMLInputElement;
       fireEvent.change(input2, { target: { value: "   " } });
       fireEvent.click(screen.getByTestId("thread-title-save-btn"));
-      expect(screen.getByRole("alert").textContent).toContain("1 至 60");
+      expect(screen.getByTestId("thread-title-error").textContent).toContain("1 至 60");
 
       fireEvent.change(input2, { target: { value: "网关 502 终极排查" } });
+      expect(screen.queryByTestId("thread-title-error")).toBeNull();
       fireEvent.keyDown(input2, { key: "Enter" });
       await waitFor(() => expect(screen.getByTestId("thread-header-title").textContent).toContain("网关 502 终极排查"));
     } finally {
       window.removeEventListener("keydown", onWindowKeyDown);
     }
+  });
+
+  it("renders initialRootMessage fallback or known title at 0ms while thread HTTP request is still pending (no generic Thread flash)", () => {
+    authFetchJsonMock.mockImplementation(() => new Promise(() => {}));
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const { rerender } = render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter>
+          <ThreadColumn
+            conversation={baseConversation}
+            rootId="m-root"
+            initialRootMessage={rootMessage}
+            selfUserId="u-alice"
+            mentionCandidates={[]}
+            isMobile={false}
+            onSent={() => {}}
+            onClose={() => {}}
+            renderAvatar={() => <span />}
+            renderBody={(m) => <div>{m.content}</div>}
+            renderQuote={() => <span />}
+          />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    expect(screen.getByTestId("thread-header-title").textContent).toContain("排查 502 超时");
+
+    const titledRoot: Message = {
+      ...rootMessage,
+      thread: { reply_count: 2, unread_count: 0, title: "晚高峰 502 排查清单", title_source: "manual" },
+    };
+    rerender(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter>
+          <ThreadColumn
+            conversation={baseConversation}
+            rootId="m-root"
+            initialRootMessage={titledRoot}
+            selfUserId="u-alice"
+            mentionCandidates={[]}
+            isMobile={false}
+            onSent={() => {}}
+            onClose={() => {}}
+            renderAvatar={() => <span />}
+            renderBody={(m) => <div>{m.content}</div>}
+            renderQuote={() => <span />}
+          />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    expect(screen.getByTestId("thread-header-title").textContent).toContain("晚高峰 502 排查清单");
   });
 
   it("shows manual/auto title on ThreadEntry and reuses thread title in InAppToast and per-thread browser Notification", () => {

@@ -31,7 +31,7 @@
    - `specs/im/desktop-client.md` 存在严重遗漏：在 `MODIFIED Requirements` 下丢弃了 5 条仍适用的 canonical Scenario（见 `R1-C1`）。
    - `specs/im/ios-client.md` 未就前台横幅展示话题标题与既有 `前台提醒与后台限制明确` 中「默认不暴露消息正文」条款做 `MODIFIED Requirements` 对账（见 `R1-W3`）。
 4. **原型边界、审查安排、录屏计划与 Milestone**：
-   - **原型边界**：本单 UI 属于在既有 `ThreadColumn` 顶栏、`ThreadEntry` 与通知条内替换标题槽位与增加独立行内编辑，交互形态（单行截断、无下拉原文浮层、点标题回开头、独立铅笔改名）已由用户明确指定，无悬而未决的布局或信息架构分叉，不生成 `prototype.html` 符合 [原型的判断范围](../../../.gemini/config/skills/frontend-experience-review/references/prototype-and-runbook.md)（非阻断）。
+   - **原型边界**：本单 UI 属于在既有 `ThreadColumn` 顶栏、`ThreadEntry` 与通知条内替换标题槽位与增加独立行内编辑，交互形态（单行截断、无下拉原文浮层、点标题回开头、独立铅笔改名）已由用户明确指定，无悬而未决的布局或信息架构分叉，不生成 `prototype.html` 符合 `frontend-experience-review` 原型判断范围（非阻断）。
    - **审查安排与录屏计划**：已选 `change-code-review` + `frontend-experience-review` + `product-journey-review`，无模型 Context / Skill / 工具语义变更因此不要求 `agent-context-review`；Web 关键旅程录屏计划与可见影响相称。但 Runbook 命令虚构（`--mode full` / `.e2e-runtime.json`），且未按 `docs/development/frontend-experience.md` 申报桌面原生验收项（`通知`）及 iOS 导航/弹窗验收深度（见 `R1-W5`）。
    - **Milestone**：单一 `M1` 范围与退出标准结构清晰，待上述设计缺口修正并同步更新 Runbook 与审查范围后即可闭合。
 

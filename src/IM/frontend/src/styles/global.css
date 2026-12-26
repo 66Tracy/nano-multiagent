@@ -3343,6 +3343,16 @@ body {
   color: var(--im-text);
 }
 
+.chat-thread-title-error {
+  margin: 0;
+  padding: 6px 14px;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--im-danger, #c62828);
+  background: color-mix(in srgb, var(--im-danger, #c62828) 8%, transparent);
+  border-bottom: 1px solid color-mix(in srgb, var(--im-danger, #c62828) 20%, transparent);
+}
+
 .chat-thread-entry-title {
   display: block;
   max-width: 100%;

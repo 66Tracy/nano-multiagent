@@ -323,19 +323,27 @@ export class ThreadTitleJobs {
       MAX_AUTO_ATTEMPTS,
     );
     for (const row of dueRows) {
-      const latestReply = one(
+      const candidates = all(
         db,
-        `SELECT m.id FROM messages m
+        `SELECT m.* FROM messages m
          WHERE m.conversation_id=? AND m.thread_root_id=?
            AND m.sender_type IN ('agent','user')
            AND m.delivery_status NOT IN ('failed','running')
            AND coalesce(m.system_notice_json,'null')='null'
-         ORDER BY CASE WHEN m.sender_type='agent' THEN 0 ELSE 1 END, m.rowid DESC LIMIT 1`,
+         ORDER BY CASE WHEN m.sender_type='agent' THEN 0 ELSE 1 END, m.rowid DESC LIMIT 12`,
         row.conversation_id,
         row.root_message_id,
       );
-      if (!latestReply) continue;
-      void this.handleReply(String(latestReply.id), { isRetry: true }).catch(() => {});
+      const substantiveReply = candidates.find((candidate) => isSubstantiveReply(candidate));
+      if (!substantiveReply) {
+        db.prepare(
+          `UPDATE thread_titles
+           SET attempts=?, retry_at=0, last_error='no_substantive_reply', updated_at=?
+           WHERE conversation_id=? AND root_message_id=? AND source='auto' AND status='failed'`,
+        ).run(MAX_AUTO_ATTEMPTS, updatedAt, row.conversation_id, row.root_message_id);
+        continue;
+      }
+      void this.handleReply(String(substantiveReply.id), { isRetry: true }).catch(() => {});
     }
   }
 
@@ -440,6 +448,18 @@ export class ThreadTitleJobs {
     // or Group thread with @Agent / following Agent), defer until the Agent replies.
     if (!options?.isRetry && options?.relayedAgentIds && options.relayedAgentIds.length > 0) {
       return undefined;
+    }
+
+    // Human <-> Agent DM: even when the DM Agent is disabled, stale, or relay-suppressed
+    // (so relayedAgentIds is empty), NEVER fall through to a human's Personal Agent.
+    if (conv.type === 'direct') {
+      const hasAgentParticipant = one(
+        db,
+        `SELECT 1 AS hit FROM conversation_participants cp JOIN users u ON u.id=cp.user_id
+         WHERE cp.conversation_id=? AND u.username GLOB 'agent:*' LIMIT 1`,
+        cid,
+      );
+      if (hasAgentParticipant) return undefined;
     }
 
     // Human <-> Human DM or pure-human Group thread: elect an authorized online PA.

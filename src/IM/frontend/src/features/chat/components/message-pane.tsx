@@ -724,6 +724,7 @@ export function MessagePane({
         <>
         {!slot3Superseded && <WorkspaceSplitter kind="s2" />}
         <ThreadColumn key={openThreadId} composerStore={composerSnapshots} conversation={conversation} rootId={openThreadId}
+          initialRootMessage={mainMessagesById.get(openThreadId) ?? null}
           visitKey={threadVisitKey} slot3Superseded={slot3Superseded}
           targetId={openThreadId === initialThreadId ? threadMessageId : null} selfUserId={selfUserId}
           mentionCandidates={mentionCandidates} slashSkills={slashSkills} slashCommands={slashCommands}

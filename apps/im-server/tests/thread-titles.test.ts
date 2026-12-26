@@ -508,6 +508,77 @@ describe('im-server thread titles: 4-type election, PA privacy, manual lock, wat
       expect(zhMedia.json().title).toBe('[图片]');
       expect(enMedia.json().title).toBe('[Image]');
       expect(bobBrowser.frames.length).toBeGreaterThanOrEqual(0);
+
+      // --- 8. Watchdog retry skips trailing NO_REPLY and uses prior substantive reply ---
+      rpcCalls.length = 0;
+      rpcBehavior = async () => { throw new Error('temporary_timeout'); };
+      const rootNoReply = app.im.messaging.insertMessage('c_ha', 'alice', 'user', '测试重试跳过 NO_REPLY', [], null, 'completed', { publish: false });
+      const turnFail = app.im.gateway.chat.receive(nodeConns.get('node-alice')!, {
+        kind: 'turn_start',
+        agent_id: 'coder',
+        conversation_id: 'c_ha',
+        thread_root_message_id: rootNoReply.id,
+        run_id: 'run-nr-1',
+        lifecycle_revision: 1,
+      });
+      app.im.gateway.chat.receive(nodeConns.get('node-alice')!, {
+        kind: 'message_completed',
+        message_id: turnFail.message_id!,
+        run_id: 'run-nr-1',
+        lifecycle_revision: 1,
+        final_content: '初步定位是连接池泄漏。',
+        delivery_status: 'completed',
+      });
+      await flushAsync();
+      expect(rpcCalls.length).toBe(1);
+      // Trailing non-substantive NO_REPLY arrives afterwards.
+      const turnSilent = app.im.gateway.chat.receive(nodeConns.get('node-alice')!, {
+        kind: 'turn_start',
+        agent_id: 'coder',
+        conversation_id: 'c_ha',
+        thread_root_message_id: rootNoReply.id,
+        run_id: 'run-nr-2',
+        lifecycle_revision: 1,
+      });
+      app.im.gateway.chat.receive(nodeConns.get('node-alice')!, {
+        kind: 'message_completed',
+        message_id: turnSilent.message_id!,
+        run_id: 'run-nr-2',
+        lifecycle_revision: 1,
+        final_content: 'NO_REPLY',
+        delivery_status: 'completed',
+      });
+      await flushAsync();
+      clockMs += 120_000;
+      rpcBehavior = async () => ({ title: '连接池泄漏排查' });
+      app.im.threadTitles!.sweepDueRetries();
+      await flushAsync();
+      expect(rpcCalls.length).toBe(2);
+      const nrDetail = await app.inject({
+        method: 'GET',
+        url: `/im/v1/conversations/c_ha/threads/${rootNoReply.id}`,
+        headers: { authorization: `Bearer ${aliceToken}` },
+      });
+      expect(nrDetail.json().title).toBe('连接池泄漏排查');
+      expect(nrDetail.json().title_source).toBe('auto');
+
+      // --- 9. Human <-> Agent DM with disabled Agent NEVER falls through to PA ---
+      rpcCalls.length = 0;
+      app.im.db.prepare(
+        `INSERT INTO agent_lifecycle(agent_id, desired, revision, requested_at)
+         VALUES('coder', 'disabled', 2, ?)
+         ON CONFLICT(agent_id) DO UPDATE SET desired='disabled', revision=2, requested_at=excluded.requested_at`,
+      ).run(new Date(clockMs).toISOString());
+      const rootDisabledDm = app.im.messaging.insertMessage('c_ha', 'alice', 'user', '停用 Agent 单聊根消息', [], null, 'completed', { publish: false });
+      await app.inject({
+        method: 'POST',
+        url: '/im/v1/conversations/c_ha/messages',
+        headers: { authorization: `Bearer ${aliceToken}` },
+        payload: { sender: { type: 'user', id: 'alice' }, content: '有人吗？看看这个问题', thread_root_message_id: rootDisabledDm.id },
+      });
+      await flushAsync();
+      // Even though PA-Alice is online and allowed, Human <-> Agent DM must NOT invoke PA.
+      expect(rpcCalls.length).toBe(0);
     } finally {
       await app.close();
       await rm(dir, { recursive: true, force: true });

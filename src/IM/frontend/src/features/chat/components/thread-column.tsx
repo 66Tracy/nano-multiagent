@@ -103,6 +103,8 @@ export interface ThreadBodyRenderContext {
 interface ThreadColumnProps {
   conversation: Conversation;
   rootId: string;
+  /** Already-loaded main-timeline root message for true 0ms header fallback before HTTP returns. */
+  initialRootMessage?: Message | null;
   composerStore?: Map<string, ComposerSnapshot>;
   targetId?: string | null;
   visitKey?: string;
@@ -321,6 +323,7 @@ function ThreadMessageRow({
 export function ThreadColumn({
   conversation,
   rootId,
+  initialRootMessage = null,
   targetId,
   visitKey,
   selfUserId,
@@ -920,12 +923,14 @@ export function ThreadColumn({
   const [editingTitle, setEditingTitle] = useState(false);
   const [titleDraft, setTitleDraft] = useState("");
   const [savingTitle, setSavingTitle] = useState(false);
+  const [titleError, setTitleError] = useState("");
   const titleInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     setEditingTitle(false);
     setTitleDraft("");
     setSavingTitle(false);
+    setTitleError("");
   }, [conversation.id, rootId]);
 
   const headerMentionNames = useMemo(
@@ -939,8 +944,15 @@ export function ThreadColumn({
     if (data?.root?.thread?.title && (data.root.thread.title_source === "manual" || data.root.thread.title_source === "auto")) {
       return { text: data.root.thread.title, isDefault: false };
     }
+    if (
+      !data &&
+      initialRootMessage?.thread?.title &&
+      (initialRootMessage.thread.title_source === "manual" || initialRootMessage.thread.title_source === "auto")
+    ) {
+      return { text: initialRootMessage.thread.title, isDefault: false };
+    }
     const uiLocale: "zh" | "en" = i18n.language.startsWith("en") ? "en" : "zh";
-    const rootSource = data?.root ?? savedRoot;
+    const rootSource = data?.root ?? initialRootMessage ?? savedRoot;
     if (rootSource) {
       const localFallback = deriveRootFallbackTitle({
         content: "content" in rootSource ? rootSource.content : rootSource.text,
@@ -956,7 +968,7 @@ export function ThreadColumn({
     }
     if (data?.title) return { text: data.title, isDefault: false };
     return { text: t("chat.messagePane.threadTitle"), isDefault: true };
-  }, [data, headerMentionNames, i18n.language, savedRoot, t]);
+  }, [data, headerMentionNames, i18n.language, initialRootMessage, savedRoot, t]);
 
   const scrollToThreadStart = useCallback(() => {
     const el = scrollerRef.current;
@@ -969,7 +981,7 @@ export function ThreadColumn({
   }, [scrollerRef]);
 
   const startEditTitle = useCallback(() => {
-    setError("");
+    setTitleError("");
     setTitleDraft(resolvedHeaderTitle.isDefault ? "" : resolvedHeaderTitle.text);
     setEditingTitle(true);
     requestAnimationFrame(() => {
@@ -980,18 +992,18 @@ export function ThreadColumn({
 
   const cancelEditTitle = useCallback(() => {
     setEditingTitle(false);
-    setError("");
+    setTitleError("");
   }, []);
 
   const saveEditedTitle = useCallback(async () => {
     if (savingTitle) return;
     const valid = validateManualThreadTitle(titleDraft);
     if (!valid) {
-      setError(t("chat.messagePane.threadRenameInvalid"));
+      setTitleError(t("chat.messagePane.threadRenameInvalid"));
       return;
     }
     setSavingTitle(true);
-    setError("");
+    setTitleError("");
     try {
       const op = chatRelayHttp.updateThreadTitle.request({ params, body: { title: valid } });
       const result = op.decode(await authFetchJson(op.path, op.init, "updateThreadTitle"));
@@ -1005,7 +1017,7 @@ export function ThreadColumn({
       }));
       setEditingTitle(false);
     } catch {
-      setError(t("chat.messagePane.threadRenameError"));
+      setTitleError(t("chat.messagePane.threadRenameError"));
     } finally {
       setSavingTitle(false);
     }
@@ -1322,7 +1334,10 @@ export function ThreadColumn({
                   disabled={savingTitle}
                   placeholder={t("chat.messagePane.threadRenamePlaceholder")}
                   aria-label={t("chat.messagePane.threadRename")}
-                  onChange={(event) => setTitleDraft(event.target.value)}
+                  onChange={(event) => {
+                    setTitleDraft(event.target.value);
+                    if (titleError) setTitleError("");
+                  }}
                   onKeyDown={(event) => {
                     if (isImeComposing(event)) return;
                     if (event.key === "Escape") {
@@ -1453,6 +1468,11 @@ export function ThreadColumn({
             </button>
           )}
         </header>
+        {titleError && (
+          <p className="chat-thread-title-error" role="alert" data-testid="thread-title-error">
+            {titleError}
+          </p>
+        )}
         <div className="chat-pane-messages-stage">
         <div ref={scrollerRef} className="chat-pane-messages" onScroll={trackScroll}>
           <ChatImageStreamProvider
