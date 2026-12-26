@@ -68,8 +68,31 @@
 
 ## 修复
 
-<!-- 实施完成后回填：改了什么 + commits。 -->
+- 在 `apps/im-server/src/personal-actions.ts` 中建立单一目的地分类真源：
+  - 新增互斥域类型 `PersonalDestinationDomain = 'owner_web_dm' | 'owner_external_dm' | 'owner_only_internal' | 'reviewed'` 与 `classifyDestination(b, conversationId)`，保证 `domain !== 'reviewed'` 与 `PersonalAgents.pureOwnerPrivateDestination(b, conversationId)` 严格等价。
+  - 新增 `resolveTaskDestination(b, command)` 统一校验并解析 `args.task` 的目标会话与写权限。
+  - 在 `assertProposalShape(args)` 增加 `args.task && args.transport` 互斥拦截（422 `invalid_task_proposal`），杜绝跨动作形态偷渡。
+  - 统一 `prepareChecked()`、`preparePureOwnerPrivate()`、`prepare()` 的分发：
+    - `owner_web_dm` 的 `args.task` 维持返回 `{ owner_private: true, conversation_id }` 且不写 `pa_operations`。
+    - `owner_external_dm`（已绑定飞书/微信主人 1:1 私聊）与 `owner_only_internal` 的 `args.task` 统一在 `preparePureOwnerPrivate()` 内经事务内 TOCTOU 重验后通过 `executeDelegated` 原子提交，写入 `pa_operations(state='confirmed', evidence_json='{"pure_owner_private":true}', verdict_json=NULL)` 并返回 `{ state: 'confirmed', conversation_id, result }`；`gateway-task-commands.ts` 保持对非 Web 目的地的 fail-closed 拦截不变。
+    - `owner_external_dm` 外发消息保持必须携带 `args.transport`，经 `this.transport(...)` 校验后返回 `{ owner_private: true, conversation_id }`；无 `args.transport` 的消息绝不落入 `persistLocalPublication` 静默本地直写。
+    - `owner_only_internal` 本地消息维持免 `decodePersonalImages` 与免审直写（含事务内 TOCTOU 重验）。
+  - 统一 `attachments()` 判定为 `options.pureOwnerPrivate === true || this.pa.pureOwnerPrivateDestination(b, conversationId)`，并在 `prepareChecked()` 预收集快照阶段显式传入 `{ pureOwnerPrivate: true }` 替代原先借用 `b.conversation_id` 的隐式写法。
+- 新增二维矩阵与不变量回归测试 `apps/im-server/tests/pa-pure-owner-private-matrix.test.ts`，并补齐 `packages/personal-assistant/tests/personal-assistant.test.ts` 对 `pa.action.prepare` 返回 `state: 'confirmed'` 时 `PersonalAssistant.task()` 零 LLM 审核短路的断言。
+- Commits：
+  - `543e70212` `docs(bugfix-1179): author fix.md for PA pure-owner-private domain unification`
+  - `0bf82503f` `fix(im-server): unify PA pure-owner-private destination classification`
 
 ## 验证
 
-<!-- 实施完成后回填：修前复现 → 修后通过；二维矩阵与回归测试结果。 -->
+- **修前红测复现**：在未修改 `personal-actions.ts` 时运行 `pnpm exec vitest run apps/im-server/tests/pa-pure-owner-private-matrix.test.ts`：
+  - 飞书主人 1:1 私聊 `create` 任务返回 `state: 'prepared'` 而非 `state: 'confirmed'`；
+  - `attachments()` 将飞书主人 1:1 私聊附件误判为 `content_review: 'unreadable'`。
+- **修后验证（均在 worktree `.worktrees/bugfix-1179-pa-pure-owner-private-domain-unification` 执行）**：
+  - `pnpm exec vitest run apps/im-server/tests/pa-pure-owner-private-matrix.test.ts`：5/5 passed（覆盖 Web/飞书/微信/`owner_only` 任务 `create`/`apply`/`delete` 直出与幂等/409 冲突、`gateway-task-commands` fail-closed、`project`/`team`/外部同事/外部群/飞书非主人/改绑 `owner_open_id`/禁用通道/已排除会话、消息与附件矩阵、外部影子无 `transport` 不静默本地提交、异步 `prepareWaits` 期间 TOCTOU 降级重验、`owner_only` PA 权限隔离、`task+transport` 偷渡拒绝、`attachments()` 统一判定）。
+  - `pnpm exec vitest run packages/personal-assistant/tests/personal-assistant.test.ts`：34/34 passed（含 `PersonalAssistant.task()` 收到 `state='confirmed'` 时零 `pa.review` / `pa.action.review-result` / `pa.action.commit` 短路）。
+  - `pnpm build && pnpm typecheck`：全部通过。
+  - 全量 `apps/im-server/tests` + `packages/personal-assistant/tests`（含 `control-http-contract` / `identity-http-contract` / `settings-http-contract` / `wechat-channel` / `personal-disclosure` / `personal-agent` / `personal-images` / `agent-privacy-groups-and-pa` / `pa-forwarded-attachments-and-agent-dm-relay`）：274/274 文件全部通过（1640+ tests passed, 0 failed）。
+  - `./scripts/docs-check`：通过（`259 maintained Markdown sources, 77 required routes`）。
+  - `pytest tests/contract/test_runtime_dependency_contract.py`：17/17 passed。
+- **CI 接线核实**：`vitest.config.ts` 包含 `apps/**/*.test.ts` 与 `packages/**/*.test.ts`，`.github/workflows/ci.yml` 默认执行 `vitest run`，新增与扩展测试均自动纳入 CI 强制门禁。
