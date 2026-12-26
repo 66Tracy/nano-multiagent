@@ -241,6 +241,17 @@ def age(job):
 
 
 def notify(run, job, message):
+    # Retrying the same receipt is safe. Never retry a dispatch or change winners.
+    for attempt in range(4):
+        try:
+            return send_receipt(run, job, message)
+        except (OSError, ValueError, subprocess.SubprocessError):
+            if attempt == 3:
+                raise
+            time.sleep(3)
+
+
+def send_receipt(run, job, message):
     # Routing receipts only. The Actions job owns the required test conclusion.
     sha = job["name"].split()[3]
     if message.startswith("cloud:") and not modern(job):
@@ -284,15 +295,34 @@ def execute(run, job, nonce, window, guard):
         temp.replace(request)
         deadline = time.monotonic() + 1140
         recheck = time.monotonic() + 30
+        errors = 0
+        heartbeat = time.monotonic() + 90
         while time.monotonic() < deadline:
             time.sleep(10)
             result = read_signal(nonce, root)
-            if result or time.monotonic() >= recheck:
-                if not current(run, job, sha):
+            try:
+                if result or time.monotonic() >= recheck:
+                    if not current(run, job, sha):
+                        return
+                    recheck = time.monotonic() + 30
+                elif api(f"actions/jobs/{job['id']}")["status"] != "in_progress":
                     return
-                recheck = time.monotonic() + 30
-            elif api(f"actions/jobs/{job['id']}")["status"] != "in_progress":
-                return
+            except (OSError, ValueError, KeyError, subprocess.SubprocessError) as exc:
+                errors += 1
+                print(ticket(run, job), "recheck", errors, type(exc).__name__, flush=True)
+                recheck = 0
+                # Let the worker arbitrate stop vs a completed test. Never
+                # overwrite an actual failure with a hosted fallback.
+                if errors == 3 and not result:
+                    (root / ("stop-" + nonce)).touch()
+                continue
+            errors = 0
+            if not result and supports_standby(job) and time.monotonic() >= heartbeat:
+                try:
+                    send_receipt(run, job, "claimed")
+                    heartbeat = time.monotonic() + 90
+                except (OSError, ValueError, subprocess.SubprocessError):
+                    pass
             if result in ("pass", "fail", "cloud"):
                 if result == "cloud":
                     reason = read_signal(nonce + ".reason", root)

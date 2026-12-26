@@ -27,6 +27,7 @@ def steps(file, job):
         "success",
         "failure",
         "cancelled",
+        "stale",
         "skipped-test",
         "wrong-attempt",
     ],
@@ -52,6 +53,8 @@ def test_result_gate(tmp_path, lane, flag, verdict):
         GITHUB_STEP_SUMMARY=str(tmp_path / "summary"),
     )
     data = [dict(creator=dict(id=45305047), context=ctx, description=receipt)]
+    if verdict == "stale":
+        data[0].update(description="claimed", created_at="2026-01-01T00:00:00Z")
     run = dict(
         event="workflow_dispatch",
         head_branch="develop",
@@ -86,12 +89,14 @@ def test_result_gate(tmp_path, lane, flag, verdict):
         *) exit 1;;
       esac
     }
-    sleep(){ exit 3; }
+    sleep(){ [[ "$result" == seen:* ]] || exit 3; }
     """
     env.update(statuses=json.dumps(data), run=json.dumps(run), jobs=json.dumps(results))
     step = steps("ci", lane + "-mini")[-1]
     assert step["if"] == "steps.wait.outputs.route == 'standby'"
     p = subprocess.run(["bash", "-e", "-c", shell + step["run"]], env=env, timeout=5)
+    if verdict == "stale":
+        assert p.returncode == 1
     expected = {"success": "remote", "pass": "mini", "cloud:idle": "hosted"}.get(
         verdict
     )
@@ -118,7 +123,7 @@ def test_no_checkout_before_exact_grant(tmp_path, receipt, actor, live, allowed)
     sha = "b" * 40
     output = tmp_path / "output"
     shell = """gh() { if [[ $* == */statuses* ]];then echo "$statuses";else echo "$parent_data";fi; }
-    sleep(){ exit 3; }
+    sleep(){ [[ "$result" == seen:* ]] || exit 3; }
     """
     env = dict(
         os.environ,
