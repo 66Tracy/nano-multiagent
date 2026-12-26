@@ -8,11 +8,6 @@ import re
 import subprocess
 import sys
 
-try:
-    from scripts.ci_pr_diff import load_manifest
-except ModuleNotFoundError:
-    from ci_pr_diff import load_manifest
-
 CI_PATHS = (".github/", "scripts/ci_", "scripts/mini_ios/", "src/IM/ios/scripts/")
 # Only ordinary application sources may defer 15. Package inputs and native
 # integration paths stay on both versions even when mixed with ordinary edits.
@@ -174,6 +169,11 @@ def main() -> None:
         manifest_raw = env.get("CHANGE_MANIFEST", "").strip()
         if manifest_raw:
             try:
+                try:
+                    from scripts.ci_pr_diff import load_manifest
+                except ModuleNotFoundError:
+                    from ci_pr_diff import load_manifest
+
                 manifest = load_manifest(Path(manifest_raw))
                 paths = list(manifest.changed_paths)
                 scan_revisions = list(
