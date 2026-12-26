@@ -119,6 +119,7 @@ export function ChatWorkspacePage() {
     if (!targetAgentId || openAgentHandledRef.current === targetAgentId) return;
     openAgentHandledRef.current = targetAgentId;
     let active = true;
+    let settled = false;
     const controller = new AbortController();
     void (async () => {
       try {
@@ -126,6 +127,7 @@ export function ChatWorkspacePage() {
         const matched = agents.find((item) => item.agent_id === targetAgentId);
         if (!active) return;
         if (!matched) {
+          settled = true;
           navigate("/chat", { replace: true });
           return;
         }
@@ -136,14 +138,21 @@ export function ChatWorkspacePage() {
         });
         if (!active) return;
         await queryClient.invalidateQueries({ queryKey: ["chat", "conversations"] });
+        settled = true;
         navigate(`/chat/${encodeURIComponent(chat.id)}`, { replace: true });
       } catch {
-        if (active) navigate("/chat", { replace: true });
+        if (active) {
+          settled = true;
+          navigate("/chat", { replace: true });
+        }
       }
     })();
     return () => {
       active = false;
       controller.abort();
+      if (!settled && openAgentHandledRef.current === targetAgentId) {
+        openAgentHandledRef.current = null;
+      }
     };
   }, [isOnlineAuth, location.search, membershipStatus, navigate, queryClient]);
   const {

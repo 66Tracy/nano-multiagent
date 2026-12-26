@@ -1,9 +1,12 @@
+import { StrictMode } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { i18n } from "../../i18n";
 import * as chatApi from "../chat/chat-api";
+import * as contactsApi from "../chat/contacts-api";
+import { ChatWorkspacePage } from "../chat/chat-workspace-page";
 import * as authApi from "./auth-api";
 import * as authSession from "./auth-session";
 import { useAuthStore } from "./auth-store";
@@ -172,5 +175,83 @@ describe("Contextual shared-agent invite landing & direct-chat handoff", () => {
       expect(screen.getByTestId("oauth-chat-handoff")).toBeInTheDocument();
     });
     expect(screen.queryByTestId("oauth-onboarding")).not.toBeInTheDocument();
+  });
+
+  it("consumes /chat?openAgent= inside React StrictMode without short-circuiting and falls back cleanly when agent is invisible", async () => {
+    useAuthStore.setState({
+      accessToken: "tok-oauth",
+      sessionMode: "online",
+      user: {
+        id: "u-oauth",
+        username: "linxiaoyu",
+        display_name: "林小雨",
+        membership_status: "active",
+        team_role: "member",
+      } as NonNullable<ReturnType<typeof useAuthStore.getState>["user"]>,
+    });
+
+    vi.spyOn(chatApi, "listConversations").mockResolvedValue([]);
+    const contactsSpy = vi.spyOn(contactsApi, "listContacts").mockResolvedValue([
+      {
+        kind: "agent",
+        id: "code-reviewer",
+        agent_id: "code-reviewer",
+        user_id: "u-agent-1",
+        display_name: "代码审查官",
+      } as unknown as contactsApi.Contact,
+    ]);
+    const createConvSpy = vi.spyOn(chatApi, "createConversation").mockResolvedValue({
+      id: "conv-oauth-dm",
+    } as Awaited<ReturnType<typeof chatApi.createConversation>>);
+
+    function LocationSpy() {
+      const loc = useLocation();
+      return <div data-testid="chat-loc">{`${loc.pathname}${loc.search}`}</div>;
+    }
+
+    const client = makeClient();
+    const invalidateSpy = vi.spyOn(client, "invalidateQueries");
+    const first = render(
+      <StrictMode>
+        <QueryClientProvider client={client}>
+          <MemoryRouter initialEntries={["/chat?openAgent=code-reviewer"]}>
+            <LocationSpy />
+            <Routes>
+              <Route path="/chat" element={<ChatWorkspacePage />} />
+              <Route path="/chat/:conversationId" element={<div data-testid="strict-dm-landed">DM Landed</div>} />
+            </Routes>
+          </MemoryRouter>
+        </QueryClientProvider>
+      </StrictMode>,
+    );
+
+    expect(await screen.findByTestId("strict-dm-landed")).toBeInTheDocument();
+    expect(contactsSpy).toHaveBeenCalledWith("", "agent", expect.any(AbortSignal));
+    expect(createConvSpy).toHaveBeenCalledWith({
+      type: "direct",
+      title: "代码审查官",
+      participants: [{ type: "agent", id: "code-reviewer" }],
+    });
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ["chat", "conversations"] });
+    first.unmount();
+
+    // Invisible / revoked agent falls back cleanly to /chat with query cleared
+    contactsSpy.mockResolvedValue([]);
+    render(
+      <StrictMode>
+        <QueryClientProvider client={makeClient()}>
+          <MemoryRouter initialEntries={["/chat?openAgent=revoked-agent"]}>
+            <LocationSpy />
+            <Routes>
+              <Route path="/chat" element={<ChatWorkspacePage />} />
+            </Routes>
+          </MemoryRouter>
+        </QueryClientProvider>
+      </StrictMode>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId("chat-loc")).toHaveTextContent(/^\/chat$/);
+    });
   });
 });

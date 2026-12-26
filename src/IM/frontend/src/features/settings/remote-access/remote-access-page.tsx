@@ -190,7 +190,7 @@ export function RemoteAccessPage() {
               {inviteState?.invite_enabled
                 ? text(
                     `${user?.team?.name || "本机团队"}（${user?.team?.active_member_count ?? 1} 位成员）· 可在邀请弹窗中复制、重新生成或关闭链接。`,
-                    `${user?.team?.name || "Local crew"} (${user?.team?.active_member_count ?? 1} members) — copy, regenerate, or disable invites anytime.`,
+                    `${user?.team?.name || "Local crew"} (${user?.team?.active_member_count ?? 1} ${(user?.team?.active_member_count ?? 1) === 1 ? "member" : "members"}) — copy, regenerate, or disable invites anytime.`,
                   )
                 : text(
                     "通过左上角团队切换器、左侧栏「邀请」或此处快速生成邀请链接。",

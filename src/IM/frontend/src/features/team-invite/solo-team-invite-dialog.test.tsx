@@ -127,7 +127,14 @@ describe("SoloTeamInviteDialog", () => {
     };
     vi.spyOn(desktopApi, "getDesktopSoloNetwork").mockImplementation(async () => networkState);
     vi.spyOn(authApi, "getSoloTeamHosting").mockImplementation(async () => hostingState);
-    const sendImSpy = vi.spyOn(authFetch, "sendImJson").mockResolvedValue({ name: "星火小队", public_application_enabled: false });
+    const sendImSpy = vi.spyOn(authFetch, "sendImJson").mockImplementation(async () => {
+      const current = useAuthStore.getState().user!;
+      useAuthStore.getState().replaceUser({
+        ...current,
+        team: { ...current.team!, name: "星火小队" },
+      });
+      return { name: "星火小队", public_application_enabled: false };
+    });
     const netSpy = vi.spyOn(desktopApi, "updateDesktopSoloNetwork")
       // First call returns HTTP 200 soft failure!
       .mockImplementationOnce(async () => ({
@@ -339,6 +346,141 @@ describe("SoloTeamInviteDialog", () => {
     fireEvent.click(screen.getByTestId("solo-invite-confirm-disable-btn"));
     await waitFor(() => {
       expect(hostingSpy).toHaveBeenCalledWith({ invite_enabled: false });
+    });
+  });
+
+  it("preserves explicit LAN channel choice and WYSIWYG parity when renaming the team while Tailscale is already enabled", async () => {
+    let networkState: desktopApi.DesktopSoloNetworkStatus = {
+      lan_enabled: false,
+      lan_origins: [],
+      primary_lan_origin: null,
+      tailscale_installed: true,
+      tailscale_running: true,
+      tailscale_enabled: true,
+      tailscale_dns_name: "mac.tail.ts.net",
+      tailscale_origin: "https://mac.tail.ts.net",
+      tailscale_error: null,
+      active_share_origin: "https://mac.tail.ts.net",
+    };
+    let hostingState: authApi.SoloTeamHostingState = {
+      invite_enabled: false,
+      team_hosting_enabled: false,
+      invite_id: null,
+      invite_code: null,
+      invite_url: null,
+      created_at: null,
+    };
+    vi.spyOn(desktopApi, "getDesktopSoloNetwork").mockImplementation(async () => networkState);
+    vi.spyOn(desktopApi, "updateDesktopSoloNetwork").mockImplementation(async () => {
+      networkState = {
+        ...networkState,
+        lan_enabled: true,
+        lan_origins: ["http://192.168.1.42:18012"],
+        primary_lan_origin: "http://192.168.1.42:18012",
+      };
+      return networkState;
+    });
+    vi.spyOn(authApi, "getSoloTeamHosting").mockImplementation(async () => hostingState);
+    vi.spyOn(authApi, "updateSoloTeamHosting").mockImplementation(async () => {
+      hostingState = {
+        invite_enabled: true,
+        team_hosting_enabled: true,
+        invite_id: "inv-lan-rename",
+        invite_code: "crw_lan_keep",
+        invite_url: "/register?invite=crw_lan_keep",
+        created_at: 2,
+      };
+      return hostingState;
+    });
+    vi.spyOn(authFetch, "sendImJson").mockImplementation(async () => {
+      const current = useAuthStore.getState().user!;
+      useAuthStore.getState().replaceUser({
+        ...current,
+        team: { ...current.team!, name: "内网研发组" },
+      });
+      return { name: "内网研发组", public_application_enabled: false };
+    });
+
+    renderDialog();
+    await screen.findByTestId("solo-invite-agent-code-reviewer");
+
+    // Switch explicitly from Tailscale to LAN AND edit team name
+    fireEvent.click(screen.getByRole("radio", { name: "局域网" }));
+    fireEvent.change(screen.getByLabelText("团队名称"), { target: { value: "内网研发组" } });
+    fireEvent.click(screen.getByTestId("solo-invite-primary-btn"));
+
+    const preview = await screen.findByTestId("solo-invite-message-preview");
+    expect(preview.textContent).toContain("http://192.168.1.42:18012/register?invite=crw_lan_keep");
+    expect(preview.textContent).not.toContain("https://mac.tail.ts.net");
+    expect(clipboard.copyText).toHaveBeenCalledWith(
+      expect.stringContaining("http://192.168.1.42:18012/register?invite=crw_lan_keep"),
+    );
+  });
+
+  it("hides PA while personalQuery is pending or pending-status and pre-selects contextAgentId after stale same-length cache refreshes", async () => {
+    // 1. Pending personalQuery hides list completely so PA never flashes
+    vi.spyOn(personalAgentEntry, "usePersonalAgentEntry").mockReturnValue({
+      isPending: true,
+      data: undefined,
+    } as unknown as ReturnType<typeof personalAgentEntry.usePersonalAgentEntry>);
+    vi.spyOn(desktopApi, "getDesktopSoloNetwork").mockResolvedValue({
+      lan_enabled: false,
+      lan_origins: [],
+      primary_lan_origin: null,
+      tailscale_installed: false,
+      tailscale_running: false,
+      tailscale_enabled: false,
+      tailscale_dns_name: null,
+      tailscale_origin: null,
+      tailscale_error: null,
+      active_share_origin: null,
+    });
+    vi.spyOn(authApi, "getSoloTeamHosting").mockResolvedValue({
+      invite_enabled: false,
+      team_hosting_enabled: false,
+      invite_id: null,
+      invite_code: null,
+      invite_url: null,
+      created_at: null,
+    });
+
+    const pendingView = renderDialog();
+    await screen.findByText("局域网（同一内网直连）");
+    expect(screen.queryByTestId("solo-invite-agent-pa-baobao")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("solo-invite-agents-section")).not.toBeInTheDocument();
+    pendingView.unmount();
+
+    // 2. Pending PA binding status still excludes PA, AND stale same-length cache refresh pre-selects contextAgentId
+    vi.spyOn(personalAgentEntry, "usePersonalAgentEntry").mockReturnValue({
+      isPending: false,
+      data: { binding: { agent_id: "pa-baobao", display_name: "宝宝", status: "pending" } },
+    } as unknown as ReturnType<typeof personalAgentEntry.usePersonalAgentEntry>);
+
+    const client = makeClient();
+    client.setQueryData(
+      ["owned-agent-summaries", "u-owner"],
+      [
+        { agent_id: "pa-baobao", display_name: "宝宝", collaboration_scope: "owner_only", node_status: "online" },
+        { agent_id: "code-reviewer", display_name: "代码审查官", collaboration_scope: "team", node_status: "online" },
+      ],
+    );
+    vi.spyOn(agentApi, "listAgentSummaries").mockResolvedValue([
+      { agent_id: "pa-baobao", display_name: "宝宝", collaboration_scope: "owner_only", node_status: "online" },
+      { agent_id: "code-reviewer", display_name: "代码审查官", collaboration_scope: "owner_only", node_status: "online" },
+    ] as unknown as Awaited<ReturnType<typeof agentApi.listAgentSummaries>>);
+
+    render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter>
+          <SoloTeamInviteDialog open contextAgentId="code-reviewer" onClose={vi.fn()} />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    await screen.findByTestId("solo-invite-agent-code-reviewer");
+    expect(screen.queryByTestId("solo-invite-agent-pa-baobao")).not.toBeInTheDocument();
+    await waitFor(() => {
+      expect(screen.getByLabelText("代码审查官 设为团队公开")).toBeChecked();
     });
   });
 });

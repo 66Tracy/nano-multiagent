@@ -265,7 +265,7 @@ export function CollaborationScopeField({
           </div>
           <button
             type="button"
-            className="im-btn"
+            className="im-settings-action"
             data-testid="agent-share-with-teammates-btn"
             disabled={Boolean(offline)}
             title={offline ? (zh ? "节点离线，暂无法开放共享" : "Node is offline") : undefined}
@@ -291,7 +291,7 @@ export function CollaborationScopeField({
         {canShareDigitalEmployee && (
           <button
             type="button"
-            className="im-btn"
+            className="im-settings-action"
             data-testid="agent-share-with-teammates-btn"
             disabled={Boolean(offline && value !== "team")}
             onClick={() => openSoloTeamInviteDialog({ agentId })}

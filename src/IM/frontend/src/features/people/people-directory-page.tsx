@@ -158,17 +158,21 @@ export function PeopleDirectoryPage() {
           <h1>{t("people.title")}
             {directory.data && <small>{t(directory.hasNextPage ? "people.loadedCount" : "people.count", {count:people.length})}</small>}
           </h1>
-          {isSoloOwnerSession && !isSoloPersonalOnly && (
-            <button
-              type="button"
-              className="im-btn"
-              data-testid="people-invite-teammates-btn"
-              onClick={() => openSoloTeamInviteDialog()}
-            >
-              {zh ? "邀请同事" : "Invite teammates"}
-            </button>
+          {( (isSoloOwnerSession && !isSoloPersonalOnly) || isTeamAdmin(user) ) && (
+            <div className="im-people-header-actions">
+              {isSoloOwnerSession && !isSoloPersonalOnly && (
+                <button
+                  type="button"
+                  className="im-people-invite-btn"
+                  data-testid="people-invite-teammates-btn"
+                  onClick={() => openSoloTeamInviteDialog()}
+                >
+                  {zh ? "邀请同事" : "Invite teammates"}
+                </button>
+              )}
+              {isTeamAdmin(user) && <Link to="/settings/company">{t("people.manageMembers")}</Link>}
+            </div>
           )}
-          {isTeamAdmin(user) && <Link to="/settings/company">{t("people.manageMembers")}</Link>}
           <label>
             <Search size={16} aria-hidden />
             <input type="search" className="im-input" aria-label={searchLabel} placeholder={searchLabel}

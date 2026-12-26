@@ -1,5 +1,5 @@
 import { Check, Copy, X } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useNavigate } from "react-router-dom";
 import { ManualCopy, useClipboardWrite } from "../../hooks/use-clipboard-write";
@@ -62,23 +62,44 @@ export function SoloTeamInviteDialog({
   const [showRemoteAlternatives, setShowRemoteAlternatives] = useState(false);
   const [confirmCloseInvite, setConfirmCloseInvite] = useState(false);
   const [statusBanner, setStatusBanner] = useState<string | null>(null);
+  const savedTeamNameRef = useRef(savedTeamName);
+  savedTeamNameRef.current = savedTeamName;
+  const teamNameTouchedRef = useRef(false);
+  const preselectedKeyRef = useRef<string | null>(null);
+  const clearErrorRef = useRef(invite.clearError);
+  clearErrorRef.current = invite.clearError;
 
-  // Sync draft state whenever the dialog opens or switches contextual agent.
+  // Reset transient modal state only when opening or switching contextual agent (never on savedTeamName updates).
   useEffect(() => {
-    if (!open) return;
-    setDraftTeamName(savedTeamName);
+    if (!open) {
+      preselectedKeyRef.current = null;
+      return;
+    }
+    teamNameTouchedRef.current = false;
+    preselectedKeyRef.current = null;
+    setDraftTeamName(savedTeamNameRef.current);
+    setUpgradeIds([]);
     setChannelOverride(null);
     setShowQr(false);
     setShowRemoteAlternatives(false);
     setConfirmCloseInvite(false);
     setStatusBanner(null);
     resetClipboard();
-    invite.clearError();
-  }, [open, contextAgentId, savedTeamName, resetClipboard]);
+    clearErrorRef.current();
+  }, [open, contextAgentId, resetClipboard]);
 
-  // Pre-select the contextual digital employee if it is online and not yet `team`.
+  // Sync saved team name only when untouched (e.g. initial async profile hydration) without resetting channel/QR/clipboard.
   useEffect(() => {
-    if (!open) return;
+    if (!open || teamNameTouchedRef.current) return;
+    setDraftTeamName(savedTeamName);
+  }, [open, savedTeamName]);
+
+  // Pre-select the contextual digital employee once fresh non-pending agent & PA data settle.
+  useEffect(() => {
+    if (!open || !invite.agentsReady) return;
+    const sessionKey = contextAgentId ?? "__general__";
+    if (preselectedKeyRef.current === sessionKey) return;
+    preselectedKeyRef.current = sessionKey;
     if (!contextAgentId) {
       setUpgradeIds([]);
       return;
@@ -89,7 +110,7 @@ export function SoloTeamInviteDialog({
     } else {
       setUpgradeIds([]);
     }
-  }, [open, contextAgentId, invite.digitalEmployees.length]);
+  }, [open, contextAgentId, invite.agentsReady, invite.digitalEmployees]);
 
   useEffect(() => {
     if (!open) return;
@@ -203,6 +224,8 @@ export function SoloTeamInviteDialog({
       },
     });
     if (!result) return;
+    teamNameTouchedRef.current = false;
+    setDraftTeamName(result.teamName);
 
     const finalMessage = buildInviteShareMessage({
       teamName: result.teamName,
@@ -321,6 +344,7 @@ export function SoloTeamInviteDialog({
             disabled={invite.busy}
             placeholder={text("给团队起个名字", "Name your team")}
             onChange={(event) => {
+              teamNameTouchedRef.current = true;
               setDraftTeamName(event.target.value);
               resetClipboard();
             }}

@@ -167,12 +167,14 @@ export function useSoloTeamInvite(open: boolean, zh: boolean) {
 
   const personalQuery = usePersonalAgentEntry();
   const personalBinding = configuredPersonalAgent(personalQuery.data);
+  const personalPending = Boolean(personalQuery.isPending);
+  const personalAgentId = personalQuery.data?.binding?.agent_id ?? personalBinding?.agent_id ?? null;
 
   const digitalEmployees = useMemo<DigitalEmployeeInviteCandidate[]>(() => {
+    if (personalPending) return [];
     const items = agentsQuery.data ?? [];
-    const paId = personalBinding?.agent_id ?? null;
     return items
-      .filter((item) => item.agent_id !== paId)
+      .filter((item) => item.agent_id !== personalAgentId)
       .map((item) => ({
         agentId: item.agent_id,
         displayName: item.display_name || item.agent_id,
@@ -181,7 +183,9 @@ export function useSoloTeamInvite(open: boolean, zh: boolean) {
         nodeOffline: isAgentOffline(item),
         avatarVariant: (item as { avatar_variant?: number | null }).avatar_variant ?? null,
       }));
-  }, [agentsQuery.data, personalBinding?.agent_id]);
+  }, [agentsQuery.data, personalAgentId, personalPending]);
+
+  const agentsReady = !personalPending && !agentsQuery.isPending && !agentsQuery.isFetching;
 
   const tailscaleAvailable = Boolean(
     isSoloHostDesktop && networkQuery.data?.tailscale_installed && networkQuery.data?.tailscale_running,
@@ -411,6 +415,7 @@ export function useSoloTeamInvite(open: boolean, zh: boolean) {
     network: networkQuery.data,
     hosting: hostingQuery.data,
     digitalEmployees,
+    agentsReady,
     personalAgentName: personalBinding?.display_name || (zh ? "个人助手" : "Personal assistant"),
     tailscaleAvailable,
     busy: Boolean(busyStep),
