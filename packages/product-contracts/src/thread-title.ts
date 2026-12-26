@@ -174,10 +174,10 @@ export function deriveRootFallbackTitle(input: RootFallbackTitleInput): string {
       }
     }
     if (firstLine) {
-      // Strip leading @mention tokens only when substantive text follows.
-      const withoutLeadingMentions = firstLine
-        .replace(/^(?:@[^\s@，,：:；;。!?！？]+[\s,，:：]*)+/u, '')
-        .trim();
+      // Strip leading @mention tokens only when substantive text follows, then re-strip any heading/list markers.
+      const withoutLeadingMentions = cleanMarkdownLine(
+        firstLine.replace(/^(?:@[^\s@，,：:；;。!?！？]+[\s,，:：]*)+/u, '').trim(),
+      );
       const chosen = withoutLeadingMentions || firstLine;
       return truncateThreadTitleGraphemes(chosen, THREAD_TITLE_FALLBACK_MAX_GRAPHEMES);
     }

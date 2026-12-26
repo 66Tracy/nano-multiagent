@@ -495,6 +495,7 @@ export const chatRelayHttp = {
 };
 
 export {isCanonicalChatStreamEventType,UserStreamRecoveryError,validateCanonicalUserStreamEvent} from './im-user-events.js';
+export {deriveRootFallbackTitle,sanitizeGeneratedThreadTitle,validateManualThreadTitle,THREAD_TITLE_SOURCES,type ThreadTitleSource} from './thread-title.js';
 export {USER_STREAM_CLOSE_CODES, type UserStreamCloseCode} from './client-parity.js';
 export {GatewayReplyError,gatewayReplyCorrelation,checkNodeNotice,nodeNotices,checkGatewayReply,checkNodeChatOperation,gatewayOperationNames,nodeChatReceipt,receiptStatus,nodeRegistration,nodeRegistrationAck,nodeToImFrame,imToNodeFrame,userResume,userPing,userPong,userStreamReady,USER_STREAM_CLOSE_REPLACED,USER_STREAM_CLOSE_REPLACED_REASON,userResync,userControl,userEventFrame,type ImGatewayFrame} from './im-chat-frames.js';
 

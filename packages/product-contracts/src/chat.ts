@@ -6,6 +6,7 @@ import type { ChatEventSourceProposal } from './event-sources.js';
 import type { ChatCredentialRequest } from './credential-requests.js';
 import { isVideoAttachment } from './attachment-media.js';
 import { formatStickerForAgent, type MessageSticker } from './default-emojis.js';
+export * from './thread-title.js';
 
 /** Stable chat presentation fields; provider/tool-specific contents remain opaque. */
 export interface ChatAttachment {url?: string; content_type?: string; file_name?: string; attachment_id?: string; local_path?: string; [field: string]: unknown}

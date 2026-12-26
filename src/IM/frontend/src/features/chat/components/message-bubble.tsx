@@ -445,6 +445,11 @@ export function ThreadEntry({rootId, thread, preview, participants, expanded, on
           !event.currentTarget.contains(document.elementFromPoint(event.clientX, event.clientY))) return;
         onOpen();
       }}>
+      {thread?.title && (thread.title_source === "manual" || thread.title_source === "auto") && (
+        <span className="chat-thread-entry-title" data-testid={`thread-entry-title-${rootId}`} title={thread.title}>
+          {thread.title}
+        </span>
+      )}
       {!thread && preview && <span className="chat-thread-preview"><span>{preview}</span></span>}
       {thread?.recent_replies?.map(reply => <span className="chat-thread-preview" key={reply.id}>
         <strong>{reply.display_name}</strong>

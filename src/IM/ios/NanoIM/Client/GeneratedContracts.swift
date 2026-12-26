@@ -574,6 +574,7 @@ extension IMNativeOperation {
     static let chatRelayUnreadThreads = Self("chatRelay.unreadThreads", "GET", "/im/v1/conversations/:conversation_id/unread-threads")
     static let chatRelayThread = Self("chatRelay.thread", "GET", "/im/v1/conversations/:conversation_id/threads/:root_id")
     static let chatRelayFollow = Self("chatRelay.follow", "POST", "/im/v1/conversations/:conversation_id/threads/:root_id/follow")
+    static let chatRelayUpdateThreadTitle = Self("chatRelay.updateThreadTitle", "PATCH", "/im/v1/conversations/:conversation_id/threads/:root_id/title")
     static let chatRelayPermission = Self("chatRelay.permission", "POST", "/im/v1/conversations/:conversation_id/permissions/:request_id")
     static let deviceInspect = Self("device.inspect", "POST", "/im/v1/device-binding/inspect")
     static let deviceAccept = Self("device.accept", "POST", "/im/v1/device-binding/accept")

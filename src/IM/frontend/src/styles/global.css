@@ -3233,6 +3233,127 @@ body {
   flex: none;
 }
 
+.chat-thread-title-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.chat-thread-title-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+  border: 0;
+  background: transparent;
+  padding: 2px 6px;
+  margin-left: -6px;
+  border-radius: 6px;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 120ms ease;
+}
+
+.chat-thread-title-btn:hover {
+  background: var(--im-hover);
+}
+
+.chat-thread-title-btn:focus-visible {
+  outline: 2px solid var(--im-accent);
+  outline-offset: -2px;
+}
+
+.chat-thread-title-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chat-thread-title-edit-btn {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--im-text-muted);
+  cursor: pointer;
+  opacity: 0.72;
+  transition: background-color 120ms ease, color 120ms ease, opacity 120ms ease;
+}
+
+.chat-thread-title-edit-btn:hover,
+.chat-thread-title-edit-btn:focus-visible {
+  background: var(--im-hover);
+  color: var(--im-text);
+  opacity: 1;
+}
+
+.chat-thread-title-editor {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  width: 100%;
+}
+
+.chat-thread-title-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--im-accent);
+  border-radius: 6px;
+  background: var(--im-surface);
+  color: var(--im-text);
+  font-size: 0.875rem;
+  font-weight: 500;
+  outline: none;
+}
+
+.chat-thread-title-editor-btn {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border: 1px solid var(--im-border);
+  border-radius: 6px;
+  background: var(--im-surface);
+  color: var(--im-text-muted);
+  cursor: pointer;
+}
+
+.chat-thread-title-editor-btn.is-save {
+  border-color: var(--im-accent);
+  color: var(--im-accent);
+}
+
+.chat-thread-title-editor-btn:hover {
+  background: var(--im-hover);
+  color: var(--im-text);
+}
+
+.chat-thread-entry-title {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: var(--im-text);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .ws-splitter::after,
   .ws-splitter-grip,

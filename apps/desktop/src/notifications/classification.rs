@@ -56,14 +56,24 @@ pub fn classify_from_notification_hint(
         return None;
     }
 
+    let thread_root = hint
+        .thread_root_message_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
     if attention.visible_and_focused
         && !cid.is_empty()
-        && is_viewing_conversation_route(&attention.current_route, cid)
+        && is_viewing_notification_target(&attention.current_route, cid, thread_root)
     {
         return None;
     }
 
     let en = locale.trim().to_ascii_lowercase().starts_with("en");
+    let thread_title = hint
+        .thread_title
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
     let sender = hint
         .sender_name
         .as_deref()
@@ -84,7 +94,11 @@ pub fn classify_from_notification_hint(
                     "发来一条新消息"
                 },
             );
-            (s.to_string(), b)
+            let t = match thread_title {
+                Some(tt) => format!("{} · {}", s, tt),
+                None => s.to_string(),
+            };
+            (t, b)
         }
         UserNotificationKindContract::Mention => {
             let s = sender.unwrap_or(if en { "New message" } else { "新消息" });
@@ -97,10 +111,14 @@ pub fn classify_from_notification_hint(
                     "在会话中 @提及了你"
                 },
             );
-            let t = if en {
+            let base = if en {
                 format!("{} mentioned you", s)
             } else {
                 format!("{} 在会话中 @提及了你", s)
+            };
+            let t = match thread_title {
+                Some(tt) => format!("{} · {}", base, tt),
+                None => base,
             };
             (t, b)
         }
@@ -118,10 +136,10 @@ pub fn classify_from_notification_hint(
                 "已完成本轮回复"
             };
             let b = resolve_hint_message_body(hint, en, fallback);
-            let t = if en {
-                format!("{} · Reply ready", s)
-            } else {
-                format!("{} · 回复完成", s)
+            let t = match thread_title {
+                Some(tt) => format!("{} · {}", s, tt),
+                None if en => format!("{} · Reply ready", s),
+                None => format!("{} · 回复完成", s),
             };
             (t, b)
         }
@@ -130,10 +148,14 @@ pub fn classify_from_notification_hint(
                 .tool_name
                 .as_deref()
                 .unwrap_or(if en { "tool action" } else { "工具执行" });
-            let t = if en {
+            let base = if en {
                 "Tool approval requested".to_string()
             } else {
                 "工具权限待确认".to_string()
+            };
+            let t = match thread_title {
+                Some(tt) => format!("{} · {}", base, tt),
+                None => base,
             };
             let b = hint
                 .preview_text
@@ -268,6 +290,26 @@ pub(super) fn is_viewing_conversation_route(current_route: &str, cid: &str) -> b
     rest.starts_with('?') || rest.starts_with('#') || rest.starts_with('/')
 }
 
+/// Thread-aware focus check: when a notification targets a side thread, only suppress if
+/// the active route is on that exact conversation AND its `?thread=` query matches.
+pub(super) fn is_viewing_notification_target(
+    current_route: &str,
+    cid: &str,
+    thread_root_id: Option<&str>,
+) -> bool {
+    if !is_viewing_conversation_route(current_route, cid) {
+        return false;
+    }
+    let Some(target_thread) = thread_root_id.map(str::trim).filter(|s| !s.is_empty()) else {
+        return true;
+    };
+    let Some((_, query_and_hash)) = current_route.split_once('?') else {
+        return false;
+    };
+    let query = query_and_hash.split('#').next().unwrap_or("");
+    url::form_urlencoded::parse(query.as_bytes()).any(|(k, v)| k == "thread" && v == target_thread)
+}
+
 fn build_conversation_target_route(cid: &str, thread_root_id: Option<&str>) -> String {
     let mut base = format!("/chat/{}", cid);
     if let Some(root) = thread_root_id.map(str::trim).filter(|s| !s.is_empty()) {
@@ -375,12 +417,12 @@ pub fn classify_user_stream_event_localized(
             if cid.is_empty() || muted_conversations.get(cid).copied().unwrap_or(false) {
                 return None;
             }
+            let thread_root = non_empty_str(&payload["thread_root_message_id"]);
             if attention.visible_and_focused
-                && is_viewing_conversation_route(&attention.current_route, cid)
+                && is_viewing_notification_target(&attention.current_route, cid, thread_root)
             {
                 return None;
             }
-            let thread_root = non_empty_str(&payload["thread_root_message_id"]);
             let target_route = build_conversation_target_route(cid, thread_root);
             let msg_id = payload["message_id"].as_str().unwrap_or("");
             let sender = non_empty_str(&payload["sender"]["display_name"])
@@ -459,12 +501,12 @@ pub fn classify_user_stream_event_localized(
             if !is_mention && muted_conversations.get(cid).copied().unwrap_or(false) {
                 return None;
             }
+            let thread_root = non_empty_str(&payload["thread_root_message_id"]);
             if attention.visible_and_focused
-                && is_viewing_conversation_route(&attention.current_route, cid)
+                && is_viewing_notification_target(&attention.current_route, cid, thread_root)
             {
                 return None;
             }
-            let thread_root = non_empty_str(&payload["thread_root_message_id"]);
             let target_route = build_conversation_target_route(cid, thread_root);
             let sender_name = non_empty_str(&payload["sender_display_name"])
                 .or_else(|| non_empty_str(&payload["sender"]["display_name"]))
@@ -524,13 +566,13 @@ pub fn classify_user_stream_event_localized(
             if cid.is_empty() || muted_conversations.get(cid).copied().unwrap_or(false) {
                 return None;
             }
+            let thread_root = non_empty_str(&payload["thread_root_message_id"])
+                .or_else(|| non_empty_str(&req_obj["thread_root_message_id"]));
             if attention.visible_and_focused
-                && is_viewing_conversation_route(&attention.current_route, cid)
+                && is_viewing_notification_target(&attention.current_route, cid, thread_root)
             {
                 return None;
             }
-            let thread_root = non_empty_str(&payload["thread_root_message_id"])
-                .or_else(|| non_empty_str(&req_obj["thread_root_message_id"]));
             let target_route = build_conversation_target_route(cid, thread_root);
             let tool = non_empty_str(&req_obj["tool_name"])
                 .or_else(|| non_empty_str(&req_obj["tool"]))
