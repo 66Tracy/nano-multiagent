@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it } from 'vitest';
+import type { Connection } from '../src/gateway.js';
 import { TaskGraphService } from '../src/task-graphs.js';
 import { createMatrixFixture } from './pa-pure-owner-private-fixture.js';
 
@@ -209,4 +210,78 @@ it('falls back to independent disclosure review on TOCTOU downgrade during async
   expect(inspectCalls).toBe(2);
   expect(privResult).toMatchObject({ state: 'prepared', proposal_ref: expect.any(String) });
   expect(ctx.gateway.tasks.execute({ kind: 'agent', id: 'a', node_id: 'n' }, 'get', { graph_id: privGraph.graph_id, view: 'all' }).revision).toBe(1);
+});
+
+it('expires due event_cue waiting tasks across all pure-owner-private domains (Web, Feishu, WeChat, owner_only) while skipping reviewed and excluded domains', async () => {
+  const { db, gateway, service, principal, destinations } = createMatrixFixture();
+  const baseMs = Date.now();
+  const expiredIso = new Date(baseMs + 60_000).toISOString();
+  const afterExpiryIso = new Date(baseMs + 120_000).toISOString();
+  gateway.ctx.now = () => Date.parse(afterExpiryIso);
+
+  const createDueCue = async (label: string, conversationId: string, actor: { kind: 'user'; id: string } | { kind: 'agent'; id: string; node_id: string } = { kind: 'user', id: 'u1' }) => {
+    const graph = gateway.tasks.execute(actor, 'create', {
+      conversation_id: conversationId,
+      title: `Cue ${label}`,
+      mode: 'dag',
+      status: 'doing',
+      assignee: { type: 'agent', id: 'a' },
+      request_key: `cue-create-${label}`,
+    });
+    gateway.tasks.execute(actor, 'apply', {
+      graph_id: graph.graph_id,
+      base_revision: 1,
+      request_key: `cue-wait-${label}`,
+      change_note: '',
+      operations: [{
+        op: 'update_task',
+        node_id: 'n1',
+        patch: {
+          status: 'waiting',
+          wait: { reason: 'Await owner cue', kind: 'event_cue', condition: 'Reply', expires_at: expiredIso },
+        },
+      }],
+    });
+    return graph.graph_id as string;
+  };
+
+  // Pure-owner-private domains: Web, bound Feishu owner DM, bound WeChat owner DM, owner_only DM
+  const agentActor = { kind: 'agent' as const, id: 'a', node_id: 'n' };
+  const webId = await createDueCue('web', destinations.ownerWebDm);
+  const feishuId = await createDueCue('feishu', destinations.ownerFeishuDm);
+  const wechatId = await createDueCue('wechat', destinations.ownerWechatDm);
+  const ownerOnlyId = await createDueCue('owner-only', destinations.ownerOnlyDm, agentActor);
+
+  // Non-pure-owner-private domains: project DM, external colleague group, Feishu non-owner DM
+  const projectId = await createDueCue('project', destinations.projectDm, agentActor);
+  const extGroupId = await createDueCue('ext-group', destinations.externalGroup);
+  const strangerId = await createDueCue('stranger', destinations.feishuStrangerDm);
+
+  // Exclude WeChat owner DM temporarily to verify excluded pure-owner-private chats are skipped.
+  service.updatePolicy('o1', { expected_revision: 1, excluded_conversation_ids: [destinations.ownerWechatDm] });
+
+  const firstRun = await gateway.handle(principal as Connection, 'task.execution.expire_waiting', {
+    node_id: 'n',
+    request_id: 'req-exp-1',
+    agent_id: 'a',
+  });
+  expect(firstRun).toMatchObject({ type: 'task.execution.expire_waiting.result', payload: { ok: true } });
+  const expiredIds1 = (firstRun.payload.result.expired_nodes as Array<{ graph_id: string }>).map(n => n.graph_id).sort();
+  expect(expiredIds1).toEqual([feishuId, ownerOnlyId, webId].sort());
+
+  // Re-include WeChat owner DM -> now expires on next run; reviewed domains STILL remain waiting!
+  service.updatePolicy('o1', { expected_revision: 2, excluded_conversation_ids: [] });
+  const secondRun = await gateway.handle(principal as Connection, 'task.execution.expire_waiting', {
+    node_id: 'n',
+    request_id: 'req-exp-2',
+    agent_id: 'a',
+  });
+  expect(secondRun).toMatchObject({ type: 'task.execution.expire_waiting.result', payload: { ok: true } });
+  const expiredIds2 = (secondRun.payload.result.expired_nodes as Array<{ graph_id: string }>).map(n => n.graph_id);
+  expect(expiredIds2).toEqual([wechatId]);
+
+  for (const reviewedId of [projectId, extGroupId, strangerId]) {
+    const doc = JSON.parse((db.prepare('SELECT document_json FROM task_graphs WHERE graph_id=?').get(reviewedId) as any).document_json);
+    expect(doc.nodes[0].status, `reviewed graph ${reviewedId} must stay waiting`).toBe('waiting');
+  }
 });

@@ -15,7 +15,11 @@
 
 > 很好啊，那就按这个方向去修吧，去做根治。
 
-（Agent 补充说明：上述第三句引用的问题为生产复盘确认的 P1 缺陷——DSH 个人助手在主人已绑定的飞书/微信 1:1 私聊中修改 `task_graph` 时，仍被强制送入独立 LLM 披露审核，违背 [docs/specs/gateway/personal-agent.md](../../../specs/gateway/personal-agent.md) 的「纯主人私有域免审与跨圈强制审核」约束；用户批准按“统一 `PersonalActions` 目的地分类真源 + 补齐动作 × 目的地二维矩阵测试”的方向做根治。）
+> 所以你补完之后，你有发现同类的遗漏回归吗？
+
+> 在本PR内顺带把这两个问题修了。
+
+（Agent 补充说明：上述第三句引用的问题为生产复盘确认的 P1 缺陷——DSH 个人助手在主人已绑定的飞书/微信 1:1 私聊中修改 `task_graph` 时，仍被强制送入独立 LLM 披露审核，违背 [docs/specs/gateway/personal-agent.md](../../../specs/gateway/personal-agent.md) 的「纯主人私有域免审与跨圈强制审核」约束；全仓审计“硬编码 `personal.conversation_id` 漏判纯主人私有域”的同类模式后，又发现两处真实同类遗漏：`gateway-task-commands.ts` 的 `task.execution.expire_waiting` 与 `global-agent.ts` 的 `onProactiveActivity`；用户指示在本 PR 内一并修复。）
 
 ## 现象 / 复现
 
@@ -47,6 +51,9 @@
 2. `prepareChecked()` / `prepare()`：`if (args.transport && this.pa.ownerConversation(b, args.conversation_id))` —— 把 `ownerConversation` 写死耦合在 `args.transport`（外发消息）上，导致没有 `args.transport` 的 `args.task` 跳过免审。
 3. `preparePureOwnerPrivate()`：直接调用底层 `isPureOwnerPrivateConversation(this.db, destination, b.owner_id, b.agent_id)`，而 `collaboration.ts` 中该函数第一行即拒绝所有外部影子会话（`if (!chat || chat.external_source || chat.visibility === 'public') return false`）。
 4. `attachments()`：手写 `options.pureOwnerPrivate === true || conversationId === b.conversation_id`，同样遗漏了其他纯主人私有域。
+5. **全仓同类审计发现的两处旁路遗漏**：
+   - `apps/im-server/src/gateway-task-commands.ts`（`task.execution.expire_waiting`）与 `apps/im-server/src/task-graphs.ts`（`expireDueEventCues`）：原先只将 Web 主人私聊 `personal.conversation_id` 传作 `restrictedConversationId`，导致已绑定飞书/微信主人 1:1 私聊及 `owner_only` 纯私有会话中到期的 `event_cue` 等待任务永远被跳过而不自动关闭。
+   - `packages/personal-assistant/src/global-agent.ts`（`ingestAdmitted`）：`isOwnerPrivateHuman` 仅判断 `input.conversation_id === config.personal.conversationId`，导致主人在已绑定飞书/微信 1:1 私聊与 PA 互动时不会触发 `onProactiveActivity`（`proactive.recordActivity(agentId)`）。
 
 当 PA 在已绑定的飞书/微信主人 1:1 私聊执行 `args.task` 时，既不等于 `b.conversation_id`，又不带 `args.transport`，又因 `external_source` 被 `isPureOwnerPrivateConversation` 拒绝，于是三处判断全部漏判，落入完整独立 LLM 审核链路。
 
@@ -78,7 +85,10 @@
     - `owner_external_dm` 外发消息保持必须携带 `args.transport`，经 `this.transport(...)` 校验后返回 `{ owner_private: true, conversation_id }`；无 `args.transport` 的消息绝不落入 `persistLocalPublication` 静默本地直写。
     - `owner_only_internal` 本地消息维持免 `decodePersonalImages` 与免审直写（含事务内 TOCTOU 重验）。
   - 统一 `attachments()` 判定为 `options.pureOwnerPrivate === true || this.pa.pureOwnerPrivateDestination(b, conversationId)`，并在 `prepareChecked()` 预收集快照阶段显式传入 `{ pureOwnerPrivate: true }` 替代原先借用 `b.conversation_id` 的隐式写法。
-- 新增二维矩阵与不变量回归测试（按行为拆分为单文件 <400 行：`apps/im-server/tests/pa-pure-owner-private-fixture.ts`、`apps/im-server/tests/pa-pure-owner-private-matrix.test.ts`、`apps/im-server/tests/pa-pure-owner-private-messages-and-toctou.test.ts`），并补齐 `packages/personal-assistant/tests/personal-assistant.test.ts` 对 `pa.action.prepare` 返回 `state: 'confirmed'` 时 `PersonalAssistant.task()` 零 LLM 审核短路的断言。
+- 同步修复全仓同类审计发现的两处遗漏：
+  - `apps/im-server/src/task-graphs.ts` 与 `apps/im-server/src/gateway-task-commands.ts`：`expireDueEventCues` 扩展支持 `{ ownerUserId, allowConversation }` 策略（兼容原有字符串入参），`task.execution.expire_waiting` 对 PA 改为基于 `pa.pureOwnerPrivateDestination(binding, conversationId) && pa.sourceAllowed(binding, conversationId, 'write')` 判定，使 Web / 飞书主人私聊 / 微信主人私聊 / `owner_only` 纯私有会话中的到期 `event_cue` 任务均能自动关闭，同时继续跳过跨圈、非主人外部及已排除会话。
+  - `packages/personal-assistant/src/global-agent.ts`：`isOwnerPrivateHuman` 纳入服务端已鉴权的 1:1 主人直聊（`input.metadata.owner_direct === true && input.metadata.conversation_type === 'direct'`），使飞书/微信主人 1:1 私聊正常触发 `onProactiveActivity`，同时保持非主人私聊、共享群与 `context_only` 消息不误触发。
+- 新增二维矩阵与不变量回归测试（按行为拆分为单文件 <400 行：`apps/im-server/tests/pa-pure-owner-private-fixture.ts`、`apps/im-server/tests/pa-pure-owner-private-matrix.test.ts`、`apps/im-server/tests/pa-pure-owner-private-messages-and-toctou.test.ts`、`packages/personal-assistant/tests/pa-owner-direct-proactive-activity.test.ts`），并补齐 `packages/personal-assistant/tests/personal-assistant.test.ts` 对 `pa.action.prepare` 返回 `state: 'confirmed'` 时 `PersonalAssistant.task()` 零 LLM 审核短路的断言。
 - Commits：
   - `543e70212` `docs(bugfix-1179): author fix.md for PA pure-owner-private domain unification`
   - `0bf82503f` `fix(im-server): unify PA pure-owner-private destination classification`
@@ -93,6 +103,7 @@
   - `pnpm exec vitest run packages/personal-assistant/tests/personal-assistant.test.ts`：34/34 passed（含 `PersonalAssistant.task()` 收到 `state='confirmed'` 时零 `pa.review` / `pa.action.review-result` / `pa.action.commit` 短路）。
   - `pnpm build && pnpm typecheck`：全部通过。
   - 全量 `apps/im-server/tests` + `packages/personal-assistant/tests`（含 `control-http-contract` / `identity-http-contract` / `settings-http-contract` / `wechat-channel` / `personal-disclosure` / `personal-agent` / `personal-images` / `agent-privacy-groups-and-pa` / `pa-forwarded-attachments-and-agent-dm-relay`）：274/274 文件全部通过（1640+ tests passed, 0 failed）。
-  - `./scripts/docs-check`：通过（`259 maintained Markdown sources, 77 required routes`）。
+  - `pnpm exec vitest run apps/im-server/tests/pa-pure-owner-private-messages-and-toctou.test.ts packages/personal-assistant/tests/pa-owner-direct-proactive-activity.test.ts`：两处同类遗漏均先取得红测复现（`expire_waiting` 仅过期 Web、`onProactiveActivity` 漏飞书/微信），修后全部通过；10 个关联 Vitest 套件（99/99 tests）与 `test_test_naming_and_size_contract.py` + `test_runtime_dependency_contract.py`（19/19）全绿。
+  - `./scripts/docs-check`：通过（`258 maintained Markdown sources, 77 required routes`）。
   - `pytest tests/contract/test_runtime_dependency_contract.py`：17/17 passed。
 - **CI 接线核实**：`vitest.config.ts` 包含 `apps/**/*.test.ts` 与 `packages/**/*.test.ts`，`.github/workflows/ci.yml` 默认执行 `vitest run`，新增与扩展测试均自动纳入 CI 强制门禁。
