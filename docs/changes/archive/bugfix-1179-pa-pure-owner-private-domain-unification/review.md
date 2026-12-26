@@ -4,7 +4,7 @@
 
 - 本次问题与需求/设计位置：[fix.md](fix.md)、[docs/specs/gateway/personal-agent.md](../../../specs/gateway/personal-agent.md)
 - 实际 `executed_base` / `validated_at`：`3dbb2bb09fba971a0163576e54f7ad631888a597` / `75ae0e302438199ef643275ec1f692b352854518`
-- 最终 `effective_base` / `effective_through` 与保留依据：`3dbb2bb09fba971a0163576e54f7ad631888a597` / 当前归档提交（归档提交仅新增 `review.md` 并将 `bugfix-1179` 移至 `docs/changes/archive/` 及修正归档相对路径，未修改任何产品代码或测试，原独立审查结论完全有效）
+- 最终 `effective_base` / `effective_through` 与保留依据：`3dbb2bb09fba971a0163576e54f7ad631888a597` / 当前交付提交（归档提交与后续单测拆分提交仅调整文档归档路径，并将新增单测按行为拆分为 `pa-pure-owner-private-fixture.ts`、`pa-pure-owner-private-matrix.test.ts` 与 `pa-pure-owner-private-messages-and-toctou.test.ts` 以满足 400 行单测软上限，未修改任何产品代码或断言语义，原独立审查结论 `Approved` 完全有效）
 - 整体结论：`Approved`
 
 ## 审查结果

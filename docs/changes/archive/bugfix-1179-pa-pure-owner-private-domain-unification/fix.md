@@ -78,7 +78,7 @@
     - `owner_external_dm` 外发消息保持必须携带 `args.transport`，经 `this.transport(...)` 校验后返回 `{ owner_private: true, conversation_id }`；无 `args.transport` 的消息绝不落入 `persistLocalPublication` 静默本地直写。
     - `owner_only_internal` 本地消息维持免 `decodePersonalImages` 与免审直写（含事务内 TOCTOU 重验）。
   - 统一 `attachments()` 判定为 `options.pureOwnerPrivate === true || this.pa.pureOwnerPrivateDestination(b, conversationId)`，并在 `prepareChecked()` 预收集快照阶段显式传入 `{ pureOwnerPrivate: true }` 替代原先借用 `b.conversation_id` 的隐式写法。
-- 新增二维矩阵与不变量回归测试 `apps/im-server/tests/pa-pure-owner-private-matrix.test.ts`，并补齐 `packages/personal-assistant/tests/personal-assistant.test.ts` 对 `pa.action.prepare` 返回 `state: 'confirmed'` 时 `PersonalAssistant.task()` 零 LLM 审核短路的断言。
+- 新增二维矩阵与不变量回归测试（按行为拆分为单文件 <400 行：`apps/im-server/tests/pa-pure-owner-private-fixture.ts`、`apps/im-server/tests/pa-pure-owner-private-matrix.test.ts`、`apps/im-server/tests/pa-pure-owner-private-messages-and-toctou.test.ts`），并补齐 `packages/personal-assistant/tests/personal-assistant.test.ts` 对 `pa.action.prepare` 返回 `state: 'confirmed'` 时 `PersonalAssistant.task()` 零 LLM 审核短路的断言。
 - Commits：
   - `543e70212` `docs(bugfix-1179): author fix.md for PA pure-owner-private domain unification`
   - `0bf82503f` `fix(im-server): unify PA pure-owner-private destination classification`
