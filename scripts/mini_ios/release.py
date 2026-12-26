@@ -10,9 +10,9 @@ import tempfile
 import time
 
 if __package__:
-    from . import admission
+    from . import admission, budget
 else:
-    import admission
+    import admission, budget
 
 GH = "/opt/homebrew/bin/gh"
 REPO = "Mrchen116/nano-multiagent"
@@ -60,15 +60,23 @@ def step(job, name):
 
 def capacity(root, active=False):
     internal, external, normal = admission.resources()
-    data = admission.budget(root)
-    return (
+    safe = (
         normal
         and internal > (25 if active else 32)
         and external > 50
         and not (root / "maintenance").exists()
-        and data is not None
-        and not data["swap_growth_bytes"]
-        and (active or data["idle_60s"] >= 30)
+    )
+    if active or not safe:
+        return safe
+    data = admission.budget(root)
+    return data is not None and not data["swap_growth_bytes"] and data["idle_60s"] >= 30
+
+
+def swapouts():
+    # Attaching a DMG can interrupt the rolling iostat sample. While running
+    # exclusively, measure swap directly alongside disk and memory pressure.
+    return budget.swap_bytes(
+        subprocess.check_output(["/usr/bin/vm_stat"], text=True, timeout=3)
     )
 
 
@@ -90,6 +98,7 @@ def build(root, work, sha, version, usage, image):
                 raise ValueError(name)
     subprocess.run(["git", "fetch", "origin", sha], cwd=SOURCE, check=True, timeout=120)
     with (root / "release-build.log").open("w") as log:
+        baseline = swapouts()
         proc = subprocess.Popen(
             [
                 "/usr/bin/nice",
@@ -112,7 +121,7 @@ def build(root, work, sha, version, usage, image):
         try:
             deadline = time.monotonic() + 1500
             while proc.poll() is None:
-                if not capacity(root, active=True):
+                if not capacity(root, active=True) or swapouts() > baseline:
                     return None
                 if time.monotonic() > deadline:
                     raise TimeoutError("Mac build")

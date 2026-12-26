@@ -9,7 +9,8 @@ if [[ "${5:-}" == --build-only && ! -f "$script" ]]; then script=packaging/deskt
 repo="$(git rev-parse --show-toplevel)"
 output="$(cd "$4" && pwd -P)"
 umask 077
-work="$(mktemp -d "$output/mac-rehearsal.XXXXXXXX")"
+# Leave room for the Unix socket name under macOS SUN_LEN.
+work="$(mktemp -d "$output/m.XXXXXX")"
 trap 'rm -rf "$work"' EXIT
 mkdir "$work/home" "$work/tmp"
 env -i PATH="$PATH" HOME="$work/home" TMPDIR="$work/tmp" RUNNER_TEMP="$work/tmp" \
