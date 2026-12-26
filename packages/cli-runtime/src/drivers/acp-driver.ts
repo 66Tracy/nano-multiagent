@@ -1,7 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { cliSearchPath, mergeCliEnvironment } from './cli-environment.js';
 import { isDeepStrictEqual } from 'node:util';
-import type { WorkUsage } from '@nano/product-contracts';
 import { CliProcess, acknowledged } from './cli-process.js';
 import { hostedWorkerMcp, identifyHostedAcpTool, type HostedMcpServerSpec } from './worker-permissions.js';
 import { isNativeSubagentToolName } from './auth-probe.js';
@@ -13,11 +12,13 @@ import {
   AntigravityDegradedStartupError,
   assertAcpModeSupported,
   buildAcpMcpServers,
+  buildAcpTurnUsage,
   extractAcpConfigOptions,
   extractUpdatedAcpModel,
   formatAcpUnexpectedExitError,
   formatAntigravityMissingModeError,
   formatDetails,
+  insertDeferredPromptOrdered,
   isAcpPermissionWaitPromptError,
   mergeTrackedAcpToolUpdate,
   normalizeAcpAuthError,
@@ -25,6 +26,8 @@ import {
   sanitizeAcpToolOutput,
   sleepWithSignal,
   type AcpSessionSetup,
+  type AcpTurnStats,
+  type DeferredAcpPrompt,
   type TrackedAcpTool,
 } from './acp-driver-helpers.js';
 import type { CliEndState, CliWorkerOptions, TurnEvents } from './drivers.js';
@@ -59,12 +62,6 @@ export interface AcpV1DriverParams {
   actionTarget: (input?: Record<string, unknown>) => Record<string, unknown>;
   /** Optional per-worker secret redactor for custom env values. */
   redact?: (text: string) => string;
-}
-
-interface DeferredAcpPrompt {
-  turnId: string;
-  wireText: string;
-  waitRetries: number;
 }
 
 /** Shared ACP v1 stdio JSON-RPC worker runtime used by built-in Antigravity and local custom `acp:<slug>` engines. */
@@ -132,6 +129,7 @@ async function startAcpV1Attempt(params: AcpV1DriverParams, hosted: HostedMcpSer
 
   let sessionId = options.sessionId ?? '';
   let nextId = 0;
+  let nextPromptSeq = 0;
   let msgSeq = 0;
   let model: string | undefined;
   let supportsAppend = false;
@@ -158,10 +156,14 @@ async function startAcpV1Attempt(params: AcpV1DriverParams, hosted: HostedMcpSer
 
   const hasFlushableDeferred = () => {
     const head = deferredPrompts[0];
-    if (!head) return false;
-    // Once short backoff retries are exhausted while a prompt is still running, park until that prompt settles.
-    if (head.waitRetries >= ACP_PERMISSION_WAIT_MAX_RETRIES && inFlightPrompts > 0) return false;
-    return true;
+    return Boolean(head && !head.parked);
+  };
+
+  const unparkDeferredPrompts = () => {
+    for (const item of deferredPrompts) {
+      item.parked = false;
+      item.waitRetries = 0;
+    }
   };
 
   const scheduleDeferredFlush = (delayMs: number) => {
@@ -181,7 +183,7 @@ async function startAcpV1Attempt(params: AcpV1DriverParams, hosted: HostedMcpSer
     deferredFlushTimer.unref();
   };
 
-  async function dispatchPrompt(turnId: string, wireText: string, waitRetries: number): Promise<void> {
+  async function dispatchPrompt(entry: { seq: number; turnId: string; wireText: string; waitRetries: number }): Promise<void> {
     const rpcId = ++nextId;
     inFlightPrompts++;
     try {
@@ -189,14 +191,19 @@ async function startAcpV1Attempt(params: AcpV1DriverParams, hosted: HostedMcpSer
         jsonrpc: '2.0',
         id: rpcId,
         method: 'session/prompt',
-        params: { sessionId, prompt: [{ type: 'text', text: wireText }] },
+        params: { sessionId, prompt: [{ type: 'text', text: entry.wireText }] },
       });
       void response.then(
-        (result) => settlePrompt(turnId, rpcId, { result }),
-        (error) => settlePrompt(turnId, rpcId, { error, interrupted: stopping, retryContext: { wireText, waitRetries } }),
+        (result) => settlePrompt(entry.turnId, rpcId, { result }),
+        (error) =>
+          settlePrompt(entry.turnId, rpcId, {
+            error,
+            interrupted: stopping,
+            retryContext: { seq: entry.seq, wireText: entry.wireText, waitRetries: entry.waitRetries },
+          }),
       );
     } catch (error) {
-      settlePrompt(turnId, rpcId, { error, interrupted: false });
+      settlePrompt(entry.turnId, rpcId, { error, interrupted: false });
       throw error;
     }
   }
@@ -213,7 +220,7 @@ async function startAcpV1Attempt(params: AcpV1DriverParams, hosted: HostedMcpSer
         }
         deferredPrompts.shift();
         try {
-          await dispatchPrompt(next.turnId, next.wireText, next.waitRetries);
+          await dispatchPrompt(next);
         } catch {
           break;
         }
@@ -226,9 +233,9 @@ async function startAcpV1Attempt(params: AcpV1DriverParams, hosted: HostedMcpSer
     }
   }
 
-  const freshStats = () => ({
-    contextUsed: undefined as number | undefined,
-    contextWindow: undefined as number | undefined,
+  const freshStats = (): AcpTurnStats => ({
+    contextUsed: undefined,
+    contextWindow: undefined,
     totalInput: 0,
     totalOutput: 0,
     totalCacheRead: 0,
@@ -236,7 +243,7 @@ async function startAcpV1Attempt(params: AcpV1DriverParams, hosted: HostedMcpSer
     allPromptsReportedTokens: true,
     allPromptsReportedCache: true,
     highestSettledId: 0,
-    outcome: undefined as { state: CliEndState; stopReason?: string; error?: string } | undefined,
+    outcome: undefined,
   });
   let stats = freshStats();
 
@@ -274,27 +281,14 @@ async function startAcpV1Attempt(params: AcpV1DriverParams, hosted: HostedMcpSer
     trackedTools.clear();
   };
 
-  const buildTurnUsage = (): WorkUsage | null => {
-    const out: WorkUsage = {};
-    if (stats.contextUsed !== undefined) out.context_used = stats.contextUsed;
-    if (stats.contextWindow !== undefined) out.context_window = stats.contextWindow;
-    if (inFlightPrompts === 0 && stats.settledPrompts > 0 && stats.allPromptsReportedTokens) {
-      out.output = stats.totalOutput;
-      out.total_tokens = stats.totalInput + stats.totalOutput;
-      if (stats.allPromptsReportedCache) {
-        out.cache_read_tokens = stats.totalCacheRead;
-        out.cache_total_input_tokens = stats.totalInput;
-      }
-    }
-    return Object.keys(out).length > 0 ? out : null;
-  };
+  const buildTurnUsage = () => buildAcpTurnUsage(stats, inFlightPrompts);
 
   function settlePrompt(
     turnId: string,
     rpcId: number,
     reply:
       | { result?: AcpPromptResult }
-      | { error: unknown; interrupted: boolean; retryContext?: { wireText: string; waitRetries: number } },
+      | { error: unknown; interrupted: boolean; retryContext?: { seq: number; wireText: string; waitRetries: number } },
   ) {
     inFlightPrompts = Math.max(0, inFlightPrompts - 1);
     if (events.active !== turnId) return;
@@ -309,15 +303,18 @@ async function startAcpV1Attempt(params: AcpV1DriverParams, hosted: HostedMcpSer
       const stillHasRunningPrompt = inFlightPrompts > 0;
       const canRetryNow = reply.retryContext.waitRetries < ACP_PERMISSION_WAIT_MAX_RETRIES;
       if (stillHasRunningPrompt || pendingPermissionIds.size > 0 || canRetryNow) {
-        deferredPrompts.unshift({
+        const parked = stillHasRunningPrompt && !canRetryNow && pendingPermissionIds.size === 0;
+        insertDeferredPromptOrdered(deferredPrompts, {
+          seq: reply.retryContext.seq,
           turnId,
           wireText: reply.retryContext.wireText,
           waitRetries:
             stillHasRunningPrompt && pendingPermissionIds.size > 0
               ? reply.retryContext.waitRetries
               : reply.retryContext.waitRetries + 1,
+          parked,
         });
-        if (pendingPermissionIds.size === 0 && canRetryNow) {
+        if (pendingPermissionIds.size === 0 && !parked && canRetryNow) {
           const delayMs = ACP_PERMISSION_WAIT_RETRY_DELAYS_MS[
             Math.min(reply.retryContext.waitRetries, ACP_PERMISSION_WAIT_RETRY_DELAYS_MS.length - 1)
           ]!;
@@ -362,9 +359,7 @@ async function startAcpV1Attempt(params: AcpV1DriverParams, hosted: HostedMcpSer
         events.permissions.cancel(pid);
         pendingPermissionIds.delete(pid);
       }
-      for (const item of deferredPrompts) {
-        item.waitRetries = 0;
-      }
+      unparkDeferredPrompts();
       scheduleDeferredFlush(0);
       return;
     }
@@ -555,6 +550,7 @@ async function startAcpV1Attempt(params: AcpV1DriverParams, hosted: HostedMcpSer
             void writePromise.finally(() => {
               pendingPermissionIds.delete(id);
               if (!stopping && !proc.ended && pendingPermissionIds.size === 0 && deferredPrompts.length > 0) {
+                unparkDeferredPrompts();
                 scheduleDeferredFlush(0);
               }
             });
@@ -757,11 +753,12 @@ async function startAcpV1Attempt(params: AcpV1DriverParams, hosted: HostedMcpSer
       }
       const turnId = events.active!;
       events.details.message(messageId, 'user', cleanText(text));
-      if (pendingPermissionIds.size > 0 || deferredPrompts.length > 0 || deferredFlushTimer !== undefined) {
-        deferredPrompts.push({ turnId, wireText, waitRetries: 0 });
+      const seq = ++nextPromptSeq;
+      if (pendingPermissionIds.size > 0 || flushingDeferred || deferredPrompts.length > 0 || deferredFlushTimer !== undefined) {
+        insertDeferredPromptOrdered(deferredPrompts, { seq, turnId, wireText, waitRetries: 0, parked: false });
         return startsTurn ? turnId : undefined;
       }
-      await dispatchPrompt(turnId, wireText, 0);
+      await dispatchPrompt({ seq, turnId, wireText, waitRetries: 0 });
       return startsTurn ? turnId : undefined;
     },
     async stop() {
@@ -769,6 +766,12 @@ async function startAcpV1Attempt(params: AcpV1DriverParams, hosted: HostedMcpSer
       pendingPermissionIds.clear();
       events.permissions.stop();
       if (!events.active) {
+        await events.finished;
+        return;
+      }
+      if (inFlightPrompts === 0) {
+        flushAssistant();
+        endSessionTurn('interrupted', `${displayName} turn interrupted`);
         await events.finished;
         return;
       }

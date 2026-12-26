@@ -1,4 +1,4 @@
-import type { WorkerModelOption } from '@nano/product-contracts';
+import type { WorkerModelOption, WorkUsage } from '@nano/product-contracts';
 import type { HostedMcpServerSpec } from './worker-permissions.js';
 
 const ACP_MAX_TOOL_TEXT = 16_000;
@@ -7,6 +7,27 @@ export const ANTIGRAVITY_STARTUP_MAX_ATTEMPTS = 3;
 export const ANTIGRAVITY_STARTUP_RETRY_DELAYS_MS = [200, 400] as const;
 export const ACP_PERMISSION_WAIT_RETRY_DELAYS_MS = [150, 300, 600, 1_200] as const;
 export const ACP_PERMISSION_WAIT_MAX_RETRIES = ACP_PERMISSION_WAIT_RETRY_DELAYS_MS.length;
+
+export interface DeferredAcpPrompt {
+  seq: number;
+  turnId: string;
+  wireText: string;
+  waitRetries: number;
+  parked: boolean;
+}
+
+export interface AcpTurnStats {
+  contextUsed?: number;
+  contextWindow?: number;
+  totalInput: number;
+  totalOutput: number;
+  totalCacheRead: number;
+  settledPrompts: number;
+  allPromptsReportedTokens: boolean;
+  allPromptsReportedCache: boolean;
+  highestSettledId: number;
+  outcome?: { state: 'completed' | 'failed' | 'interrupted'; stopReason?: string; error?: string };
+}
 
 export interface AcpConfigOptionEntry {
   id?: string;
@@ -116,12 +137,35 @@ export function formatAcpUnexpectedExitError(
   redact?: (text: string) => string,
 ): Error {
   const normalized = normalizeAcpAuthError(error, displayName, isAntigravity, redact);
-  if (/exited \(0\)\s*$/.test(normalized.message)) {
+  if (/\bexited \(0\)(?::|\s*$)/.test(normalized.message)) {
     return new Error(
       `${normalized.message} (process exited before completing the active turn; it may have been terminated externally)`,
     );
   }
   return normalized;
+}
+
+/** Insert a deferred prompt into the queue while preserving ascending `seq` FIFO order. */
+export function insertDeferredPromptOrdered(queue: DeferredAcpPrompt[], entry: DeferredAcpPrompt): void {
+  const idx = queue.findIndex((item) => item.seq > entry.seq);
+  if (idx === -1) queue.push(entry);
+  else queue.splice(idx, 0, entry);
+}
+
+/** Build the optional `WorkUsage` payload for an ACP turn once all in-flight prompts settle. */
+export function buildAcpTurnUsage(stats: AcpTurnStats, inFlightPrompts: number): WorkUsage | null {
+  const out: WorkUsage = {};
+  if (stats.contextUsed !== undefined) out.context_used = stats.contextUsed;
+  if (stats.contextWindow !== undefined) out.context_window = stats.contextWindow;
+  if (inFlightPrompts === 0 && stats.settledPrompts > 0 && stats.allPromptsReportedTokens) {
+    out.output = stats.totalOutput;
+    out.total_tokens = stats.totalInput + stats.totalOutput;
+    if (stats.allPromptsReportedCache) {
+      out.cache_read_tokens = stats.totalCacheRead;
+      out.cache_total_input_tokens = stats.totalInput;
+    }
+  }
+  return Object.keys(out).length > 0 ? out : null;
 }
 
 /** Build a diagnostic error when Antigravity still omits the required permission mode after startup retries. */

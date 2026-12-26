@@ -391,4 +391,112 @@ describe.skipIf(process.platform === 'win32')('Antigravity ACP startup retry, pe
     expect(onEnd.mock.calls[0]?.[1]).toBe('failed');
     expect(onEnd.mock.calls[0]?.[2]).toMatch(/exited \(0\).*before completing the active turn/i);
   });
+
+  it('adds premature exit-0 diagnostic even when stderr emitted shutdown logs', async () => {
+    const cli = await spawnFakeAgy(`
+      const answer = (id, result) => emit({ jsonrpc: '2.0', id, result });
+      if (m.method === 'initialize') answer(m.id, { protocolVersion: 1, agentCapabilities: {} });
+      if (m.method === 'session/new') answer(m.id, {
+        sessionId: 'agy-exit0-stderr',
+        modes: { currentModeId: 'default', availableModes: [{ id: 'default' }, { id: 'auto' }] },
+      });
+      if (m.method === 'session/set_mode') answer(m.id, {});
+      if (m.method === 'session/prompt') {
+        process.stderr.write('Received signal terminated, shutting down\\n');
+        setTimeout(() => process.exit(0), 20);
+      }
+    `);
+
+    await cli.send('run-then-stderr-exit0');
+    await expect.poll(() => onEnd.mock.calls.length).toBe(1);
+    expect(onEnd.mock.calls[0]?.[1]).toBe('failed');
+    expect(onEnd.mock.calls[0]?.[2]).toMatch(/exited \(0\): Received signal terminated.*before completing the active turn/i);
+  });
+
+  it('stop() finishes immediately as interrupted when inFlightPrompts is 0 and a permission-wait retry timer is armed', async () => {
+    const cli = await spawnFakeAgy(`
+      const answer = (id, result) => emit({ jsonrpc: '2.0', id, result });
+      const reject = (id, message) => emit({ jsonrpc: '2.0', id, error: { code: -32603, message } });
+      if (m.method === 'initialize') answer(m.id, { protocolVersion: 1, agentCapabilities: {} });
+      if (m.method === 'session/new') answer(m.id, {
+        sessionId: 'agy-stop-backoff',
+        modes: { currentModeId: 'default', availableModes: [{ id: 'default' }, { id: 'auto' }] },
+      });
+      if (m.method === 'session/set_mode') answer(m.id, {});
+      if (m.method === 'session/prompt') {
+        reject(m.id, "Can't add this prompt to session agy-stop-backoff: the running prompt is waiting for a permission or question answer; answer it or send session/cancel, then send this prompt again");
+      }
+    `);
+
+    await cli.send('retrying-prompt');
+    // Give the first rejection time to arm the retry backoff timer while inFlightPrompts === 0.
+    await new Promise(resolve => setTimeout(resolve, 60));
+
+    const startedAt = Date.now();
+    await cli.stop();
+    expect(Date.now() - startedAt).toBeLessThan(2_000);
+    expect(onEnd.mock.calls[0]?.[1]).toBe('interrupted');
+  });
+
+  it('preserves FIFO order when two follow-up prompts are transiently rejected back-to-back', async () => {
+    const cli = await spawnFakeAgy(`
+      const answer = (id, result) => emit({ jsonrpc: '2.0', id, result });
+      const reject = (id, message) => emit({ jsonrpc: '2.0', id, error: { code: -32603, message } });
+      const update = upd => emit({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: 'agy-fifo', update: upd } });
+      if (m.method === 'initialize') answer(m.id, { protocolVersion: 1, agentCapabilities: {} });
+      if (m.method === 'session/new') answer(m.id, {
+        sessionId: 'agy-fifo',
+        modes: { currentModeId: 'default', availableModes: [{ id: 'default' }, { id: 'auto' }] },
+      });
+      if (m.method === 'session/set_mode') answer(m.id, {});
+      if (m.method === 'session/prompt') {
+        const text = m.params.prompt[0].text;
+        if (text.includes('main-fifo')) {
+          globalThis.p1 = m.id;
+          globalThis.rejected = 0;
+          globalThis.order = [];
+        } else if (globalThis.rejected < 2) {
+          globalThis.rejected++;
+          reject(m.id, "Can't add this prompt to session agy-fifo: the running prompt is waiting for a permission or question answer; answer it or send session/cancel, then send this prompt again");
+        } else {
+          globalThis.order.push(text);
+          if (globalThis.order.length === 1) {
+            answer(globalThis.p1, { stopReason: 'end_turn' });
+            globalThis.p2 = m.id;
+          } else if (globalThis.order.length === 2) {
+            answer(globalThis.p2, { stopReason: 'end_turn' });
+            update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'fifo:' + globalThis.order.join(',') } });
+            answer(m.id, { stopReason: 'end_turn' });
+          }
+        }
+      }
+    `);
+
+    await cli.send('main-fifo');
+    await cli.send('second-msg');
+    await cli.send('third-msg');
+    await expect.poll(() => onEnd.mock.calls.length).toBe(1);
+    expect(onEnd.mock.calls[0]?.[1]).toBe('completed');
+    expect(onEnd.mock.calls[0]?.[2]).toBe('fifo:second-msg,third-msg');
+  });
+
+  it('aborts Antigravity degraded startup backoff immediately when caller signal aborts', async () => {
+    const controller = new AbortController();
+    const startPromise = spawnFakeAgy(
+      `
+      const answer = (id, result) => emit({ jsonrpc: '2.0', id, result });
+      if (m.method === 'initialize') answer(m.id, { protocolVersion: 1, agentCapabilities: {} });
+      if (m.method === 'session/new') answer(m.id, { sessionId: 'degraded-abort', modes: { availableModes: [] } });
+      `,
+      { signal: controller.signal },
+    );
+    await expect
+      .poll(async () => (await readFrames()).some(entry => entry.attempt === 1 && entry.frame.method === 'session/new'))
+      .toBe(true);
+    // Abort once attempt 1 has returned degraded session/new and entered the 200ms retry backoff.
+    await new Promise(resolve => setTimeout(resolve, 40));
+    controller.abort(new Error('caller cancelled startup'));
+    await expect(startPromise).rejects.toThrow(/caller cancelled startup|aborted/i);
+    expect(Number(await readFile(join(cwd, 'attempts'), 'utf8'))).toBe(1);
+  });
 });
