@@ -50,11 +50,19 @@ export function taskExecution(gateway: TaskGateway, c: Connection, type: string,
           ? p.now_iso
           : new Date().toISOString();
       const personal = one(db, 'SELECT conversation_id FROM personal_agent_bindings WHERE agent_id=?', p.agent_id);
-      const result = gateway.tasks.expireDueEventCues(
-        actor,
-        effectiveNowIso,
-        personal ? String(personal.conversation_id) : undefined,
-      );
+      const personalPolicy = personal
+        ? (() => {
+            const pa = gateway.ctx.personal!;
+            const binding = pa.authority(c, { agent_id: p.agent_id });
+            return {
+              ownerUserId: String(binding.owner_user_id),
+              allowConversation: (conversationId: string) =>
+                pa.pureOwnerPrivateDestination(binding, conversationId)
+                && pa.sourceAllowed(binding, conversationId, 'write'),
+            };
+          })()
+        : undefined;
+      const result = gateway.tasks.expireDueEventCues(actor, effectiveNowIso, personalPolicy);
       return { type: `${type}.result`, payload: { request_id: p.request_id, ok: true, result } };
     }
     if (type === 'task.execution.pause' && !p.work_stop && typeof p.control_message_id !== 'string')

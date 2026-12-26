@@ -901,7 +901,12 @@ export class GlobalAgent {
     if (config.personal) {
       this.options.inbox.classify(input,attention,high);
       const isOwnerPrivateHuman = input.message.sender_type === 'user' && !isTaskNotice && !unaddressedControl
-        && input.metadata.personal_is_owner === true && input.conversation_id === config.personal.conversationId && !input.metadata.context_only;
+        && input.metadata.personal_is_owner === true
+        && (
+          input.conversation_id === config.personal.conversationId
+          || (input.metadata.owner_direct === true && input.metadata.conversation_type === 'direct')
+        )
+        && !input.metadata.context_only;
       const isRelevantObservation = input.message.sender_type === 'user' && !isTaskNotice
         && (input.metadata.pa_observation === true || input.metadata.personal_delivery === 'observer')
         && (input.metadata.personal_is_owner === true || input.metadata.addressed_to_owner === true || input.metadata.replied_to_owner === true || input.metadata.mentioned_owner === true || !input.metadata.context_only);

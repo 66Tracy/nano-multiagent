@@ -1404,14 +1404,14 @@ export class TaskGraphService {
    * Args:
    *   actor: Authenticated Agent identity requesting expiry sweep.
    *   nowIso: Effective ISO timestamp (server clock in production; logical clock only in isolated E2E).
-   *   restrictedConversationId: When present (e.g. PA direct-write boundary), restrict mutations to this conversation.
+   *   restricted: Optional conversation ID or pure-owner-private policy limiting expiry mutations for PAs.
    * Returns:
    *   Count and identifiers of expired waiting nodes closed in this pass.
    */
   expireDueEventCues(
     actor: TaskGraphActor,
     nowIso: string,
-    restrictedConversationId?: string,
+    restricted?: string | { ownerUserId?: string; allowConversation: (conversationId: string) => boolean },
   ): { expired_count: number; expired_nodes: { graph_id: string; node_id: string }[]; next_expiry_at: string | null } {
     if (actor.kind !== 'agent') forbidden();
     const nowMs = Date.parse(nowIso);
@@ -1430,8 +1430,12 @@ export class TaskGraphService {
       );
       for (const row of rows) {
         const before = JSON.parse(row.document_json);
-        if (restrictedConversationId && before.conversation_id !== restrictedConversationId) continue;
-        const access = conversationAccess(this.db, before.conversation_id, agentUserId);
+        if (typeof restricted === 'string' && before.conversation_id !== restricted) continue;
+        if (restricted && typeof restricted === 'object' && !restricted.allowConversation(before.conversation_id)) continue;
+        const access = conversationAccess(this.db, before.conversation_id, agentUserId)
+          ?? (restricted && typeof restricted === 'object' && restricted.ownerUserId
+            ? conversationAccess(this.db, before.conversation_id, restricted.ownerUserId)
+            : undefined);
         if (!access?.can_write || access.dissolved_at) continue;
         const doc = structuredClone(before);
         let changed = false;
