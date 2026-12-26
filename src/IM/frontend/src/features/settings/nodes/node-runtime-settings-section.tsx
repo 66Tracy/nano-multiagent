@@ -9,7 +9,6 @@ import {
   type WorkerRuntimeCatalogItem,
 } from "@nano/product-contracts/worker-runtimes";
 import { useEffect, useMemo, useState } from "react";
-import { Link } from "react-router-dom";
 import { useTranslation } from "../../../i18n";
 import {
   AgentConfigRequestError,
@@ -24,12 +23,15 @@ import {
 } from "../agents/im-agent-config-api";
 import { runtimeDisplayName } from "../agents/worker-policy-field";
 import { CustomAcpWorkerModal } from "./custom-acp-worker-modal";
+import { NodeRuntimeGuardrailBlock } from "./node-runtime-guardrail-block";
+import { NodeIcon } from "./node-surface";
 import "./node-runtime-settings-section.css";
 
 interface NodeRuntimeSettingsSectionProps {
   nodeId: string;
   canManage: boolean;
   offline: boolean;
+  returnTo?: string;
 }
 
 function sameRuntimeSet(a: readonly WorkerRuntime[], b: readonly WorkerRuntime[]): boolean {
@@ -65,7 +67,7 @@ function localizeNodeRuntimeError(err: unknown, zh: boolean, fallbackZh: string,
   if (code === "acp_worker_not_found") {
     return zh
       ? "该自定义 ACP 引擎在节点上已不存在，请刷新查看最新列表。"
-      : "This custom ACP engine no longer exists on the computer.";
+      : "This custom ACP engine no longer exists on the node.";
   }
   if (code === "node_updating" || status === 409) {
     return zh
@@ -90,16 +92,17 @@ function localizeNodeRuntimeError(err: unknown, zh: boolean, fallbackZh: string,
   if (code === "runtime_settings_timeout" || code === "acp_worker_timeout" || status === 504) {
     return zh
       ? "节点响应超时，请稍后重试。"
-      : "Request timed out while contacting this computer. Please try again.";
+      : "Request timed out while contacting this node. Please try again.";
   }
   return detail || (zh ? fallbackZh : fallbackEn);
 }
 
-/** Online node-level management for allowed execution engines, custom ACP workers, and tool approval model. */
+/** Online node-level management for allowed execution engines, custom ACP workers, and safety review model. */
 export function NodeRuntimeSettingsSection({
   nodeId,
   canManage,
   offline,
+  returnTo,
 }: NodeRuntimeSettingsSectionProps) {
   const { i18n } = useTranslation();
   const zh = i18n.language.startsWith("zh");
@@ -210,7 +213,6 @@ export function NodeRuntimeSettingsSection({
         .sort(compareWorkerRuntimes);
       setSelectedRuntimes(nextEnabled.length > 0 ? nextEnabled : selectedRuntimes);
       setApprovalModel(res.tool_approval_model ?? "");
-      // Commit authoritative PATCH result directly into cache without blocking isPending on a cold capabilities refetch.
       queryClient.setQueryData(
         ["settings", "node-capabilities", nodeId],
         (prev: Record<string, unknown> | undefined) =>
@@ -255,13 +257,11 @@ export function NodeRuntimeSettingsSection({
               ),
         );
       }
-      const isEnabledOnServer = res.catalog_item.enabled;
-      setSelectedRuntimes((prev) => {
-        const next = isEnabledOnServer
+      setSelectedRuntimes((prev) =>
+        res.catalog_item.enabled
           ? Array.from(new Set<WorkerRuntime>([...prev, variables.runtimeId])).sort(compareWorkerRuntimes)
-          : prev.filter((rt) => rt !== variables.runtimeId);
-        return next;
-      });
+          : prev.filter((rt) => rt !== variables.runtimeId),
+      );
       queryClient.setQueryData(
         ["settings", "node-capabilities", nodeId],
         (prev: Record<string, unknown> | undefined) =>
@@ -323,20 +323,27 @@ export function NodeRuntimeSettingsSection({
     [catalog],
   );
 
-  const approvalOutOfCatalog =
-    Boolean(approvalModel) && !models.some((m) => m.name === approvalModel);
-
+  const approvalOutOfCatalog = Boolean(approvalModel) && !models.some((m) => m.name === approvalModel);
   const busy = saveMutation.isPending || upsertAcpMutation.isPending || deleteAcpMutation.isPending;
+  const effectiveReturnTo = returnTo ?? `/settings/nodes/${encodeURIComponent(nodeId)}`;
 
   return (
-    <section className="node-runtime-section" data-testid="node-runtime-settings">
-      <div className="node-runtime-head">
-        <h4 className="node-runtime-title">{text("后台执行引擎与安全审核模型", "Execution engines & safety review model")}</h4>
+    <section className="nodes-card node-runtime-card" id="runtime-settings" data-testid="node-runtime-settings">
+      <div className="nodes-card-head">
+        <div>
+          <h2 className="nodes-card-title">{text("执行引擎与安全审核", "Execution engines & safety review")}</h2>
+          <p className="nodes-card-sub">
+            {text(
+              "勾选允许此节点助手使用的引擎（至少保留 1 项），修改免重启即时生效。",
+              "Manage enabled execution engines and the safety review model on this node. Changes apply live.",
+            )}
+          </p>
+        </div>
         {canManage && (
-          <div className="node-runtime-head-actions">
+          <div className="nodes-card-head-actions">
             <button
               type="button"
-              className="browser-pairing-btn"
+              className="nodes-btn sm"
               data-testid="add-custom-acp-btn"
               disabled={busy || capabilitiesQuery.isPending}
               onClick={() => {
@@ -345,11 +352,12 @@ export function NodeRuntimeSettingsSection({
                 setAcpModalOpen(true);
               }}
             >
-              {text("+ 添加本地 ACP 引擎", "+ Add local ACP engine")}
+              <NodeIcon name="plus" />
+              {text("添加本地 ACP 引擎", "Add local ACP engine")}
             </button>
             <button
               type="button"
-              className="browser-pairing-btn"
+              className="nodes-btn sm"
               disabled={refreshMutation.isPending || capabilitiesQuery.isPending}
               onClick={() => void refreshMutation.mutateAsync()}
             >
@@ -358,51 +366,47 @@ export function NodeRuntimeSettingsSection({
           </div>
         )}
       </div>
-      <p className="node-runtime-sub" style={{ margin: 0 }}>
-        {text(
-          "管理该节点可用的执行引擎，以及用于对外协作隐私把关与电脑操作复查的模型。修改后立即生效。",
-          "Manage enabled execution engines and the model used for AI privacy checks in team chats and computer actions. Changes apply live.",
-        )}
-      </p>
 
       {!canManage ? (
-        <p className="node-runtime-sub" style={{ margin: 0 }}>
-          {offline
-            ? text("节点当前离线，恢复在线后可查看或修改后台执行引擎与安全审核模型。", "Node is offline. Reconnect to view or edit execution engines and safety review model.")
-            : text("节点正在升级切换或恢复中，完成后可修改后台执行引擎与安全审核模型。", "Node is updating or recovering. Wait until ready to edit these settings.")}
-        </p>
+        <div className="nodes-flat-row">
+          <p className="nodes-flat-sub">
+            {offline
+              ? text("节点当前离线，恢复在线后可查看或修改后台执行引擎与安全审核模型。", "Node is offline. Reconnect to view or edit execution engines and safety review model.")
+              : text("节点正在升级切换或恢复中，完成后可修改后台执行引擎与安全审核模型。", "Node is updating or recovering. Wait until ready to edit these settings.")}
+          </p>
+        </div>
       ) : capabilitiesQuery.isPending ? (
-        <p className="node-runtime-sub" style={{ margin: 0 }}>
-          {text("正在读取节点执行引擎与模型…", "Loading node execution engines and models…")}
-        </p>
+        <div className="nodes-flat-row">
+          <p className="nodes-flat-sub">{text("正在读取节点执行引擎与模型…", "Loading node execution engines and models…")}</p>
+        </div>
       ) : capabilitiesQuery.isError && !capabilitiesQuery.data ? (
-        <div className="node-runtime-footer" style={{ borderTop: 0, paddingTop: 0 }}>
+        <div className="nodes-flat-row">
           <p className="node-runtime-status err" role="alert">
             {text("暂时无法读取节点能力目录，请稍后重试。", "Unable to load node capabilities right now.")}
           </p>
-          <button type="button" className="browser-pairing-btn" onClick={() => void capabilitiesQuery.refetch()}>
+          <button type="button" className="nodes-btn sm" onClick={() => void capabilitiesQuery.refetch()}>
             {text("重试", "Retry")}
           </button>
         </div>
       ) : (
         <>
           {capabilitiesQuery.isError && (
-            <div className="node-runtime-footer" style={{ borderTop: 0, paddingTop: 0 }}>
+            <div className="nodes-flat-row">
               <p className="node-runtime-status" role="status">
                 {text("刷新节点能力目录失败，当前显示上次读取的结果；未保存修改已保留。", "Could not refresh node capabilities. Showing last known state; your unsaved edits are preserved.")}
               </p>
-              <button type="button" className="browser-pairing-btn" onClick={() => void capabilitiesQuery.refetch()}>
+              <button type="button" className="nodes-btn sm" onClick={() => void capabilitiesQuery.refetch()}>
                 {text("重试", "Retry")}
               </button>
             </div>
           )}
           {refreshError && (
-            <p className="node-runtime-status err" role="alert">
+            <p className="nodes-inline-alert err" role="alert">
               {refreshError}
             </p>
           )}
 
-          <div className="node-runtime-list" role="group" aria-label={text("节点开放的后台执行引擎", "Background execution engines on this node")}>
+          <div role="group" aria-label={text("节点开放的后台执行引擎", "Background execution engines on this node")}>
             {orderedRuntimes.map((rt) => {
               const entry = catalogByRuntime.get(rt);
               const isCustom = isCustomAcpWorkerRuntime(rt);
@@ -410,17 +414,18 @@ export function NodeRuntimeSettingsSection({
               const available = rt === "dsh" ? true : Boolean(entry?.available);
               const status = entry?.model_probe_status ?? (rt === "dsh" ? "ready" : "unprobed");
               const modelCount = rt === "dsh" ? Math.max(entry?.models.length ?? 0, models.length) : (entry?.models.length ?? 0);
-              const defaultModel = rt === "dsh"
-                ? (capabilitiesQuery.data?.platform_default_model ?? entry?.default_model ?? null)
-                : (entry?.default_model ?? null);
+              const defaultModel =
+                rt === "dsh"
+                  ? (capabilitiesQuery.data?.platform_default_model ?? entry?.default_model ?? null)
+                  : (entry?.default_model ?? null);
 
               const rawShownDefault = defaultModel && defaultModel !== "default" ? defaultModel : null;
               const shownDefault = rawShownDefault
-                ? (rt === "dsh"
-                    ? (models.find((m) => m.name === rawShownDefault)?.display_name ||
-                        capabilitiesQuery.data?.guardrail?.model_display_name ||
-                        rawShownDefault.replace(/^nano-[0-9a-f-]{8,}\//i, ""))
-                    : rawShownDefault)
+                ? rt === "dsh"
+                  ? models.find((m) => m.name === rawShownDefault)?.display_name ||
+                    capabilitiesQuery.data?.guardrail?.model_display_name ||
+                    rawShownDefault.replace(/^nano-[0-9a-f-]{8,}\//i, "")
+                  : rawShownDefault
                 : null;
               const labelText = runtimeDisplayName(rt, zh, catalog);
               const metaLine = !available
@@ -435,8 +440,8 @@ export function NodeRuntimeSettingsSection({
                   : status === "unavailable"
                     ? isCustom && entry?.detail
                       ? entry.detail
-                      : text("暂无法列出模型（可直接使用默认模型，或稍后点击右上角刷新模型）", "Unable to list models right now (use CLI default or click Refresh models later)")
-                    : text("暂未探测模型列表（点击右上角刷新模型，或默认不传模型运行）", "Models not probed yet (click Refresh models or use CLI default)");
+                      : text("暂无法列出模型（仍可使用该引擎默认模型）", "Model list unavailable (engine default still works)")
+                    : text("暂未探测模型（点击右上角刷新模型）", "Models not probed yet (click Refresh models)");
 
               const customModeBadge =
                 isCustom && available && entry?.acp?.mode?.trim()
@@ -460,49 +465,43 @@ export function NodeRuntimeSettingsSection({
               return (
                 <div
                   key={rt}
-                  className={`node-runtime-row${busy ? " disabled" : ""}`}
+                  className={`nodes-engine-row${busy ? " disabled" : ""}`}
                   data-testid={`node-runtime-row-${rt}`}
                 >
-                  <label className="node-runtime-row-main">
+                  <label className="nodes-engine-main-label">
                     <input
                       type="checkbox"
+                      className="nodes-native-check"
                       checked={checked}
                       disabled={busy}
                       aria-label={labelText}
                       onChange={() => toggleRuntime(rt)}
                     />
-                    <div className="node-runtime-row-body">
-                      <div className="node-runtime-row-top">
-                        <span className="node-runtime-name">{labelText}</span>
-                        {isCustom && <code className="node-runtime-id-tag">{rt}</code>}
-                        <span className={`browser-pairing-chip ${available ? "online" : "warn"}`}>
-                          {available
-                            ? text("可用", "Ready")
-                            : isCustom
-                              ? text("不可用", "Unavailable")
-                              : text("未安装", "Not installed")}
-                        </span>
+                    <div className="nodes-engine-body">
+                      <div className="nodes-engine-top">
+                        <span className="nodes-engine-name">{labelText}</span>
+                        {isCustom && <code className="nodes-code-tag">{rt}</code>}
                         {customModeBadge && (
                           <span className="node-runtime-mode-pill" data-testid={`acp-mode-pill-${rt}`}>
                             {customModeBadge}
                           </span>
                         )}
                       </div>
-                      <span className={`node-runtime-meta${!available && isCustom && entry?.detail ? " err" : ""}`}>
+                      <span className={`nodes-engine-meta${!available && isCustom && entry?.detail ? " err" : ""}`}>
                         {metaLine}
                       </span>
                       {customCommandMeta && (
-                        <span className="node-runtime-meta node-runtime-cmd-meta">{customCommandMeta}</span>
+                        <span className="nodes-engine-meta node-runtime-cmd-meta">{customCommandMeta}</span>
                       )}
                     </div>
                   </label>
-                  {isCustom && entry && (
-                    <div className="node-runtime-row-controls">
-                      {confirmingDelete ? (
+                  <div className="nodes-engine-right">
+                    {isCustom && entry && (
+                      confirmingDelete ? (
                         <>
                           <button
                             type="button"
-                            className="node-runtime-inline-btn danger"
+                            className="nodes-btn danger sm"
                             disabled={busy}
                             data-testid={`confirm-delete-acp-${rt}`}
                             onClick={() => deleteAcpMutation.mutate(rt)}
@@ -511,7 +510,7 @@ export function NodeRuntimeSettingsSection({
                           </button>
                           <button
                             type="button"
-                            className="node-runtime-inline-btn"
+                            className="nodes-btn sm"
                             disabled={busy}
                             onClick={() => setConfirmDeleteId(null)}
                           >
@@ -522,7 +521,7 @@ export function NodeRuntimeSettingsSection({
                         <>
                           <button
                             type="button"
-                            className="node-runtime-inline-btn"
+                            className="nodes-btn ghost sm"
                             disabled={busy}
                             data-testid={`edit-acp-${rt}`}
                             onClick={() => {
@@ -535,7 +534,7 @@ export function NodeRuntimeSettingsSection({
                           </button>
                           <button
                             type="button"
-                            className="node-runtime-inline-btn danger-subtle"
+                            className="nodes-btn danger-ghost sm"
                             disabled={busy}
                             data-testid={`delete-acp-${rt}`}
                             onClick={() => setConfirmDeleteId(rt)}
@@ -543,140 +542,82 @@ export function NodeRuntimeSettingsSection({
                             {text("删除", "Delete")}
                           </button>
                         </>
-                      )}
-                    </div>
-                  )}
+                      )
+                    )}
+                    <span className={`nodes-chip ${available ? "online" : "offline"}`}>
+                      {available
+                        ? text("可用", "Ready")
+                        : isCustom
+                          ? text("不可用", "Unavailable")
+                          : text("未安装", "Not installed")}
+                    </span>
+                  </div>
                 </div>
               );
             })}
           </div>
 
-          <div className="node-runtime-field" data-testid="node-guardrail-model-section">
-            <label htmlFor={`node-tool-approval-model-${nodeId}`}>
-              {text("安全审核模型", "Safety review model")}
-            </label>
-            {models.length === 0 ? (
-              <div
-                className="pa-guardrail-card warning"
-                style={{ margin: "4px 0 0" }}
-                data-testid="node-guardrail-zero-api-guide"
-              >
-                <div className="pa-guardrail-head">
-                  <strong>{text("尚未开启 AI 安全把关（未配模型 API）", "AI safety review is off (no model API)")}</strong>
-                </div>
-                <p>
-                  {text(
-                    "如果主要自己使用外部助手，可以不配模型 API；需要让助手和同事协作，或在操作电脑前多一层 AI 把关时，给节点添一个轻量模型 API 就会自动开启。",
-                    "Optional for solo external-assistant use. Add a lightweight model API anytime when collaborating with teammates or wanting extra AI checks before computer actions.",
-                  )}
-                </p>
-                <div className="pa-guardrail-actions">
-                  <Link
-                    className="pa-guardrail-cta"
-                    data-testid="node-guardrail-add-api-link"
-                    to={`/settings/models?node=${encodeURIComponent(nodeId)}&returnTo=${encodeURIComponent("/settings/nodes")}&purpose=guardrail`}
-                  >
-                    {text("前往「模型」添加轻量模型 API", "Add a lightweight model API under Models")}
-                  </Link>
-                </div>
-              </div>
-            ) : (
-              <>
-                <select
-                  id={`node-tool-approval-model-${nodeId}`}
-                  className="node-runtime-select"
-                  disabled={saveMutation.isPending}
-                  value={approvalModel}
-                  onChange={(event) => {
-                    setSaveSuccess(null);
-                    setSaveError(null);
-                    setApprovalModel(event.target.value);
-                  }}
-                >
-                  <option value="">
-                    {capabilitiesQuery.data?.platform_default_model
-                      ? (() => {
-                          const rawDef = capabilitiesQuery.data.platform_default_model;
-                          const defLabel =
-                            models.find((m) => m.name === rawDef)?.display_name ||
-                            capabilitiesQuery.data?.guardrail?.model_display_name ||
-                            rawDef.replace(/^nano-[0-9a-f-]{8,}\//i, "");
-                          return text(
-                            `自动使用默认模型（外部引擎用 ${defLabel}，内置引擎跟随各自模型）`,
-                            `Auto default (${defLabel} for external engines; own model for built-in)`,
-                          );
-                        })()
-                      : text("自动使用节点默认模型（默认）", "Auto use node default model (default)")}
-                  </option>
-                  {approvalOutOfCatalog && <option value={approvalModel}>{approvalModel.replace(/^nano-[0-9a-f-]{8,}\//i, "")}</option>}
-                  {models.map((model) => {
-                    const cleanName = model.name.replace(/^nano-[0-9a-f-]{8,}\//i, "");
-                    const label = model.display_name && model.display_name !== cleanName
-                      ? `${model.display_name} (${cleanName})`
-                      : (model.display_name || cleanName);
-                    return (
-                      <option key={model.name} value={model.name}>
-                        {label}
-                      </option>
-                    );
-                  })}
-                </select>
-                <span className="node-runtime-meta">
-                  {text(
-                    "覆盖个人助手入站防注入/出站防泄密、电脑操作审核与内置引擎工具审批；可指定更轻快便宜的专用模型，或切回默认以释放原模型。",
-                    "Covers PA inbound anti-injection / outbound privacy review, computer-use review, and built-in tool approvals. Pin a lightweight model or switch back to default to free a model.",
-                  )}
-                </span>
-              </>
-            )}
-          </div>
+          <NodeRuntimeGuardrailBlock
+            nodeId={nodeId}
+            zh={zh}
+            models={models}
+            platformDefaultModel={capabilitiesQuery.data?.platform_default_model}
+            guardrailDisplayName={capabilitiesQuery.data?.guardrail?.model_display_name}
+            approvalModel={approvalModel}
+            approvalOutOfCatalog={approvalOutOfCatalog}
+            disabled={saveMutation.isPending}
+            returnTo={effectiveReturnTo}
+            onChange={(val) => {
+              setSaveSuccess(null);
+              setSaveError(null);
+              setApprovalModel(val);
+            }}
+          />
 
-          <div className="node-runtime-footer">
-            <div style={{ minWidth: 0, flex: "1 1 160px" }}>
-              {zeroRuntimesError ? (
-                <p className="node-runtime-status err" role="alert">
-                  {zeroRuntimesError}
-                </p>
-              ) : saveError ? (
-                <p className="node-runtime-status err" role="alert">
-                  {saveError}
-                </p>
-              ) : saveSuccess ? (
-                <p className="node-runtime-status ok" role="status">
-                  {saveSuccess}
-                </p>
-              ) : dirty ? (
-                <p className="node-runtime-status" style={{ color: "var(--im-text-muted)" }}>
-                  {text("有未保存修改，保存后免重启生效。", "Unsaved changes apply live without restart.")}
-                </p>
-              ) : null}
+          {(dirty || Boolean(zeroRuntimesError) || Boolean(saveError) || Boolean(saveSuccess)) && (
+            <div className="nodes-runtime-footer">
+              <div style={{ minWidth: 0, flex: "1 1 180px" }}>
+                {zeroRuntimesError ? (
+                  <p className="node-runtime-status err" role="alert">{zeroRuntimesError}</p>
+                ) : saveError ? (
+                  <p className="node-runtime-status err" role="alert">{saveError}</p>
+                ) : saveSuccess ? (
+                  <p className="node-runtime-status ok" role="status">{saveSuccess}</p>
+                ) : (
+                  <p className="node-runtime-status" style={{ color: "var(--im-text-muted)" }}>
+                    {text("有未保存修改，保存后免重启生效。", "Unsaved changes apply live without restart.")}
+                  </p>
+                )}
+              </div>
+              <div className="node-runtime-actions">
+                {dirty && (
+                  <button
+                    type="button"
+                    className="nodes-btn sm"
+                    disabled={saveMutation.isPending}
+                    onClick={() => {
+                      setSelectedRuntimes(serverEnabledRuntimes);
+                      setApprovalModel(serverApprovalModel);
+                      setSaveError(null);
+                      setSaveSuccess(null);
+                    }}
+                  >
+                    {text("放弃", "Discard")}
+                  </button>
+                )}
+                {(dirty || Boolean(saveError)) && (
+                  <button
+                    type="button"
+                    className="nodes-btn primary sm"
+                    disabled={!dirty || Boolean(zeroRuntimesError) || saveMutation.isPending}
+                    onClick={() => void saveMutation.mutateAsync()}
+                  >
+                    {saveMutation.isPending ? text("保存中…", "Saving…") : text("保存设置", "Save settings")}
+                  </button>
+                )}
+              </div>
             </div>
-            <div className="node-runtime-actions">
-              {dirty && (
-                <button
-                  type="button"
-                  className="browser-pairing-btn"
-                  disabled={saveMutation.isPending}
-                  onClick={() => {
-                    setSelectedRuntimes(serverEnabledRuntimes);
-                    setApprovalModel(serverApprovalModel);
-                    setSaveError(null);
-                    setSaveSuccess(null);
-                  }}
-                >
-                  {text("放弃", "Discard")}
-                </button>
-              )}
-              <button
-                type="button"
-                className="browser-pairing-btn primary"
-                disabled={!dirty || Boolean(zeroRuntimesError) || saveMutation.isPending}
-                onClick={() => void saveMutation.mutateAsync()}
-              >
-                {saveMutation.isPending ? text("保存中…", "Saving…") : text("保存设置", "Save settings")}
-              </button>
-            </div>
-          </div>
+          )}
         </>
       )}
 
