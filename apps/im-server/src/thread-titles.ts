@@ -325,7 +325,8 @@ export class ThreadTitleJobs {
     for (const row of dueRows) {
       const candidates = all(
         db,
-        `SELECT m.* FROM messages m
+        `SELECT m.*, i.message_id AS interactive_id FROM messages m
+         LEFT JOIN message_interactive i ON i.message_id=m.id
          WHERE m.conversation_id=? AND m.thread_root_id=?
            AND m.sender_type IN ('agent','user')
            AND m.delivery_status NOT IN ('failed','running')
@@ -338,7 +339,7 @@ export class ThreadTitleJobs {
       if (!substantiveReply) {
         db.prepare(
           `UPDATE thread_titles
-           SET attempts=?, retry_at=0, last_error='no_substantive_reply', updated_at=?
+           SET attempts=?, retry_at=0, updated_at=?
            WHERE conversation_id=? AND root_message_id=? AND source='auto' AND status='failed'`,
         ).run(MAX_AUTO_ATTEMPTS, updatedAt, row.conversation_id, row.root_message_id);
         continue;

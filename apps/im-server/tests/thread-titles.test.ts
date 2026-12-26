@@ -579,6 +579,18 @@ describe('im-server thread titles: 4-type election, PA privacy, manual lock, wat
       await flushAsync();
       // Even though PA-Alice is online and allowed, Human <-> Agent DM must NOT invoke PA.
       expect(rpcCalls.length).toBe(0);
+
+      // --- 10. Watchdog sweepDueRetries exhausts cleanly without throwing when no substantive reply exists ---
+      const rootEmptyRetry = app.im.messaging.insertMessage('c_ha', 'alice', 'user', '无实质回复重试根消息', [], null, 'completed', { publish: false });
+      app.im.db.prepare(
+        `INSERT INTO thread_titles(conversation_id, root_message_id, title, source, status, claimed_agent_id, generation, attempts, retry_at, updated_at)
+         VALUES('c_ha', ?, '', 'auto', 'failed', 'coder', 'gen-empty', 1, ?, ?)`,
+      ).run(rootEmptyRetry.id, clockMs - 1000, new Date(clockMs - 1000).toISOString());
+      expect(() => app.im.threadTitles!.sweepDueRetries()).not.toThrow();
+      const exhausted = app.im.db.prepare(
+        'SELECT attempts, retry_at FROM thread_titles WHERE conversation_id=? AND root_message_id=?',
+      ).get('c_ha', rootEmptyRetry.id) as { attempts: number; retry_at: number };
+      expect(exhausted).toEqual({ attempts: 3, retry_at: 0 });
     } finally {
       await app.close();
       await rm(dir, { recursive: true, force: true });
