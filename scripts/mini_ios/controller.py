@@ -17,11 +17,11 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 if __package__:
-    from . import admission, release
+    from . import admission, release, release_worker
 else:
     # launchd uses python -I, so only add the trusted install directory.
     sys.path.insert(0, str(ROOT))
-    import admission, release
+    import admission, release, release_worker
 
 TASKS = ("ios", "desktop", "archive")
 PROTECTED = (".github/", "scripts/ci_", "scripts/mini_ios/", "src/IM/ios/scripts/")
@@ -692,7 +692,7 @@ class Dispatcher:
             elif not active and all(ready(r) for r in self.guard.roots.values()):
                 self.save_ticket(key)
                 self.release_job = self.pool.submit(
-                    release.execute, api, ROOT, self.release_request
+                    release_worker.dispatch, api, ROOT, self.release_request
                 )
                 self.release_request = None
 
