@@ -49,8 +49,25 @@
 
 ## 修复
 
-<!-- 待实施完成后回填。 -->
+- 提交记录：`fde04cb77`（共享不可变 PR 变更清单、全部 6 处 PR 门禁与 `ci.yml` 接线、Git 历史回归测试与文档同步）、`bd3b2ed56`（独立代码审查 Finding #1 收口：保持 `ci_mac.py --proof` 隔离模式纯标准库执行与回归测试）。
+- **新增共享纯标准库解析器 `scripts/ci_pr_diff.py`**：
+  - 针对 `pull_request` 强制校验 40 位 `base_sha`（`github.event.pull_request.base.sha`）与 `head_sha`（`github.event.pull_request.head.sha`），计算不可变 `merge_base`（`git merge-base base_sha head_sha`）并执行 `git diff --name-status -z` / `--numstat -z`（`merge_base..head_sha`），另记录实际被测提交 `tested_sha`（`github.sha` / `HEAD`）。
+  - 产出 `schema_version = 1` 的共享 JSON 变更清单，包含完整 `entries` 及派生的 `changed_paths`（同时覆盖重命名/复制源和目标路径）、`package_paths`（沿用内置 `nanoassistant-docs/references/*.md` 原地编辑不单独打包的不变量）与 `added_paths`；校验失败或 SHA 无效时拒绝静默归零。
+- **统一接入 `.github/workflows/ci.yml` 与全部 6 处 PR 门禁**：
+  - 在 `jobs.changes` 与并行 `jobs.tooling`（保持无 `needs:`）均新增 `Resolve immutable PR change manifest` 步骤，生成 `${{ runner.temp }}/pr-change-manifest.json`。
+  - `scripts/check_change_unit_archived.py`、`scripts/ci_change_scope.py`、`scripts/ci_mac.py`、`scripts/check_platform_parity.py`、`scripts/check_desktop_acceptance.py` 均新增 `--change-manifest`（或 `CHANGE_MANIFEST`）消费共享清单与不可变 `base_sha..head_sha` 提交记录/差异，同时完整保留本地 `--base-ref` CLI 向后兼容；`ci_mac.py` 延迟按需导入 `load_manifest` 以确保 `git show "$PR_BASE:scripts/ci_mac.py" | python3 -I - --proof` 在隔离模式下保持纯标准库执行。
+  - `tests/contract/test_test_naming_and_size_contract.py` 接入 `NANO_CHANGE_MANIFEST`（并同步将 `ci.yml` 的 `NANO_TEST_BASE_REF` / `NANO_TEST_HEAD_REF` 固定为事件 `base.sha` / `head.sha`）。
+  - `scripts/ci_change_scope.py` 将 `scripts/ci_pr_diff.py` 纳入 `FULL_TRIGGER_FILES` 与全量候选包触发集合；`docs/development/testing.md` 同步更新 CI 选路说明。
+- **新增真实 Git 历史回归与接线契约测试**：
+  - `tests/contract/test_ci_pr_diff_contract.py`（396 行 < 400 行上限）：覆盖 #947 合并后重跑与 `develop` 推进不归零（并断言旧 `origin/develop...HEAD` 确为 0）、#953 合成合并提交 `HEAD^1` 领先不污染五端门禁/CI 选路/`ci_mac`、合并后重命名两侧保护与提交说明豁免、坏清单/非法 SHA 的 fail-safe / fail-closed，以及 `ci.yml` 全量接线。
+  - `tests/contract/test_ci_mac.py`：补充 `test_proof_runs_via_stdin_in_isolated_mode` 锁定 `python3 -I - --proof` 隔离模式执行；同步更新 `tests/contract/test_change_skill_archive_contract.py` 与 `tests/contract/test_ci_change_scope_contract.py`。
 
 ## 验证
 
-<!-- 待实施与验证完成后回填。 -->
+- **历史真实 PR SHA 回放**：
+  - PR #947（`base=9467ea0a770f`, `head=a108f2ba6da1`, `tested=cc70a2f3e03e`）：在 #947 已合并进 `develop` 后的当前仓库中执行 `ci_pr_diff.py` + `ci_change_scope.py`，稳定解析出完整 **45 个路径**并启用全部受影响任务（`repo_contracts`/`backend_tests`/`frontend`/`desktop`/`ios_test`/`ios_archive`/`ios_journey`/`windows_smoke` 均为 `true`），不再坍缩为 0 文件假绿。
+  - PR #953（`base=ff85df95f816`, `head=89c093262791`, `tested=a8eaa7d1ccc2`）：稳定解析出 PR 自身 **48 个路径**，零混入 `develop` 中间的 `ci.yml`/`ci_mac.py` 改动。
+- **自动化契约与回归测试**：
+  - 独立审查前全套 CI 契约测试（9 个测试文件）：`259 passed in 46.05s`；
+  - 修复 Finding #1 后：`NANO_TEST_BASE_REF=origin/develop pytest tests/contract/test_ci_mac.py tests/contract/test_ci_pr_diff_contract.py tests/contract/test_test_naming_and_size_contract.py -q` → `46 passed`；
+  - 同步 `origin/develop`（`bfab6cde4`）并归档后完整本地门禁复验（`ci_pr_diff.py` 自检清单 + `check_change_unit_archived.py` + `ci_change_scope.py` + `check_platform_parity.py` + `check_desktop_acceptance.py` + `./scripts/docs-check` + `check_source_size.py` + `ruff check .` + `ruff format --check`（本单全部 Python 文件）+ 全套 CI 契约 pytest）全部通过。
