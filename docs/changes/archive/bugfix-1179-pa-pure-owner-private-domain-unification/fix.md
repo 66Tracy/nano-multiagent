@@ -2,8 +2,8 @@
 
 ## Relations
 
-- Related: [feat-803-agent-project-permission-scope](../archive/feat-803-agent-project-permission-scope/design.md)
-- Spec: [docs/specs/gateway/personal-agent.md](../../specs/gateway/personal-agent.md)
+- Related: [feat-803-agent-project-permission-scope](../feat-803-agent-project-permission-scope/design.md)
+- Spec: [docs/specs/gateway/personal-agent.md](../../../specs/gateway/personal-agent.md)
 
 ## 原始报告
 
@@ -15,7 +15,7 @@
 
 > 很好啊，那就按这个方向去修吧，去做根治。
 
-（Agent 补充说明：上述第三句引用的问题为生产复盘确认的 P1 缺陷——DSH 个人助手在主人已绑定的飞书/微信 1:1 私聊中修改 `task_graph` 时，仍被强制送入独立 LLM 披露审核，违背 [docs/specs/gateway/personal-agent.md](../../specs/gateway/personal-agent.md) 的「纯主人私有域免审与跨圈强制审核」约束；用户批准按“统一 `PersonalActions` 目的地分类真源 + 补齐动作 × 目的地二维矩阵测试”的方向做根治。）
+（Agent 补充说明：上述第三句引用的问题为生产复盘确认的 P1 缺陷——DSH 个人助手在主人已绑定的飞书/微信 1:1 私聊中修改 `task_graph` 时，仍被强制送入独立 LLM 披露审核，违背 [docs/specs/gateway/personal-agent.md](../../../specs/gateway/personal-agent.md) 的「纯主人私有域免审与跨圈强制审核」约束；用户批准按“统一 `PersonalActions` 目的地分类真源 + 补齐动作 × 目的地二维矩阵测试”的方向做根治。）
 
 ## 现象 / 复现
 
@@ -34,7 +34,7 @@
 
 ### 原始设计意图与引入记录
 
-- **功能引入 unit / commit**：[feat-803-agent-project-permission-scope](../archive/feat-803-agent-project-permission-scope/design.md)（commit `f89038da2` `feat(im,pa): implement project agent permission scope and PA disclosure review`）。
+- **功能引入 unit / commit**：[feat-803-agent-project-permission-scope](../feat-803-agent-project-permission-scope/design.md)（commit `f89038da2` `feat(im,pa): implement project agent permission scope and PA disclosure review`）。
 - **原始设计意图**：`feat-803/design.md` Key Decision #4 明确要求：
   - `PersonalAgents` 暴露统一判断 `pureOwnerPrivateDestination(b, destination)`，覆盖「主人 1:1 私聊（Web 及已绑定飞书/微信主人私聊）」和「仅含主人 + 同主人 `owner_only` Agent 的原生私有会话」。
   - `PersonalActions.prepareChecked` 对纯主人私有域的消息和 `args.task` 变更免除独立披露审核；非 Web 主人私聊的纯主人私有域在服务端直接提交并返回 `{ state: 'confirmed', ... }`，而与同主人 `project`/`team` Agent、外部同事或外部群的交互仍强制独立审核。
