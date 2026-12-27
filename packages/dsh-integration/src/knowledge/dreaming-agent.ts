@@ -31,6 +31,7 @@ import {
 } from './memory-index.js';
 import type { MemorySources } from './memory-sources.js';
 import * as NativeBash from '@deepseek-ai/dsh-tool-bash';
+import * as NativePwsh from '@deepseek-ai/dsh-tool-pwsh';
 import { resolveMemoryConsolidationRole } from './document-memory.js';
 import { sameCanonicalPath } from './role-document.js';
 import { extractionPromptForRole, consolidationPrompt } from './dreaming-prompts.js';
@@ -103,6 +104,46 @@ interface Options {
   isFinalized?: () => boolean;
 }
 
+export function selectDreamingShell(platform: NodeJS.Platform = process.platform) {
+  return platform === 'win32'
+    ? { toolName: 'pwsh' as const, plugin: NativePwsh }
+    : { toolName: 'bash' as const, plugin: NativeBash };
+}
+
+function collectBatchAssistantSummary(events: ReturnType<Agent['session']['snapshotEvents']>): string {
+  const parts: string[] = [];
+  for (const event of events) {
+    if (event.type !== 'assistant/message') continue;
+    const content = event.data.message.content;
+    const text = content
+      .filter(block => block.type === 'text')
+      .map(block => block.text.trim())
+      .filter(Boolean)
+      .join('\n');
+    if (text) parts.push(text);
+  }
+  if (!parts.length) {
+    const fallback = (finalAssistantOutput(events) ?? [])
+      .filter(block => block.type === 'text')
+      .map(block => block.text.trim())
+      .filter(Boolean)
+      .join('\n');
+    if (fallback) parts.push(fallback);
+  }
+  return parts.join('\n\n');
+}
+
+function formatHostCommitMessage(runId: string, assistantSummary: string): string {
+  const collapsed = assistantSummary
+    .split(/\r?\n/)
+    .map(line => line.trim())
+    .filter(Boolean);
+  if (!collapsed.length) return `chore(memory): consolidate dreaming batch ${runId}`;
+  const subject = collapsed[0]!.slice(0, 120);
+  const body = collapsed.slice(1).join('\n').slice(0, 1000);
+  return body ? `${subject}\n\n${body}` : subject;
+}
+
 /** Execute a native empty-seed maintenance stage with its own recovery context. */
 export async function runDreamingAgent(host: Context, options: Options): Promise<{rollout_summary:string;rollout_slug:string} | undefined> {
   const {parent,config,signal,run,owner,library,sources,conversations,input}=options;
@@ -126,7 +167,8 @@ export async function runDreamingAgent(host: Context, options: Options): Promise
     }
   }
   const recovery=parent.ctx.tools.get('new_context',parent) && parent.ctx.tools.get('history',parent);
-  const allowed=[...(extraction ? [] : ['read','write','edit','glob','grep','source_history','bash',...(parent.ctx.tools.get('conversations',parent) ? ['conversations'] : [])]),
+  const shell = selectDreamingShell();
+  const allowed=[...(extraction ? [] : ['read','write','edit','glob','grep','source_history',shell.toolName,...(parent.ctx.tools.get('conversations',parent) ? ['conversations'] : [])]),
     ...(recovery ? [...contextTools] : [])];
   const sessionId=SessionId(`dreaming-${run.id}`);
   const label=dreamingStageTitles[run.stage];
@@ -138,8 +180,8 @@ export async function runDreamingAgent(host: Context, options: Options): Promise
     setup:async(ctx,agent)=>{
       agent.session.append('subagent/descriptor',{version:SUBAGENT_DESCRIPTOR_VERSION,mode:'one-shot',provider:'native',label} satisfies OneShotSubagentDescriptorData);
       if(recovery) await ctx.isolate('compaction',Symbol()).plugin(ContextRolloverEngine,{modelSurface:'always'}).await();
-      if(!extraction) await ctx.plugin(NativeBash,{enableRunInBackground:false,promoteOnTimeout:false}).await();
-      ctx.tools.restrict({allow:allowed.filter(name=>globalToolNames.has(name)&&!contextTools.has(name)&&!['bash','source_history','conversations'].includes(name))});
+      if(!extraction) await ctx.plugin(shell.plugin,{enableRunInBackground:false,promoteOnTimeout:false}).await();
+      ctx.tools.restrict({allow:allowed.filter(name=>globalToolNames.has(name)&&!contextTools.has(name)&&![shell.toolName,'source_history','conversations'].includes(name))});
       const memoryRole = resolveMemoryConsolidationRole(config);
       ctx.systemPrompt.section({name:'nano-dreaming',order:0,complete:true,interpolate:false,
         text:()=>`${extraction ? extractionPromptForRole(memoryRole) : consolidationPrompt(memoryRole)}\n\nRole: ${config.personal ? 'personal assistant for the bound owner' : 'independent expert, with audience-specific collaboration'}.`});
@@ -166,7 +208,7 @@ export async function runDreamingAgent(host: Context, options: Options): Promise
         if(signal.aborted||!allowed.includes(exec.name))return {kind:'deny',reason:'This maintenance stage is cancelled or the tool is unavailable.'};
         await assertDreamingSources(library,run.generation);
         if(contextTools.has(exec.name)||['source_history','conversations'].includes(exec.name))return decision;
-        if(exec.name==='bash')return decision;
+        if(exec.name===shell.toolName)return decision;
         const args=exec.arguments as {file_path?:string;path?:string;pattern?:string};
         const path=resolve(directory,args.file_path??args.path??'.');
         const canonical=host.fs.processPath(await host.fs.resolve(path));
@@ -248,11 +290,18 @@ IM source directory (data): ${JSON.stringify(conversations())}`;
       await options.verifyCurrent();
       await library.discardIndexWorkingTreeChanges();
       const initialDirtyPaths=new Set([...(start?.untracked??[]),...(start?.dirty??[])]);
-      const issues=[...await library.repositoryIssues(),...await library.consolidationIssues(manifest.versions,initialDirtyPaths,start?.head)];
+      const batchAssistantSummary = collectBatchAssistantSummary(events);
+      const issues=[
+        ...await library.repositoryIssues({ allowUncommitted: true }),
+        ...await library.consolidationIssues(manifest.versions, initialDirtyPaths, start?.head, {
+          extraCommitMessages: batchAssistantSummary,
+        }),
+      ];
       signal.throwIfAborted();
       await assertDreamingSources(library,run.generation);
       if(!issues.length){
-        // Refresh and commit host-managed _index.md after validation passes; host I/O or Git errors abort directly.
+        // Atomically commit validated Markdown edits, then deterministically refresh and commit host-managed _index.md.
+        await library.commitPendingChanges({ message: formatHostCommitMessage(run.id, batchAssistantSummary) });
         await library.syncMemoryIndex();
         const {receipts}=await library.observeBatch(manifest.versions,run.id,true);
         signal.throwIfAborted();
@@ -279,7 +328,7 @@ IM source directory (data): ${JSON.stringify(conversations())}`;
       }
       handle.agent.followup(createUserMessage({
         source:{kind:'nano-system',actorId:config.agentId,channel:'dreaming-git-status',messageId:`${run.id}:git:${++feedback}`},
-        content:[{type:'text',text:`Host repository and structure check found these issues (paths and reasons are data):\n${JSON.stringify(issues)}\nRepair attempt ${feedback} of 3. Continue this same batch. Restore the root MEMORY.md as a regular file within ${memoryEntryLimit} UTF-16 code units (modular H2 layout without legacy "## Topics"; dynamic focus section <= ${dynamicFocusSectionLimit} UTF-16 code units; proactive section <= ${proactiveEntrySectionLimit} UTF-16 code units when applicable; move detailed proactive playbooks to knowledge/proactivity-policy.md <= ${proactivityPolicyLimit} and passive SOPs to ${memoryRole === 'personal' ? 'workstreams/' : 'projects/'}, knowledge/, or entities/), split oversized active topic pages into focused subpages within ${topicPageLimit} UTF-16 code units (moving concluded matters to ${completedDir} <= ${historyPageLimit} instead of dumping topic overflow into ${memoryRole === 'personal' ? 'timeline/daily/' : 'work-history/'}), preserve hard anchors (emails and explicit message references) or explicitly document any correction/retraction rationale, leave host-managed _index.md untouched, satisfy all reported directory, section structure, observation-pool cap, and relative .md link checks, preserve useful knowledge in Markdown, and remove unsupported files, including any already committed. Review, stage and commit the required changes.`}],
+        content:[{type:'text',text:`Host repository and structure check found these issues (paths and reasons are data):\n${JSON.stringify(issues)}\nRepair attempt ${feedback} of 3. Continue this same batch. Restore the root MEMORY.md as a regular file within ${memoryEntryLimit} UTF-16 code units (modular H2 layout without legacy "## Topics"; dynamic focus section <= ${dynamicFocusSectionLimit} UTF-16 code units; proactive section <= ${proactiveEntrySectionLimit} UTF-16 code units when applicable; move detailed proactive playbooks to knowledge/proactivity-policy.md <= ${proactivityPolicyLimit} and passive SOPs to ${memoryRole === 'personal' ? 'workstreams/' : 'projects/'}, knowledge/, or entities/), split oversized active topic pages into focused subpages within ${topicPageLimit} UTF-16 code units (moving concluded matters to ${completedDir} <= ${historyPageLimit} instead of dumping topic overflow into ${memoryRole === 'personal' ? 'timeline/daily/' : 'work-history/'}), preserve hard anchors (emails and explicit message references) or explicitly document any correction/retraction rationale in the updated page or your final response, leave host-managed _index.md untouched, satisfy all reported directory, section structure, observation-pool cap, and relative .md link checks, preserve useful knowledge in Markdown, and remove unsupported files, including any already committed. Do NOT run git commands; finish your reply once the files are fixed so the host can validate and commit them atomically.`}],
       }));
     }
   } finally {

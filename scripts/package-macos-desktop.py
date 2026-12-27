@@ -98,6 +98,17 @@ def main() -> None:
         action="store_true",
         help="Skip bundling CuaDriver seed archive (for offline test fixtures only)",
     )
+    parser.add_argument(
+        "--private-git-dir",
+        type=Path,
+        default=None,
+        help="Optional local prepared private Git directory for offline builds or tests",
+    )
+    parser.add_argument(
+        "--skip-private-git",
+        action="store_true",
+        help="Skip bundling private Git (for offline test fixtures only)",
+    )
     args = parser.parse_args()
 
     out_dir = args.out_dir.resolve()
@@ -168,6 +179,10 @@ def main() -> None:
             archive_cmd.extend(["--cua-driver-archive", str(args.cua_driver_archive)])
         if args.skip_cua_driver:
             archive_cmd.append("--skip-cua-driver")
+        if args.private_git_dir is not None:
+            archive_cmd.extend(["--private-git-dir", str(args.private_git_dir)])
+        if args.skip_private_git:
+            archive_cmd.append("--skip-private-git")
         archive_env = dict(os.environ)
         archive_env["CREWDEN_USAGE_WRITE_TOKEN"] = args.usage_write_token
         subprocess.run(archive_cmd, cwd=ROOT, check=True, env=archive_env)

@@ -24,10 +24,12 @@ from pathlib import Path
 # Direct execution and file-based imports both need the helper next to this script.
 if __package__ == "scripts":
     from . import desktop_archive_graph as graph
+    from . import private_git_bundle as private_git
 else:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     try:
         import desktop_archive_graph as graph
+        import private_git_bundle as private_git
     finally:
         sys.path.pop(0)
 
@@ -489,7 +491,7 @@ def write_tar_gz(
                 else:
                     stat = source.stat()
                     is_exec = bool(stat.st_mode & 0o111) or relative.endswith(
-                        (".exe", "bin/node", "spawn-helper")
+                        (".exe", "bin/node", "bin/git", "spawn-helper")
                     )
                     info.size = stat.st_size
                     info.mode = 0o755 if is_exec else 0o644
@@ -618,6 +620,17 @@ def main() -> None:
         action="store_true",
         help="Skip bundling CuaDriver seed archive (for offline test fixtures only)",
     )
+    parser.add_argument(
+        "--private-git-dir",
+        type=Path,
+        default=None,
+        help="Optional local prepared private Git directory for offline builds or tests",
+    )
+    parser.add_argument(
+        "--skip-private-git",
+        action="store_true",
+        help="Skip bundling private Git (for offline test fixtures only)",
+    )
     args = parser.parse_args()
     usage_defaults = usage_distribution_defaults(
         args.usage_receiver_url,
@@ -650,7 +663,11 @@ def main() -> None:
         "data_epoch": 1,
         "shell_protocol": cfg["shell_protocol"],
     }
-    nano_release_meta: dict[str, object] = {"version": version, **metadata}
+    nano_release_meta: dict[str, object] = {
+        "version": version,
+        **metadata,
+        **({} if args.skip_private_git else {"bundled_private_git": True}),
+    }
     if image := os.environ.get("CREWDEN_RELEASE_IM_IMAGE"):
         if not re.fullmatch(
             r"ghcr\.io/mrchen116/crewden-im@sha256:[a-f0-9]{64}", image
@@ -699,6 +716,28 @@ def main() -> None:
         )
 
     attach_platform_runtime_and_host(args.platform, app, runtime, node_root, ROOT)
+
+    if not args.skip_private_git:
+        if args.platform == "desktop-darwin-arm64":
+            min_macos = json.loads(
+                (ROOT / "apps/desktop/tauri.conf.json").read_text(encoding="utf-8")
+            )["bundle"]["macOS"]["minimumSystemVersion"]
+            runtime.update(
+                private_git.ensure_macos_private_git(
+                    args.cache_dir,
+                    min_macos,
+                    explicit_dir=args.private_git_dir,
+                    downloader=download_url_to_file,
+                )
+            )
+        else:
+            runtime.update(
+                private_git.ensure_windows_private_git(
+                    args.cache_dir,
+                    explicit_dir=args.private_git_dir,
+                    downloader=download_url_to_file,
+                )
+            )
 
     runtime["layout.mjs"] = ROOT / "packaging/desktop/layout.mjs"
     runtime.update(collect_files(pnpm_root, "tooling/node_modules/pnpm", foreign_parts))

@@ -5,12 +5,19 @@ import {tmpdir} from 'node:os';
 import {setTimeout as delay} from 'node:timers/promises';
 import {expect,it} from 'vitest';
 import {registerNoopTaskHosts} from './helpers/noop-task-hosts.js';
+import {selectDreamingShell} from '../src/knowledge/dreaming-agent.js';
+
+it('selects pwsh on win32 and bash on POSIX platforms for Dreaming maintenance', () => {
+  expect(selectDreamingShell('win32').toolName).toBe('pwsh');
+  expect(selectDreamingShell('darwin').toolName).toBe('bash');
+  expect(selectDreamingShell('linux').toolName).toBe('bash');
+});
 
 it.each(['timeout','cancel'])('stops native Dreaming Bash before finishing after %s',async mode=>{
   const {prepareProfile,RuntimeClient}=await import('../lib/client.js');
   const home=await mkdtemp(join(tmpdir(),'dreaming-bash-'));let client:InstanceType<typeof RuntimeClient>|undefined;
   const rootShell = process.platform === 'win32' ? 'pwsh' : 'bash';
-  // The maintenance tool is always named bash but executes via the platform sandbox.
+  // Dreaming follows DSH platform shell selection: pwsh on Windows, bash on POSIX.
   const command = process.platform === 'win32'
     ? "node -e \"require('fs').writeFileSync('.git/started','started');setTimeout(()=>require('fs').writeFileSync('late.md','late'),3000)\""
     : "printf started > .git/started; sleep 3; printf late > late.md";
@@ -19,7 +26,7 @@ import {appendFileSync,existsSync} from 'node:fs';
 export const inject=['llm','agents'];
 export function apply(ctx){
  ctx.on('tools/execute',async(exec,next)=>{
-  if(exec.name!=='bash'||${JSON.stringify(mode)}!=='cancel')return next();
+  if(exec.name!==${JSON.stringify(rootShell)}||${JSON.stringify(mode)}!=='cancel')return next();
   const timer=setInterval(()=>{
     if(existsSync(process.env.DSH_HOME+'/.nanoassistant/memory/.git/started')){
       clearInterval(timer);
@@ -32,7 +39,7 @@ export function apply(ctx){
   appendFileSync(process.env.DSH_HOME+'/requests.jsonl',JSON.stringify(r)+'\\n');
   let call;
   if(r.sessionId.startsWith('dreaming-')){
-   if(!r.messages.some(m=>m.toolCallId==='slow'))call=['bash',{description:'Check foreground command lifecycle under timeout',command:${JSON.stringify(command)},timeoutMs:${mode==='timeout'?1500:6000}},'slow'];
+   if(!r.messages.some(m=>m.toolCallId==='slow'))call=[${JSON.stringify(rootShell)},{description:'Check foreground command lifecycle under timeout',command:${JSON.stringify(command)},timeoutMs:${mode==='timeout'?1500:6000}},'slow'];
   }else{
    const input=r.messages.findLast(m=>m.source?.actorId==='owner');
    if(input?.source.messageId==='maintain'&&!r.messages.some(m=>m.toolCallId==='maintain'))call=['memory_maintenance',{action:'run',request_ref:'maintain'},'maintain'];
@@ -54,8 +61,13 @@ export function apply(ctx){
     const allRequests=(await readFile(join(home,'requests.jsonl'),'utf8')).trim().split('\n').map(line=>JSON.parse(line));
     const requests=allRequests.filter(r=>r.sessionId.startsWith('dreaming-'));
     expect(allRequests.find(r=>r.sessionId==='root').tools.find((tool:any)=>tool.name===rootShell).parameters.properties).toHaveProperty('run_in_background');
-    expect(requests[0].tools.find((tool:any)=>tool.name==='bash').parameters.properties).not.toHaveProperty('run_in_background');
-    expect(requests[0].tools.find((tool:any)=>tool.name==='bash').parameters.properties.timeoutMs.description).toContain('kills the command');
+    expect(requests[0].tools.find((tool:any)=>tool.name===rootShell).parameters.properties).not.toHaveProperty('run_in_background');
+    expect(requests[0].tools.find((tool:any)=>tool.name===rootShell).parameters.properties.timeoutMs.description).toContain('kills the command');
+    if (process.platform === 'win32') {
+      expect(requests[0].tools.find((tool:any)=>tool.name==='bash')).toBeUndefined();
+    } else {
+      expect(requests[0].tools.find((tool:any)=>tool.name==='pwsh')).toBeUndefined();
+    }
     const reviews=(await client.rpc.request('knowledge.facts',{}) as any).reviews;
     expect(reviews).toHaveLength(1);
     expect(reviews[0].status, reviews[0].summary).toBe(mode==='timeout'?'completed':'failed');
