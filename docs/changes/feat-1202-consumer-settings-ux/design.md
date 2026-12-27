@@ -173,11 +173,11 @@ flowchart TD
 
 | 服务 | 停止命令 | 启动命令 | 健康检查 |
 |---|---|---|---|
-| 隔离 E2E 全栈（`im-server` + `node` + Web 前端静态构建，固定日常阵容 `--profile daily`） | `./scripts/e2e-down.sh --wt /tmp/nano-e2e-1202` | `npm --prefix src/IM/frontend run build && ./scripts/e2e-up.sh --wt /tmp/nano-e2e-1202 --profile daily` | 读取 `/tmp/nano-e2e-1202/.e2e-runtime/state.json` 或终端输出的 `IM_URL`，执行 `curl -fsS "$IM_URL/health"` 返回 `200` |
+| 隔离 E2E 全栈（`im-server` + `node` + Web 前端静态构建，固定日常阵容 `--profile daily`） | `./scripts/e2e-down.sh --wt /Users/czj/Repos/nano-multiagent/.worktrees/feat-1202-consumer-settings-ux` | `npm --prefix src/IM/frontend run build && ./scripts/e2e-up.sh --wt /Users/czj/Repos/nano-multiagent/.worktrees/feat-1202-consumer-settings-ux --profile daily` | 读取 `.e2e-ports.env` 中的 `IM_URL`，执行 `curl -fsS "$IM_URL/health"` 返回 `200` |
 
 **Review 驱动方式**:
 1. `Group 1 (change-code-review)` 在 `/Users/czj/Repos/nano-multiagent/.worktrees/feat-1202-consumer-settings-ux` 中核对 `git diff unit/feat-1188-calm-commercial-palette...HEAD`、前端全量 Vitest 与构建结果、色板及五端门禁脚本输出。
-2. `Group 2 (frontend-experience-review)` 直接连接上述存活的隔离 `--profile daily` Web 入口（使用 `/tmp/nano-e2e-1202/.e2e-daily.json` 中的测试车主账号登录，通过 SPA 路由切换保持单条 `/im/ws` 连接避免重连限流），在 `1280×800` 与 `900×640` 视口逐页实测设置中心 6 个子页与 Agent 设置页；所有独立审查与关键旅程录屏完成前不得执行 `e2e-down.sh`。
+2. `Group 2 (frontend-experience-review)` 直接连接上述存活的隔离 `--profile daily` Web 入口（使用 `.e2e-ports.env` 中的 `IM_URL` 与 `.e2e-daily.json` 中的测试账号 `nano` / `nano1234` 登录，通过 SPA 路由切换保持单条 `/im/ws` 连接避免重连限流），在 `1280×800` 与 `900×640` 视口逐页实测设置中心 6 个子页与 Agent 设置页；所有独立审查与关键旅程录屏完成前不得执行 `e2e-down.sh`。
 
 **验收前置**: 无（复用本地 `--profile daily` 自动种子化的多模型服务与日常 Agent 阵容，无需外部私有账号或付费凭据）。
 

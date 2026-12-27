@@ -1,6 +1,7 @@
 import { ChevronDown, ChevronRight, ChevronUp } from 'lucide-react';
 import type { ReactNode } from 'react';
 import type { CatalogProvider, ServiceModel } from '../../onboarding/onboarding-api';
+import { humanizeModelLabel } from './humanize-model-label';
 import { ModelIdCombobox, ModelSelect } from './model-select';
 import {
   GEMINI_REASONING_EFFORT_LEVELS,
@@ -101,8 +102,9 @@ export function CompactModelRow({
   const trimmedDisplay = model.display_name?.trim() ?? '';
   const trimmedId = model.id.trim();
   const primaryTitle =
-    trimmedDisplay || trimmedId || text('新模型（待填写 ID）', 'New model (enter ID)');
-  const showSecondaryId = Boolean(trimmedDisplay && trimmedId && trimmedDisplay !== trimmedId);
+    (trimmedDisplay ? humanizeModelLabel(trimmedDisplay) : humanizeModelLabel(trimmedId)) ||
+    text('新模型（待填写 ID）', 'New model (enter ID)');
+  const showSecondaryId = Boolean(trimmedId && primaryTitle !== trimmedId);
   const hasImage = model.input?.includes('image') ?? false;
   const contextTag = formatContextBadge(model.context_window);
   const effectiveCapOpen = capOpen || Boolean(reasoningErr);

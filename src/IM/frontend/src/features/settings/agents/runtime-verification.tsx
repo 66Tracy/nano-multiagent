@@ -26,7 +26,7 @@ export function runtimeSummaryParts(candidate: Candidate, entries: readonly Work
   const engine = runtime === "dsh" ? text("内置 API", "Built-in API") : cliRuntimeLabel(runtime, entry);
   const model = candidate.default_model || (runtime === "dsh" ? platformDefault : entry?.default_model);
   const explicitDisplay = entry?.models?.find(item => item.id === model)?.display_name;
-  const modelName = explicitDisplay || humanizeModelLabel(model) || text("默认模型", "Default model");
+  const modelName = humanizeModelLabel(explicitDisplay || model) || text("默认模型", "Default model");
   return { engine, modelName };
 }
 
