@@ -53,6 +53,7 @@ internal static class DesktopGatewayHost {
     }
     static readonly string Package = Path.GetFullPath(Path.Combine(Path.GetDirectoryName(Exe), @"..\..\.."));
     static readonly SecurityIdentifier User = WindowsIdentity.GetCurrent().User;
+    static readonly SecurityIdentifier TokenOwner = WindowsIdentity.GetCurrent().Owner;
     static readonly UTF8Encoding Utf8 = new UTF8Encoding(false);
     static readonly JavaScriptSerializer Json = new JavaScriptSerializer();
     const long MaxLogBytes = 10L * 1024 * 1024;
@@ -153,6 +154,7 @@ internal static class DesktopGatewayHost {
                             if (call.ArgPid != "0" || standalone.GetInstances(0).Count != 0) {
                                 try { Request(StandaloneKey(config), WindowsPipeCall.Stop(call.ArgPid, call.ArgBirth)); }
                                 catch (TimeoutException) { }
+                                catch (IOException) { }
                                 for (int i = 0; i < 100 && standalone.GetInstances(0).Count != 0; i++) Thread.Sleep(100);
                             }
                             standalone.Stop(0);
@@ -162,9 +164,10 @@ internal static class DesktopGatewayHost {
                     if (call.ArgPid != "0" || (task != null && task.GetInstances(0).Count != 0)) {
                         try {
                             Request(pipeKey, WindowsPipeCall.Stop(call.ArgPid, call.ArgBirth));
-                        } catch (TimeoutException) {
-                            if (task != null) throw;
+                        } catch (Exception ex) {
+                            if (!(ex is TimeoutException || ex is IOException)) throw;
                             TerminateMatchingProcess(call.ArgPid, call.ArgBirth);
+                            if (task != null) task.Stop(0);
                         }
                         for (int i = 0; i < 100 && task != null && task.GetInstances(0).Count != 0; i++) Thread.Sleep(100);
                         if (task != null && task.GetInstances(0).Count != 0) throw new Exception("Windows desktop gateway task did not finish");
@@ -188,7 +191,10 @@ internal static class DesktopGatewayHost {
                         if (File.Exists(fence)) throw new Exception("Desktop is exiting");
                         dynamic started = task.Run(origin);
                         // A concurrent stop may have observed no instance before task.Run.
-                        if (File.Exists(fence)) started.Stop();
+                        if (File.Exists(fence)) {
+                            if (started != null) started.Stop();
+                            else task.Stop(0);
+                        }
                     }
                     call.Write(enable ? "enabled" : "disabled"); return 0;
                 default: throw new Exception("Unknown DesktopGatewayHost command");
@@ -210,6 +216,19 @@ internal static class DesktopGatewayHost {
         }
     }
 
+    static bool IsAcceptedInstallOwner(SecurityIdentifier owner) {
+        if (owner == null) return false;
+        return User.Equals(owner) || (TokenOwner != null && TokenOwner.Equals(owner));
+    }
+
+    static bool HasCrewdenDesktopMarkers(string dirPath) {
+        return File.Exists(Path.Combine(dirPath, "CrewdenDesktop.exe")) ||
+            File.Exists(Path.Combine(dirPath, "DesktopGatewayHost.exe")) ||
+            Directory.Exists(Path.Combine(dirPath, "data", "desktop")) ||
+            Directory.Exists(Path.Combine(dirPath, "data", "nano")) ||
+            Directory.Exists(Path.Combine(dirPath, "data", "webview"));
+    }
+
     // The program and its data both need a private parent on shared local drives.
     static void PrepareInstall(DirectoryInfo dir, DirectorySecurity acl) {
         ValidateInstallPathLength(dir.FullName, WindowsLongPathsEnabled());
@@ -219,22 +238,27 @@ internal static class DesktopGatewayHost {
         if (!dir.Exists) {
             dir.Create(acl);
         } else {
-            // Never replace permissions on an unrelated folder. A private directory
-            // left by an uninstall (containing data/) or an interrupted PrepareInstall (empty) may be reused.
-            if ((dir.Attributes & FileAttributes.ReparsePoint) != 0 ||
-                !User.Equals(dir.GetAccessControl().GetOwner(typeof(SecurityIdentifier))))
+            // Never replace permissions on an unrelated non-empty folder. Allow completely empty
+            // user/admin-owned folders (e.g. Browse -> Make New Folder) and existing Crewden Desktop
+            // folders (preserving data\ across uninstall/reinstall, including elevated installs).
+            if ((dir.Attributes & FileAttributes.ReparsePoint) != 0)
                 throw new IOException("Expected a dedicated user folder");
-            if (dir.GetAccessControl().GetSecurityDescriptorSddlForm(AccessControlSections.Access) !=
-                acl.GetSecurityDescriptorSddlForm(AccessControlSections.Access))
-                throw new IOException("Folder already in use");
-            bool reusable = Directory.Exists(Path.Combine(dir.FullName, "data"));
-            if (!reusable) {
-                using (var entries = Directory.EnumerateFileSystemEntries(dir.FullName).GetEnumerator()) {
-                    reusable = !entries.MoveNext();
-                }
+            var currentAcl = dir.GetAccessControl(AccessControlSections.Owner | AccessControlSections.Access);
+            var owner = currentAcl.GetOwner(typeof(SecurityIdentifier)) as SecurityIdentifier;
+            if (!IsAcceptedInstallOwner(owner))
+                throw new IOException("Expected a dedicated user folder");
+            bool isEmpty;
+            using (var entries = Directory.EnumerateFileSystemEntries(dir.FullName).GetEnumerator()) {
+                isEmpty = !entries.MoveNext();
             }
+            string expectedSddl = acl.GetSecurityDescriptorSddlForm(AccessControlSections.Access);
+            bool aclMatches = currentAcl.GetSecurityDescriptorSddlForm(AccessControlSections.Access) == expectedSddl;
+            bool reusable = isEmpty || HasCrewdenDesktopMarkers(dir.FullName) ||
+                (aclMatches && Directory.Exists(Path.Combine(dir.FullName, "data")));
             if (!reusable)
                 throw new IOException("Folder already in use");
+            if (!aclMatches)
+                dir.SetAccessControl(acl);
         }
         using (File.Create(Path.Combine(dir.FullName, Path.GetRandomFileName()), 4096, FileOptions.DeleteOnClose)) {}
     }
@@ -327,16 +351,10 @@ internal static class DesktopGatewayHost {
             dynamic task = FindTask(folder, update);
             if (task != null && task.GetInstances(0).Count != 0) throw new IOException("Desktop update still running");
         }
-        if (!uninstall) {
-            // Existing shells understand --stop. Check for active updates before
-            // draining the gateway they may still be using for their handoff.
-            using (var stop = Process.Start(new ProcessStartInfo(shell, "--stop") {UseShellExecute = false, CreateNoWindow = true})) {
-                stop.WaitForExit();
-                if (stop.ExitCode != 0) throw new IOException("Could not stop the installed desktop");
-            }
-        } else if (!String.IsNullOrEmpty(shell) && File.Exists(shell)) {
+        if (!String.IsNullOrEmpty(shell) && File.Exists(shell)) {
             // Allow up to 35s (above Desktop's 30s internal shutdown deadline) for Solo IM,
             // Tailscale serve, and pending token rotation to drain before falling back to Kill().
+            // Wrap both overwrite and uninstall so a corrupted/hanging shell cannot wedge repair.
             try {
                 using (var stop = Process.Start(new ProcessStartInfo(shell, "--stop") {UseShellExecute = false, CreateNoWindow = true})) {
                     if (stop != null && !stop.WaitForExit(35000)) {
@@ -346,20 +364,22 @@ internal static class DesktopGatewayHost {
             } catch { }
         }
         // Stop the tray supervisor first so it cannot recreate a gateway task.
-        foreach (var process in Process.GetProcessesByName(Path.GetFileNameWithoutExtension(shell))) {
-            using (process) {
-                try {
-                    if (!String.Equals(process.MainModule.FileName, shell, StringComparison.OrdinalIgnoreCase)) continue;
-                } catch (InvalidOperationException) { continue; } // Process exited between enumeration and inspection.
-                catch (Win32Exception ex) {
-                    // 5=ACCESS_DENIED, 299=PARTIAL_COPY (32/64-bit or exiting), 87=INVALID_PARAMETER (exited).
-                    if (ex.NativeErrorCode == 5 || ex.NativeErrorCode == 299 || ex.NativeErrorCode == 87) continue;
-                    throw;
+        if (!String.IsNullOrEmpty(shell)) {
+            foreach (var process in Process.GetProcessesByName(Path.GetFileNameWithoutExtension(shell))) {
+                using (process) {
+                    try {
+                        if (!String.Equals(process.MainModule.FileName, shell, StringComparison.OrdinalIgnoreCase)) continue;
+                    } catch (InvalidOperationException) { continue; } // Process exited between enumeration and inspection.
+                    catch (Win32Exception ex) {
+                        // 5=ACCESS_DENIED, 299=PARTIAL_COPY (32/64-bit or exiting), 87=INVALID_PARAMETER (exited).
+                        if (ex.NativeErrorCode == 5 || ex.NativeErrorCode == 299 || ex.NativeErrorCode == 87) continue;
+                        throw;
+                    }
+                    try {
+                        process.Kill();
+                        if (!process.WaitForExit(10000)) throw new IOException("Desktop shell did not stop");
+                    } catch (InvalidOperationException) { }
                 }
-                try {
-                    process.Kill();
-                    if (!process.WaitForExit(10000)) throw new IOException("Desktop shell did not stop");
-                } catch (InvalidOperationException) { }
             }
         }
         foreach (string name in InstalledTasks(folder, versions, false)) {
@@ -367,7 +387,7 @@ internal static class DesktopGatewayHost {
             if (uninstall) task.Enabled = false;
             if (task.GetInstances(0).Count != 0) {
                 try { Request("crewden-desktop-host-" + name.Substring("CrewdenDesktop-".Length), WindowsPipeCall.Stop("0", "")); }
-                catch (TimeoutException) { } // A host still starting has no pipe yet.
+                catch (Exception) { } // A host still starting or closing its pipe still falls through to task.Stop(0).
                 task.Stop(0); // Closing the host's job handle also terminates remaining children.
                 for (int i = 0; i < 100 && task.GetInstances(0).Count != 0; i++) Thread.Sleep(100);
                 if (task.GetInstances(0).Count != 0) throw new IOException("Desktop gateway did not stop");
@@ -581,21 +601,53 @@ internal static class DesktopGatewayHost {
         Environment.SetEnvironmentVariable("NO_PROXY", noProxy);
         Environment.SetEnvironmentVariable("no_proxy", noProxy);
     }
-    static void ApplyDesktopHostEnv(string package) {
-        Environment.SetEnvironmentVariable("CREWDEN_DESKTOP_MANAGED", "1");
-        if (String.IsNullOrEmpty(Environment.GetEnvironmentVariable("CREWDEN_DESKTOP_HOME"))) {
-            string candidate = Path.GetFullPath(Path.Combine(package, @"..\.."));
-            if (Directory.Exists(Path.Combine(candidate, "versions")))
-                Environment.SetEnvironmentVariable("CREWDEN_DESKTOP_HOME", candidate);
+    static string ResolveDesktopHomeForProxy(string package, string config) {
+        string existing = Environment.GetEnvironmentVariable("CREWDEN_DESKTOP_HOME");
+        if (!String.IsNullOrEmpty(existing)) return existing;
+        string candidate = Path.GetFullPath(Path.Combine(package, @"..\.."));
+        if (Directory.Exists(Path.Combine(candidate, "versions"))) return candidate;
+        // Under --dev-repo-root, package is the repo root (no sibling versions\); derive
+        // sibling desktop\ from `<root>\nano\connections\<id>\config.yaml`.
+        string configDir = !String.IsNullOrEmpty(config) ? Path.GetDirectoryName(config) : null;
+        if (!String.IsNullOrEmpty(configDir)) {
+            string siblingDesktop = Path.GetFullPath(Path.Combine(configDir, @"..\..\..\desktop"));
+            if (File.Exists(Path.Combine(siblingDesktop, "proxy-broker.json")) ||
+                Directory.Exists(Path.Combine(siblingDesktop, "versions")))
+                return siblingDesktop;
+            string legacyNano = Path.GetFullPath(Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".nanoassistant", "connections"));
+            if (configDir.StartsWith(legacyNano + "\\", StringComparison.OrdinalIgnoreCase)) {
+                string defaultDesktop = Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "CrewdenDesktop");
+                if (File.Exists(Path.Combine(defaultDesktop, "proxy-broker.json")))
+                    return defaultDesktop;
+            }
         }
+        string data = InstalledDataRoot();
+        if (!String.IsNullOrEmpty(data) && !String.IsNullOrEmpty(configDir)) {
+            string dataNano = Path.GetFullPath(Path.Combine(data, "nano"));
+            if (configDir.StartsWith(dataNano + "\\", StringComparison.OrdinalIgnoreCase)) {
+                string dataDesktop = Path.Combine(data, "desktop");
+                if (File.Exists(Path.Combine(dataDesktop, "proxy-broker.json")) ||
+                    Directory.Exists(Path.Combine(dataDesktop, "versions")))
+                    return dataDesktop;
+            }
+        }
+        return null;
+    }
+    static void ApplyDesktopHostEnv(string package, string config) {
+        Environment.SetEnvironmentVariable("CREWDEN_DESKTOP_MANAGED", "1");
+        string desktopHome = ResolveDesktopHomeForProxy(package, config);
+        if (!String.IsNullOrEmpty(desktopHome) && String.IsNullOrEmpty(Environment.GetEnvironmentVariable("CREWDEN_DESKTOP_HOME")))
+            Environment.SetEnvironmentVariable("CREWDEN_DESKTOP_HOME", desktopHome);
         string data = InstalledDataRoot();
         if (data != null && Environment.GetEnvironmentVariable("NANO_INSTALL_ROOT") == null)
             Environment.SetEnvironmentVariable("NANO_INSTALL_ROOT", Path.Combine(data, "nano"));
-        ApplyDesktopProxyBrokerEnv(Environment.GetEnvironmentVariable("CREWDEN_DESKTOP_HOME"));
+        ApplyDesktopProxyBrokerEnv(desktopHome);
     }
     static int Worker(string config, string operation, string package) {
         Guid opId = Guid.Parse(operation);
-        ApplyDesktopHostEnv(package);
+        ApplyDesktopHostEnv(package, config);
         var start = new ProcessStartInfo(Path.Combine(package, @"runtime\node.exe"),
             Quote(Path.Combine(package, @"apps\node\lib\update-worker.js")) + " " + Quote(config) + " " + opId.ToString()) {
             UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = package,
@@ -619,35 +671,72 @@ internal static class DesktopGatewayHost {
         }
     }
     static Dictionary<string, object> Read(string folder, string file) {
+        if (String.IsNullOrEmpty(folder)) return null;
         string path = Path.Combine(folder, file);
-        try { return Json.Deserialize<Dictionary<string, object>>(File.ReadAllText(path)); }
-        catch (FileNotFoundException) { return null; }
+        for (int attempt = 0; attempt < 5; attempt++) {
+            try {
+                using (var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                using (var reader = new StreamReader(stream, Utf8)) {
+                    return Json.Deserialize<Dictionary<string, object>>(reader.ReadToEnd());
+                }
+            } catch (FileNotFoundException) {
+                return null;
+            } catch (DirectoryNotFoundException) {
+                return null;
+            } catch (ArgumentException) {
+                return null;
+            } catch (InvalidOperationException) {
+                return null;
+            } catch (IOException) {
+                if (attempt == 4) return null;
+                Thread.Sleep(25 * (attempt + 1));
+            }
+        }
+        return null;
+    }
+    static string GetString(Dictionary<string, object> dict, string key) {
+        object val;
+        return dict != null && dict.TryGetValue(key, out val) ? val as string : null;
+    }
+    static bool TryGetInt64(Dictionary<string, object> dict, string key, out long result) {
+        result = 0;
+        object val;
+        if (dict == null || !dict.TryGetValue(key, out val) || val == null) return false;
+        try { result = Convert.ToInt64(val, CultureInfo.InvariantCulture); return true; }
+        catch { return false; }
     }
     static string SelectedPackage(string config) {
         string folder = Path.GetDirectoryName(config);
         var active = Read(folder, ".desktop-active.json");
         var change = Read(folder, ".desktop-switch.json");
-        string sha = null;
-        if (active != null && active.ContainsKey("sha256") && active["sha256"] is string)
-            sha = (string)active["sha256"];
-        else if (change != null && change.ContainsKey("previous_sha256") && change["previous_sha256"] is string)
-            sha = (string)change["previous_sha256"];
-        else
-            sha = Path.GetFileName(Package);
+        string sha = GetString(active, "sha256") ?? GetString(change, "previous_sha256") ?? Path.GetFileName(Package);
 
         if (change != null) {
             var lease = Read(folder, ".node-update.json");
-            if (lease != null && Equals(change["operation_id"], lease["operation_id"]) &&
-                Equals(change["worker_birth"], lease["worker_birth"]) && Equals(change["worker_pid"], lease["worker_pid"]) &&
-                Birth(Convert.ToInt32(lease["worker_pid"])) == (string)lease["worker_birth"] &&
-                DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - Convert.ToInt64(lease["heartbeat"]) < 15000 &&
-                (Equals(lease["state"], "switching") || Equals(lease["state"], "verifying")))
-                sha = (string)change["target_sha256"];
+            long changePid, leasePid, heartbeat;
+            string changeOp = GetString(change, "operation_id");
+            string leaseOp = GetString(lease, "operation_id");
+            string changeBirth = GetString(change, "worker_birth");
+            string leaseBirth = GetString(lease, "worker_birth");
+            string leaseState = GetString(lease, "state");
+            string targetSha = GetString(change, "target_sha256");
+            if (lease != null && !String.IsNullOrEmpty(changeOp) && changeOp == leaseOp &&
+                !String.IsNullOrEmpty(changeBirth) && changeBirth == leaseBirth &&
+                !String.IsNullOrEmpty(targetSha) &&
+                TryGetInt64(change, "worker_pid", out changePid) &&
+                TryGetInt64(lease, "worker_pid", out leasePid) &&
+                changePid == leasePid && leasePid > 0 && leasePid <= Int32.MaxValue &&
+                TryGetInt64(lease, "heartbeat", out heartbeat) &&
+                Birth((int)leasePid) == leaseBirth &&
+                DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - heartbeat < 15000 &&
+                (leaseState == "switching" || leaseState == "verifying"))
+                sha = targetSha;
         }
+        string activeVersionRoot = GetString(active, "version_root");
         if (sha != null && Regex.IsMatch(sha, @"\A[a-f0-9]{64}\z")) {
             string versionsDir = Path.GetDirectoryName(Package);
-            if (active != null && active.ContainsKey("version_root") && active["version_root"] is string && ((string)active["version_root"]).Length > 0) {
-                string candidateParent = Path.GetDirectoryName(StripVerbatimPrefix((string)active["version_root"]));
+            if (!String.IsNullOrEmpty(activeVersionRoot)) {
+                string candidateParent = Path.GetDirectoryName(StripVerbatimPrefix(activeVersionRoot));
                 if (!String.IsNullOrEmpty(candidateParent) && Directory.Exists(candidateParent)) versionsDir = candidateParent;
             }
             string selected = Path.Combine(versionsDir, sha);
@@ -655,8 +744,8 @@ internal static class DesktopGatewayHost {
                 throw new Exception("Desktop Windows release has not finished preparation");
             return selected;
         }
-        if (active != null && active.ContainsKey("version_root") && active["version_root"] is string) {
-            string root = StripVerbatimPrefix((string)active["version_root"]);
+        if (!String.IsNullOrEmpty(activeVersionRoot)) {
+            string root = StripVerbatimPrefix(activeVersionRoot);
             if (!String.IsNullOrEmpty(root) && File.Exists(Path.Combine(root, @"apps\node\lib\cli.js")))
                 return root;
         }
@@ -668,7 +757,8 @@ internal static class DesktopGatewayHost {
         IntPtr handle = OpenProcess(0x101000, false, pid);
         if (handle == IntPtr.Zero) {
             int error = Marshal.GetLastWin32Error();
-            if (error == 87) return "";
+            // 87=ERROR_INVALID_PARAMETER (exited), 5=ERROR_ACCESS_DENIED (PID reused by SYSTEM/elevated/PPL).
+            if (error == 87 || error == 5) return "";
             throw new Win32Exception(error);
         }
         try {
@@ -712,7 +802,7 @@ internal static class DesktopGatewayHost {
     }
     static int Serve(string config, string taskKey, string pipeKey, int grace, string encodedOrigin) {
         string package = SelectedPackage(config);
-        ApplyDesktopHostEnv(package);
+        ApplyDesktopHostEnv(package, config);
         string node = ResolveNodeBinary(package);
         string args = Quote(node) + " " + Quote(Path.Combine(package, @"apps\node\lib\cli.js")) + " --foreground --config " + Quote(config);
         if (!String.IsNullOrEmpty(encodedOrigin) && encodedOrigin != "-" && encodedOrigin != "$(Arg0)")
@@ -768,6 +858,8 @@ internal static class DesktopGatewayHost {
                     var runTimer = Stopwatch.StartNew();
                     lock (gate) {
                         if (graceful.WaitOne(0)) break;
+                        // Refresh proxy-broker.json env on every spawn so dead ports are never reused.
+                        ApplyDesktopHostEnv(package, config);
                         child = new GatewayJob(node, args, package, Path.Combine(Path.GetDirectoryName(config), "gateway.log"));
                     }
                     try { child.Wait(); }
