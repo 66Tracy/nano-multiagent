@@ -225,8 +225,8 @@
   transition: transform .1s ease, box-shadow .1s ease, background-color .14s ease;
 }
 .model-subscription-submit:active:not(:disabled) {
-  transform: translateY(2px);
-  box-shadow: 0 1px 0 #48289b;
+  transform: translateY(1px);
+  box-shadow: none;
 }
 .model-entry-fields .model-remove { margin-bottom: 14px; padding: 8px 5px; border: 0; color: var(--im-text-muted); background: transparent; font-size: 18px; }
 .model-services details { margin-top: 12px; }

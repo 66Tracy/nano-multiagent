@@ -115,7 +115,7 @@ function SourceRecentEvents({ agentId, sourceId }: { agentId: string; sourceId: 
               <span
                 className={
                   item.delivery_mode === "immediate_wake"
-                    ? "rounded-full bg-purple-50 px-2 py-0.5 text-[11px] font-medium text-purple-700"
+                    ? "rounded-full bg-[var(--im-tint)] px-2 py-0.5 text-[11px] font-medium text-[var(--im-text)]"
                     : "rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-600"
                 }
               >
@@ -506,7 +506,7 @@ export function AgentEventSourcesPanel({
                     data-testid={`event-source-type-${type}`}
                     className={`rounded-xl border p-3 text-left transition ${
                       selected
-                        ? "border-[var(--im-action)] bg-purple-50/60"
+                        ? "border-[var(--im-action)] bg-[var(--im-tint-surface)]"
                         : "border-slate-200 bg-white hover:border-slate-300"
                     }`}
                     onClick={() => {

@@ -54,6 +54,11 @@ DEEP_PURPLE_EXEMPTIONS: tuple[tuple[str, str | None, str], ...] = (
         "--iui-badge-purple:",
         "Open Intelligent UI 徽章分类色，与 --iui-purple 同属数据分类调色板",
     ),
+    (
+        "features/chat/interactive/open-intelligent-ui/components/theme.css",
+        "--iui-chart-3:",
+        "Open Intelligent UI 图表数据第 3 分类色，不是品牌或交互色",
+    ),
     ("startup_page.rs", 'path fill="#6B43D8"', "Desktop 启动页 logo，属品牌标识清单"),
 )
 
@@ -194,9 +199,11 @@ def find_colors(text: str) -> list[tuple[str, Color]]:
 
 
 def is_deep_purple(color: Color) -> bool:
-    """Deep/high-saturation purple that reads as a solid fill (design 决策 5)."""
+    """Deep or glaring high-saturation purple that reads as a solid/electric fill (design 决策 5)."""
     hue, sat, light = color.hsl()
-    return 245.0 <= hue <= 300.0 and sat >= 0.30 and light <= 0.62 and color.a >= 0.35
+    if not (244.9 <= hue <= 300.0 and color.a >= 0.35):
+        return False
+    return (sat >= 0.30 and light <= 0.62) or (sat >= 0.60 and light <= 0.70)
 
 
 SHADOW_DECL_RE = re.compile(
@@ -205,11 +212,44 @@ SHADOW_DECL_RE = re.compile(
 DROP_SHADOW_RE = re.compile(r"drop-shadow\([^()]*(?:\([^()]*\)[^()]*)*\)")
 TW_SHADOW_RE = re.compile(r"\b(?:drop-)?shadow-\[[^\]]*\]")
 SHADOW_OVERLAY_VAR_RE = re.compile(r"--[\w-]*(?:shadow|overlay)[\w-]*\s*:[^;{}]*", re.IGNORECASE)
+TW_PURPLE_UTIL_RE = re.compile(
+    r"\b(?:bg|text|border|ring|accent|from|to|via)-(?:purple|violet)-\d{2,3}(?:/\d{1,3})?\b"
+)
+
+
+def _is_zero_blur_offset_shadow_layer(layer: str) -> bool:
+    """Non-inset zero-blur layer with ≥1px offset (e.g. `0 1px 0 #4b2a9d` press-lip)."""
+    s = layer.strip().strip("'\"`").replace("_", " ")
+    if not s or "inset" in s.split():
+        return False
+    color_free = s
+    for token, _ in find_colors(s):
+        color_free = color_free.replace(token, " ")
+    color_free = re.sub(r"var\([^()]*\)", " ", color_free)
+    lengths = [px for px in (_to_px(t) for t in color_free.split()) if px is not None]
+    if len(lengths) < 2:
+        return False
+    x, y = lengths[0], lengths[1]
+    blur = lengths[2] if len(lengths) > 2 else 0.0
+    return (abs(x) >= 1 or abs(y) >= 1) and blur == 0
+
+
+def _strip_soft_shadow_decl(match: re.Match[str]) -> str:
+    """Blank blurred/0-offset/inset shadows, but preserve non-inset zero-blur press-lips."""
+    decl = match.group(0)
+    if re.match(r"(?:box-shadow|boxShadow)\s*:", decl, re.IGNORECASE):
+        _, _, val = decl.partition(":")
+        kept = [layer for layer in _split_top_level(val) if _is_zero_blur_offset_shadow_layer(layer)]
+        if kept:
+            return "box-shadow: " + ", ".join(kept)
+    return re.sub(r"[^\n]", " ", decl)
 
 
 def strip_exempt_contexts(text: str) -> str:
-    """Blank out shadow/overlay values: low-alpha depth never reads as a purple fill."""
-    for pattern in (SHADOW_DECL_RE, DROP_SHADOW_RE, TW_SHADOW_RE, SHADOW_OVERLAY_VAR_RE):
+    """Blank out soft shadow/overlay values while keeping crisp zero-blur press-lips visible."""
+    text = SHADOW_OVERLAY_VAR_RE.sub(lambda m: re.sub(r"[^\n]", " ", m.group(0)), text)
+    text = SHADOW_DECL_RE.sub(_strip_soft_shadow_decl, text)
+    for pattern in (DROP_SHADOW_RE, TW_SHADOW_RE):
         text = pattern.sub(lambda m: re.sub(r"[^\n]", " ", m.group(0)), text)
     return text
 
@@ -373,6 +413,11 @@ def test_rule2_no_deep_purple_outside_exemptions() -> None:
             if _line_exempt(rel, lines[lineno - 1]):
                 continue
             offenders.append(f"{rel}:{lineno}: {token}")
+        for lineno, line in enumerate(lines, start=1):
+            if _line_exempt(rel, line):
+                continue
+            for m in TW_PURPLE_UTIL_RE.finditer(line):
+                offenders.append(f"{rel}:{lineno}: tailwind utility `{m.group(0)}`")
     assert not offenders, "Deep purple literal outside the brand-mark list.\n" + PRINCIPLES_HINT + (
         "\n" + "\n".join(offenders)
     )
@@ -476,10 +521,17 @@ def test_rule5_no_hard_offset_shadow_or_dot_grid_in_app() -> None:
         "fill: hsl(256deg 65% 55%);",
         "color: oklch(0.5 0.2 290);",
         "border-color: #6b43d8cc;",
+        "border: 1.5px solid #5b4df5;",
+        ".btn:active { box-shadow: 0 1px 0 #4b2a9d; }",
     ],
 )
 def test_rule6_deep_purple_samples_are_caught(sample: str) -> None:
     assert deep_purples_in(sample), sample
+
+
+def test_rule6_tailwind_purple_utility_is_caught() -> None:
+    assert TW_PURPLE_UTIL_RE.search('className="bg-purple-600 text-white"')
+    assert TW_PURPLE_UTIL_RE.search('className="bg-purple-50 text-purple-700"')
 
 
 @pytest.mark.parametrize(

@@ -52,7 +52,7 @@ export function EventSourceProposalCard({
         ? { text: t("agents.eventSources.proposal.statusCancelled"), className: "bg-slate-100 text-slate-600" }
         : effective.status === "expired"
           ? { text: t("agents.eventSources.proposal.statusExpired"), className: "bg-amber-50 text-amber-700" }
-          : { text: t("agents.eventSources.proposal.statusPending"), className: "bg-purple-50 text-purple-700" };
+          : { text: t("agents.eventSources.proposal.statusPending"), className: "bg-[var(--im-tint)] text-[var(--im-text)]" };
 
   const confirmLabel =
     effective.action === "delete"

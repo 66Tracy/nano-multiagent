@@ -8,7 +8,7 @@ import { invalidateAuthConfig } from "../../auth/use-auth-config";
 import { useTranslation } from "../../../i18n";
 
 /** Team identity and admission settings shared by hosted and remote team management. */
-export function TeamSettingsCard() {
+export function TeamSettingsCard({ embedded = false }: { embedded?: boolean } = {}) {
   const { t } = useTranslation();
   const user = useAuthStore(s => s.user);
   const client = useQueryClient();
@@ -46,7 +46,7 @@ export function TeamSettingsCard() {
         <label className="min-w-0 flex-1" htmlFor="team-name">{t("teamSettings.name")}
           <input id="team-name" className="im-input mt-2 w-full" maxLength={128} required value={nameDraft ?? query.data.name} disabled={save.isPending} onChange={event => {setNameDraft(event.target.value);setSaved(false);}} />
         </label>
-        <button className="im-btn im-btn-primary" type="submit" disabled={save.isPending || !(nameDraft ?? query.data.name).trim()}>{t("common.save")}</button>
+        <button className={embedded ? "im-btn im-btn-muted" : "im-btn im-btn-primary"} type="submit" disabled={save.isPending || !(nameDraft ?? query.data.name).trim()}>{t("common.save")}</button>
       </form>
       <details className="team-settings-join"><summary>{t("teamSettings.joinOptions")}</summary>
         <label className="mt-3 flex items-center gap-2"><input type="checkbox" checked={query.data.public_application_enabled} disabled={save.isPending} onChange={event => {setSaved(false);save.mutate({name: query.data!.name, public_application_enabled: event.target.checked});}} />{t("teamSettings.allowApplications")}</label>

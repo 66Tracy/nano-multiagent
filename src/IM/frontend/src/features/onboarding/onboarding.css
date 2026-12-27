@@ -197,7 +197,7 @@
 .onboarding-card h2 { font-weight: 550; letter-spacing: -.035em; }
 .onboarding-primary { background: var(--im-action); font-weight: 600; border-radius: 11px; box-shadow: none; transition: transform .1s ease, box-shadow .1s ease, background-color .14s ease; }
 .onboarding-primary:hover:not(:disabled) { background: var(--im-action-hover); }
-.onboarding-primary:active:not(:disabled) { transform: translateY(2px); box-shadow: 0 1px 0 #4b2a9d; }
+.onboarding-primary:active:not(:disabled) { transform: translateY(1px); box-shadow: none; }
 .onboarding-welcome-prep > p > span:first-child svg { width: 22px; height: 22px; }
 .onboarding-pa-preview-header > span svg { width: 26px; height: 26px; }
 .onboarding-preview-reply > span svg { width: 20px; height: 20px; }

@@ -286,7 +286,7 @@ export function RemoteAccessPage() {
     <section className="remote-access-scroll" data-testid="remote-access-scroll">
     <div className="remote-access-page" data-testid="remote-access-page">
       {isMobile && (
-        <Link to="/me" style={{ fontSize: 13.5, fontWeight: 600, color: "#5b4df5", textDecoration: "none" }}>
+        <Link to="/me" style={{ fontSize: 13.5, fontWeight: 600, color: "var(--im-action)", textDecoration: "underline", textUnderlineOffset: 3 }}>
           ← {text("返回我的", "Back")}
         </Link>
       )}
@@ -732,8 +732,8 @@ export function RemoteAccessPage() {
               style={{
                 padding: 14,
                 borderRadius: 14,
-                border: "1.5px solid #5b4df5",
-                background: "#faf9ff",
+                border: "1px solid var(--im-tint-border)",
+                background: "var(--im-tint-surface)",
                 display: "flex",
                 flexDirection: "column",
                 gap: 10,
@@ -782,7 +782,7 @@ export function RemoteAccessPage() {
             </div>
           )}
 
-          {isSoloPersonalOnly ? <TeamSettingsCard /> : (
+          {isSoloPersonalOnly ? <TeamSettingsCard embedded /> : (
             <div className="im-proxy-summary-route" data-testid="remote-access-team-manage-link">
               <div className="im-proxy-summary-route-info">
                 <span className="im-proxy-summary-route-label">{text("团队名称与成员管理", "Team settings & members")}</span>

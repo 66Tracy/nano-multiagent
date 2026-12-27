@@ -250,7 +250,7 @@ export function PairRedeemPage() {
             <a
               href={iosDeepLink}
               data-testid="pair-open-ios-app"
-              style={{ fontSize: 13, fontWeight: 600, color: "#5b4df5", textDecoration: "none" }}
+              style={{ fontSize: 13, fontWeight: 600, color: "var(--im-action)", textDecoration: "underline", textUnderlineOffset: 3 }}
             >
               {text("已在 iPhone 安装 Crewden？点此在 App 中打开 ↗", "Have Crewden on iPhone? Open in the iOS app ↗")}
             </a>
