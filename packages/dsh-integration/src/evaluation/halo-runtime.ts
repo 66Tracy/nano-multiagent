@@ -22,7 +22,7 @@ import type { EvaluationLimits } from '@nano/product-contracts';
 import type {} from '../owned-sessions.js';
 import type {} from '../knowledge/runtime.js';
 import { MemoryDocuments } from '../knowledge/memory-documents.js';
-import { roleLimit } from '../knowledge/role-document.js';
+import { roleLimit, sameCanonicalPath } from '../knowledge/role-document.js';
 import { contextTools } from '../agent-context.js';
 
 const execFileAsync = promisify(execFile);
@@ -338,7 +338,7 @@ export function apply(ctx: Context, config: HaloRuntimeConfig) {
         return 'Formal memory may only be modified by Dreaming maintenance.';
       }
       if (config.stage === 'onboarding') {
-        if (resolved !== roleReal) {
+        if (!sameCanonicalPath(resolved, roleReal)) {
           deniedTools++;
           appendFileSync(deniedPath, JSON.stringify({ name, args, reason: 'onboarding_only_role_md' }) + '\n');
           return 'During onboarding, only .nanoassistant/ROLE.md may be written.';
@@ -358,6 +358,11 @@ export function apply(ctx: Context, config: HaloRuntimeConfig) {
       deniedTools++;
       appendFileSync(deniedPath, JSON.stringify({ name, args, reason: 'read_outside_sandbox' }) + '\n');
       return 'Reads are restricted to the agent workspace and packaged skills.';
+    }
+    if (name === 'glob' && typeof args.pattern === 'string' && (isAbsolute(args.pattern) || args.pattern.split(/[\\/]/).includes('..'))) {
+      deniedTools++;
+      appendFileSync(deniedPath, JSON.stringify({ name, args, reason: 'glob_pattern_outside_sandbox' }) + '\n');
+      return 'Glob pattern must stay inside the selected sandbox root.';
     }
     return;
   });
@@ -509,10 +514,10 @@ export function apply(ctx: Context, config: HaloRuntimeConfig) {
       if (!existsSync(join(memDir, '.git'))) return { initialized: false, commits: [], status: '', clean: false };
       try {
         const [logOut, statusOut] = await Promise.all([
-          execFileAsync('git', ['-C', memDir, 'log', '--oneline', '-n', '20']),
-          execFileAsync('git', ['-C', memDir, 'status', '--porcelain']),
+          execFileAsync('git', ['-C', memDir, 'log', '--oneline', '-n', '20'], { windowsHide: true }),
+          execFileAsync('git', ['-C', memDir, 'status', '--porcelain'], { windowsHide: true }),
         ]);
-        const commits = logOut.stdout.trim().split('\n').filter(Boolean);
+        const commits = logOut.stdout.trim().split(/\r?\n/).filter(Boolean);
         const status = statusOut.stdout.trim();
         return { initialized: true, commits, status, clean: status.length === 0 };
       } catch (error) {

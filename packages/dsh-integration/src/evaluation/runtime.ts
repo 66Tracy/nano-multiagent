@@ -73,7 +73,7 @@ export function apply(ctx: Context, config: Configuration) {
           const path = realpathSync(resolve(config.workspace, requested));
           const inside = (base: string) => { const rel = relative(base, path); return !rel.startsWith('..') && !isAbsolute(rel); };
           if (!inside(root) && !inside(guidance)) throw new Error('Outside prepared memory and packaged guidance');
-          if (execution.name === 'glob' && typeof args.pattern === 'string' && (isAbsolute(args.pattern) || args.pattern.split('/').includes('..'))) throw new Error('Pattern escapes memory');
+          if (execution.name === 'glob' && typeof args.pattern === 'string' && (isAbsolute(args.pattern) || args.pattern.split(/[\\/]/).includes('..'))) throw new Error('Pattern escapes memory');
         } catch { reason = 'Evaluation isolation: only prepared memory and packaged guidance are readable'; }
       }
       if (reason) { deniedTools++; appendFileSync(join(config.audit, 'denied-tools.jsonl'), JSON.stringify({ name: execution.name, args, reason }) + '\n'); }

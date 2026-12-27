@@ -14,15 +14,21 @@ const ALWAYS_BANNED_CLI_EXECUTABLES = new Set([
 /** Bare shells and general-purpose interpreters that MUST NOT be bound without a concrete fixed script path as `args_prefix[0]`. */
 const INTERPRETER_EXECUTABLES = new Set([
   'bash',
+  'bash.exe',
   'sh',
+  'sh.exe',
   'zsh',
+  'zsh.exe',
   'fish',
+  'fish.exe',
   'dash',
+  'dash.exe',
   'ksh',
   'csh',
   'tcsh',
   'cmd',
   'cmd.exe',
+  'cmd.bat',
   'powershell',
   'powershell.exe',
   'pwsh',
@@ -31,13 +37,28 @@ const INTERPRETER_EXECUTABLES = new Set([
   'python.exe',
   'python3',
   'python3.exe',
+  'pythonw',
+  'pythonw.exe',
+  'py',
+  'py.exe',
   'node',
   'node.exe',
   'deno',
+  'deno.exe',
   'bun',
+  'bun.exe',
   'ruby',
+  'ruby.exe',
   'perl',
+  'perl.exe',
   'php',
+  'php.exe',
+  'wscript',
+  'wscript.exe',
+  'cscript',
+  'cscript.exe',
+  'mshta',
+  'mshta.exe',
   'osascript',
 ]);
 
@@ -73,6 +94,8 @@ const INLINE_EXEC_PREFIXES = [
   '--input-type=',
   '-command=',
   '-encodedcommand=',
+  '/c',
+  '/k',
   '-e',
   '-c',
   '-p',
@@ -137,7 +160,8 @@ export function assertSafeCliBinding(binding: Extract<CredentialTargetBinding, {
       }
     }
     const firstArg = prefix[0]!.trim();
-    if (!firstArg || firstArg.startsWith('-') || firstArg.startsWith('/c') || firstArg.startsWith('/k')) {
+    const firstLower = firstArg.toLowerCase();
+    if (!firstArg || firstLower.startsWith('-') || firstLower.startsWith('/c') || firstLower.startsWith('/k') || isForbiddenInterpreterFlag(firstArg)) {
       throw new Error(
         `CLI binding for interpreter "${base}" must lock a concrete non-flag script path as args_prefix[0].`,
       );
@@ -151,11 +175,14 @@ const CANONICAL_CTRIP_BUILTIN_SCRIPT_SUFFIX = '/builtin-skills/root/nano-ecosyst
 function isMigratedBuiltinCtripScriptMatch(boundArg: string, actualArg: string): boolean {
   const boundNorm = boundArg.replace(/\\/g, '/');
   const actualNorm = actualArg.replace(/\\/g, '/');
-  if (!boundNorm.endsWith(LEGACY_CTRIP_BUILTIN_SCRIPT_SUFFIX) || !actualNorm.endsWith(CANONICAL_CTRIP_BUILTIN_SCRIPT_SUFFIX)) {
+  const caseInsensitive = process.platform === 'win32' || /^[A-Za-z]:\//.test(boundNorm) || /^[A-Za-z]:\//.test(actualNorm);
+  const cmpBound = caseInsensitive ? boundNorm.toLowerCase() : boundNorm;
+  const cmpActual = caseInsensitive ? actualNorm.toLowerCase() : actualNorm;
+  if (!cmpBound.endsWith(LEGACY_CTRIP_BUILTIN_SCRIPT_SUFFIX) || !cmpActual.endsWith(CANONICAL_CTRIP_BUILTIN_SCRIPT_SUFFIX)) {
     return false;
   }
-  const boundOwnerRoot = boundNorm.slice(0, -LEGACY_CTRIP_BUILTIN_SCRIPT_SUFFIX.length);
-  const actualOwnerRoot = actualNorm.slice(0, -CANONICAL_CTRIP_BUILTIN_SCRIPT_SUFFIX.length);
+  const boundOwnerRoot = cmpBound.slice(0, -LEGACY_CTRIP_BUILTIN_SCRIPT_SUFFIX.length);
+  const actualOwnerRoot = cmpActual.slice(0, -CANONICAL_CTRIP_BUILTIN_SCRIPT_SUFFIX.length);
   return boundOwnerRoot.length > 0 && boundOwnerRoot === actualOwnerRoot;
 }
 
@@ -185,7 +212,7 @@ export function assertCliInvocationMatchesBinding(
   const base = executableBasename(command);
   for (let i = 0; i < prefix.length; i++) {
     if (args[i] !== prefix[i]) {
-      if (i === 0 && base === 'node' && isMigratedBuiltinCtripScriptMatch(prefix[i]!, args[i]!)) {
+      if (i === 0 && (base === 'node' || base === 'node.exe') && isMigratedBuiltinCtripScriptMatch(prefix[i]!, args[i]!)) {
         continue;
       }
       throw new Error(`CLI argument[${i}] does not match bound args_prefix.`);
