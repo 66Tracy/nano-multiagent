@@ -20,6 +20,7 @@ mod quit;
 pub mod sidebar_browser;
 pub mod sidebar_state;
 pub mod sidebar_terminal;
+pub mod taskbar_badge;
 pub mod tray;
 pub mod updater;
 pub mod win_job;
