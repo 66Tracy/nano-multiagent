@@ -47,6 +47,9 @@ final class ThreadTitleTests: XCTestCase {
         let enFillerMsg = makeMessage(content: "Can you please check https://github.com/org/repo/pull/999 auth timeout")
         XCTAssertEqual(ChatText.deriveRootFallbackTitle(root: enFillerMsg, participants: participants), "check auth timeout")
 
+        let identifierMsg = makeMessage(content: "SqliteError (SQLITE_BUSY) _urgent_")
+        XCTAssertEqual(ChatText.deriveRootFallbackTitle(root: identifierMsg, participants: participants), "SqliteError (SQLITE_BUSY) urgent")
+
         let pdfMsg = makeMessage(attachments: [ChatAttachment(url: "/f/1", content_type: "application/pdf", file_name: "Q3-plan.pdf")])
         XCTAssertEqual(ChatText.deriveRootFallbackTitle(root: pdfMsg, participants: participants), "Q3-plan.pdf")
 

@@ -62,8 +62,11 @@ describe('thread-title contract helpers', () => {
       expect(() => JSON.stringify(limited)).not.toThrow();
     });
 
-    it('caps slightly long single-line titles and rejects multi-paragraph or punctuation-only output', () => {
-      const longTitle = '这是一个稍微超长但语义完整的单一话题标题测试字符串用来验证字素边界安全截断能力';
+    it('preserves full English titles up to 60 graphemes, caps slightly longer ones, and rejects runaway output', () => {
+      const enTitle = 'OAuth Refresh Token Invalidation on Network Switch';
+      expect(sanitizeGeneratedThreadTitle(enTitle)).toBe(enTitle);
+
+      const longTitle = '这是一个稍微超过六十个字素上限但语义仍然完整的单一话题标题测试字符串用来验证字素边界安全截断能力不会被错误拆开而且一定会触发省略号';
       const cleaned = sanitizeGeneratedThreadTitle(longTitle);
       expect(cleaned).not.toBeNull();
       expect([...cleaned!].length).toBeLessThanOrEqual(THREAD_TITLE_AUTO_MAX_GRAPHEMES);
@@ -71,7 +74,7 @@ describe('thread-title contract helpers', () => {
 
       expect(sanitizeGeneratedThreadTitle('line1\nline2\nline3\nline4')).toBeNull();
       expect(sanitizeGeneratedThreadTitle('。。。！？')).toBeNull();
-      expect(sanitizeGeneratedThreadTitle('x'.repeat(85))).toBeNull();
+      expect(sanitizeGeneratedThreadTitle('x'.repeat(105))).toBeNull();
     });
   });
 
@@ -88,6 +91,9 @@ describe('thread-title contract helpers', () => {
         }),
       ).toBe('排查 登录超时 问题');
       expect(deriveRootFallbackTitle({ content: '> - [x] 完成数据库迁移\n更多说明' })).toBe('完成数据库迁移');
+      expect(deriveRootFallbackTitle({ content: 'SqliteError (SQLITE_BUSY) _urgent_' })).toBe(
+        'SqliteError (SQLITE_BUSY) urgent',
+      );
     });
 
     it('resolves mention XML and strips redundant leading mentions when substantive text follows', () => {

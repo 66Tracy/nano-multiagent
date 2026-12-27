@@ -9,7 +9,7 @@ export type ThreadTitleSource = (typeof THREAD_TITLE_SOURCES)[number];
 /** Maximum grapheme clusters allowed for user-edited manual thread titles. */
 export const THREAD_TITLE_MANUAL_MAX_GRAPHEMES = 60;
 /** Maximum grapheme clusters allowed for auto-distilled thread titles. */
-export const THREAD_TITLE_AUTO_MAX_GRAPHEMES = 36;
+export const THREAD_TITLE_AUTO_MAX_GRAPHEMES = 60;
 /** Maximum grapheme clusters used for 0ms root-message fallback titles. */
 export const THREAD_TITLE_FALLBACK_MAX_GRAPHEMES = 48;
 
@@ -164,7 +164,7 @@ export function sanitizeGeneratedThreadTitle(raw: unknown): string | null {
   if (PLACEHOLDER_TITLES.has(candidate.toLowerCase())) return null;
   const len = splitThreadTitleGraphemes(candidate).length;
   // Reject runaway explanations/refusals rather than silently mangling them.
-  if (len > 80) return null;
+  if (len > 100) return null;
   return len > THREAD_TITLE_AUTO_MAX_GRAPHEMES
     ? truncateThreadTitleGraphemes(candidate, THREAD_TITLE_AUTO_MAX_GRAPHEMES)
     : candidate;
@@ -242,8 +242,9 @@ function cleanMarkdownLine(rawLine: string): string {
     .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
     .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
     .replace(/`([^`]+)`/g, '$1')
-    .replace(/(\*\*|__|\*|_|~~)(.+?)\1/g, '$2')
-    .replace(/[*_~`]+/g, ' ')
+    .replace(/(\*\*|\*|~~)(.+?)\1/g, '$2')
+    .replace(/(?<![A-Za-z0-9])(__|_)(.+?)\1(?![A-Za-z0-9])/g, '$2')
+    .replace(/[*~`]+/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
   return line;
