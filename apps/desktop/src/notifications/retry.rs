@@ -23,6 +23,7 @@ pub(super) struct WsLivenessConfig {
     pub(super) pong_timeout: Duration,
     pub(super) write_timeout: Duration,
     pub(super) legacy_ready_probe: Duration,
+    pub(super) healthy_uptime: Duration,
 }
 
 impl Default for WsLivenessConfig {
@@ -32,6 +33,7 @@ impl Default for WsLivenessConfig {
             pong_timeout: WS_PONG_TIMEOUT,
             write_timeout: WS_WRITE_TIMEOUT,
             legacy_ready_probe: WS_LEGACY_READY_PROBE,
+            healthy_uptime: HEALTHY_STREAM_UPTIME,
         }
     }
 }

@@ -48,7 +48,7 @@ pub(crate) use reads::stream_credentials as stream_credentials_for_test;
 use retry::backoff_base_delay;
 use retry::{
     send_ws_text_bounded, StreamRetry, WsLivenessConfig, DEFAULT_429_COOLDOWN,
-    HEALTHY_STREAM_UPTIME, WS_1013_COOLDOWN, WS_4009_REPLACED_COOLDOWN,
+    WS_1013_COOLDOWN, WS_4009_REPLACED_COOLDOWN,
 };
 
 use crate::host_server::desktop_http;
@@ -414,6 +414,7 @@ async fn run_single_session_stream_with_config(
     retry.verified_user = None;
     let connected_at = tokio::time::Instant::now();
     let mut saw_healthy_frame = false;
+    let mut liveness_failed = false;
     let mut ws_cooldown = false;
     let mut ws_replaced = false;
     let mut policy_close = false;
@@ -435,27 +436,41 @@ async fn run_single_session_stream_with_config(
     loop {
         tokio::select! {
             _ = async {
-                if let Some(deadline) = pong_deadline { tokio::time::sleep_until(deadline).await; }
+                if let Some(deadline) = pong_deadline {
+                    tokio::time::sleep_until(deadline).await;
+                }
             }, if pong_deadline.is_some() => {
+                liveness_failed = true;
                 let _ = tokio::time::timeout(Duration::from_millis(500), ws_stream.close(None)).await;
                 break;
             }
             _ = &mut legacy_ready_probe, if !saw_healthy_frame && !legacy_probe_sent => {
                 legacy_probe_sent = true;
-                if !send_ws_text_bounded(&mut ws_stream, "{\"op\":\"ping\"}".to_string(), liveness.write_timeout).await { break; }
+                if !send_ws_text_bounded(&mut ws_stream, "{\"op\":\"ping\"}".to_string(), liveness.write_timeout).await {
+                    liveness_failed = true;
+                    break;
+                }
                 pong_deadline.get_or_insert_with(|| tokio::time::Instant::now() + liveness.pong_timeout);
             }
             _ = ping_interval.tick() => {
-                if !send_ws_text_bounded(&mut ws_stream, "{\"op\":\"ping\"}".to_string(), liveness.write_timeout).await { break; }
+                if !send_ws_text_bounded(&mut ws_stream, "{\"op\":\"ping\"}".to_string(), liveness.write_timeout).await {
+                    liveness_failed = true;
+                    break;
+                }
                 pong_deadline.get_or_insert_with(|| tokio::time::Instant::now() + liveness.pong_timeout);
             }
             next_msg = ws_stream.next() => {
-                let Some(Ok(msg)) = next_msg else { break; };
+                let Some(Ok(msg)) = next_msg else {
+                    break;
+                };
                 if let TungsteniteMsg::Close(frame) = msg {
                     if let Some(code) = frame.as_ref().map(|f| u16::from(f.code)) {
-                        if code == 1013 { ws_cooldown = true; }
-                        else if code == 4009 { ws_replaced = true; }
-                        else if code == 1008 { policy_close = true; }
+                        match code {
+                            1013 => ws_cooldown = true,
+                            4009 => ws_replaced = true,
+                            1008 => policy_close = true,
+                            _ => {}
+                        }
                     }
                     break;
                 }
@@ -736,7 +751,7 @@ async fn run_single_session_stream_with_config(
     if !membership_changed && !policy_close {
         retry.token = Some(access_token);
     }
-    if saw_healthy_frame || connected_at.elapsed() >= HEALTHY_STREAM_UPTIME {
+    if saw_healthy_frame || (!liveness_failed && connected_at.elapsed() >= liveness.healthy_uptime) {
         retry.reset_failures();
     } else {
         retry.record_failure();
@@ -777,17 +792,5 @@ mod http_timeout_tests;
 mod stream_tests;
 #[cfg(test)]
 mod unread_tests;
-
 #[cfg(test)]
-async fn isolated_session(origin: String) -> (
-    tempfile::TempDir, crate::host_server::RunningHostServer, ActiveDaemonSession,
-) {
-    use crate::config::{DesktopCliOptions, DesktopPaths, StoredSessionEntry};
-    let tmp = tempfile::tempdir().unwrap();
-    let paths = DesktopPaths::resolve(&DesktopCliOptions {isolated_root:Some(tmp.path().to_owned()),..Default::default()}).unwrap();
-    let host = crate::host_server::start_host_server(paths, Some(&origin), None, Arc::new(NoopUiBridge::default())).await.unwrap();
-    let session = StoredSessionEntry {user_id:"owner".into(),owner_id:"owner".into(),username:"owner".into(),refresh_token:"valid-refresh".into(),updated_at:0,cached_user:None};
-    host.state.sessions.write().unwrap().by_origin.insert(origin.clone(),session.clone());
-    let active = ActiveDaemonSession {storage_key:origin.clone(),im_origin:origin,session};
-    (tmp, host, active)
-}
+use stream_tests::isolated_session;

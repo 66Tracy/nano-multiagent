@@ -408,5 +408,32 @@ async fn ws_connect_and_socks5_handshakes_enforce_bounded_timeouts_against_black
         "expected SOCKS5 timeout error, got: {socks_err}"
     );
 
+    // 3. Black-hole upstream HTTP proxy via LocalProxyBroker (`bypass_direct = false`).
+    let blackhole_proxy = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let bh_proxy_port = blackhole_proxy.local_addr().unwrap().port();
+    let _bh_proxy_task = tokio::spawn(async move {
+        if let Ok((_sock, _)) = blackhole_proxy.accept().await {
+            tokio::time::sleep(Duration::from_secs(30)).await;
+        }
+    });
+    mgr.apply_system_proxy_snapshot(SystemProxySnapshot {
+        enabled: true,
+        http_url: Some(format!("http://127.0.0.1:{bh_proxy_port}")),
+        https_url: Some(format!("http://127.0.0.1:{bh_proxy_port}")),
+        socks_url: None,
+        bypass_list: String::new(),
+        pac_detected: false,
+    });
+    let proxied_req =
+        ws_request_from_url("ws://blackhole.example.invalid:80/im/ws/user", None).unwrap();
+    let proxied_err = mgr
+        .connect_ws_with_timeout(proxied_req, false, Duration::from_millis(200))
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(proxied_err, WsConnectError::Transport(ref msg) if msg.contains("timed out")),
+        "expected proxied WS timeout error, got: {proxied_err}"
+    );
+
     mgr.shutdown_and_cleanup();
 }

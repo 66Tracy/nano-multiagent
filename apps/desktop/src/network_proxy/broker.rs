@@ -861,14 +861,28 @@ async fn handle_plain_http(
                 .filter(|(u, p)| !u.is_empty() || !p.is_empty());
             let head = format_upstream_http_proxy_request(req, creds);
             if is_upgrade_request(req) {
-                if upstream.write_all(&head).await.is_err() {
-                    return;
-                }
-                if !leftover.is_empty() && upstream.write_all(leftover).await.is_err() {
-                    return;
-                }
-                if upstream.flush().await.is_err() {
-                    return;
+                let write_res = timeout(UPSTREAM_HANDSHAKE_TIMEOUT, async {
+                    upstream.write_all(&head).await?;
+                    if !leftover.is_empty() {
+                        upstream.write_all(leftover).await?;
+                    }
+                    upstream.flush().await
+                })
+                .await;
+                match write_res {
+                    Ok(Ok(())) => {}
+                    Ok(Err(_)) => return,
+                    Err(_) => {
+                        write_simple_response(
+                            client,
+                            504,
+                            "Gateway Timeout",
+                            &[],
+                            "Upstream proxy upgrade request timed out",
+                        )
+                        .await;
+                        return;
+                    }
                 }
                 let (resp_head, resp_leftover) = match timeout(
                     UPSTREAM_HANDSHAKE_TIMEOUT,

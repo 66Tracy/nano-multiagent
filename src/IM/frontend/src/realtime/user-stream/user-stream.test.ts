@@ -949,7 +949,7 @@ describe("user stream runtime", () => {
   });
 
   it("times out stalled CONNECTING handshakes and allows retryNow, online, and visibilitychange to abort them", async () => {
-    const { runtime } = setup();
+    const { runtime, errors } = setup();
     const dispose = runtime.subscribe({ onEvent: vi.fn() });
     await settle();
 
@@ -960,6 +960,9 @@ describe("user stream runtime", () => {
     expect(first.closed).toBe(false);
     await vi.advanceTimersByTimeAsync(1);
     expect(first.closed).toBe(true);
+    // Spurious browser error event fired on an intentionally aborted socket must be ignored.
+    first.onerror?.();
+    expect(errors).toHaveLength(0);
     await vi.advanceTimersByTimeAsync(1_000);
     await settle();
     expect(FakeSocket.instances).toHaveLength(2);

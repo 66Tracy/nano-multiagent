@@ -20,7 +20,7 @@ IM 实时消息 WebSocket（前端与 Desktop 原生守护进程）以及 Deskto
 
 1. **前端 `user-stream-runtime.ts` 握手超时、卡死可中止与周期 ping/pong 活性检测**：
    - 新增 `HANDSHAKE_TIMEOUT_MS = 15_000` 与 `handshakeTimer`：在 `createSocket(url)` 后启动，进入 `onopen` 或清理连接时取消；超时仍未打开则主动关闭该 socket 并进入重连退避。
-   - 抽取 `abortSocketForReconnect()` 消除重复清理逻辑；`retryNow()` 对 `CONNECTING` 状态 socket 主动中止并立即重新 `beginConnection()`（联动 `online` 与 `visibilitychange`）。
+   - 抽取 `abortActiveSocket()` 消除重复清理逻辑；`retryNow()` 对 `CONNECTING` 状态 socket 主动中止并立即重新 `beginConnection()`（联动 `online` 与 `visibilitychange`）。
    - 25s 周期心跳统一走 `probeSocketLiveness()`（发送 `{ op: "ping" }` 并武装 `FOREGROUND_LIVENESS_TIMEOUT_MS` pong 截止计时器；收到任意服务端帧即解除计时器，超时则判定半开并关闭重连）。
 2. **Rust `network_proxy` 协议感知路由与全链路有界超时**：
    - 拆分 `apps/desktop/src/network_proxy/ws_tunnel.rs` 承载 `connect_ws`、`WsConnectError` 及有界超时（`WS_CONNECT_TIMEOUT = 15s`，含测试可注入超时入口 `connect_ws_with_timeout`）。

@@ -881,7 +881,10 @@ export function createUserStreamRuntime(dependencies: UserStreamRuntimeDependenc
       if (currentGeneration !== generation || socket !== nextSocket) return;
       dispatchFrame(event.data, currentGeneration, readiness.userId);
     };
-    nextSocket.onerror = () => dependencies.reportError(new Error("user stream socket error"));
+    nextSocket.onerror = () => {
+      if (currentGeneration !== generation || socket !== nextSocket) return;
+      dependencies.reportError(new Error("user stream socket error"));
+    };
     nextSocket.onclose = (event) => {
       if (currentGeneration !== generation || socket !== nextSocket) return;
       const wasHealthy = sawHealthyFrame || (connectedAt !== null && Date.now() - connectedAt >= HEALTHY_CONNECTION_UPTIME_MS);
