@@ -938,7 +938,9 @@ export function nextOccurrenceForRecord(record: HostScheduleRecord, afterMs: num
 
 /**
  * Resolve missed occurrences when advancing from `record.scheduledAt` to `nowMs`.
- * Coalesces multiple missed occurrences into only the LATEST missed instant (matching DSH semantics).
+ * Coalesces multiple missed occurrences into only the LATEST missed instant (matching DSH semantics),
+ * using closed-form arithmetic for `every` and exact monotonic binary search for calendar/RRULE kinds
+ * so arbitrarily long offline sleeps never stall at a fixed iteration cap.
  */
 export function resolveDueOccurrence(
   record: HostScheduleRecord,
@@ -951,19 +953,46 @@ export function resolveDueOccurrence(
     return { dueScheduledAt: record.scheduledAt, nextScheduledAt: undefined };
   }
 
-  // Walk forward to find the latest occurrence <= nowMs and the first occurrence > nowMs.
-  let latestDue = record.scheduledAt;
-  let cursor = currentMs;
-  for (let guard = 0; guard < 10_000; guard++) {
-    const nextIso = nextOccurrenceForRecord(record, cursor);
-    if (!nextIso) return { dueScheduledAt: latestDue, nextScheduledAt: undefined };
-    const nextMs = Date.parse(nextIso);
-    if (nextMs > nowMs) {
-      return { dueScheduledAt: latestDue, nextScheduledAt: nextIso };
-    }
-    latestDue = nextIso;
-    cursor = nextMs;
+  if (record.kind === 'every') {
+    const stepMs = Math.max(1, record.everySeconds) * 1000;
+    const steps = Math.floor((nowMs - currentMs) / stepMs);
+    const dueMs = currentMs + steps * stepMs;
+    const nextMs = dueMs + stepMs;
+    return {
+      dueScheduledAt: new Date(dueMs).toISOString(),
+      nextScheduledAt: isFourDigitYearInstant(nextMs) ? new Date(nextMs).toISOString() : undefined,
+    };
   }
-  const after = nextOccurrenceForRecord(record, nowMs);
-  return { dueScheduledAt: latestDue, nextScheduledAt: after };
+
+  // Fast path: 0 or 1 missed occurrence covers the common case with a single probe.
+  const firstNextIso = nextOccurrenceForRecord(record, currentMs);
+  if (!firstNextIso) {
+    return { dueScheduledAt: record.scheduledAt, nextScheduledAt: undefined };
+  }
+  const firstNextMs = Date.parse(firstNextIso);
+  if (!Number.isFinite(firstNextMs) || firstNextMs > nowMs) {
+    return { dueScheduledAt: record.scheduledAt, nextScheduledAt: firstNextIso };
+  }
+
+  // Invariant: `bestMs` is a valid occurrence in [currentMs, nowMs], `lo === bestMs <= hi <= nowMs`,
+  // and no occurrence exists in `(hi, nowMs]`. Monotonicity of `nextOccurrenceForRecord` guarantees
+  // exact convergence in O(log(nowMs - currentMs)) probes.
+  let bestMs = firstNextMs;
+  let lo = firstNextMs;
+  let hi = nowMs;
+  while (lo < hi) {
+    const mid = lo + Math.floor((hi - lo) / 2);
+    const candIso = nextOccurrenceForRecord(record, mid);
+    const candMs = candIso ? Date.parse(candIso) : Number.NaN;
+    if (Number.isFinite(candMs) && candMs <= nowMs) {
+      bestMs = candMs;
+      lo = candMs;
+    } else {
+      hi = mid;
+    }
+  }
+  return {
+    dueScheduledAt: new Date(bestMs).toISOString(),
+    nextScheduledAt: nextOccurrenceForRecord(record, bestMs),
+  };
 }

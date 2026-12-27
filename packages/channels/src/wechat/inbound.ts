@@ -22,14 +22,22 @@ export const MAX_WECHAT_MESSAGE_MEDIA_BYTES = 40 * 1024 * 1024;
 
 const MEDIA_DOWNLOAD_TIMEOUT_MS = 30_000;
 
-function sanitizeWeChatFileName(rawName: string | undefined, fallback: string): string {
+const WINDOWS_RESERVED_BASENAME_RE = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
+
+/** Sanitize an untrusted WeChat attachment filename for safe persistence across POSIX and Windows. */
+export function sanitizeWeChatFileName(rawName: string | undefined, fallback: string): string {
   const cleaned = basename((rawName ?? '').replace(/\\/g, '/').trim())
     .replace(/[\x00-\x1f\x7f<>:"/\\|?*]+/g, '_')
     .replace(/^\.+/, '')
+    .replace(/[. ]+$/, '')
     .trim();
   if (!cleaned) return fallback;
-  const ext = extname(cleaned).slice(0, 16);
-  const stem = cleaned.slice(0, cleaned.length - ext.length).slice(0, 80) || 'attachment';
+  const rawExt = extname(cleaned).replace(/[. ]+$/, '').slice(0, 16);
+  const ext = rawExt === '.' ? '' : rawExt;
+  let stem = cleaned.slice(0, cleaned.length - extname(cleaned).length).replace(/[. ]+$/, '').slice(0, 80) || 'attachment';
+  if (WINDOWS_RESERVED_BASENAME_RE.test(stem)) {
+    stem = `_${stem}`;
+  }
   return `${stem}${ext}`;
 }
 

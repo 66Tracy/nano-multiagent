@@ -1,8 +1,10 @@
 import type { DeviceBindingChallenge } from '@nano/product-contracts/im-device-http';
+import { execFile } from 'node:child_process';
 import { createHash, createPrivateKey, createPublicKey, generateKeyPairSync, diffieHellman, hkdfSync, randomBytes, createCipheriv, createDecipheriv, type KeyObject } from 'node:crypto';
 import { readFile, mkdir, open, rename, chmod, rm } from 'node:fs/promises';
-import { dirname, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
+import { promisify } from 'node:util';
 import {
   CREDENTIAL_HANDOFF_ALGORITHM,
   CREDENTIAL_HANDOFF_HKDF_INFO,
@@ -23,6 +25,30 @@ export interface ChannelKeyLoadHooks {
   platform?: NodeJS.Platform;
   rename?: typeof rename;
   chmod?: typeof chmod;
+  protectWindowsKey?: (path: string) => Promise<void>;
+}
+
+const SECURE_WINDOWS_KEY_SCRIPT = `
+  $ErrorActionPreference = 'Stop'
+  $user = [Security.Principal.WindowsIdentity]::GetCurrent().User
+  $file = [IO.FileInfo]::new($env:NANO_CHANNEL_KEY_PATH)
+  if (!$file.Exists) { throw 'Channel key file not found' }
+  if ($file.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Linked channel key file' }
+  $acl = [Security.AccessControl.FileSecurity]::new()
+  $acl.SetOwner($user)
+  $acl.SetAccessRuleProtection($true, $false)
+  $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($user, 'FullControl', 'Allow'))
+  $file.SetAccessControl($acl)
+`;
+
+async function protectWindowsPrivateKeyFile(path: string): Promise<void> {
+  const systemRoot = process.env.SystemRoot || process.env.WINDIR || 'C:\\Windows';
+  const shell = join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+  await promisify(execFile)(shell, ['-NoProfile', '-NonInteractive', '-Command', SECURE_WINDOWS_KEY_SCRIPT], {
+    env: { ...process.env, NANO_CHANNEL_KEY_PATH: path },
+    windowsHide: true,
+    timeout: 10_000,
+  });
 }
 
 /** Wire-compatible node key; plaintext credentials never leave its local caller. */
@@ -43,15 +69,17 @@ export class ChannelKey {
    *   Loaded or newly generated `ChannelKey`.
    */
   static load(path: string, hooks?: ChannelKeyLoadHooks): Promise<ChannelKey> {
+    const platform = hooks?.platform ?? process.platform;
     const resolved = resolve(path);
-    const inflight = ChannelKey.loading.get(resolved);
+    const loadKey = platform === 'win32' ? resolved.toLowerCase() : resolved;
+    const inflight = ChannelKey.loading.get(loadKey);
     if (inflight) return inflight;
     const task = ChannelKey.loadResolved(resolved, hooks).finally(() => {
-      if (ChannelKey.loading.get(resolved) === task) {
-        ChannelKey.loading.delete(resolved);
+      if (ChannelKey.loading.get(loadKey) === task) {
+        ChannelKey.loading.delete(loadKey);
       }
     });
-    ChannelKey.loading.set(resolved, task);
+    ChannelKey.loading.set(loadKey, task);
     return task;
   }
 
@@ -93,7 +121,15 @@ export class ChannelKey {
         try { await directory.sync(); } finally { await directory.close(); }
       }
     }
-    if (platform !== 'win32') await chmodFile(path, 0o600);
+    if (platform === 'win32') {
+      if (hooks?.protectWindowsKey) {
+        await hooks.protectWindowsKey(path);
+      } else if (process.platform === 'win32') {
+        await protectWindowsPrivateKeyFile(path);
+      }
+    } else {
+      await chmodFile(path, 0o600);
+    }
     const key = createPrivateKey(pem);
     if (key.asymmetricKeyType !== 'x25519') throw new Error('Channel credential key must be X25519');
     return new ChannelKey(key);
