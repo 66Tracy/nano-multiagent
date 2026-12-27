@@ -187,13 +187,15 @@ export function parseGeneratedThreadTitleResponse(
   const lastBrace = unfenced.lastIndexOf('}');
   if (firstBrace >= 0 && lastBrace > firstBrace) {
     try {
-      const parsed = JSON.parse(unfenced.slice(firstBrace, lastBrace + 1)) as Record<string, unknown>;
-      if (parsed && typeof parsed === 'object' && typeof parsed.title === 'string') {
-        const title = sanitizeGeneratedThreadTitle(parsed.title);
+      const parsed = JSON.parse(unfenced.slice(firstBrace, lastBrace + 1)) as unknown;
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        const obj = parsed as Record<string, unknown>;
+        if (typeof obj.title !== 'string') return null;
+        const title = sanitizeGeneratedThreadTitle(obj.title);
         if (!title) return null;
         return {
           title,
-          needsRefinement: parsed.needsRefinement === true || parsed.needs_refinement === true,
+          needsRefinement: obj.needsRefinement === true || obj.needs_refinement === true,
         };
       }
     } catch {

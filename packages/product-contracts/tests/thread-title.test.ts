@@ -49,6 +49,7 @@ describe('thread-title contract helpers', () => {
         title: '登录 502 超时排查',
         needsRefinement: false,
       });
+      expect(parseGeneratedThreadTitleResponse('{"error":"insufficient context"}')).toBeNull();
     });
 
     it('preserves head and tail with surrogate safety in limitThreadTitleExcerpt', () => {

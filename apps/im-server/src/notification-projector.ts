@@ -320,7 +320,10 @@ function prefetchBatchSnapshot(
     )) {
       const title = typeof row.title === 'string' ? row.title.trim() : '';
       if (!title) continue;
-      if (row.source === 'manual' || (row.source === 'auto' && row.status === 'ready')) {
+      if (
+        row.source === 'manual' ||
+        (row.source === 'auto' && (row.status === 'ready' || row.status === 'provisional' || row.status === 'pending'))
+      ) {
         snapshot.storedThreadTitles.set(`${row.conversation_id}\0${row.root_message_id}`, title);
       }
     }

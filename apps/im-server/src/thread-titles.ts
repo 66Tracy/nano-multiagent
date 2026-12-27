@@ -567,6 +567,16 @@ export class ThreadTitleJobs {
       if (existing.status === 'pending') {
         const updatedMs = Date.parse(String(existing.updated_at ?? ''));
         if (Number.isFinite(updatedMs) && nowMs - updatedMs < STALE_PENDING_MS) return;
+        const existingTitle = typeof existing.title === 'string' ? existing.title.trim() : '';
+        if (existingTitle) {
+          db.prepare(
+            `UPDATE thread_titles
+             SET status='ready', retry_at=0, updated_at=?
+             WHERE conversation_id=? AND root_message_id=? AND source='auto' AND status='pending'`,
+          ).run(now(), cid, rootId);
+          return;
+        }
+        if (Number(existing.attempts ?? 0) >= MAX_AUTO_ATTEMPTS) return;
       }
       if (existing.status === 'failed') {
         const attempts = Number(existing.attempts ?? 0);

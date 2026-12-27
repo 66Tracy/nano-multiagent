@@ -257,7 +257,7 @@ describe('im-server thread titles: fallback, Human-Agent DM, manual CAS lock, an
       expect(String(rpcCalls[0]?.payload.root_text)).toContain('[Content truncated]');
       expect(String(rpcCalls[0]?.payload.root_text)).toContain('Preserve iOS flow.');
 
-      // Provisional title is already immediately visible.
+      // Provisional title is already immediately visible and projected in notification_hint.
       const provDetail = await app.inject({
         method: 'GET',
         url: `/im/v1/conversations/c_ha/threads/${rootRefineId}`,
@@ -266,6 +266,7 @@ describe('im-server thread titles: fallback, Human-Agent DM, manual CAS lock, an
       expect(provDetail.json().title).toBe('初步排查问题');
       expect(provDetail.json().title_source).toBe('auto');
 
+      aliceBrowser.frames.length = 0;
       // Second substantive Agent reply triggers the ONE refinement pass with previous_title.
       fx.setRpcBehavior(async () => ({ title: 'Android 配对异常排查', needs_refinement: true }));
       const tRef2 = app.im.gateway.chat.receive(nodeConns.get('node-alice')!, {
@@ -284,6 +285,8 @@ describe('im-server thread titles: fallback, Human-Agent DM, manual CAS lock, an
         final_content: '已定位是 Android 端配对令牌过期导致的失败，且不影响 iOS 流程。',
         delivery_status: 'completed',
       });
+      const provHint = aliceBrowser.frames.find((f) => f.event_type === 'message.completed');
+      expect(provHint?.notification_hint?.thread_title).toBe('初步排查问题');
       await flushAsync();
       expect(rpcCalls.length).toBe(2);
       expect(rpcCalls[1]?.payload.previous_title).toBe('初步排查问题');
@@ -314,6 +317,21 @@ describe('im-server thread titles: fallback, Human-Agent DM, manual CAS lock, an
       });
       await flushAsync();
       expect(rpcCalls.length).toBe(2);
+
+      // Stale pending refinement with an existing provisional title finalizes to 'ready' without erasing title.
+      const rootStaleProv = app.im.messaging.insertMessage('c_ha', 'alice', 'user', '陈旧精炼根消息', [], null, 'completed', { publish: false });
+      const staleTs = new Date(fx.getClockMs() - 120_000).toISOString();
+      db.prepare(
+        `INSERT INTO thread_titles(conversation_id, root_message_id, title, source, status, claimed_agent_id, generation, attempts, retry_at, updated_at)
+         VALUES('c_ha', ?, '暂定保留标题', 'auto', 'pending', 'coder', 'gen-stale', 2, 0, ?)`,
+      ).run(rootStaleProv.id, staleTs);
+      const staleReply = app.im.messaging.insertMessage('c_ha', 'u_coder', 'agent', '后续回复触发回收', [], null, 'completed', { thread_root_id: rootStaleProv.id, publish: false });
+      rpcCalls.length = 0;
+      app.im.threadTitles!.onThreadReply(staleReply.id);
+      await flushAsync();
+      expect(rpcCalls.length).toBe(0);
+      const finalized = db.prepare('SELECT title, status FROM thread_titles WHERE conversation_id=? AND root_message_id=?').get('c_ha', rootStaleProv.id);
+      expect(finalized).toEqual({ title: '暂定保留标题', status: 'ready' });
     } finally {
       await fx.close();
     }
