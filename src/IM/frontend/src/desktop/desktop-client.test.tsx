@@ -596,6 +596,10 @@ describe("Crewden Desktop session isolation, onboarding picker, and foreign-owne
 
     renderRouter({ routes: appRoutes, initialEntries: ["/settings/nodes"] });
 
+    // Local node appears pinned at the top of the unified directory; enter its full-width detail page to pair Chrome.
+    const localRow = await screen.findByTestId("nodes-local-row");
+    await user.click(within(localRow).getAllByRole("button")[0]!);
+
     const strip = await screen.findByTestId("desktop-browser-strip");
     expect(within(strip).getByText("你的 Chrome")).toBeInTheDocument();
     expect(within(strip).getByText("可选")).toBeInTheDocument();

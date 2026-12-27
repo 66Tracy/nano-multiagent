@@ -141,6 +141,7 @@ def test_docs_and_pure_python_paths_skip_heavy_jobs(path: str) -> None:
     [
         ".github/workflows/ci.yml",
         "scripts/ci_change_scope.py",
+        "scripts/ci_pr_diff.py",
         "package.json",
         "pnpm-lock.yaml",
         "src/IM/shared/vectors.json",

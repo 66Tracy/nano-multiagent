@@ -78,7 +78,7 @@ describe("feat-1168 guardrail models & nodes UX", () => {
     expect(screen.queryByLabelText("安全审核模型")).toBeNull();
     expect(link).toHaveAttribute(
       "href",
-      "/settings/models?node=node-1&returnTo=%2Fsettings%2Fnodes&purpose=guardrail",
+      "/settings/models?node=node-1&returnTo=%2Fsettings%2Fnodes%2Fnode-1&purpose=guardrail",
     );
   });
 

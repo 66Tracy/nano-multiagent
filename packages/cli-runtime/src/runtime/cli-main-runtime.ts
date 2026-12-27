@@ -21,8 +21,9 @@ import { createNodeDocumentFileSystem } from '../knowledge/atomic-write.js';
 import { MemoryDocuments, memoryEntryLimit, proactivityPolicyLimit } from '../knowledge/memory-documents.js';
 import {
   canonicalDreamingTimeZone,
-  cycleSlotKey,
+  DREAMING_MAX_INTEGRATED_TASK_IDS,
   mergeDreamingScheduleHandoff,
+  resolveInitialDreamingCycles,
   shouldDeferProactiveNightly,
   type DreamingHandoffSnapshot,
 } from '../knowledge/dreaming-schedule.js';
@@ -686,26 +687,41 @@ export class CliMainRuntime {
     const nowMs = this.nowMs();
     const tz = canonicalDreamingTimeZone(this.ownerTimezone);
     const anchorHour = cfg.knowledge?.dreaming?.nightlyHour ?? DEFAULT_DREAMING_SCHEDULE.nightlyHour;
-    const existing = ledger.getDreamingState(agentId) ?? {
-      agentId,
-      activationAt: nowMs,
-      lastCompletedCycle: cycleSlotKey(nowMs, tz, anchorHour),
-      lastConsolidatedCycle: cycleSlotKey(nowMs, tz, anchorHour),
-      failures: 0,
-      integratedTaskContextIds: [],
-      proactivitySignalsMd: null,
-      lastError: null,
-      updatedAt: nowMs,
-    };
-    const merged = mergeDreamingScheduleHandoff(existing, snapshot);
+    const saved = ledger.getDreamingState(agentId);
+    const merged = saved
+      ? mergeDreamingScheduleHandoff(saved, snapshot)
+      : (() => {
+          const { lastCompletedCycle, lastConsolidatedCycle } = resolveInitialDreamingCycles({
+            nowMs,
+            timeZone: tz,
+            anchorHour,
+            handoff: snapshot,
+          });
+          return {
+            agentId,
+            activationAt: nowMs,
+            ...(snapshot.lastSuccessAutomatic !== undefined ? { lastSuccessAutomatic: snapshot.lastSuccessAutomatic } : {}),
+            lastCompletedCycle,
+            lastConsolidatedCycle,
+            failures: 0,
+            integratedTaskContextIds: [...new Set(snapshot.integratedTaskContextIds ?? [])].slice(
+              -DREAMING_MAX_INTEGRATED_TASK_IDS,
+            ),
+            proactivitySignalsMd: null,
+            lastError: null,
+            updatedAt: nowMs,
+          };
+        })();
     const nextSignals =
       snapshot.proactivitySignalsMd !== undefined
-        ? (snapshot.proactivitySignalsMd && snapshot.proactivitySignalsMd.trim() ? snapshot.proactivitySignalsMd : existing.proactivitySignalsMd)
-        : existing.proactivitySignalsMd;
+        ? (snapshot.proactivitySignalsMd && snapshot.proactivitySignalsMd.trim()
+            ? snapshot.proactivitySignalsMd
+            : (saved?.proactivitySignalsMd ?? null))
+        : (saved?.proactivitySignalsMd ?? null);
     ledger.saveDreamingState({
       ...merged,
       proactivitySignalsMd: nextSignals,
-      lastError: existing.lastError,
+      lastError: saved?.lastError ?? null,
       updatedAt: nowMs,
     });
     const docs = await this.memoryDocsFor(agentId);

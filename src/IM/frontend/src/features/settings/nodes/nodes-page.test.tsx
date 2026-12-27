@@ -78,7 +78,7 @@ describe("nodes page", () => {
     await user.type(alias, "node-app-01-prod");
     await user.click(screen.getByRole("button", { name: "Save name" }));
 
-    await waitFor(() => expect(within(screen.getByRole("dialog")).getByRole("heading", { name: "node-app-01-prod" })).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByRole("heading", { name: "node-app-01-prod" })).toBeInTheDocument());
     expect(JSON.parse(String(patchCall?.body))).toEqual({
       alias: "node-app-01-prod",
       relay_enabled: true,
@@ -126,8 +126,8 @@ it('keeps an alias draft after rejected saving and changes the list only on succ
   reject = false;
   await user.click(screen.getByRole('button', { name: 'Save name' }));
   expect(await screen.findByRole('heading', { name: 'Work computer' })).toBeInTheDocument();
-  await user.click(screen.getByRole('button', { name: 'Back to nodes' }));
-  expect(screen.getByRole('heading', { name: 'Work computer' })).toBeVisible();
+  await user.click(screen.getByTestId('node-detail-back'));
+  expect(await screen.findByRole('heading', { name: 'Work computer' })).toBeVisible();
 });
 
 it('copies this service installation command and exposes manual copy when clipboard fails', async () => {
@@ -224,4 +224,65 @@ it('explains exact missing architecture when recovery drawer opens for an unpubl
   const recoveryBtn = await screen.findByRole('button', { name: /Recovery instructions|查看恢复步骤|View recovery/i });
   await user.click(recoveryBtn);
   expect(await screen.findByText(/Linux arm64.*Linux x64/i)).toBeVisible();
+});
+
+it('redirects /settings/nodes?node=<id> to full-width detail page, links assistants, suppresses routine update noise on list, and handles unknown nodeId gracefully', async () => {
+  const onlineNode = {
+    ...settingsNode({ node_id: 'n-clean', node_name: 'Mac Studio', agent_count: 1, version: '2.14.0' }),
+    update: {
+      installation: 'source' as const,
+      current: { kind: 'source' as const, version: '2.14.0', platform: 'headless-darwin-arm64' },
+      target: null,
+      available: false,
+      operation: null,
+      reason: 'source' as const,
+      install_command: '',
+    },
+  };
+  fetchMock.mockImplementation((input) => {
+    const url = String(input);
+    if (url.split('?')[0] === '/im/v1/nodes') return Promise.resolve(jsonResponse([onlineNode]));
+    if (url === '/im/v1/onboarding') {
+      return Promise.resolve(jsonResponse({
+        nodes: [{ node_id: 'n-clean', node_name: 'Mac Studio', alias: null, status: 'online' }],
+        agents: [{ agent_id: 'ag-1', node_id: 'n-clean', display_name: 'Alpha Assistant', default_model: null, workspace_root: null, work_mode: 'global' }],
+        install: { available: false, command: '', origin: '', script_url: '' },
+      }));
+    }
+    if (url === '/im/v1/nodes/n-clean/capabilities') {
+      return Promise.resolve(jsonResponse({
+        node_id: 'n-clean', skills: [], tools: [], models: [], features: [], fixed_tools: [], inherited_approval_rules: null, platform_default_model: null,
+      }));
+    }
+    return Promise.resolve(jsonResponse({ items: [], max_event_id: 0 }));
+  });
+
+  // 1. Routine source-mode update band is suppressed on directory list.
+  const listView = renderRouter({ routes: appRoutes, initialEntries: ['/settings/nodes'] });
+  expect(await screen.findByRole('heading', { name: 'Mac Studio' })).toBeInTheDocument();
+  expect(screen.queryByTestId('node-update-n-clean')).toBeNull();
+  listView.unmount();
+
+  // 2. ?node=n-clean redirects to full-width detail subpage with clickable assistant link.
+  const detailView = renderRouter({ routes: appRoutes, initialEntries: ['/settings/nodes?node=n-clean'] });
+  expect(await screen.findByTestId('node-detail-page')).toBeInTheDocument();
+  expect(await screen.findByRole('link', { name: /Alpha Assistant/ })).toHaveAttribute('href', '/settings/agents/ag-1');
+  detailView.unmount();
+
+  // 3. ?pair_browser=<offlineId> stays on the directory list without opening detail.
+  const offlinePairNode = settingsNode({ node_id: 'n-off', node_name: 'Offline Node', status: 'offline' });
+  fetchMock.mockImplementation((input) => {
+    const url = String(input);
+    if (url.split('?')[0] === '/im/v1/nodes') return Promise.resolve(jsonResponse([onlineNode, offlinePairNode]));
+    return Promise.resolve(jsonResponse({ items: [], max_event_id: 0 }));
+  });
+  const offlinePairView = renderRouter({ routes: appRoutes, initialEntries: ['/settings/nodes?pair_browser=n-off'] });
+  expect(await screen.findByTestId('nodes-directory-card')).toBeInTheDocument();
+  expect(screen.queryByTestId('node-detail-page')).toBeNull();
+  offlinePairView.unmount();
+
+  // 4. Unknown nodeId renders clean not-found card with back link.
+  renderRouter({ routes: appRoutes, initialEntries: ['/settings/nodes/does-not-exist'] });
+  expect(await screen.findByTestId('node-not-found')).toBeInTheDocument();
+  expect(screen.getByTestId('node-detail-back')).toHaveAttribute('href', '/settings/nodes');
 });

@@ -16,6 +16,7 @@ export type InAppImRouteKind =
   | "settings_node_agent_new"
   | "settings_agent_detail"
   | "settings_nodes"
+  | "settings_node_detail"
   | "settings_usage"
   | "settings_models"
   | "settings_remote_access"
@@ -300,6 +301,17 @@ function matchMainAppPath(
     };
   }
 
+  if (parts.length === 3 && parts[0] === "settings" && parts[1] === "nodes") {
+    if (parts[2] === "new") {
+      return null;
+    }
+    return {
+      kind: "settings_node_detail",
+      nodeId: decodeSegment(parts[2]!),
+      pairBrowser: searchParams.get("pair_browser") === "1",
+    };
+  }
+
   if (
     parts.length === 4 &&
     parts[0] === "settings" &&
@@ -520,6 +532,14 @@ export function formatFriendlyInAppLink(
         label: route.pairBrowser
           ? t("chat.inAppLinks.pairBrowser")
           : t("chat.inAppLinks.nodes"),
+        icon: "laptop",
+        isEntityName: false,
+      };
+    case "settings_node_detail":
+      return {
+        label: route.pairBrowser
+          ? t("chat.inAppLinks.pairBrowser")
+          : t("chat.inAppLinks.nodeDetail"),
         icon: "laptop",
         isEntityName: false,
       };

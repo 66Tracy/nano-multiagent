@@ -16,8 +16,8 @@ RUNS = f"actions/workflows/{CI}/runs"
 # the only downstream job is Mac CI coverage (permissions: {}). Never retry
 # node-release.yml, whose downstream jobs can sign or publish.
 WORKFLOWS = {
-    "ci.yml": "f2a0407634234ab294b9136c49e4630b069b2af4",
-    "desktop-candidate.yml": "c1753cfc2816c2e2ad96044174e0780e33e7f02f",
+    "ci.yml": "626883a8407ab8225928d51b11edd4f06950b930",
+    "desktop-candidate.yml": "79ca497b4e9f31c3e8b73014811d57b7e48c3531",
 }
 MACS = {
     "iOS test": "macos-26",
@@ -92,7 +92,10 @@ def original_source(run, jobs):
         for j in jobs
         if j["name"] == "Change unit is archived" and j["conclusion"] == "success"
     )
-    log = gh(f"actions/jobs/{checkout['id']}/logs").decode(errors="replace")
+    # Capture ANSI job logs only in memory, never print them to the terminal.
+    log = gh(f"actions/jobs/{checkout['id']}/logs", "--allow-escape-sequences").decode(
+        errors="replace"
+    )
     match = re.search(
         r"\[command\][^\n]*git log -1 --format=%H\r?\n\S+ ([0-9a-f]{40})\b", log
     )

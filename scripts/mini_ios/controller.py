@@ -17,11 +17,11 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 if __package__:
-    from . import admission, release
+    from . import admission, release, release_worker
 else:
     # launchd uses python -I, so only add the trusted install directory.
     sys.path.insert(0, str(ROOT))
-    import admission, release
+    import admission, release, release_worker
 
 TASKS = ("ios", "desktop", "archive")
 PROTECTED = (".github/", "scripts/ci_", "scripts/mini_ios/", "src/IM/ios/scripts/")
@@ -553,8 +553,10 @@ class Dispatcher:
             return
         if entry.offered and not armed:
             return
-        if not entry.offered and elapsed - entry.heartbeat >= 90:
-            notify(run, job, "standby")
+        # The spare can still be queued if the local slot became busy again
+        # between offer and acknowledgement. Neither side has a grant yet.
+        if elapsed - entry.heartbeat >= 90:
+            notify(run, job, "offer" if entry.offered else "standby")
             entry.heartbeat = elapsed
         if not entry.child:
             if not current(run, job, job["name"].split()[3]):
@@ -690,7 +692,7 @@ class Dispatcher:
             elif not active and all(ready(r) for r in self.guard.roots.values()):
                 self.save_ticket(key)
                 self.release_job = self.pool.submit(
-                    release.execute, api, ROOT, self.release_request
+                    release_worker.dispatch, api, ROOT, self.release_request
                 )
                 self.release_request = None
 

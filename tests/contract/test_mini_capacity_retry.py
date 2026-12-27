@@ -91,6 +91,7 @@ def case(tmp_path, monkeypatch):
 
     def gh(path, *args):
         if path == "actions/jobs/1/logs":
+            assert args == ("--allow-escape-sequences",)
             return (
                 b"ts [command]/usr/bin/git log -1 --format=%H\nts " + b"b" * 40 + b"\n"
             )

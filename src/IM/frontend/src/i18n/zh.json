@@ -2011,6 +2011,7 @@
       "agentChannels": "外部通道",
       "agentChannelsWithName": "{{name}} · 外部通道",
       "nodes": "节点管理",
+      "nodeDetail": "节点详情",
       "pairBrowser": "连接日常 Chrome",
       "usage": "使用统计",
       "models": "模型服务",

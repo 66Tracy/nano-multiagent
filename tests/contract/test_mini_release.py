@@ -280,3 +280,38 @@ def test_exclusive_release_checks_live_pressure_during_dmg_mount(tmp_path, monke
     for sample in ((24, 420, True), (36, 49, True), (36, 420, False)):
         monkeypatch.setattr(release.admission, "resources", lambda: sample)
         assert not release.capacity(tmp_path, active=True)
+
+
+def test_session_rechecks_ticket_before_build(tmp_path, monkeypatch):
+    monkeypatch.setattr("os.umask", lambda _: 0)
+    import socket
+    from unittest.mock import Mock
+    from scripts.mini_ios import release_worker as worker
+
+    monkeypatch.chdir(tmp_path)
+    from pathlib import Path
+
+    root = Path(".")
+    api = Mock()
+    req = ("release/42/1", dict(id=42, run_attempt=1, head_sha="b" * 40), {}, ())
+    worker.dispatch(api, root, req)
+    assert api.call_args.kwargs["description"] == "cloud"
+    server = Mock()
+    server.__enter__ = lambda _: server
+    server.__exit__ = lambda *_: None
+    release = Mock()
+    release.find.return_value = req
+    import pytest
+
+    for key in ["release/42/2", req[0]]:
+        client, conn = socket.socketpair()
+        with client:
+            client.sendall(key.encode())
+            client.shutdown(socket.SHUT_WR)
+            server.accept.side_effect = [(conn, None), StopIteration()]
+            with monkeypatch.context() as ctx:
+                ctx.setattr(worker.socket, "socket", lambda *_: server)
+                with pytest.raises(StopIteration):
+                    worker.serve(api, root, release)
+            assert client.recv(1) == (b"1" if key == req[0] else b"")
+    release.execute.assert_called_once_with(api, root, req)

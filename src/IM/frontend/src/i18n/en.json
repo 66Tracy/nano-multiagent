@@ -2033,6 +2033,7 @@
       "agentChannels": "Channels",
       "agentChannelsWithName": "{{name}} · Channels",
       "nodes": "Computers",
+      "nodeDetail": "Node details",
       "pairBrowser": "Connect Daily Chrome",
       "usage": "Usage statistics",
       "models": "Model services",
