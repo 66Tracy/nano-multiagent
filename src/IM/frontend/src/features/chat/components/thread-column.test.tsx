@@ -73,7 +73,8 @@ it("locates the searched reply, quotes it in the same thread and retries failed 
   expect(target.querySelector("time")).toHaveAttribute("datetime", first.created_at);
   expect(target.querySelector(".chat-avatar")).toBeVisible();
   expect(target).toHaveFocus();
-  expect(screen.getByText(root.content)).toBeVisible();
+  expect(screen.getByTestId("thread-header-title")).toHaveTextContent(root.content);
+  expect(document.getElementById(`thread-message-${root.id}`)).toHaveTextContent(root.content);
   fireEvent.click(target.querySelector("button")!);
   const input = screen.getByRole("textbox");
   fireEvent.change(input, {target: {value: "answer"}});

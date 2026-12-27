@@ -144,20 +144,28 @@ async function acpSignature(proc: CliProcess, cwd: string, input: string, model:
 }
 
 /**
- * Run one isolated signature turn without the main session, product tools or approvals.
+ * Run one isolated read-only text turn without the main session, product tools or approvals.
  *
  * Args:
  *   runtime: Configured external main engine.
  *   model: Selected model, or empty for the native default.
  *   system: Public instructions.
- *   data: Untrusted name and ROLE JSON sent exclusively on stdin.
+ *   data: Untrusted JSON payload sent exclusively on stdin (or prompt body for ACP).
  *   launch: Resolved custom ACP command, when applicable.
  *   override: Test executable.
+ *   timeoutMs: Maximum turn duration in milliseconds (defaults to 45s).
  * Returns:
  *   Completed text for validation by the node.
  */
-export async function cliSignature(runtime:ExternalCliMainRuntime, model:string, system:string, data:string,
-  launch?:ResolvedAcpWorkerLaunchConfig, override?:string): Promise<{text:string}> {
+export async function cliOneshotText(
+  runtime: ExternalCliMainRuntime,
+  model: string,
+  system: string,
+  data: string,
+  launch?: ResolvedAcpWorkerLaunchConfig,
+  override?: string,
+  timeoutMs = 45_000,
+): Promise<{ text: string }> {
   const command = launch?.command ?? (runtime === 'antigravity' ? 'agy' : runtime);
   const env = mergeCliEnvironment(nativeCliEnvironment(), launch?.env);
   const executable = override ?? await resolveWorkerExecutable(command, cliSearchPath(env));
@@ -177,7 +185,7 @@ export async function cliSignature(runtime:ExternalCliMainRuntime, model:string,
         {env:{CLAUDE_CODE_DISABLE_AUTO_MEMORY:'1'}});
       turn = printSignature(proc, data);
     } else if (runtime === 'codex') {
-      // Replace the CLI's coding brief with the public policy. The role stays on stdin.
+      // Replace the CLI's coding brief with the public policy. The untrusted payload stays on stdin.
       const instructions = join(root, 'instructions.md');
       await writeFile(instructions, system);
       proc = new CliProcess(executable, ['exec','--json','--ephemeral','--ignore-user-config','--ignore-rules',
@@ -192,7 +200,7 @@ export async function cliSignature(runtime:ExternalCliMainRuntime, model:string,
       proc = new CliProcess(executable, args, cwd, {env:launch?.env});
       turn = acpSignature(proc, cwd, system + '\n\n' + data, model);
     }
-    const text = await acknowledged(turn, 'signature', 50_000);
+    const text = await acknowledged(turn, 'signature', timeoutMs);
     if (!text) throw unavailable();
     return {text};
   } catch {
@@ -201,4 +209,28 @@ export async function cliSignature(runtime:ExternalCliMainRuntime, model:string,
     try { await proc?.close(); }
     finally { await rm(root,{recursive:true,force:true}); }
   }
+}
+
+/**
+ * Run one isolated signature turn without the main session, product tools or approvals.
+ *
+ * Args:
+ *   runtime: Configured external main engine.
+ *   model: Selected model, or empty for the native default.
+ *   system: Public instructions.
+ *   data: Untrusted name and ROLE JSON sent exclusively on stdin.
+ *   launch: Resolved custom ACP command, when applicable.
+ *   override: Test executable.
+ * Returns:
+ *   Completed text for validation by the node.
+ */
+export async function cliSignature(
+  runtime: ExternalCliMainRuntime,
+  model: string,
+  system: string,
+  data: string,
+  launch?: ResolvedAcpWorkerLaunchConfig,
+  override?: string,
+): Promise<{ text: string }> {
+  return cliOneshotText(runtime, model, system, data, launch, override, 50_000);
 }

@@ -181,6 +181,18 @@ extension ChatStore {
             NotificationCenter.default.post(name: UserProfileUpdate.notification, object: client, userInfo: ["update": update])
             return
         }
+        if event.event_type == "thread.title_updated",
+           let chat,
+           let rootID = data["root_message_id"].stringValue,
+           let nextTitle = data["title"].stringValue,
+           !nextTitle.isEmpty {
+            let source = data["title_source"].stringValue ?? "auto"
+            history.updateThreadTitle(in: chat, root: rootID, title: nextTitle, source: source)
+            if openThreadRoot == rootID {
+                threadRevision += 1
+            }
+            return
+        }
         if event.event_type == "conversation.updated", let chat, let nextTitle = data["title"].stringValue, !nextTitle.isEmpty {
             previews.invalidateMessagePreviews(conversationID: chat)
             if let updated = inbox.rename(chat, to: nextTitle) {
@@ -286,7 +298,8 @@ extension ChatStore {
                     conversationID: chat,
                     threadRootID: targetRoot,
                     kind: hint.kind?.knownValue,
-                    fallbackTitle: hint.conversation_title ?? hint.sender_name
+                    fallbackTitle: hint.conversation_title ?? hint.sender_name,
+                    threadTitle: hint.thread_title
                 )
             }
         } else {

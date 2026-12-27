@@ -75,6 +75,7 @@ const NODE_RPC_POLICIES = {
   'agent.capability-usage.request': ordinary,
   'node.heartbeat.md.request': ordinary,
   'node.agent.signature.request': {...temporary, budget: timed(60_000)},
+  'node.thread.title.request': {...temporary, budget: timed(60_000)},
   'node.agent.role.request': {...temporary, budget: slowWindows},
   'node.cron.jobs.request': ordinary,
   'node.cron.delete.request': ordinary,
