@@ -2112,8 +2112,8 @@ export default class NanoRuntime {
         (await workflow).forgetWorkChildren(ids);
         for (const id of ids) await catalogs.forget(id);
         await this.cron.disposeAgent(agentId, true);
-        for (const unregister of this.unregisterPresets.get(agentId) ?? []) await unregister();
-        this.unregisterPresets.delete(agentId);
+        const unregisters = this.unregisterPresets.get(agentId) ?? []; this.unregisterPresets.delete(agentId);
+        for (const unregister of unregisters) await unregister();
         await (await knowledge).documents.closeAgent(agentId);
         await (await configuration).disposeAgent(agentId, targetHome);
         for (const id of sessionIds) {

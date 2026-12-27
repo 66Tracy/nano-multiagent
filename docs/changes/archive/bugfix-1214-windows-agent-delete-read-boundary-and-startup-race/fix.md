@@ -39,6 +39,8 @@ Live Windows Chromium E2E (`windows-critical-journeys.mjs`) identified 4 determi
 
 ## Verification
 
+Platform-Parity-Exempt: BUG-E02 is a Web/Desktop shared React read-boundary hook race (iOS has its own native ChatVisibleReceiptTracker); BUG-E03 is an IM Server HTTP CSP header fix for Chromium/WebView2 IPv6 literals with no native Desktop or iOS code changes.
+
 - `pnpm build` & `npm --prefix src/IM/frontend run build`: PASS
 - `pnpm typecheck`: PASS
 - `pnpm inventory:contracts`: PASS (0 errors)

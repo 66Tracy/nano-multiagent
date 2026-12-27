@@ -88,6 +88,7 @@ class WorkspaceTree extends EntryTree {
 export class WorkspaceExtensions {
   packageManager?: ProfilePnpmInvocation;
   private readonly owners = new Map<string, Promise<WorkspaceOwner>>();
+  private readonly agentHomes = new Map<string, Set<string>>();
   private creating: Promise<unknown> = Promise.resolve();
   private readonly mounts = new Set<Pick<Mount, 'config' | 'canonicalAgentHome' | 'tools' | 'toolMetadata' | 'toolSchemas'>>();
   constructor(private readonly ctx: Context, private readonly changed: (agentId: string, catalogChanged: boolean) => void,
@@ -104,6 +105,11 @@ export class WorkspaceExtensions {
     }
     return pending;
   }
+  private async activeOwner(agentHome: string, workspace: string): Promise<WorkspaceOwner> {
+    let owner = await this.owner(agentHome, workspace);
+    while (owner.closed) owner = await this.owner(agentHome, workspace);
+    return owner;
+  }
   /** Mount only the trusted configured Agent Home profile, never a model-supplied scope.
    *
    * Args:
@@ -119,10 +125,13 @@ export class WorkspaceExtensions {
     }
     const workspace = await realpath(config.workspace);
     const agentHome = await canonicalAgentPath(resolveAgentHome(config, workspace)!);
-    const owner = directContext ? undefined : await this.owner(agentHome, workspace);
+    const owner = directContext ? undefined : await this.activeOwner(agentHome, workspace);
+    let knownHomes = this.agentHomes.get(config.agentId);
+    if (!knownHomes) { knownHomes = new Set(); this.agentHomes.set(config.agentId, knownHomes); }
+    knownHomes.add(agentHome);
     ctx.tools.register({
       ...PLUGIN_MANAGER_TOOL_SCHEMA,
-      execute: async (args, exec) => (owner ?? await this.owner(agentHome, workspace)).command(args as PluginCommand, exec.callId, exec.signal),
+      execute: async (args, exec) => ((owner && !owner.closed) ? owner : await this.activeOwner(agentHome, workspace)).command(args as PluginCommand, exec.callId, exec.signal),
     });
     const baseline = new Set(ctx.tools.schemas(scopeOf(ctx)).map(tool => tool.name));
     if (!owner) {
@@ -160,7 +169,7 @@ export class WorkspaceExtensions {
     const workspace = await realpath(config.workspace);
     const agentHome = await canonicalAgentPath(resolveAgentHome(config, workspace)!);
     const owner = await this.owners.get(agentHome);
-    if (!owner) throw new Error('Agent plugin preset is not mounted');
+    if (!owner || owner.closed) throw new Error('Agent plugin preset is not mounted');
     return owner.manage(command, job => maintain(config.agentId, job));
   }
   /** Return active profile additions (including context tools) for ToolSelection. */
@@ -230,6 +239,8 @@ export class WorkspaceExtensions {
       const canonical = await canonicalAgentPath(agentHome).catch(() => undefined);
       if (canonical) targets.add(canonical);
     }
+    for (const recorded of this.agentHomes.get(agentId) ?? []) targets.add(recorded);
+    this.agentHomes.delete(agentId);
     for (const mount of [...this.mounts]) {
       if (mount.config.agentId === agentId) {
         targets.add(mount.canonicalAgentHome);
@@ -241,7 +252,7 @@ export class WorkspaceExtensions {
       if (!pending) continue;
       let owner: WorkspaceOwner;
       try { owner = await pending; }
-      catch { this.owners.delete(key); continue; }
+      catch { if (this.owners.get(key) === pending) this.owners.delete(key); continue; }
       for (const mount of [...owner.mounts]) {
         if (mount.config.agentId === agentId) {
           mount.tree.root.stop();
@@ -249,7 +260,9 @@ export class WorkspaceExtensions {
         }
       }
       if (owner.mounts.size > 0) continue;
-      this.owners.delete(key);
+      if (this.owners.get(key) === pending) this.owners.delete(key);
+      if (owner.closed) continue;
+      owner.closed = true;
       await owner.close();
     }
   }
@@ -257,6 +270,7 @@ export class WorkspaceExtensions {
 
 class WorkspaceOwner {
   readonly mounts = new Set<Mount>();
+  closed = false;
   private chain: Promise<unknown> = Promise.resolve();
   private changing = false;
   private pending?: {action: string; target: string; enabled?: boolean; phase: 'waiting' | 'applying'};
@@ -546,6 +560,7 @@ class WorkspaceOwner {
       } finally { signal.removeEventListener('abort', cancel); this.changing = false; }
   }
   async close(): Promise<void> {
+    this.closed = true;
     await this.chain.catch(() => {});
     for (const dispose of this.watches) await dispose();
     for (const mount of this.mounts) {
