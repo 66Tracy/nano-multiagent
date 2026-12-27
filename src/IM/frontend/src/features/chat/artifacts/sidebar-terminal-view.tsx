@@ -33,6 +33,7 @@ export function SidebarTerminalView({
   const mountRef = useRef<HTMLDivElement | null>(null);
   const instanceRef = useRef<PooledTerminalInstance | null>(null);
   const findInputRef = useRef<HTMLInputElement | null>(null);
+  const restartingRef = useRef(false);
   const prevFindNonceRef = useRef(findNonce);
   const onUpdateTabRef = useRef(onUpdateTab);
   onUpdateTabRef.current = onUpdateTab;
@@ -164,15 +165,20 @@ export function SidebarTerminalView({
   }, []);
 
   const handleRestart = useCallback(() => {
-    if (!tabId) return;
-    void import("./sidebar-terminal-runtime").then(async runtime => {
-      const oldSessionId = runtime.disposePooledTerminal(tabId);
-      if (oldSessionId) {
-        // Await close before restarting so the host does not re-attach to the terminating session.
-        await closeDesktopSidebarTerminal(oldSessionId).catch(() => {});
-      }
-      setRestartSeq(n => n + 1);
-    });
+    if (!tabId || restartingRef.current) return;
+    restartingRef.current = true;
+    void import("./sidebar-terminal-runtime")
+      .then(async runtime => {
+        const oldSessionId = runtime.disposePooledTerminal(tabId);
+        if (oldSessionId) {
+          // Await close before restarting so the host does not re-attach to the terminating session.
+          await closeDesktopSidebarTerminal(oldSessionId).catch(() => {});
+        }
+        setRestartSeq(n => n + 1);
+      })
+      .finally(() => {
+        restartingRef.current = false;
+      });
   }, [tabId]);
 
   const handleReconnect = useCallback(() => {

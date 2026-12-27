@@ -607,6 +607,8 @@ impl SidebarBrowserManager {
             // Healthy live tabs preserve SPA pushState/hash, scroll, and forms; failed tabs
             // explicitly re-navigate to `retry_nav` so clicking Retry actually reloads the URL.
             let _ = app.run_on_main_thread(move || {
+                // Emit loading state before initiating navigation so a fast failure callback never precedes it.
+                mgr_c.emit_event(snap);
                 if let Some(wv) = app_c.get_webview(&label_c) {
                     let rect = resolve_child_bounds_on_main_thread(&app_c, bounds).to_tauri_rect();
                     let _ = wv.set_bounds(rect);
@@ -615,7 +617,6 @@ impl SidebarBrowserManager {
                         let _ = wv.navigate(target);
                     }
                 }
-                mgr_c.emit_event(snap);
             });
             return Ok(evicted);
         }
@@ -669,7 +670,7 @@ impl SidebarBrowserManager {
                     let _ = wv.close();
                 }
                 #[cfg(target_os = "macos")]
-                macos::cleanup_tab_delegates(&app_for_main, &tab_id_owned);
+                macos::cleanup_tab_delegates_on_main_thread(&tab_id_owned);
             }
             let _ = tx.send(result);
         });
@@ -767,10 +768,6 @@ impl SidebarBrowserManager {
                 tab.visible = false;
                 tab.visibility_gen = tab.visibility_gen.wrapping_add(1);
             }
-            if action == "navigate" {
-                tab.last_nav_failed = false;
-                tab.last_http_status = None;
-            }
             let failed_reload_url = if action == "reload" && tab.last_nav_failed {
                 tab.last_nav_failed = false;
                 tab.last_http_status = None;
@@ -820,7 +817,13 @@ impl SidebarBrowserManager {
         let validated_nav_url = if action == "navigate" {
             let raw = url.ok_or_else(|| (400, "invalid_scheme", "缺少目标网址".to_string()))?;
             match validate_sidebar_url(raw, bootstrap_port, &blocked_ports) {
-                SidebarUrlDecision::Allow(u) => Some(u),
+                SidebarUrlDecision::Allow(u) => {
+                    if let Some(tab) = self.inner.lock().unwrap().live_tabs.get_mut(tab_id) {
+                        tab.last_nav_failed = false;
+                        tab.last_http_status = None;
+                    }
+                    Some(u)
+                }
                 SidebarUrlDecision::BlockedInternalPort(_) => {
                     return Err((403, "blocked_internal_port", "无法在侧边栏浏览应用内部受保护端口".into()));
                 }

@@ -155,6 +155,30 @@ fn failed_navigation_suppresses_passive_nav_state_and_retry_re_enters_loading() 
     let retry_ev = rx.try_recv().unwrap();
     assert_eq!(retry_ev["type"], "nav_state");
     assert_eq!(retry_ev["is_loading"], true);
+
+    // Rejected navigate must NOT clear last_nav_failed, whereas reload DOES clear it.
+    mgr.record_nav_failure(
+        "tab-fail",
+        "c1",
+        "https://unreachable.example.test/".into(),
+        0,
+        "页面加载失败".into(),
+        false,
+    );
+    assert!(mgr.inner.lock().unwrap().live_tabs.get("tab-fail").unwrap().last_nav_failed);
+    assert!(mgr
+        .perform_action("tab-fail", "navigate", Some("javascript:alert(1)"), None, None, None)
+        .is_err());
+    assert!(
+        mgr.inner.lock().unwrap().live_tabs.get("tab-fail").unwrap().last_nav_failed,
+        "rejected navigate must not clear last_nav_failed"
+    );
+    mgr.perform_action("tab-fail", "reload", None, None, None, None)
+        .unwrap();
+    assert!(
+        !mgr.inner.lock().unwrap().live_tabs.get("tab-fail").unwrap().last_nav_failed,
+        "reload on failed tab must clear last_nav_failed"
+    );
 }
 
 #[test]

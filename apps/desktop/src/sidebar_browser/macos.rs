@@ -1135,37 +1135,34 @@ pub fn cancel_download(
     let dl_id = download_id.to_string();
     let (tx, rx) = std::sync::mpsc::channel();
     app.run_on_main_thread(move || {
+        // Keep `DOWNLOAD_ID_BY_PTR` intact until either `downloadDidFinish:` wins or the cancel
+        // completion block runs so a racing finish still marks "completed" and preserves the file.
         let dl = ACTIVE_DOWNLOADS.with(|m| m.borrow_mut().remove(&dl_id));
         if let Some(download) = dl {
             let ptr_key = Retained::as_ptr(&download) as usize;
-            DOWNLOAD_ID_BY_PTR.with(|m| {
-                m.borrow_mut().remove(&ptr_key);
-            });
             let mgr_cb = manager.clone();
             let id_cb = dl_id.clone();
             let block = RcBlock::new(move |_resume_data: *mut NSData| {
+                DOWNLOAD_ID_BY_PTR.with(|m| { m.borrow_mut().remove(&ptr_key); });
                 mgr_cb.finalize_download_cancelled(&id_cb, None);
             });
-            unsafe {
-                download.cancel(Some(&block));
-            }
+            unsafe { download.cancel(Some(&block)); }
             let _ = tx.send(DownloadCancelOutcome::CancelInitiated);
         } else {
             let _ = tx.send(DownloadCancelOutcome::NotActive);
         }
     })
     .map_err(|e| format!("无法在主线程取消下载: {e}"))?;
-    rx.recv_timeout(std::time::Duration::from_secs(2))
-        .map_err(|_| "取消下载超时".to_string())
+    rx.recv_timeout(std::time::Duration::from_secs(2)).map_err(|_| "取消下载超时".to_string())
+}
+
+pub(super) fn cleanup_tab_delegates_on_main_thread(tab_id: &str) {
+    TAB_DELEGATES.with(|m| { m.borrow_mut().remove(tab_id); });
 }
 
 pub fn cleanup_tab_delegates(app: &AppHandle, tab_id: &str) {
     let tid = tab_id.to_string();
-    let _ = app.run_on_main_thread(move || {
-        TAB_DELEGATES.with(|m| {
-            m.borrow_mut().remove(&tid);
-        });
-    });
+    let _ = app.run_on_main_thread(move || cleanup_tab_delegates_on_main_thread(&tid));
 }
 
 pub fn cleanup_all_tab_delegates(app: &AppHandle) {

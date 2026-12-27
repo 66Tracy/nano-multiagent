@@ -40,3 +40,5 @@
 - Rust 单元与集成测试：`cargo test --manifest-path apps/desktop/Cargo.toml`（覆盖 `live_tabs` 回滚、失败重试状态机、被动 `nav_state` 屏蔽、下载终态/取消防误删与 Windows 保留文件名、终端序号回放零重复、lag resync 与同 tab 活会话重连）。
 - 前端 Vitest：`pnpm --dir src/IM/frontend test`（覆盖 `DesktopTerminalStream` 断连清理 `pendingInput`/`resync`、`sidebar-terminal-runtime` 自动/手动重连与 `SidebarTerminalView` 断连横幅、`SidebarBrowserView` / `DesktopSidebarHostPanel` 失败重试不被被动 `nav_state` 冲掉）。
 - 仓库门禁：`check_source_size.py`、`check_platform_parity.py`、`docs-check`、`test_runtime_dependency_contract.py`、`test_test_naming_and_size_contract.py`、`check_change_unit_archived.py`。
+
+Platform-Parity-Exempt: 仅修改 Desktop 原生侧栏子 WebView 与本地 PTY 终端（含前端桌面专属流与侧栏组件），iOS 不存在桌面侧栏多 WebView 与本地终端能力。

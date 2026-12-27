@@ -286,11 +286,21 @@ impl SidebarBrowserManager {
                 match outcome {
                     Ok(DownloadCancelOutcome::CancelInitiated) => Ok(()),
                     Ok(DownloadCancelOutcome::AlreadyCompleted) => {
-                        let mut guard = self.inner.lock().unwrap();
-                        if let Some(entry) = guard.downloads.get_mut(download_id) {
-                            if entry.status == "cancelling" {
-                                entry.status = "completed".to_string();
-                            }
+                        let snapshot = self
+                            .inner
+                            .lock()
+                            .unwrap()
+                            .downloads
+                            .get(download_id)
+                            .map(|d| (d.received_bytes, d.total_bytes));
+                        if let Some((rec, total)) = snapshot {
+                            self.update_download_progress(
+                                download_id,
+                                "completed",
+                                rec,
+                                total.or(Some(rec)),
+                                None,
+                            );
                         }
                         Err((409, "download_already_finished", "下载已完成，无法取消".into()))
                     }

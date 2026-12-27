@@ -599,31 +599,37 @@ pub fn cancel_download(
     let dl_id = download_id.to_string();
     let (tx, rx) = std::sync::mpsc::channel();
     app.run_on_main_thread(move || {
-        let outcome = {
-            let mut guard = active_downloads().lock().unwrap();
-            match guard.get(&dl_id) {
-                None => DownloadCancelOutcome::NotActive,
-                Some(dl) => unsafe {
-                    let mut state = Default::default();
-                    let state_ok = dl.0.State(&mut state).is_ok();
-                    if state_ok && state == COREWEBVIEW2_DOWNLOAD_STATE_COMPLETED {
-                        guard.remove(&dl_id);
-                        DownloadCancelOutcome::AlreadyCompleted
-                    } else if !state_ok || state == COREWEBVIEW2_DOWNLOAD_STATE_IN_PROGRESS {
-                        let _ = dl.0.Cancel();
-                        DownloadCancelOutcome::CancelInitiated
-                    } else {
-                        guard.remove(&dl_id);
-                        DownloadCancelOutcome::NotActive
+        // Clone COM interface and release the mutex BEFORE invoking COM methods on the STA thread
+        // so synchronous/re-entrant `StateChanged` callbacks never deadlock on `active_downloads()`.
+        let op = active_downloads()
+            .lock()
+            .unwrap()
+            .get(&dl_id)
+            .map(|dl| dl.0.clone());
+        let outcome = match op {
+            None => Ok(DownloadCancelOutcome::NotActive),
+            Some(dl) => unsafe {
+                let mut state = Default::default();
+                let state_ok = dl.State(&mut state).is_ok();
+                if state_ok && state == COREWEBVIEW2_DOWNLOAD_STATE_COMPLETED {
+                    active_downloads().lock().unwrap().remove(&dl_id);
+                    Ok(DownloadCancelOutcome::AlreadyCompleted)
+                } else if !state_ok || state == COREWEBVIEW2_DOWNLOAD_STATE_IN_PROGRESS {
+                    match dl.Cancel() {
+                        Ok(()) => Ok(DownloadCancelOutcome::CancelInitiated),
+                        Err(e) => Err(format!("取消下载失败: {e}")),
                     }
-                },
-            }
+                } else {
+                    active_downloads().lock().unwrap().remove(&dl_id);
+                    Ok(DownloadCancelOutcome::NotActive)
+                }
+            },
         };
         let _ = tx.send(outcome);
     })
     .map_err(|e| format!("无法在主线程取消下载: {e}"))?;
     rx.recv_timeout(Duration::from_secs(2))
-        .map_err(|_| "取消下载超时".to_string())
+        .map_err(|_| "取消下载超时".to_string())?
 }
 
 pub fn attach_popup_permission_hooks(

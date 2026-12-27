@@ -226,8 +226,11 @@ export function ensurePooledTerminal(options: {
       rows: terminal.rows || 24,
     })
       .then(created => {
-        if (pool.get(options.tabId) !== entry || attemptSeq !== connectSeq) {
-          if (pool.get(options.tabId) !== entry && !isReconnect) {
+        const current = pool.get(options.tabId);
+        if (current !== entry || attemptSeq !== connectSeq) {
+          // If the tab was closed while create/reconnect was in flight, always tear down the orphaned PTY.
+          const replacedBySameSession = current && current.meta.sessionId === created.session_id;
+          if (!current || (!isReconnect && !replacedBySameSession)) {
             void closeDesktopSidebarTerminal(created.session_id).catch(() => {});
           }
           return;
