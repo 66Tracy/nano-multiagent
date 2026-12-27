@@ -6,6 +6,7 @@ import {
   cliEnvironmentKey,
   isWindowsBatch,
   mergeCliEnvironment,
+  resolveWindowsCmdShim,
   resolveWorkerExecutable,
 } from '@nano/cli-runtime';
 import type { Context } from '@deepseek-ai/cordis';
@@ -99,6 +100,24 @@ export async function prepareControlledCliSpawn(input: {
 
   if (!isWindowsBatch(resolvedCommand, 'win32')) {
     return { argv: [resolvedCommand, ...input.args], env: normalizedChildEnv };
+  }
+
+  // Unwrap verified standard npm/pnpm `.cmd` shims (e.g. `lark-cli.cmd`) directly to
+  // `node.exe` / native `.exe` while keeping `normalizedChildEnv` strictly isolated from `baseEnv`.
+  const unwrapped = resolveWindowsCmdShim(resolvedCommand, searchEnv);
+  if (unwrapped) {
+    for (const value of input.args) {
+      if (value.includes('\0')) {
+        throw new Error('Invalid Windows batch CLI argument');
+      }
+    }
+    const nextEnv: NodeJS.ProcessEnv = { ...normalizedChildEnv };
+    if (unwrapped.nodePathPrefix) {
+      const key = cliEnvironmentKey(nextEnv, 'NODE_PATH', 'win32');
+      const existing = nextEnv[key];
+      nextEnv[key] = existing ? `${unwrapped.nodePathPrefix};${existing}` : unwrapped.nodePathPrefix;
+    }
+    return { argv: [unwrapped.program, ...unwrapped.prefixArgs, ...input.args], env: nextEnv };
   }
 
   const systemRoot =

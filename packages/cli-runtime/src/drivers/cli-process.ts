@@ -2,7 +2,8 @@
 import { spawn, type ChildProcess, type SpawnOptions } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { mergeCliEnvironment, nativeCliEnvironment } from './cli-environment.js';
-import { buildSafeWindowsBatchSpawn, isWindowsBatch } from './worker-executable.js';
+import { buildSafeWindowsBatchSpawn } from './worker-executable.js';
+import { resolveWindowsCmdShim } from './windows-cmd-shim.js';
 import { isProcessExited, resolveWindowsSystemRoot, terminateRuntimeTree } from './process-tree.js';
 
 export interface WindowsSafeSpawnSpec {
@@ -34,6 +35,23 @@ export function buildWindowsSafeSpawnSpec(
   const batch = platform === 'win32' && /\.(cmd|bat)$/i.test(executable);
   if (!batch) {
     return { command: executable, args: [...args], env, windowsVerbatimArguments: false };
+  }
+  // Unwrap verified standard npm/pnpm `.cmd` shims directly to node.exe / native .exe so
+  // JSON, quoted, and multiline arguments bypass cmd.exe completely; unknown batch files keep
+  // the strict cmd.exe quote guard.
+  const unwrapped = resolveWindowsCmdShim(executable, env);
+  if (unwrapped) {
+    for (const value of args) {
+      if (value.includes('\0')) {
+        throw new Error('Invalid Windows worker argument');
+      }
+    }
+    return {
+      command: unwrapped.program,
+      args: [...unwrapped.prefixArgs, ...args],
+      env: unwrapped.env ?? env,
+      windowsVerbatimArguments: false,
+    };
   }
   return buildSafeWindowsBatchSpawn(executable, args, env, resolveWindowsSystemRoot(env));
 }
@@ -106,7 +124,6 @@ export class CliProcess {
   constructor(runtime: string, args: string[], cwd: string, private readonly options?: CliProcessOptions) {
     options?.signal?.throwIfAborted();
     const env = mergeCliEnvironment(nativeCliEnvironment(), options?.env);
-    const batch = isWindowsBatch(runtime);
     const spec = buildWindowsSafeSpawnSpec(runtime, args, env);
     this.child = spawn(spec.command, spec.args, {
       cwd,
@@ -114,7 +131,7 @@ export class CliProcess {
       stdio: 'pipe',
       shell: false,
       windowsHide: true,
-      windowsVerbatimArguments: batch || spec.windowsVerbatimArguments,
+      windowsVerbatimArguments: spec.windowsVerbatimArguments,
       detached: process.platform !== 'win32',
     });
     const redact = (text: string) => (options?.redact ? options.redact(text) : text);
