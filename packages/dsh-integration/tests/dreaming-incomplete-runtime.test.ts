@@ -37,7 +37,7 @@ export function apply(ctx) {
       const calls = mode === 'missing-entry'
         ? [['bash', {description:'Commit deletion of the root entry',command:'git rm -- MEMORY.md && git -c user.name=Nano -c user.email=memory@localhost commit -m "Remove entry" && git status --porcelain'}, 'commit-deletion']]
         : mode === 'git-conversion'
-        ? [['bash', {description:'Commit a normalized Markdown page',command:"git config core.autocrlf true && " + writeBytes('converted.md','A line.\\r\\n') + " && git add -- converted.md && git -c user.name=Nano -c user.email=memory@localhost commit -m 'Normalize page'"}, 'normalized-page']]
+        ? [['bash', {description:'Commit a normalized Markdown page',command:"git config core.autocrlf true && " + writeBytes('.git/info/attributes','converted.md text eol=crlf\\n') + " && " + writeBytes('converted.md','A line.\\r\\n') + " && git add -- converted.md && git -c user.name=Nano -c user.email=memory@localhost commit -m 'Normalize page'"}, 'normalized-page']]
         : mode === 'rollback-after-three'
         ? [['bash', {description:'Commit a change and leave new scratch files',command:writeBytes('MEMORY.md','# Batch edit') + " && git add -- MEMORY.md && git -c user.name=Nano -c user.email=memory@localhost commit -m 'Batch edit' && mkdir scratch && " + writeBytes('scratch/new.txt','') + " && " + writeBytes('untracked.md','')}, 'invalid-batch']]
         : mode === 'unread-write' ? [write]
@@ -67,7 +67,7 @@ export function apply(ctx) {
         } else if (mode === 'missing-entry') {
           call = ['bash', {description:'Restore and commit the root entry',command:writeBytes('MEMORY.md','# Restored entry') + " && git add -- MEMORY.md && git -c user.name=Nano -c user.email=memory@localhost commit -m 'Restore entry'"}, 'batch-commit'];
         } else if (mode === 'git-conversion') {
-          call = ['bash', {description:'Make working-tree bytes match Git',command:'git config core.autocrlf false && ' + writeBytes('converted.md','A line.\\n') + ' && git add -- converted.md'}, 'batch-commit'];
+          call = ['bash', {description:'Make working-tree bytes match Git',command:'git config core.autocrlf false && ' + writeBytes('.git/info/attributes','* -text\\n') + ' && ' + writeBytes('converted.md','A line.\\n') + ' && git add -- converted.md'}, 'batch-commit'];
         } else if (mode === 'committed-non-markdown') {
           call = ['bash', {description:'Remove the unsupported committed file',command:'git rm -- .gitignore && git -c user.name=Nano -c user.email=memory@localhost commit -m "Remove unsupported file"'}, 'batch-commit'];
         } else {
