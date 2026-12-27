@@ -1,5 +1,7 @@
 // Recreate the locked pnpm graph across macOS and Windows using directory symlinks/junctions and hardlinks.
-import { existsSync, readFileSync, readdirSync, mkdirSync, symlinkSync, linkSync, copyFileSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, linkSync, copyFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
@@ -66,6 +68,33 @@ if (action === 'runtime') {
   }).png().toBuffer();
   if (!png || png.length < 8) {
     throw new Error('Bundled sharp native smoke failed to encode PNG');
+  }
+  // Verify bundled private Git only for real Desktop payloads (identified by apps/im-server/lib/main.js),
+  // preserving compatibility with Headless Unix archives and synthetic update-publication fixtures.
+  if (existsSync(imMain) && (process.platform === 'win32' || process.platform === 'darwin')) {
+    const gitRel = process.platform === 'win32' ? 'runtime/git/git.exe' : 'runtime/git/bin/git';
+    const gitBin = join(stage, gitRel);
+    if (!existsSync(gitBin)) {
+      throw new Error(`Missing required bundled private Git at ${gitBin}`);
+    }
+    const strippedEnv = {};
+    for (const [key, value] of Object.entries(process.env)) {
+      if (value === undefined) continue;
+      if (key.toUpperCase() === 'PATH' || key.toUpperCase().startsWith('GIT_')) continue;
+      strippedEnv[key] = value;
+    }
+    strippedEnv.GIT_CONFIG_NOSYSTEM = '1';
+    strippedEnv.GIT_ATTR_NOSYSTEM = '1';
+    strippedEnv.GIT_CONFIG_GLOBAL = process.platform === 'win32' ? 'NUL' : '/dev/null';
+    strippedEnv.GIT_TERMINAL_PROMPT = '0';
+    strippedEnv.GIT_EXEC_PATH = dirname(gitBin);
+    const probeDir = mkdtempSync(join(tmpdir(), 'nano-layout-git-'));
+    try {
+      execFileSync(gitBin, ['--version'], { env: strippedEnv, stdio: 'pipe', windowsHide: true });
+      execFileSync(gitBin, ['init', '--quiet', '--template='], { cwd: probeDir, env: strippedEnv, stdio: 'pipe', windowsHide: true });
+    } finally {
+      rmSync(probeDir, { recursive: true, force: true });
+    }
   }
 } else {
   throw new Error('Unknown layout operation');

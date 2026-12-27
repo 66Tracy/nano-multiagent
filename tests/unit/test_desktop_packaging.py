@@ -419,3 +419,171 @@ def test_dev_host_probe_command_windows_python_fallback_and_exit_code_validation
         "path": None,
         "version": None,
     }
+
+
+def _make_minimal_pe(imports: list[str]) -> bytes:
+    """Build a tiny valid PE32+ binary whose import directory lists `imports`."""
+    import struct
+
+    buf = bytearray(0x600)
+    buf[0:2] = b"MZ"
+    struct.pack_into("<I", buf, 0x3C, 0x80)
+    buf[0x80:0x84] = b"PE\x00\x00"
+    struct.pack_into("<H", buf, 0x80 + 6, 1)  # NumberOfSections
+    struct.pack_into("<H", buf, 0x80 + 20, 0xF0)  # SizeOfOptionalHeader (PE32+)
+    opt_off = 0x80 + 24
+    struct.pack_into("<H", buf, opt_off, 0x20B)  # PE32+ magic
+    imp_rva = 0x2000 if imports else 0
+    struct.pack_into("<II", buf, opt_off + 112 + 8, imp_rva, 0x100)
+    sec_off = opt_off + 0xF0
+    buf[sec_off : sec_off + 6] = b".idata"
+    struct.pack_into("<IIII", buf, sec_off + 8, 0x400, 0x2000, 0x400, 0x200)
+    if imports:
+        desc_off = 0x200
+        str_off = 0x200 + (len(imports) + 1) * 20
+        for idx, dll in enumerate(imports):
+            name_rva = 0x2000 + (str_off - 0x200)
+            struct.pack_into("<IIIII", buf, desc_off + idx * 20, 1, 0, 0, name_rva, 1)
+            encoded = dll.encode("ascii") + b"\x00"
+            buf[str_off : str_off + len(encoded)] = encoded
+            str_off += len(encoded)
+    return bytes(buf)
+
+
+def test_private_git_bundle_trims_windows_closure_and_rejects_network_dlls(
+    tmp_path: Path,
+) -> None:
+    import zipfile
+
+    pgb = _load_module("private_git_bundle", "scripts/private_git_bundle.py")
+    zip_ok = tmp_path / "mingit-ok.zip"
+    with zipfile.ZipFile(zip_ok, "w") as zf:
+        zf.writestr(
+            "ucrt64/bin/git.exe",
+            _make_minimal_pe(["KERNEL32.dll", "libz-1.dll", "libiconv-2.dll"]),
+        )
+        zf.writestr("ucrt64/bin/libz-1.dll", _make_minimal_pe(["KERNEL32.dll"]))
+        zf.writestr("ucrt64/bin/libiconv-2.dll", _make_minimal_pe(["KERNEL32.dll"]))
+        zf.writestr("ucrt64/bin/libcurl-4.dll", _make_minimal_pe(["KERNEL32.dll"]))
+        zf.writestr("usr/bin/sh.exe", _make_minimal_pe(["KERNEL32.dll"]))
+        zf.writestr("LICENSE.txt", b"GPLv2\n")
+
+    out_dir = tmp_path / "trimmed"
+    files = pgb.extract_minimal_windows_git_from_zip(zip_ok, out_dir)
+    assert files == [
+        "GIT-LICENSE",
+        "git.exe",
+        "libiconv-2.dll",
+        "libz-1.dll",
+        "private-git-manifest.json",
+    ]
+    assert not (out_dir / "libcurl-4.dll").exists()
+    assert not (out_dir / "sh.exe").exists()
+
+    # Forbidden network/MSYS2 DLL imported by git.exe must fail closed.
+    zip_bad = tmp_path / "mingit-bad.zip"
+    with zipfile.ZipFile(zip_bad, "w") as zf:
+        zf.writestr("ucrt64/bin/git.exe", _make_minimal_pe(["libcurl-4.dll"]))
+        zf.writestr("ucrt64/bin/libcurl-4.dll", _make_minimal_pe(["KERNEL32.dll"]))
+    with pytest.raises(RuntimeError, match="network/MSYS2 dependency"):
+        pgb.extract_minimal_windows_git_from_zip(zip_bad, tmp_path / "trimmed-bad")
+
+    # Standalone Windows archive helper attaches git/git.exe from prepared directory.
+    bwa = _load_module("build_windows_archives", "scripts/build-windows-archives.py")
+    runtime_map: dict[str, object] = {}
+    bwa.attach_windows_private_git(runtime_map, explicit_dir=out_dir)
+    assert runtime_map["git/git.exe"] == out_dir / "git.exe"
+    assert runtime_map["git/libz-1.dll"] == out_dir / "libz-1.dll"
+    assert runtime_map["git/private-git-manifest.json"] == (
+        out_dir / "private-git-manifest.json"
+    )
+
+
+def test_desktop_layout_verify_enforces_private_git_for_desktop_only(
+    tmp_path: Path,
+) -> None:
+    import os
+    import shutil
+    import subprocess
+    import sys
+
+    if sys.platform not in ("darwin", "win32"):
+        pytest.skip(
+            "Private Git layout verification applies to macOS and Windows Desktop"
+        )
+
+    stage = tmp_path / "stage"
+    (stage / "apps/node/lib").mkdir(parents=True)
+    (stage / "apps/node/lib/cli.js").write_text("", encoding="utf-8")
+    (stage / "apps/im-server/lib").mkdir(parents=True)
+    (stage / "apps/im-server/lib/main.js").write_text("", encoding="utf-8")
+    (stage / "packages/dsh-integration").mkdir(parents=True)
+    (stage / "packages/dsh-integration/client.js").write_text("", encoding="utf-8")
+    (stage / "node_modules/@nano/dsh-integration").mkdir(parents=True)
+    (stage / "node_modules/@nano/dsh-integration/package.json").write_text(
+        json.dumps(
+            {"name": "@nano/dsh-integration", "exports": {"./client": "./client.js"}}
+        ),
+        encoding="utf-8",
+    )
+    (stage / "node_modules/@nano/dsh-integration/client.js").write_text(
+        "export {};\n", encoding="utf-8"
+    )
+    for pkg in ("@deepseek-ai/dsh", "@deepseek-ai/dsh-base"):
+        pdir = stage / "node_modules" / pkg
+        pdir.mkdir(parents=True)
+        (pdir / "package.json").write_text("{}", encoding="utf-8")
+    (stage / "node_modules/@nano/personal-assistant").mkdir(parents=True)
+    (stage / "node_modules/@nano/personal-assistant/index.js").write_text(
+        "export {};\n", encoding="utf-8"
+    )
+    (stage / "node_modules/@nano/personal-assistant/package.json").write_text(
+        json.dumps(
+            {"name": "@nano/personal-assistant", "type": "module", "main": "index.js"}
+        ),
+        encoding="utf-8",
+    )
+    (stage / "node_modules/fastify").mkdir(parents=True)
+    (stage / "node_modules/fastify/index.js").write_text(
+        "module.exports = {};\n", encoding="utf-8"
+    )
+    (stage / "node_modules/sharp").mkdir(parents=True)
+    (stage / "node_modules/sharp/index.js").write_text(
+        "module.exports = () => ({ png: () => ({ toBuffer: async () => Buffer.alloc(8) }) });\n",
+        encoding="utf-8",
+    )
+
+    layout = ROOT / "packaging/desktop/layout.mjs"
+    # Missing bundled private Git inside a Desktop payload must fail verify.
+    missing = subprocess.run(
+        ["node", str(layout), "verify", str(stage)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert missing.returncode != 0
+    assert "Missing required bundled private Git" in (missing.stderr + missing.stdout)
+
+    # Supplying a runnable private Git binary passes verify even with stripped PATH.
+    git_dest = (
+        stage / "runtime/git/git.exe"
+        if sys.platform == "win32"
+        else stage / "runtime/git/bin/git"
+    )
+    git_dest.parent.mkdir(parents=True, exist_ok=True)
+    sys_git = shutil.which("git")
+    assert sys_git is not None
+    if sys.platform == "darwin":
+        # Use a standalone wrapper pointing to host git for this fast unit check.
+        git_dest.write_text(f'#!/bin/sh\nexec "{sys_git}" "$@"\n', encoding="utf-8")
+        os.chmod(git_dest, 0o755)
+    else:
+        shutil.copy2(sys_git, git_dest)
+
+    ok = subprocess.run(
+        ["node", str(layout), "verify", str(stage)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert ok.returncode == 0, ok.stderr + ok.stdout

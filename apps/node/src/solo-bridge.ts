@@ -5,6 +5,11 @@ import { lstat, mkdir, readdir, readFile, realpath, rm, writeFile } from 'node:f
 import { homedir, hostname } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { dump, load } from 'js-yaml';
+import {
+  buildIsolatedGitEnv,
+  privateGitConfigArgs,
+  resolvePrivateGitBinary,
+} from '@nano/cli-runtime';
 import { isCollaborationScope, parseAgentConfigurationFields } from '@nano/product-contracts';
 import {
   definitionsForRole,
@@ -740,23 +745,27 @@ export async function copyCleanMemorySnapshot(
   const indexContent = await buildExpertMemoryIndex(targetMemoryRoot);
   await writeFile(join(targetMemoryRoot, MEMORY_INDEX_FILENAME), indexContent, 'utf8');
 
-  const cleanGitEnv: NodeJS.ProcessEnv = Object.fromEntries(
-    Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_')),
-  );
-  const gitBin = options.gitBinary ?? 'git';
+  const resolvedGit = options.gitBinary
+    ? { binary: options.gitBinary, source: 'env' as const }
+    : resolvePrivateGitBinary();
+  const cleanGitEnv = buildIsolatedGitEnv({
+    execPathDir: resolvedGit.execPathDir,
+    source: resolvedGit.source,
+  });
+  const cfgArgs = privateGitConfigArgs();
   try {
-    execFileSync(gitBin, ['init', '--quiet'], { cwd: targetMemoryRoot, env: cleanGitEnv, stdio: 'pipe', windowsHide: true });
-    execFileSync(gitBin, ['add', '-A'], { cwd: targetMemoryRoot, env: cleanGitEnv, stdio: 'pipe', windowsHide: true });
+    execFileSync(resolvedGit.binary, [...cfgArgs, 'init', '--quiet', '--template='], { cwd: targetMemoryRoot, env: cleanGitEnv, stdio: 'pipe', windowsHide: true });
+    execFileSync(resolvedGit.binary, [...cfgArgs, 'add', '-A'], { cwd: targetMemoryRoot, env: cleanGitEnv, stdio: 'pipe', windowsHide: true });
     execFileSync(
-      gitBin,
+      resolvedGit.binary,
       [
+        ...cfgArgs,
         '-c',
         'user.name=Crewden',
         '-c',
         'user.email=memory@crewden.local',
-        '-c',
-        'commit.gpgsign=false',
         'commit',
+        '--no-verify',
         '--quiet',
         '-m',
         'Import memory snapshot',
@@ -764,7 +773,7 @@ export async function copyCleanMemorySnapshot(
       { cwd: targetMemoryRoot, env: cleanGitEnv, stdio: 'pipe', windowsHide: true },
     );
   } catch {
-    // Consumer Windows installations may not have git.exe; MemoryDocuments degrades cleanly without .git.
+    // Development / non-bundled installations may not have git; MemoryDocuments degrades cleanly without .git.
     await rm(join(targetMemoryRoot, '.git'), { recursive: true, force: true }).catch(() => {});
   }
 }

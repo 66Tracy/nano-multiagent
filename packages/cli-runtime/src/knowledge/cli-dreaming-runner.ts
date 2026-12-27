@@ -1777,11 +1777,11 @@ export class CliDreamingRunner {
         const stageDocs = await MemoryDocuments.open(stageRoot, role, this.docFs);
         try {
           const [repoIssues, consolIssues] = await Promise.all([
-            stageDocs.repositoryIssues(),
+            stageDocs.repositoryIssues({ allowUncommitted: true }),
             stageDocs.consolidationIssues(),
           ]);
           const contentRepoIssues = repoIssues.filter(
-            i => i.reason !== 'Uncommitted change' && i.reason !== 'Ignored Markdown file is not recorded in Git',
+            i => i.reason !== 'Ignored Markdown file is not recorded in Git',
           );
           return [...extraIssues, ...contentRepoIssues, ...consolIssues];
         } finally {
