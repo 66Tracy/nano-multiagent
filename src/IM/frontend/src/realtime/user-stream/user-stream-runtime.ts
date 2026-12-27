@@ -75,10 +75,15 @@ export interface UserStreamRuntime {
   retryNow(): void;
 }
 
+const SOCKET_CONNECTING = 0;
 const SOCKET_OPEN = 1;
 const MAX_BACKOFF_EXPONENT = 5;
 export const SILENT_RECONNECT_GRACE_MS = 5_000;
 export const FOREGROUND_LIVENESS_TIMEOUT_MS = 5_000;
+/** Allow more jitter on periodic background heartbeats than on foreground wakeups (matches Desktop Rust 10s). */
+export const PERIODIC_LIVENESS_TIMEOUT_MS = 10_000;
+/** Bound stalled WebSocket handshakes so black-holed proxies/networks trigger reconnects. */
+export const HANDSHAKE_TIMEOUT_MS = 15_000;
 /** Probe older IM servers that do not emit `stream.ready` so ready confirmation still completes promptly. */
 export const LEGACY_READY_PROBE_MS = 1_500;
 /** Require either a valid server frame or sustained socket uptime before resetting reconnect backoff. */
@@ -123,6 +128,7 @@ export function createUserStreamRuntime(dependencies: UserStreamRuntimeDependenc
   let sessionUnsubscribe: (() => void) | null = null;
   let retryTimer: number | null = null;
   let pingTimer: number | null = null;
+  let handshakeTimer: number | null = null;
   let readyProbeTimer: number | null = null;
   let livenessTimer: number | null = null;
   let graceTimer: number | null = null;
@@ -249,40 +255,40 @@ export function createUserStreamRuntime(dependencies: UserStreamRuntimeDependenc
   }
 
   function clearGraceState(): void {
-    if (graceTimer !== null) {
-      window.clearTimeout(graceTimer);
-      graceTimer = null;
-    }
+    if (graceTimer !== null) { window.clearTimeout(graceTimer); graceTimer = null; }
     disconnectedSince = null;
     pendingRetryAt = null;
     pendingStatusKind = null;
   }
 
   function clearLivenessTimer(): void {
-    if (livenessTimer !== null) {
-      window.clearTimeout(livenessTimer);
-      livenessTimer = null;
-    }
+    if (livenessTimer !== null) { window.clearTimeout(livenessTimer); livenessTimer = null; }
+  }
+
+  function clearHandshakeTimer(): void {
+    if (handshakeTimer !== null) { window.clearTimeout(handshakeTimer); handshakeTimer = null; }
   }
 
   function clearReadyProbeTimer(): void {
-    if (readyProbeTimer !== null) {
-      window.clearTimeout(readyProbeTimer);
-      readyProbeTimer = null;
-    }
+    if (readyProbeTimer !== null) { window.clearTimeout(readyProbeTimer); readyProbeTimer = null; }
   }
 
   function clearTimers(): void {
-    if (retryTimer !== null) {
-      window.clearTimeout(retryTimer);
-      retryTimer = null;
-    }
-    if (pingTimer !== null) {
-      window.clearInterval(pingTimer);
-      pingTimer = null;
-    }
+    if (retryTimer !== null) { window.clearTimeout(retryTimer); retryTimer = null; }
+    if (pingTimer !== null) { window.clearInterval(pingTimer); pingTimer = null; }
+    clearHandshakeTimer();
     clearReadyProbeTimer();
     clearLivenessTimer();
+  }
+
+  function abortActiveSocket(): void {
+    clearTimers();
+    const active = socket;
+    socket = null;
+    connectedAt = null;
+    sawHealthyFrame = false;
+    streamAdmitted = false;
+    active?.close();
   }
 
   function confirmStreamReady(
@@ -646,16 +652,18 @@ export function createUserStreamRuntime(dependencies: UserStreamRuntimeDependenc
       }
       return;
     }
+    if (socket?.readyState === SOCKET_CONNECTING) {
+      abortActiveSocket();
+      reconnectAttempt = 0;
+      pendingRetryAt = Date.now();
+      if (connectionStatus !== null) setConnectionStatus({ kind: "reconnecting", retryAt: pendingRetryAt });
+      void beginConnection();
+      return;
+    }
     if (socket?.readyState === SOCKET_OPEN) {
       // Allow manual recovery when an unadmitted post-open socket has stalled past the grace window.
       if (streamAdmitted || connectionStatus?.kind !== "reconnecting") return;
-      clearTimers();
-      const stalled = socket;
-      socket = null;
-      connectedAt = null;
-      sawHealthyFrame = false;
-      streamAdmitted = false;
-      stalled.close();
+      abortActiveSocket();
       reconnectAttempt = 0;
       pendingRetryAt = Date.now();
       setConnectionStatus({ kind: "reconnecting", retryAt: pendingRetryAt });
@@ -682,7 +690,7 @@ export function createUserStreamRuntime(dependencies: UserStreamRuntimeDependenc
     void beginConnection();
   }
 
-  function probeSocketLiveness(): void {
+  function probeSocketLiveness(timeoutMs = FOREGROUND_LIVENESS_TIMEOUT_MS): void {
     if (subscribers.size === 0 || socket?.readyState !== SOCKET_OPEN || livenessTimer !== null) return;
     const probedSocket = socket;
     const probedGeneration = generation;
@@ -690,12 +698,7 @@ export function createUserStreamRuntime(dependencies: UserStreamRuntimeDependenc
       probedSocket.send(JSON.stringify(userPing));
     } catch {
       if (probedGeneration === generation && socket === probedSocket) {
-        clearTimers();
-        socket = null;
-        connectedAt = null;
-        sawHealthyFrame = false;
-        streamAdmitted = false;
-        probedSocket.close();
+        abortActiveSocket();
         scheduleReconnect();
       }
       return;
@@ -703,14 +706,9 @@ export function createUserStreamRuntime(dependencies: UserStreamRuntimeDependenc
     livenessTimer = window.setTimeout(() => {
       livenessTimer = null;
       if (probedGeneration !== generation || socket !== probedSocket) return;
-      clearTimers();
-      socket = null;
-      connectedAt = null;
-      sawHealthyFrame = false;
-      streamAdmitted = false;
-      probedSocket.close();
+      abortActiveSocket();
       scheduleReconnect();
-    }, FOREGROUND_LIVENESS_TIMEOUT_MS);
+    }, timeoutMs);
   }
 
   const handleOnline = () => {
@@ -852,8 +850,15 @@ export function createUserStreamRuntime(dependencies: UserStreamRuntimeDependenc
     if (currentGeneration !== generation || subscribers.size === 0) return;
     const nextSocket = dependencies.createSocket(url);
     socket = nextSocket;
+    handshakeTimer = window.setTimeout(() => {
+      handshakeTimer = null;
+      if (currentGeneration !== generation || socket !== nextSocket || nextSocket.readyState === SOCKET_OPEN) return;
+      abortActiveSocket();
+      scheduleReconnect();
+    }, HANDSHAKE_TIMEOUT_MS);
     nextSocket.onopen = () => {
       if (currentGeneration !== generation || socket !== nextSocket) return;
+      clearHandshakeTimer();
       connectedAt = Date.now();
       sawHealthyFrame = false;
       streamAdmitted = false;
@@ -869,8 +874,8 @@ export function createUserStreamRuntime(dependencies: UserStreamRuntimeDependenc
         }
       }, LEGACY_READY_PROBE_MS);
       pingTimer = window.setInterval(() => {
-        if (currentGeneration === generation && nextSocket.readyState === SOCKET_OPEN) {
-          nextSocket.send(JSON.stringify(userPing));
+        if (currentGeneration === generation && socket === nextSocket && nextSocket.readyState === SOCKET_OPEN) {
+          probeSocketLiveness(PERIODIC_LIVENESS_TIMEOUT_MS);
         }
       }, 25_000);
     };
@@ -878,7 +883,10 @@ export function createUserStreamRuntime(dependencies: UserStreamRuntimeDependenc
       if (currentGeneration !== generation || socket !== nextSocket) return;
       dispatchFrame(event.data, currentGeneration, readiness.userId);
     };
-    nextSocket.onerror = () => dependencies.reportError(new Error("user stream socket error"));
+    nextSocket.onerror = () => {
+      if (currentGeneration !== generation || socket !== nextSocket) return;
+      dependencies.reportError(new Error("user stream socket error"));
+    };
     nextSocket.onclose = (event) => {
       if (currentGeneration !== generation || socket !== nextSocket) return;
       const wasHealthy = sawHealthyFrame || (connectedAt !== null && Date.now() - connectedAt >= HEALTHY_CONNECTION_UPTIME_MS);
