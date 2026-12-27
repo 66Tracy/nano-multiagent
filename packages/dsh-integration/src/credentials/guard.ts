@@ -1,6 +1,6 @@
 import { realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { basename, dirname, isAbsolute, join, normalize, posix, resolve, sep, win32 } from 'node:path';
+import { basename, dirname, join, normalize, posix, resolve, sep, win32 } from 'node:path';
 import type { Context } from '@deepseek-ai/cordis';
 import type { ToolExecution } from '@deepseek-ai/dsh-tools';
 

@@ -266,7 +266,7 @@ export class DocumentMemory {
       const arg = exec.arguments as { file_path?: string; path?: string; command?: string; input?: unknown };
       const nonDreamingProactive = (!!config.personal || config.mode === 'global') && !String(agent.id).startsWith('dreaming-');
       const signalsError = 'knowledge/proactivity-signals.md is an offline Dreaming observation pool and cannot be read during foreground or worker turns. Rely on confirmed preferences in MEMORY.md.';
-      if (nonDreamingProactive && exec.name === 'bash' && typeof arg.command === 'string' && /proactivity-signals\.md/i.test(arg.command)) {
+      if (nonDreamingProactive && (exec.name === 'bash' || exec.name === 'pwsh') && typeof arg.command === 'string' && /proactivity-signals\.md/i.test(arg.command)) {
         throw new Error(signalsError);
       }
       const baseCwd = ctx.get('workingDirectory')?.get(agent.session) || agent.session.header.cwd;

@@ -4,7 +4,9 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { assertCliInvocationMatchesBinding, assertSafeCliBinding } from '@nano/cli-runtime';
 import { canonicalizeGuardPath } from '../src/credentials/guard.js';
+import { apply as applyHaloRuntime } from '../src/evaluation/halo-runtime.js';
 import { isOrdinaryWorkspaceFile } from '../src/policy/file-approval.js';
+import { DocumentMemory } from '../src/knowledge/document-memory.js';
 import { KnowledgeFiles } from '../src/knowledge/files.js';
 import { renameWithRetry } from '../src/fs-retry.js';
 
@@ -37,17 +39,28 @@ describe('Unit 4: Windows security guards, interpreter bindings, skill boundarie
     expect(driveQualified).toBe('c:\\users\\alice\\.credentials.yaml');
   });
 
-  it('blocks Windows .exe interpreters, glued /C & /K flags, and supports node.exe Ctrip migration', () => {
-    for (const cmd of ['bash.exe', 'sh.exe', 'py.exe', 'pythonw.exe', 'wscript.exe', 'cscript.exe', 'mshta.exe']) {
+  it('blocks Windows .exe interpreters, glued /C & /K flags, mshta.exe, preserves POSIX /c|/k paths, and supports node.exe Ctrip migration', () => {
+    for (const cmd of ['bash.exe', 'sh.exe', 'py.exe', 'pythonw.exe', 'wscript.exe', 'cscript.exe']) {
       expect(() => assertSafeCliBinding({ kind: 'cli', command: cmd, args_prefix: [] })).toThrow(
         /Refusing bare shell\/interpreter/,
       );
     }
-    for (const badArg of ['/Cecho', '/Kdir', '/c"whoami"', '-cwhoami']) {
+    for (const cmd of ['mshta', 'mshta.exe']) {
+      expect(() =>
+        assertSafeCliBinding({ kind: 'cli', command: cmd, args_prefix: ['javascript:alert(1)'] }),
+      ).toThrow(/Refusing prohibited trampoline command/);
+    }
+    for (const badArg of ['/Cecho', '/Kdir', '/c"whoami"', '/c', '/k', '-cwhoami']) {
       expect(() =>
         assertSafeCliBinding({ kind: 'cli', command: 'C:\\Windows\\System32\\cmd.exe', args_prefix: [badArg] }),
       ).toThrow(/Refusing inline-execution|must lock a concrete non-flag/);
     }
+
+    // Legitimate POSIX absolute paths starting with /c, /C, /k, /K must remain allowed for non-cmd interpreters.
+    expect(() => assertSafeCliBinding({ kind: 'cli', command: 'node', args_prefix: ['/custom/script.mjs'] })).not.toThrow();
+    expect(() => assertSafeCliBinding({ kind: 'cli', command: 'python3', args_prefix: ['/kit/run.py'] })).not.toThrow();
+    expect(() => assertSafeCliBinding({ kind: 'cli', command: 'node', args_prefix: ['/app/run.js', '/config/prod.json'] })).not.toThrow();
+    expect(() => assertSafeCliBinding({ kind: 'cli', command: 'bash', args_prefix: ['/Code/deploy.sh'] })).not.toThrow();
 
     expect(() =>
       assertCliInvocationMatchesBinding(
@@ -134,5 +147,93 @@ describe('Unit 4: Windows security guards, interpreter bindings, skill boundarie
     await writeFile(src, '{"ok":true}', 'utf8');
     await renameWithRetry(src, dst);
     expect(await readFile(dst, 'utf8')).toBe('{"ok":true}');
+  });
+
+  it('denies HALO glob traversal patterns even when path is omitted and blocks pwsh reads of PROACTIVITY-SIGNALS.md', async () => {
+    const root = await makeTempDir('nano-halo-guard-');
+    const workspace = join(root, 'workspace');
+    const audit = join(root, 'audit');
+    const skills = join(root, 'skills');
+    await Promise.all([
+      mkdir(workspace, { recursive: true }),
+      mkdir(audit, { recursive: true }),
+      mkdir(skills, { recursive: true }),
+    ]);
+
+    let haloGuard: ((exec: { name: string; arguments: Record<string, unknown>; agent?: { id: string } }) => string | undefined) | undefined;
+    const disposers: Array<() => void | Promise<void>> = [];
+    const mockHaloCtx = {
+      on: () => {},
+      effect: (fn: () => void | (() => void | Promise<void>)) => {
+        const dispose = fn();
+        if (typeof dispose === 'function') disposers.push(dispose);
+      },
+      tools: {
+        guard: (fn: typeof haloGuard) => { haloGuard = fn; },
+        register: () => () => {},
+        hide: () => {},
+      },
+      sessions: { get: () => undefined, flush: async () => {} },
+      agents: { get: () => undefined },
+      sessionPersistence: { stat: async () => undefined },
+      nanoKnowledge: { dreaming: { whenIdle: async () => {} } },
+      nanoSessions: {},
+      tokenMeter: {},
+      fs: {},
+    };
+    try {
+      applyHaloRuntime(mockHaloCtx as never, {
+        socket: join(root, 'control.sock'),
+        workspace,
+        agentId: 'agent-1',
+        ownerId: 'owner-1',
+        rootSessionId: 'session-1',
+        stage: 'lifecycle',
+        audit,
+        limits: { maxModelCalls: 10, timeoutMs: 30_000 },
+        builtinSkillsRoot: skills,
+      });
+      expect(haloGuard).toBeTypeOf('function');
+      for (const pattern of ['..\\..\\secret\\*', '../../etc/*', 'C:\\Windows\\*']) {
+        expect(haloGuard!({ name: 'glob', arguments: { pattern }, agent: { id: 'session-1' } })).toMatch(
+          /Glob pattern must stay inside/,
+        );
+      }
+      expect(haloGuard!({ name: 'glob', arguments: { pattern: '*.md' }, agent: { id: 'session-1' } })).toBeUndefined();
+    } finally {
+      for (const dispose of disposers) await dispose();
+    }
+
+    // Verify DocumentMemory blocks Windows `pwsh` shell access to PROACTIVITY-SIGNALS.md (case-insensitive).
+    let toolExecuteHook:
+      | ((exec: { name: string; arguments: Record<string, unknown>; agent?: { id: string } }, next: () => Promise<unknown>) => Promise<unknown>)
+      | undefined;
+    const mockDocCtx = {
+      plugin: () => {},
+      effect: () => {},
+      systemPrompt: { context: () => {} },
+      on: (event: string, fn: unknown) => {
+        if (event === 'tools/execute') toolExecuteHook = fn as typeof toolExecuteHook;
+      },
+      get: () => undefined,
+      fs: {},
+    };
+    new DocumentMemory(mockDocCtx as never, {
+      isWorkWorker: () => false,
+      configOf: () => ({ agentId: 'pa-1', personal: { ownerId: 'owner-1' }, mode: 'global', knowledge: {} }) as never,
+      configs: new Map(),
+      bindings: new Map(),
+    });
+    expect(toolExecuteHook).toBeTypeOf('function');
+    await expect(
+      toolExecuteHook!(
+        {
+          name: 'pwsh',
+          arguments: { command: 'Get-Content .nanoassistant\\memory\\knowledge\\PROACTIVITY-SIGNALS.md' },
+          agent: { id: 'fg-session-1' },
+        },
+        async () => 'allowed',
+      ),
+    ).rejects.toThrow(/proactivity-signals\.md/);
   });
 });

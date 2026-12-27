@@ -317,8 +317,17 @@ export function apply(ctx: Context, config: HaloRuntimeConfig) {
     }
 
     const rawPath = args.file_path ?? args.path;
+    const isSearchTool = name === 'glob' || name === 'grep';
+    if (name === 'glob' && typeof args.pattern === 'string') {
+      const pattern = args.pattern;
+      if (isAbsolute(pattern) || /^[A-Za-z]:[\\/]/.test(pattern) || pattern.split(/[\\/]/).includes('..')) {
+        deniedTools++;
+        appendFileSync(deniedPath, JSON.stringify({ name, args, reason: 'glob_pattern_outside_sandbox' }) + '\n');
+        return 'Glob pattern must stay inside the selected sandbox root.';
+      }
+    }
     if (typeof rawPath !== 'string' || !rawPath.trim()) {
-      if (['glob', 'grep'].includes(name)) return;
+      if (isSearchTool) return;
       deniedTools++;
       appendFileSync(deniedPath, JSON.stringify({ name, args, reason: 'missing_path' }) + '\n');
       return 'Evaluation sandbox requires an explicit path.';
@@ -358,11 +367,6 @@ export function apply(ctx: Context, config: HaloRuntimeConfig) {
       deniedTools++;
       appendFileSync(deniedPath, JSON.stringify({ name, args, reason: 'read_outside_sandbox' }) + '\n');
       return 'Reads are restricted to the agent workspace and packaged skills.';
-    }
-    if (name === 'glob' && typeof args.pattern === 'string' && (isAbsolute(args.pattern) || args.pattern.split(/[\\/]/).includes('..'))) {
-      deniedTools++;
-      appendFileSync(deniedPath, JSON.stringify({ name, args, reason: 'glob_pattern_outside_sandbox' }) + '\n');
-      return 'Glob pattern must stay inside the selected sandbox root.';
     }
     return;
   });

@@ -9,6 +9,16 @@ const ALWAYS_BANNED_CLI_EXECUTABLES = new Set([
   'sudo',
   'su',
   'doas',
+  'mshta',
+  'mshta.exe',
+]);
+
+/** Windows cmd.exe shells whose `/c` and `/k` switches (including glued forms) execute arbitrary inline commands. */
+const CMD_EXECUTABLES = new Set([
+  'cmd',
+  'cmd.exe',
+  'cmd.bat',
+  'cmd.cmd',
 ]);
 
 /** Bare shells and general-purpose interpreters that MUST NOT be bound without a concrete fixed script path as `args_prefix[0]`. */
@@ -57,8 +67,6 @@ const INTERPRETER_EXECUTABLES = new Set([
   'wscript.exe',
   'cscript',
   'cscript.exe',
-  'mshta',
-  'mshta.exe',
   'osascript',
 ]);
 
@@ -79,8 +87,6 @@ const INLINE_EXEC_FLAGS = new Set([
   '-command',
   '-encodedcommand',
   '-enc',
-  '/c',
-  '/k',
 ]);
 
 /** Flag prefixes (including `=` or glued short forms like `--eval=...`, `--import=...`, `-e...`, `-c...`) forbidden in interpreter `args_prefix`. */
@@ -94,16 +100,17 @@ const INLINE_EXEC_PREFIXES = [
   '--input-type=',
   '-command=',
   '-encodedcommand=',
-  '/c',
-  '/k',
   '-e',
   '-c',
   '-p',
   '-r',
 ];
 
-function isForbiddenInterpreterFlag(arg: string): boolean {
+function isForbiddenInterpreterFlag(arg: string, base: string): boolean {
   const lower = arg.trim().toLowerCase();
+  if (CMD_EXECUTABLES.has(base) && (lower.startsWith('/c') || lower.startsWith('/k'))) {
+    return true;
+  }
   if (INLINE_EXEC_FLAGS.has(lower)) return true;
   for (const prefix of INLINE_EXEC_PREFIXES) {
     if (lower.startsWith(prefix) && lower.length > prefix.length) return true;
@@ -155,13 +162,14 @@ export function assertSafeCliBinding(binding: Extract<CredentialTargetBinding, {
       );
     }
     for (const arg of prefix) {
-      if (isForbiddenInterpreterFlag(arg)) {
+      if (isForbiddenInterpreterFlag(arg, base)) {
         throw new Error(`Refusing inline-execution or preload flag "${arg}" in CLI binding for "${base}".`);
       }
     }
     const firstArg = prefix[0]!.trim();
     const firstLower = firstArg.toLowerCase();
-    if (!firstArg || firstLower.startsWith('-') || firstLower.startsWith('/c') || firstLower.startsWith('/k') || isForbiddenInterpreterFlag(firstArg)) {
+    const isCmdSwitch = CMD_EXECUTABLES.has(base) && firstLower.startsWith('/');
+    if (!firstArg || firstLower.startsWith('-') || isCmdSwitch || isForbiddenInterpreterFlag(firstArg, base)) {
       throw new Error(
         `CLI binding for interpreter "${base}" must lock a concrete non-flag script path as args_prefix[0].`,
       );

@@ -23,7 +23,7 @@ export class ReviewFiles {
     };
     const canonical = resolveCanonical(path);
     return process.platform === 'win32'
-      ? canonical.replace(/^\\\\\?\\/, '').toLowerCase()
+      ? canonical.replace(/^\\\\\?\\UNC\\/i, '\\\\').replace(/^\\\\\?\\/, '').toLowerCase()
       : canonical;
   }
   private managed(path: string) {
