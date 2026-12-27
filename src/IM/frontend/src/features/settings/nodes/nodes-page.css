@@ -165,6 +165,18 @@
   border-color: var(--im-action-hover);
 }
 
+/* Butter hero: the single page-level forward action (connect node / create assistant). */
+.nodes-btn.hero {
+  background: var(--im-hero);
+  border-color: var(--im-hero);
+  color: var(--im-hero-fg);
+}
+
+.nodes-btn.hero:hover:not(:disabled) {
+  background: var(--im-hero-hover);
+  border-color: var(--im-hero-hover);
+}
+
 .nodes-btn.ghost {
   background: transparent;
   border-color: transparent;

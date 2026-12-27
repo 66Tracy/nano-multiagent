@@ -30,7 +30,7 @@
 .join-req-empty { padding:18px 16px; text-align:center; font-size:13px; color:var(--im-text-muted); }
 .join-req-more { align-self:center; border:0; background:none; color:var(--im-action); padding:10px; cursor:pointer; }
 .join-req-foot { display:flex; align-items:center; justify-content:space-between; gap:8px; padding:10px 16px 12px; border-top:1px solid var(--im-border); font-size:12px; color:var(--im-text-muted); }
-.join-req-foot a { color:var(--im-action); white-space:nowrap; }
+.join-req-foot a { color:var(--im-action); white-space:nowrap; text-decoration: underline; text-underline-offset: 3px; }
 .join-req-grab { display:none; }
 @media (max-width:767px) {
   .join-req-entry { margin:0 12px 8px; }

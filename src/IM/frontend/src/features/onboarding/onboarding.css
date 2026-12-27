@@ -58,8 +58,8 @@
 .onboarding-card select:focus-visible,
 .onboarding-card .model-services button.model-select-trigger:focus-visible {
   outline: none;
-  border-color: var(--im-action);
-  box-shadow: 0 0 0 3.5px rgb(185 169 238 / 0.25);
+  border-color: var(--im-focus);
+  box-shadow: 0 0 0 3px rgb(185 169 238 / 0.25);
 }
 .onboarding-copy { display: flex; justify-content: center; align-items: center; gap: 12px; margin-top: 14px; width: 100%; min-height: 46px; }
 .onboarding-copy svg { width: 15px; height: 15px; }
@@ -78,7 +78,7 @@
 .onboarding-model-row small { color: var(--im-text-muted); font-size: 12px; }
 .onboarding-model-row label { margin-top: 8px; }
 .onboarding-model-row select { margin-top: 6px; }
-.onboarding-link { background: none; border: 0; padding: 0; color: var(--im-action); font-size: 13px; }
+.onboarding-link { background: none; border: 0; padding: 0; color: var(--im-action); font-size: 13px; text-decoration: underline; text-underline-offset: 3px; }
 .onboarding-actions { display: flex; flex-wrap: wrap; gap: 14px; align-items: center; margin: 18px 0; }
 .onboarding-preview { background: var(--im-surface-2); border-radius: 10px; padding: 16px; margin-top: 22px; font-size: 13px; }
 .onboarding-preview p { margin: 6px 0; color: var(--im-text-muted); }
@@ -795,7 +795,7 @@
   html[data-crewden-desktop="true"] .onboarding-screen--solo .onboarding-card input:focus-visible,
   html[data-crewden-desktop="true"] .onboarding-screen--solo .onboarding-card select:focus-visible,
   html[data-crewden-desktop="true"] .onboarding-screen--solo .onboarding-card .model-services button.model-select-trigger:focus-visible {
-    border-color: var(--im-action);
+    border-color: var(--im-focus);
     box-shadow: 0 0 0 3px rgb(185 169 238 / 0.25);
   }
   html[data-crewden-desktop="true"] .onboarding-screen--solo .onboarding-card .model-subscription-card {

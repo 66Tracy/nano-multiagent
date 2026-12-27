@@ -26,10 +26,10 @@
 .agent-device span + span::before { content:"·"; margin:0 6px; }
 .agent-actions { gap:12px; flex-shrink:0; }
 .agent-home .agent-actions .agent-chat {
-  border:0; color:white; background:var(--im-action); min-height:36px; padding:0 17px;
+  border:0; color:var(--im-hero-fg); background:var(--im-hero); min-height:36px; padding:0 17px;
   font-size:14px; font-weight:650; border-radius:14px; gap:8px;
 }
-.agent-home .agent-actions .agent-chat:hover { background:var(--im-action-hover); }
+.agent-home .agent-actions .agent-chat:hover { background:var(--im-hero-hover); }
 .agent-back,.agent-tabs button,.agent-settings-index button {
   background:none; border:0; cursor:pointer; font-family:inherit; color:var(--im-text-muted);
 }

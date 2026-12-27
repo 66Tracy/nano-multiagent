@@ -43,7 +43,7 @@
 
 .dnp-editor .model-field > input:focus,
 .dnp-editor .local-field > input:focus {
-  border-color: var(--im-action);
+  border-color: var(--im-focus);
   box-shadow: 0 0 0 3px rgb(185 169 238 / 0.25);
 }
 

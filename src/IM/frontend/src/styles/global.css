@@ -158,8 +158,8 @@ body {
 }
 
 .im-auth-field input:focus-visible {
-  border-color: var(--im-action);
-  box-shadow: 0 0 0 3px rgb(15 118 110 / 0.12);
+  border-color: var(--im-focus);
+  box-shadow: 0 0 0 3px rgb(185 169 238 / 0.25);
 }
 
 .im-auth-field input[aria-invalid="true"] {
@@ -342,6 +342,8 @@ body {
 .im-auth-link {
   color: var(--im-action);
   font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 
 .im-auth-link[aria-disabled="true"] {
@@ -656,6 +658,8 @@ body {
   font-size: 0.78rem;
   font-weight: 600;
   cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 
 .im-agent-access-skills-link:hover {
@@ -1374,7 +1378,7 @@ body {
 }
 
 .chat-sidebar-row-unread--thread {
-  background: color-mix(in srgb, var(--im-action) 14%, transparent);
+  background: var(--im-tint);
   color: var(--im-action);
   border: 1px solid color-mix(in srgb, var(--im-action) 32%, transparent);
 }
@@ -1532,7 +1536,7 @@ body {
 .chat-thread-entry--unread .chat-thread-entry-label {
   padding: 2px 8px;
   border-radius: 999px;
-  background: color-mix(in srgb, var(--im-action) 14%, transparent);
+  background: var(--im-tint);
   border: 1px solid color-mix(in srgb, var(--im-action) 35%, transparent);
   color: var(--im-action);
   font-weight: 700;
@@ -1635,7 +1639,7 @@ body {
 }
 
 .chat-sidebar-row--keyboard-active {
-  background: color-mix(in srgb, var(--im-action) 12%, var(--im-surface-2));
+  background: var(--im-tint);
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--im-action) 36%, transparent);
 }
 
@@ -2108,7 +2112,7 @@ body {
   font-size: 0.9rem;
   font-weight: 600;
   box-shadow: 0 8px 24px rgba(15, 23, 42, 0.14);
-  border: 1px solid color-mix(in srgb, var(--im-action) 32%, var(--im-border));
+  border: 1px solid var(--im-tint-border);
 }
 
 .chat-pane-composer-chips {
@@ -2322,8 +2326,8 @@ body {
 }
 
 .chat-composer-input:focus-within {
-  border-color: var(--im-action);
-  box-shadow: 0 0 0 2px var(--im-tint);
+  border-color: var(--im-focus);
+  box-shadow: 0 0 0 3px rgb(185 169 238 / 0.25);
 }
 
 .chat-pane-composer-send {
@@ -8002,7 +8006,7 @@ html[data-im-selection-pill-open="true"] .chat-message-toolbar {
   font-weight: 600;
 }
 .chat-selection-pill-btn--primary:hover {
-  background: color-mix(in srgb, var(--im-action) 11%, transparent);
+  background: var(--im-tint);
 }
 .chat-selection-pill-sep {
   width: 1px;
@@ -8025,9 +8029,9 @@ html[data-im-selection-pill-open="true"] .chat-message-toolbar {
   gap: 5px;
   max-width: 100%;
   padding: 2px 7px;
-  border: 1px solid color-mix(in srgb, var(--im-action) 22%, var(--im-border));
+  border: 1px solid var(--im-tint-border);
   border-radius: 6px;
-  background: color-mix(in srgb, var(--im-action) 7%, transparent);
+  background: var(--im-tint);
   color: var(--im-action);
   font: inherit;
   font-size: 11.5px;
@@ -8039,8 +8043,8 @@ html[data-im-selection-pill-open="true"] .chat-message-toolbar {
 }
 
 .chat-thread-annotation-chip:hover {
-  background: color-mix(in srgb, var(--im-action) 14%, transparent);
-  border-color: color-mix(in srgb, var(--im-action) 44%, var(--im-border));
+  background: var(--im-tint);
+  border-color: var(--im-tint-border);
 }
 
 .chat-thread-annotation-chip > svg {
@@ -8054,7 +8058,7 @@ html[data-im-selection-pill-open="true"] .chat-message-toolbar {
 }
 
 .chat-thread-annotation-quote {
-  border-left: 2px solid color-mix(in srgb, var(--im-action) 32%, var(--im-border));
+  border-left: 2px solid var(--im-tint-border);
   padding-left: 8px;
   color: var(--im-text-muted);
   font-size: 11.5px;
@@ -8666,7 +8670,7 @@ a.chat-ref-card--available:hover {
 }
 
 .chat-composer-emoji-btn--active {
-  background: color-mix(in srgb, var(--im-action) 14%, transparent);
+  background: var(--im-tint);
   color: var(--im-action);
 }
 
@@ -8754,7 +8758,7 @@ a.chat-ref-card--available:hover {
 }
 
 .chat-emoji-picker-search input:focus {
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--im-action) 28%, transparent);
+  box-shadow: 0 0 0 3px rgb(185 169 238 / 0.25);
 }
 
 .chat-emoji-picker-search input::-webkit-search-cancel-button,

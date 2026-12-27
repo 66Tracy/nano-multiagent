@@ -507,6 +507,8 @@
   background: transparent;
   color: var(--im-action);
   padding-inline: 6px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 
 .im-worker-btn.link:hover:not(:disabled) {
@@ -1034,6 +1036,8 @@
   font-weight: 600;
   color: var(--im-action);
   cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 .im-config-toast-link:hover { text-decoration: underline; }
 .im-config-toast-close {

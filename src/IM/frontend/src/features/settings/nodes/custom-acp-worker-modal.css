@@ -171,7 +171,7 @@
 .acp-modal-input:focus,
 .acp-modal-textarea:focus {
   outline: none;
-  border-color: var(--im-action);
+  border-color: var(--im-focus);
   box-shadow: 0 0 0 3px rgb(185 169 238 / 0.25);
 }
 
@@ -220,6 +220,8 @@
   font-weight: 600;
   cursor: pointer;
   padding: 0;
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 
 .acp-inline-link:hover:not(:disabled) {

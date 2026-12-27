@@ -87,7 +87,7 @@
 .im-trajectory-path i { margin-right:7px; color:#8b9c95; font-style:normal; }
 @media(max-width:640px) { .im-trajectory-path { align-items:flex-start; flex-wrap:wrap; margin:0 -8px; } }
 
-.im-work-child-link{display:inline-flex;align-items:center;gap:6px;max-width:100%;min-height:32px;padding:3px 0;border:0;background:transparent;color:var(--im-action);font-size:12px;text-align:left;line-height:1.5}
+.im-work-child-link{display:inline-flex;align-items:center;gap:6px;max-width:100%;min-height:32px;padding:3px 0;border:0;background:transparent;color:var(--im-action);font-size:12px;text-align:left;line-height:1.5; text-decoration: underline; text-underline-offset: 3px; }
 .im-work-child-link:hover{text-decoration:underline;text-underline-offset:3px}
 .im-work-child-link:focus-visible{outline:2px solid var(--im-action);outline-offset:2px;border-radius:3px}
 .im-work-message-head{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:2px 16px;min-width:0}
@@ -160,6 +160,8 @@
   border-radius: 7px;
   color: var(--im-action);
   font-size: 12px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 .im-work-dreaming-link:hover { background: var(--im-surface-2); }
 .im-work-timeline-turn .im-work-turn-summary-meta { flex-wrap: wrap; gap: 3px 12px; margin-top: 4px; }
@@ -403,7 +405,7 @@ button.im-work-graph-node:hover, .im-work-graph-node:focus-visible,
   margin-bottom: 12px;
   border-radius: 8px;
   border: 1px solid var(--im-border);
-  background: color-mix(in srgb, var(--im-action) 7%, var(--im-surface));
+  background: var(--im-tint);
   color: var(--im-text);
   font-size: 12.5px;
 }

@@ -43,7 +43,7 @@
 .bind-account > div { min-width: 0; flex: 1; }
 .bind-account small { display: block; color: #94859e; font-size: 11px; margin-bottom: 4px; }
 .bind-account strong { display: block; overflow-wrap: anywhere; font-size: 14px; font-weight: 550; }
-.bind-account > a { font-size: 11px; color: var(--im-action); text-underline-offset: 4px; text-align: right; max-width: 100px; }
+.bind-account > a { font-size: 11px; color: var(--im-action); text-underline-offset: 4px; text-align: right; max-width: 100px; text-decoration: underline; text-underline-offset: 3px; }
 .bind-account > a:hover { text-decoration: underline; }
 .bind-agents { font-size: 12px; line-height: 1.7; color: #82758e; overflow-wrap: anywhere; }
 .bind-progress { list-style: none; padding: 0; margin: 0 0 26px; }

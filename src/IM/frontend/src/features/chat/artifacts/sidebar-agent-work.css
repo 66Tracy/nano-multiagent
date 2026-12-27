@@ -150,7 +150,7 @@
 
 .saw-full-link:hover {
   background: var(--im-surface-2);
-  border-color: color-mix(in srgb, var(--im-action) 45%, var(--im-border));
+  border-color: var(--im-tint-border);
 }
 
 .saw-breadcrumb {
@@ -180,7 +180,7 @@
 
 .saw-back-btn:hover,
 .saw-back-main-btn:hover {
-  background: color-mix(in srgb, var(--im-action) 8%, var(--im-surface));
+  background: var(--im-tint);
 }
 
 .saw-breadcrumb-title {
@@ -214,7 +214,7 @@
 }
 
 .saw-banner--info {
-  background: color-mix(in srgb, var(--im-action) 8%, var(--im-surface));
+  background: var(--im-tint);
   color: var(--im-text);
 }
 
@@ -662,8 +662,8 @@
   height: 21px;
   padding: 0 7px;
   border-radius: 999px;
-  border: 1px solid color-mix(in srgb, var(--im-action) 30%, var(--im-border));
-  background: color-mix(in srgb, var(--im-action) 7%, var(--im-surface));
+  border: 1px solid var(--im-tint-border);
+  background: var(--im-tint);
   color: var(--im-action);
   font-size: 11px;
   font-weight: 500;
@@ -672,7 +672,7 @@
 }
 
 .saw-sub-exec-pill:hover {
-  background: color-mix(in srgb, var(--im-action) 15%, var(--im-surface));
+  background: var(--im-tint);
 }
 
 /* Inline intermediate & final Assistant text */
@@ -908,7 +908,7 @@
   width: 16px;
   height: 16px;
   border-radius: 4px;
-  background: color-mix(in srgb, var(--im-action) 14%, transparent);
+  background: var(--im-tint);
   color: var(--im-action);
   flex-shrink: 0;
   margin-right: 5px;

@@ -79,8 +79,8 @@
 .skill-toggle[aria-pressed=true] span::before { transform: translateX(18px); }
 .skill-toggle-lock { position: absolute; pointer-events: none; }
 .skill-toggle[data-locked="true"][aria-pressed=true] span {
-  background: #ede9fe;
-  border-color: #b8a3ff;
+  background: var(--im-tint-strong);
+  border-color: var(--im-tint-border);
 }
 .skill-toggle[data-locked="true"][aria-pressed=true] span::before { background: var(--im-action); }
 .skill-toggle[data-locked="true"][aria-pressed=true] .skill-toggle-lock { left: 5px; color: var(--im-action); }

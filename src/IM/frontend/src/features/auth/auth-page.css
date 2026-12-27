@@ -13,7 +13,7 @@
 .crew-account .im-auth-label-row { font-size: 13px; font-weight: 500; }
 .crew-account .im-auth-field input { min-height: 44px; padding: 10px 14px; border: 1px solid #d6cbe3; border-radius: 8px; background: #fff; font-size: 14.5px; line-height: 1.45; }
 .crew-account .im-auth-field input:hover:not(:disabled) { border-color: #9b82bd; }
-.crew-account .im-auth-field input:focus-visible { border-color: var(--im-action); box-shadow: 0 0 0 3px #6b43d81a; }
+.crew-account .im-auth-field input:focus-visible { border-color: var(--im-focus); box-shadow: 0 0 0 3px rgb(185 169 238 / 0.25); }
 .crew-account .im-auth-field input[aria-invalid='true'] { border-color: var(--im-danger); }
 .crew-account .im-auth-field input:disabled { background: #f4f0fa; }
 .crew-account .im-auth-password-input { padding-right: 48px !important; }
@@ -23,7 +23,7 @@
 .crew-account .im-auth-submit:hover:not(:disabled) { background: var(--im-action-hover); }
 .crew-account .im-auth-submit:focus-visible { outline: 3px solid var(--im-focus); outline-offset: 4px; }
 .crew-account .im-auth-footer { margin-top: 20px; font-size: 13px; line-height: 1.65; flex-wrap: wrap; }
-.crew-account .im-auth-link { color: var(--im-action); font-weight: 500; }
+.crew-account .im-auth-link { color: var(--im-action); font-weight: 500; text-decoration: underline; text-underline-offset: 3px; }
 .crew-account .im-auth-link:hover { text-decoration: underline; text-underline-offset: 4px; }
 .crew-account-story { padding: 36px 40px 26px; background: #fff; display: flex; flex-direction: column; min-width: 0; }
 .crew-account-story h2 { font-size: 34px; line-height: 1.25; letter-spacing: -1.4px; font-weight: 550; white-space: pre-line; margin: 0 0 12px; }
@@ -64,10 +64,10 @@
 .im-auth-divider::before, .im-auth-divider::after { content: ''; flex: 1; height: 1px; background: #e4dbf0; }
 .im-auth-forgot-link { font-size: 13px; font-weight: 500; }
 .im-auth-inline-email { font-weight: 550; color: var(--im-text); word-break: break-word; }
-.im-auth-inline-link { display: inline; border: 0; padding: 0; background: transparent; color: var(--im-action); font: inherit; font-weight: 500; cursor: pointer; }
+.im-auth-inline-link { display: inline; border: 0; padding: 0; background: transparent; color: var(--im-action); font: inherit; font-weight: 500; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
 .im-auth-inline-link:hover:not(:disabled) { text-decoration: underline; text-underline-offset: 4px; }
 .im-auth-inline-link:disabled { opacity: 0.6; cursor: default; }
-.im-auth-resend-link { border: 0; padding: 0; background: transparent; color: var(--im-action); font-size: 12.5px; font-weight: 500; cursor: pointer; }
+.im-auth-resend-link { border: 0; padding: 0; background: transparent; color: var(--im-action); font-size: 12.5px; font-weight: 500; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
 .im-auth-resend-link:hover:not(:disabled) { text-decoration: underline; text-underline-offset: 4px; }
 .im-auth-resend-link:disabled { color: #867294; cursor: default; }
 .im-auth-email-row { display: grid; grid-template-columns: 1fr auto; gap: 10px; align-items: end; }

@@ -20,7 +20,7 @@
 .model-services button:focus-visible, .model-services input:focus-visible, .model-services select:focus-visible, .model-services summary:focus-visible, .model-services a:focus-visible { outline: 2px solid var(--im-action); outline-offset: 2px; }
 .model-services .model-primary { background: var(--im-action); color: var(--im-action-fg); border-color: var(--im-action); white-space: nowrap; }
 .model-services .model-primary:hover:not(:disabled) { background: var(--im-action-hover); }
-.model-services .model-link { border: 0; background: transparent; padding: 6px 0; color: var(--im-action); }
+.model-services .model-link { border: 0; background: transparent; padding: 6px 0; color: var(--im-action); text-decoration: underline; text-underline-offset: 3px; }
 .model-services .model-danger { color: var(--im-danger); }
 .model-list-heading, .model-subhead { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 12px; }
 .model-services h2 { font-size: 17px; font-weight: 600; margin: 0 0 6px; }
@@ -244,7 +244,7 @@
 .model-comparison > div { border: 1px solid #efd8d4; border-radius: 6px; padding: 10px; }
 .model-empty { text-align: center; padding: 32px 12px; color: var(--im-text-muted); }
 .model-empty h3 { color: var(--im-text); }
-.model-empty a { display: inline-block; color: var(--im-action); padding: 12px; }
+.model-empty a { display: inline-block; color: var(--im-action); padding: 12px; text-decoration: underline; text-underline-offset: 3px; }
 .model-code {
   display: block;
   font: 700 22px/1.2 var(--im-font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);

@@ -119,7 +119,7 @@
 .chat-sender-mention-btn:hover,
 .chat-sender-mention-btn:focus-visible {
   color: var(--im-action);
-  background: var(--im-tint, color-mix(in srgb, var(--im-action) 12%, transparent));
+  background: var(--im-tint, var(--im-tint));
   outline: none;
 }
 
@@ -168,7 +168,7 @@
 
 .chat-mention-chip--interactive:hover,
 .chat-mention-chip--interactive:focus-visible {
-  background: color-mix(in srgb, var(--im-action) 12%, transparent);
+  background: var(--im-tint);
   text-decoration: underline;
   outline: none;
 }
