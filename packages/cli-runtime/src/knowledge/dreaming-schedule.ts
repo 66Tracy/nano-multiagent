@@ -337,3 +337,32 @@ export function mergeDreamingScheduleHandoff<T extends DreamingScheduleState & {
   if (cycleAdvanced) delete merged.retryAt;
   return merged;
 }
+
+/**
+ * Resolve initial `lastCompletedCycle` and `lastConsolidatedCycle` when seeding a brand-new
+ * Dreaming state from an optional incoming handoff snapshot.
+ *
+ * Preserves incoming cycles earlier than `nowMs` (such as a low-volume deferred day where
+ * `lastConsolidatedCycle` intentionally lags behind `lastCompletedCycle` and wall-clock today)
+ * instead of clobbering them with `cycleSlotKey(nowMs)` before merging.
+ *
+ * Args:
+ *   input: Current clock timestamp, canonical timezone, nightly anchor hour, and optional handoff snapshot.
+ * Returns:
+ *   Initial `{ lastCompletedCycle, lastConsolidatedCycle }` pair for the newly seeded state.
+ */
+export function resolveInitialDreamingCycles(input: {
+  nowMs: number;
+  timeZone: string;
+  anchorHour: number;
+  handoff?: DreamingHandoffSnapshot;
+}): { lastCompletedCycle: string; lastConsolidatedCycle: string } {
+  const fallbackCycle = cycleSlotKey(
+    input.handoff?.lastSuccessAutomatic ?? input.nowMs,
+    input.timeZone,
+    input.anchorHour,
+  );
+  const lastCompletedCycle = input.handoff?.lastCompletedCycle ?? fallbackCycle;
+  const lastConsolidatedCycle = input.handoff?.lastConsolidatedCycle ?? lastCompletedCycle;
+  return { lastCompletedCycle, lastConsolidatedCycle };
+}
