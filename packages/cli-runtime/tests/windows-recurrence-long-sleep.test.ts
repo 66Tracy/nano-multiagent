@@ -96,5 +96,18 @@ describe('Unit 5: resolveDueOccurrence across arbitrarily long offline sleeps (>
       dueScheduledAt: '2026-01-01T02:00:00.000Z',
       nextScheduledAt: undefined,
     });
+
+    const boundedByUntil: HostScheduleRecord = {
+      id: 'rrule-until',
+      kind: 'rrule',
+      title: 'Until RRULE',
+      prompt: 'tick',
+      rrule: 'DTSTART:20260101T000000Z\nRRULE:FREQ=DAILY;UNTIL=20260103T000000Z',
+      scheduledAt: '2026-01-01T00:00:00.000Z',
+    };
+    expect(resolveDueOccurrence(boundedByUntil, Date.parse('2026-02-01T00:00:00.000Z'))).toEqual({
+      dueScheduledAt: '2026-01-03T00:00:00.000Z',
+      nextScheduledAt: undefined,
+    });
   });
 });

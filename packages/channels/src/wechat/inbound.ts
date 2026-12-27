@@ -32,13 +32,19 @@ export function sanitizeWeChatFileName(rawName: string | undefined, fallback: st
     .replace(/[. ]+$/, '')
     .trim();
   if (!cleaned) return fallback;
-  const rawExt = extname(cleaned).replace(/[. ]+$/, '').slice(0, 16);
-  const ext = rawExt === '.' ? '' : rawExt;
-  let stem = cleaned.slice(0, cleaned.length - extname(cleaned).length).replace(/[. ]+$/, '').slice(0, 80) || 'attachment';
-  if (WINDOWS_RESERVED_BASENAME_RE.test(stem)) {
+  const parsedExt = extname(cleaned);
+  // Strip trailing dots/spaces AFTER slicing so truncation can never re-introduce illegal Windows endings.
+  const slicedExt = parsedExt.slice(0, 16).replace(/[. ]+$/, '');
+  const ext = slicedExt === '.' ? '' : slicedExt;
+  const rawStem = cleaned.slice(0, cleaned.length - parsedExt.length).slice(0, 80).replace(/[. ]+$/, '');
+  let stem = rawStem || 'attachment';
+  // Win32 matches reserved device names against the prefix before the FIRST dot (ignoring spaces before the dot).
+  const firstSegment = (stem.split('.')[0] ?? '').trim();
+  if (WINDOWS_RESERVED_BASENAME_RE.test(firstSegment)) {
     stem = `_${stem}`;
   }
-  return `${stem}${ext}`;
+  const combined = `${stem}${ext}`.replace(/[. ]+$/, '');
+  return combined || fallback;
 }
 
 function inferWeChatMimeType(fileName: string, fallback = 'application/octet-stream'): string {

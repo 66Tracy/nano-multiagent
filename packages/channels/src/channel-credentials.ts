@@ -39,6 +39,12 @@ const SECURE_WINDOWS_KEY_SCRIPT = `
   $acl.SetAccessRuleProtection($true, $false)
   $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($user, 'FullControl', 'Allow'))
   $file.SetAccessControl($acl)
+  $actual = $file.GetAccessControl()
+  $sid = [Security.Principal.SecurityIdentifier]
+  $rules = $actual.GetAccessRules($true, $true, $sid)
+  if ($actual.GetOwner($sid) -ne $user -or $rules.Count -ne 1 -or
+      $rules[0].IdentityReference -ne $user -or $rules[0].AccessControlType -ne 'Allow' -or
+      $rules[0].FileSystemRights -ne 'FullControl') { throw 'Unprotected channel key file' }
 `;
 
 async function protectWindowsPrivateKeyFile(path: string): Promise<void> {
@@ -87,23 +93,44 @@ export class ChannelKey {
     const platform = hooks?.platform ?? process.platform;
     const renameFile = hooks?.rename ?? rename;
     const chmodFile = hooks?.chmod ?? chmod;
+    const protectWinKey = async (targetPath: string) => {
+      if (hooks?.protectWindowsKey) {
+        await hooks.protectWindowsKey(targetPath);
+      } else if (process.platform === 'win32') {
+        await protectWindowsPrivateKeyFile(targetPath);
+      }
+    };
     let pem: string;
+    let createdFresh = false;
     try { pem = await readFile(path, 'utf8'); }
     catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+      createdFresh = true;
       const pair = generateKeyPairSync('x25519'); pem = pair.privateKey.export({ type: 'pkcs8', format: 'pem' }) as string;
       await mkdir(dirname(path), { recursive: true }); const temporary = `${path}.${randomBytes(8).toString('hex')}.tmp`;
-      const file = await open(temporary, 'wx', 0o600);
+      const created = await open(temporary, 'wx', 0o600);
       try {
-        try {
-          await file.writeFile(pem);
+        if (platform === 'win32') {
+          // Harden the empty temp file's NTFS DACL BEFORE writing plaintext key bytes or renaming
+          // into place so the key never exists on disk with inherited permissions and ACL errors roll back.
+          await created.close();
+          await protectWinKey(temporary);
+          const writer = await open(temporary, 'r+');
           try {
-            await file.sync();
-          } catch (syncError) {
-            const code = (syncError as NodeJS.ErrnoException).code;
-            if (platform !== 'win32' || (code !== 'EPERM' && code !== 'EACCES')) throw syncError;
-          }
-        } finally { await file.close(); }
+            await writer.writeFile(pem);
+            try {
+              await writer.sync();
+            } catch (syncError) {
+              const code = (syncError as NodeJS.ErrnoException).code;
+              if (code !== 'EPERM' && code !== 'EACCES') throw syncError;
+            }
+          } finally { await writer.close(); }
+        } else {
+          try {
+            await created.writeFile(pem);
+            await created.sync();
+          } finally { await created.close(); }
+        }
         for (let attempt = 0; ; attempt++) {
           try { await renameFile(temporary, path); break; }
           catch (renameError) {
@@ -122,11 +149,8 @@ export class ChannelKey {
       }
     }
     if (platform === 'win32') {
-      if (hooks?.protectWindowsKey) {
-        await hooks.protectWindowsKey(path);
-      } else if (process.platform === 'win32') {
-        await protectWindowsPrivateKeyFile(path);
-      }
+      // Repair existing legacy keys on reload (freshly created keys already carry the verified DACL).
+      if (!createdFresh) await protectWinKey(path);
     } else {
       await chmodFile(path, 0o600);
     }
