@@ -469,3 +469,97 @@ fn local_admin_runtime_timeout_covers_gateway_cold_start_and_bounds_fast_command
         std::time::Duration::from_secs(120)
     );
 }
+
+#[test]
+fn windows_system_binary_and_shell_path_normalize_systemroot_and_slashes() {
+    use super::platform::resolve_windows_system_binary_with_env;
+    use super::shell::normalize_windows_shell_path;
+
+    assert_eq!(
+        resolve_windows_system_binary_with_env(
+            "tar.exe",
+            Some(r"D:\WinOS"),
+            None,
+            |p| p == Path::new(r"D:\WinOS\System32\tar.exe")
+        ),
+        PathBuf::from(r"D:\WinOS\System32\tar.exe")
+    );
+    assert_eq!(
+        resolve_windows_system_binary_with_env(
+            "taskkill",
+            None,
+            Some(r"E:\Windows\"),
+            |p| p == Path::new(r"E:\Windows\System32\taskkill.exe")
+        ),
+        PathBuf::from(r"E:\Windows\System32\taskkill.exe")
+    );
+    assert_eq!(
+        resolve_windows_system_binary_with_env("tar.exe", Some(r"D:\WinOS"), None, |_| false),
+        PathBuf::from("tar.exe")
+    );
+
+    assert_eq!(
+        normalize_windows_shell_path(Path::new(r"\\?\C:/Users/Alice/Downloads/report, final.pdf")),
+        r"C:\Users\Alice\Downloads\report, final.pdf"
+    );
+    assert_eq!(
+        normalize_windows_shell_path(Path::new(r"\\?\UNC\server\share/dir/file.txt")),
+        r"\\server\share\dir\file.txt"
+    );
+}
+
+#[test]
+fn runtime_and_version_integrity_checks_reject_damaged_slots_and_retire_broken_runtimes() {
+    use super::archive::retire_broken_runtime_slot;
+
+    let tmp = tempdir().unwrap();
+    let runtimes = tmp.path().join("runtimes");
+    fs::create_dir_all(&runtimes).unwrap();
+    let rt = runtimes.join("a".repeat(64));
+    fs::create_dir_all(rt.join(standalone_node_rel_path()).parent().unwrap()).unwrap();
+    fs::write(rt.join(".ready"), b"").unwrap();
+    // Missing Node binary -> unhealthy.
+    assert!(!is_runtime_slot_healthy(&rt));
+
+    fs::write(rt.join(standalone_node_rel_path()), b"node").unwrap();
+    fs::write(rt.join("dependencies.json"), r#"{"p/missing-edge":"x"}"#).unwrap();
+    // Missing declared dependency edge -> unhealthy.
+    assert!(!is_runtime_slot_healthy(&rt));
+
+    fs::create_dir_all(rt.join("p/missing-edge")).unwrap();
+    assert!(is_runtime_slot_healthy(&rt));
+
+    // Retiring a broken runtime directory moves it aside and cleans up the target slot.
+    fs::remove_dir_all(rt.join("p/missing-edge")).unwrap();
+    assert!(!is_runtime_slot_healthy(&rt));
+    retire_broken_runtime_slot(&runtimes, &rt).unwrap();
+    assert!(!rt.exists());
+
+    // Retiring a dangling symlink removes the link itself cleanly.
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(tmp.path().join("nonexistent-backing"), &rt).unwrap();
+        assert!(!is_runtime_slot_healthy(&rt));
+        retire_broken_runtime_slot(&runtimes, &rt).unwrap();
+        assert!(fs::symlink_metadata(&rt).is_err());
+    }
+
+    // Version root: corrupt .ready digest or missing runtime/layout.mjs for workspaces.json must fail readiness.
+    let sha = "b".repeat(64);
+    let versions = tmp.path().join("versions");
+    let vroot = versions.join(&sha);
+    fs::create_dir_all(vroot.join(node_rel_path()).parent().unwrap()).unwrap();
+    fs::write(vroot.join(node_rel_path()), b"node").unwrap();
+    fs::create_dir_all(vroot.join("ui/frontend")).unwrap();
+    fs::write(vroot.join("ui/frontend/index.html"), b"ui").unwrap();
+    fs::write(vroot.join(".ready"), "0".repeat(64)).unwrap();
+    assert!(!verify_ready_ui_version_root(&vroot));
+
+    fs::write(vroot.join(".ready"), format!("{sha}\n")).unwrap();
+    assert!(verify_ready_ui_version_root(&vroot));
+
+    fs::write(vroot.join("workspaces.json"), "{}").unwrap();
+    assert!(!verify_ready_ui_version_root(&vroot));
+    fs::write(vroot.join("runtime/layout.mjs"), "// ok").unwrap();
+    assert!(verify_ready_ui_version_root(&vroot));
+}

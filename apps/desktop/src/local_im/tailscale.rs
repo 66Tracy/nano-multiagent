@@ -290,15 +290,25 @@ pub(super) async fn query_tailscale_serve_target(bin: &Path) -> Result<Https443S
 
 /// Turn off `tailscale serve --https=443 off` if Tailscale was enabled or active for Solo IM
 /// and port 443 currently points to one of Crewden's Solo loopback ports.
-pub async fn disable_tailscale_serve_for_solo(state: &HostSharedState) {
+/// Preserves `tailscale_served_port` and returns `Err` if probing or turning off `serve` fails.
+pub async fn disable_tailscale_serve_for_solo(state: &HostSharedState) -> Result<(), String> {
+    disable_tailscale_serve_for_solo_explicit(state, false).await
+}
+
+/// Turn off `tailscale serve --https=443 off`, optionally forcing the check even when
+/// `cfg.solo_tailscale_enabled` has already been toggled to `false` and `tailscale_served_port` is `None`.
+pub async fn disable_tailscale_serve_for_solo_explicit(
+    state: &HostSharedState,
+    force_check: bool,
+) -> Result<(), String> {
     let (cfg_ts_enabled, cfg_port) = {
         let cfg = state.host_config.read().unwrap();
         (cfg.solo_tailscale_enabled, cfg.solo_im_port)
     };
     let active_proc_port = state.solo_im.lock().unwrap().as_ref().map(|p| p.port);
     let tracked_port = *state.tailscale_served_port.lock().unwrap();
-    if !cfg_ts_enabled && tracked_port.is_none() {
-        return;
+    if !force_check && !cfg_ts_enabled && tracked_port.is_none() {
+        return Ok(());
     }
     let mut owned_ports = Vec::new();
     for p in [
@@ -314,14 +324,27 @@ pub async fn disable_tailscale_serve_for_solo(state: &HostSharedState) {
             owned_ports.push(p);
         }
     }
-    if let Some(bin) = resolve_tailscale_bin() {
-        if let Ok(Https443ServeTarget::LocalLoopbackPort(p)) =
-            query_tailscale_serve_target(&bin).await
-        {
-            if owned_ports.contains(&p) {
-                let _ = run_tailscale_command(&bin, &["serve", "--https=443", "off"]).await;
+    let Some(bin) = resolve_tailscale_bin() else {
+        *state.tailscale_served_port.lock().unwrap() = None;
+        return Ok(());
+    };
+    let target = query_tailscale_serve_target(&bin).await?;
+    if let Https443ServeTarget::LocalLoopbackPort(p) = target {
+        if owned_ports.contains(&p) {
+            let out = run_tailscale_command(&bin, &["serve", "--https=443", "off"]).await?;
+            if !out.status.success() {
+                let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+                let stdout = String::from_utf8_lossy(&out.stdout).trim().to_string();
+                let detail = if !stderr.is_empty() { stderr } else { stdout };
+                *state.tailscale_served_port.lock().unwrap() = Some(p);
+                return Err(if detail.is_empty() {
+                    "关闭 Tailscale HTTPS 映射失败，请稍后重试。".to_string()
+                } else {
+                    format!("关闭 Tailscale HTTPS 映射失败：{}", detail)
+                });
             }
         }
     }
     *state.tailscale_served_port.lock().unwrap() = None;
+    Ok(())
 }

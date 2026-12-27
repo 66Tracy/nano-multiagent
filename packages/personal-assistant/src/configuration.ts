@@ -94,7 +94,7 @@ export class ConfigurationOperations {
   private readonly chains = new Map<string, Promise<unknown>>();
   constructor(path: string, private readonly options: Options) {
     this.db = new DatabaseSync(path);
-    this.db.exec('PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; CREATE TABLE IF NOT EXISTS operations(id TEXT PRIMARY KEY, receipt TEXT NOT NULL)');
+    this.db.exec('PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; CREATE TABLE IF NOT EXISTS operations(id TEXT PRIMARY KEY, receipt TEXT NOT NULL)');
   }
   /** Includes write-ahead operations that have not yet reached the runtime. */
   get busy(): boolean { return this.chains.size > 0 || !!this.db.prepare("SELECT 1 FROM operations WHERE json_extract(receipt,'$.status')='pending' LIMIT 1").get(); }

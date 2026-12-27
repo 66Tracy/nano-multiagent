@@ -1,7 +1,7 @@
 use super::{ManagedSoloImProcess, PersistedSoloImPid};
-use crate::config::DesktopPaths;
+use crate::config::{append_host_log, DesktopPaths};
 #[cfg(windows)]
-use crate::local_node::configure_hidden_command;
+use crate::local_node::{configure_hidden_command, resolve_windows_system_binary};
 use std::fs;
 #[cfg(any(windows, test))]
 use std::path::Path;
@@ -176,34 +176,52 @@ pub(super) fn verify_solo_im_process_identity(info: &PersistedSoloImPid, paths: 
     }
 }
 
-pub(super) fn terminate_os_pid_bounded(pid: u32, grace: Duration) {
+/// Terminate `pid` within `grace` and return `true` only once the OS confirms it is no longer alive.
+pub(super) fn terminate_os_pid_bounded(pid: u32, grace: Duration) -> bool {
+    if !crate::is_os_pid_alive(pid) {
+        return true;
+    }
     #[cfg(unix)]
     {
-        if let Ok(c_pid) = std::os::raw::c_int::try_from(pid) {
-            unsafe {
-                let _ = libc::kill(c_pid, libc::SIGTERM);
-            }
-            let deadline = Instant::now() + grace;
-            while Instant::now() < deadline {
-                if !crate::is_os_pid_alive(pid) {
-                    return;
-                }
-                std::thread::sleep(Duration::from_millis(50));
-            }
-            unsafe {
-                let _ = libc::kill(c_pid, libc::SIGKILL);
-            }
+        let Ok(c_pid) = std::os::raw::c_int::try_from(pid) else {
+            return false;
+        };
+        unsafe {
+            let _ = libc::kill(c_pid, libc::SIGTERM);
         }
+        let deadline = Instant::now() + grace;
+        while Instant::now() < deadline {
+            if !crate::is_os_pid_alive(pid) {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        unsafe {
+            let _ = libc::kill(c_pid, libc::SIGKILL);
+        }
+        let kill_deadline = Instant::now() + Duration::from_secs(1);
+        while Instant::now() < kill_deadline {
+            if !crate::is_os_pid_alive(pid) {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        !crate::is_os_pid_alive(pid)
     }
     #[cfg(windows)]
     {
-        let mut cmd = Command::new("taskkill.exe");
+        let taskkill = resolve_windows_system_binary("taskkill.exe");
+        let mut cmd = Command::new(taskkill);
         configure_hidden_command(&mut cmd);
         let _ = cmd.args(["/PID", &pid.to_string(), "/T", "/F"]).output();
         let deadline = Instant::now() + grace;
-        while Instant::now() < deadline && crate::is_os_pid_alive(pid) {
+        while Instant::now() < deadline {
+            if !crate::is_os_pid_alive(pid) {
+                return true;
+            }
             std::thread::sleep(Duration::from_millis(50));
         }
+        !crate::is_os_pid_alive(pid)
     }
 }
 
@@ -225,20 +243,30 @@ pub(super) fn stop_managed_solo_im_blocking(mut proc: ManagedSoloImProcess, path
     }
     let deadline = crate::quit::started().map(|t| t + Duration::from_millis(9200))
         .unwrap_or_else(|| Instant::now() + Duration::from_secs(5));
-    loop {
+    let exited = loop {
         match proc.child.try_wait() {
-            Ok(Some(_)) => break,
+            Ok(Some(_)) => break true,
             Ok(None) if Instant::now() < deadline => {
                 std::thread::sleep(Duration::from_millis(40));
             }
             _ => {
                 let _ = proc.child.kill();
-                let _ = proc.child.wait();
-                break;
+                break proc.child.wait().is_ok();
             }
         }
-    }
+    };
     #[cfg(windows)]
     drop(proc.job_handle.take());
-    let _ = fs::remove_file(paths.solo_im_pid_path());
+    if exited || !crate::is_os_pid_alive(proc.pid) {
+        let _ = fs::remove_file(paths.solo_im_pid_path());
+    } else {
+        append_host_log(
+            Some(paths),
+            "WARN",
+            &format!(
+                "Could not confirm exit of Solo IM pid={}; preserving .solo-im.pid for recovery",
+                proc.pid
+            ),
+        );
+    }
 }

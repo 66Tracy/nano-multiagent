@@ -25,6 +25,7 @@ import { isIP } from "node:net";
 import { closeSync, existsSync, createReadStream, mkdirSync, openSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { resolve, dirname, join, extname, posix, win32 } from "node:path";
 import { PersonalAgents, registerPersonalAgentRoutes } from "./personal-agent.js";
+import { ThreadTitleJobs } from "./thread-titles.js";
 import { registerOnboardingRoutes } from "./onboarding.js";
 import { defaultReleaseDirectory, hasLocalReleaseManifest, installMaterials, registerInstallRoutes, resolveInstallOriginAndOpts } from "./install.js";
 import { OfficialReleaseRegistry, type OfficialReleaseRegistryOptions } from "./official-release.js";
@@ -458,6 +459,7 @@ export async function createServer(options: ServerOptions = {}) {
   ctx.gateway = new Gateway(ctx);
   ctx.messaging.delivery.start();
   ctx.personal = new PersonalAgents(ctx);
+  ctx.threadTitles = new ThreadTitleJobs(ctx);
   app.decorate("im", ctx);
   // Preserve the shutdown reason before the WebSocket plugin closes its clients.
   app.addHook("preClose", async () => {
@@ -959,6 +961,7 @@ export async function createServer(options: ServerOptions = {}) {
       eventSourceProposals.expire();
       credentialRequests.expire();
       channels.pruneAppliedRemovals();
+      ctx.threadTitles?.sweepDueRetries();
     },
     Number(process.env.IM_RELAY_WATCHDOG_INTERVAL_SECONDS ?? 30) * 1000,
   );

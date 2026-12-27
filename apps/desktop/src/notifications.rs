@@ -13,7 +13,7 @@ pub use classification::{
     parse_frame_notification_hint, unwrap_user_stream_frame, DesktopNotificationRecord,
 };
 use classification::{
-    has_interactive_card, is_thread_audience_allowed, is_viewing_conversation_route,
+    has_interactive_card, is_thread_audience_allowed, is_viewing_notification_target,
     non_empty_str, normalize_user_id,
 };
 pub use ui::{DesktopUiBridge, NoopUiBridge, WindowAttentionState};
@@ -607,8 +607,14 @@ async fn run_single_session_stream_with_config(
                             }
                         }
                         let attention_now = ui.window_attention();
+                        let thread_root = frame_hint
+                            .as_ref()
+                            .and_then(|h| h.thread_root_message_id.as_deref())
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                            .or_else(|| non_empty_str(&payload["thread_root_message_id"]));
                         let focused_here = attention_now.visible_and_focused
-                            && is_viewing_conversation_route(&attention_now.current_route, cid);
+                            && is_viewing_notification_target(&attention_now.current_route, cid, thread_root);
                         if let Some(ref hint) = frame_hint {
                             host_state.with_notification_session(active, || apply_hint_conversation_unread(
                                 center,

@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { delimiter, dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { cliEnvironmentKey } from '@nano/cli-runtime';
 import {
   classifyOriginSecurity,
   isHeadlessUnixPlatform,
@@ -175,6 +176,7 @@ export function installedPackageManager(release: NodeRelease, root = releaseRoot
     ['win32-x64', 'desktop-darwin-arm64', 'desktop-win32-x64'].includes(release.platform ?? '') ||
     isHeadlessUnixPlatform(release.platform);
   const toolsRoot = bundledRuntime ? resolve(root, 'runtime') : resolve(root, '../..');
+  const pathKey = cliEnvironmentKey(process.env, 'PATH');
   return { command: process.execPath, args: [resolve(toolsRoot, 'tooling/node_modules/pnpm/bin/pnpm.cjs')],
-    env: { PATH: `${dirname(process.execPath)}${delimiter}${process.env.PATH ?? ''}` } };
+    env: { [pathKey]: `${dirname(process.execPath)}${delimiter}${process.env[pathKey] ?? process.env.PATH ?? ''}` } };
 }

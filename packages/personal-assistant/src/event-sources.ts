@@ -2,7 +2,6 @@ import { randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { ChannelKey, type ProtocolFrame } from '@nano/channels';
 import type {
-  EventDeliveryMode,
   EventRecentReportFrame,
   EventSourceManifest,
   EventSourceReconcileResultFrame,
@@ -11,92 +10,22 @@ import type {
   EventSourceType,
   ManagedEventSourceItem,
 } from '@nano/product-contracts';
+import {
+  nonSecretSourceMetadata,
+  type EmittedSourceEvent,
+  type EventSourceDiagnosticView,
+  type EventSourceFailureDiagnostic,
+  type EventSourceRuntime,
+  type EventSourceStatusUpdate,
+} from './event-source-types.js';
 
-export interface EventSourceStatusUpdate {
-  state: EventSourceRuntimeState;
-  code?: string | null;
-  message?: string | null;
-  lastActivityAt?: string | null;
-  accountEmail?: string | null;
-}
-
-export interface EmittedSourceEvent {
-  external_event_id: string;
-  delivery: EventDeliveryMode;
-  title: string;
-  summary?: string;
-  payload?: unknown;
-  occurred_at?: string;
-}
-
-export interface EventSourceRuntime {
-  start(): Promise<void>;
-  stop(): Promise<void> | void;
-  retry?(): Promise<void>;
-  /** Reset incremental baseline cursor when the owning Agent is disabled (distinct from normal Node restart). */
-  resetCursor?(): Promise<void> | void;
-}
-
-export interface EventSourceDiagnosticView {
-  source_id: string;
-  display_name: string;
-  source_type: EventSourceType;
-  enabled: boolean;
-  runtime_state: EventSourceRuntimeState;
-  last_activity_at: string | null;
-  error_code: string | null;
-  error_message: string | null;
-  /** Read-only non-secret launch metadata for local_plugin troubleshooting. */
-  command?: string;
-  args?: string[];
-  cwd?: string | null;
-  /** Read-only non-secret account email for gmail troubleshooting. */
-  account_email?: string | null;
-}
-
-export interface EventSourceFailureDiagnostic {
-  alert_id: string;
-  agent_id: string;
-  source_id: string;
-  source_type: EventSourceType;
-  display_name: string;
-  source_revision: number;
-  runtime_state: 'error' | 'auth_expired';
-  error_code: string | null;
-  error_message: string | null;
-  last_activity_at: string | null;
-  occurred_at: string;
-  command?: string;
-  args?: string[];
-  cwd?: string | null;
-  account_email?: string | null;
-}
-
-/** Extract strictly non-secret source location metadata for Agent troubleshooting. */
-function nonSecretSourceMetadata(
-  item: ManagedEventSourceItem,
-  accountEmailOverride?: string | null,
-): Pick<EventSourceDiagnosticView, 'command' | 'args' | 'cwd' | 'account_email'> {
-  const cfg = item.config && typeof item.config === 'object' ? item.config : {};
-  if (item.source_type === 'local_plugin') {
-    const command = typeof cfg.command === 'string' && cfg.command.trim() ? cfg.command : undefined;
-    const args = Array.isArray(cfg.args)
-      ? cfg.args.filter((entry): entry is string => typeof entry === 'string')
-      : undefined;
-    const cwd = typeof cfg.cwd === 'string' && cfg.cwd.trim() ? cfg.cwd : null;
-    return {
-      ...(command !== undefined ? { command } : {}),
-      ...(args !== undefined ? { args } : {}),
-      ...(cwd !== null ? { cwd } : {}),
-    };
-  }
-  if (item.source_type === 'gmail') {
-    const configuredEmail = typeof cfg.account_email === 'string' && cfg.account_email.trim() ? cfg.account_email : null;
-    const accountEmail = accountEmailOverride ?? configuredEmail;
-    return accountEmail ? { account_email: accountEmail } : {};
-  }
-  return {};
-}
+export type {
+  EmittedSourceEvent,
+  EventSourceDiagnosticView,
+  EventSourceFailureDiagnostic,
+  EventSourceRuntime,
+  EventSourceStatusUpdate,
+};
 
 interface Options {
   nodeId: string;
@@ -150,6 +79,7 @@ export class ManagedEventSources {
   constructor(path: string, private readonly options: Options) {
     this.db = new DatabaseSync(path);
     this.db.exec(`
+      PRAGMA busy_timeout=5000;
       PRAGMA journal_mode=WAL;
       PRAGMA synchronous=FULL;
       CREATE TABLE IF NOT EXISTS state(key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -691,7 +621,21 @@ export class ManagedEventSources {
     };
     this.instances.set(item.source_id, active);
     this.recordStatus(item, incarnation, active.sequence, { state: 'starting', code: null, message: null });
-    await runtime.start();
+    try {
+      await runtime.start();
+    } catch (error) {
+      // Remove the failed instance so subsequent same-revision reconciles retry starting it
+      // rather than falsely reporting `applied` against a dead ghost entry.
+      if (this.instances.get(item.source_id)?.incarnation === incarnation) {
+        this.instances.delete(item.source_id);
+      }
+      try {
+        await runtime.stop();
+      } catch {
+        /* ignore cleanup errors after failed start */
+      }
+      throw error;
+    }
   }
 
   private recordStatus(item: ManagedEventSourceItem, incarnation: string, sequence: number, report: EventSourceStatusUpdate): void {

@@ -1,11 +1,20 @@
 use super::platform::normalize_windows_verbatim_path;
+#[cfg(any(target_os = "windows", test))]
+use super::platform::strip_windows_verbatim_prefix;
 use crate::config::{append_private_jsonl, DesktopPaths};
 use serde_json::json;
 use std::path::Path;
 use std::process::Command;
 
+/// Normalize a local path for Win32 shell APIs (`ILCreateFromPathW`, `ShellExecuteW`, `explorer.exe`):
+/// strip `\\?\` verbatim prefixes and convert forward slashes `/` to backslashes `\`.
+#[cfg(any(target_os = "windows", test))]
+pub(crate) fn normalize_windows_shell_path(raw_path: &Path) -> String {
+    strip_windows_verbatim_prefix(&raw_path.to_string_lossy()).replace('/', "\\")
+}
+
 #[cfg(target_os = "windows")]
-fn open_or_reveal_windows_path(resolved_path: &Path, reveal: bool) -> Result<(), String> {
+pub(crate) fn open_or_reveal_windows_path(resolved_path: &Path, reveal: bool) -> Result<(), String> {
     use std::os::windows::ffi::OsStrExt;
     use windows::{
         core::{w, HSTRING, PCWSTR},
@@ -15,8 +24,10 @@ fn open_or_reveal_windows_path(resolved_path: &Path, reveal: bool) -> Result<(),
         },
     };
 
+    let win_path = normalize_windows_shell_path(resolved_path);
+
     if !reveal {
-        let target = HSTRING::from(resolved_path.as_os_str());
+        let target = HSTRING::from(win_path.as_str());
         let instance = unsafe {
             ShellExecuteW(
                 None,
@@ -30,7 +41,7 @@ fn open_or_reveal_windows_path(resolved_path: &Path, reveal: bool) -> Result<(),
         if (instance.0 as isize) <= 32 {
             return Err(format!(
                 "ShellExecuteW failed to open {} (code {})",
-                resolved_path.display(),
+                win_path,
                 instance.0 as isize
             ));
         }
@@ -40,8 +51,7 @@ fn open_or_reveal_windows_path(resolved_path: &Path, reveal: bool) -> Result<(),
     // SHOpenFolderAndSelectItems natively handles spaces, commas, and UNC shares without
     // explorer.exe command-line comma splitting. Run on a short-lived STA thread so COM
     // apartment initialization never conflicts with MTA worker threads.
-    let wide: Vec<u16> = resolved_path
-        .as_os_str()
+    let wide: Vec<u16> = std::ffi::OsStr::new(&win_path)
         .encode_wide()
         .chain(std::iter::once(0))
         .collect();
@@ -101,7 +111,7 @@ fn open_or_reveal_windows_path(resolved_path: &Path, reveal: bool) -> Result<(),
         "{}\\explorer.exe",
         String::from_utf16_lossy(&win_dir[..len])
     ));
-    let params = HSTRING::from(format!("/select,\"{}\"", resolved_path.display()));
+    let params = HSTRING::from(format!("/select,\"{}\"", win_path));
     let instance = unsafe {
         ShellExecuteW(
             None,
@@ -115,7 +125,7 @@ fn open_or_reveal_windows_path(resolved_path: &Path, reveal: bool) -> Result<(),
     if (instance.0 as isize) <= 32 {
         return Err(format!(
             "Explorer failed to reveal {} (code {})",
-            resolved_path.display(),
+            win_path,
             instance.0 as isize
         ));
     }

@@ -54,6 +54,10 @@ if (args[0] === 'serve' && args.includes('--bg') && args.includes('--https=443')
   process.exit(0);
 }}
 if (args[0] === 'serve' && args.includes('--https=443') && args.includes('off')) {{
+  if (state.fail_off) {{
+    process.stderr.write('mock tailscale serve off failed');
+    process.exit(1);
+  }}
   state.serve = {{}};
   fs.writeFileSync(statePath, JSON.stringify(state));
   process.exit(0);
@@ -135,6 +139,11 @@ const srv = http.createServer((req, res) => {{
         res.end(JSON.stringify({{ detail: 'bad secret' }}));
         return;
       }}
+      if (fs.existsSync({fail_policy_flag:?})) {{
+        res.writeHead(500, {{ 'content-type': 'application/json' }});
+        res.end(JSON.stringify({{ detail: 'policy sync forced failure' }}));
+        return;
+      }}
       fs.appendFileSync({policies_log:?}, body + '\n');
       res.writeHead(200, {{ 'content-type': 'application/json' }});
       res.end(JSON.stringify({{ ok: true }}));
@@ -151,6 +160,7 @@ process.on('SIGTERM', () => {{ srv.close(() => process.exit(0)); }});
 "#,
         spawns_log = spawns_log.to_string_lossy(),
         policies_log = policies_log.to_string_lossy(),
+        fail_policy_flag = root.join("fail-policy.flag").to_string_lossy(),
     );
     fs::write(fake_repo.join("apps/im-server/lib/main.js"), mock_im_main).unwrap();
     (mock_ts_path, fake_repo)

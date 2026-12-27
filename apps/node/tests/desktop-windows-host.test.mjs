@@ -234,4 +234,16 @@ test('DesktopGatewayHost.cs preserves release CrewdenDesktop process name, verba
   assert.match(source, /string config = Path\.GetFullPath\(StripVerbatimPrefix\(call\.ArgConfig\)\);/);
   assert.match(source, /stop\.WaitForExit\(35000\)/);
   assert.match(source, /new ProcessStartInfo\(shell,\s*"--stop"\)\s*\{UseShellExecute = false,\s*CreateNoWindow = true\}/);
+  // External 04: asynchronous control pipe + graceful check in IOException prevent Serve() deadlocks.
+  assert.match(source, /PipeOptions\.Asynchronous/);
+  assert.match(source, /BeginWaitForConnection\(null,\s*null\)/);
+  assert.match(source, /WaitHandle\.WaitAny\(new WaitHandle\[\]\s*\{\s*pending\.AsyncWaitHandle,\s*graceful\s*\}\)/);
+  // Candidate A: empty private directory created by an interrupted PrepareInstall may be reused.
+  assert.match(source, /Directory\.EnumerateFileSystemEntries\(dir\.FullName\)\.GetEnumerator\(\)/);
+  // Candidate F: per-operation update task naming prevents silent drop and cross-deletion.
+  assert.match(source, /return taskKey \+ "-Update-" \+ operationId\.ToString\("N"\);/);
+  assert.match(source, /DeleteTaskIfPresent\(folder,\s*UpdateTaskName\(TaskKey\(config\),\s*opId\)\);/);
+  // P2-4 & P3-4: Win32Exception 299/87 handling and UTF-8 worker log capture.
+  assert.match(source, /ex\.NativeErrorCode == 5 \|\| ex\.NativeErrorCode == 299 \|\| ex\.NativeErrorCode == 87/);
+  assert.match(source, /StandardOutputEncoding = Utf8,\s*StandardErrorEncoding = Utf8/);
 });

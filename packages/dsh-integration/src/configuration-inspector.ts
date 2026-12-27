@@ -12,6 +12,7 @@ import type {ProfilePnpmInvocation} from '@deepseek-ai/dsh-app-boot';
 import {resolveAgentHome} from './agent-home.js';
 import type {AgentConfiguration} from './index.js';
 import {prepareProfile, RpcError, RuntimeClient, standardProfilePatch, type InspectionWorkerOptions} from './client.js';
+import {WINDOWS_RM_RETRY_OPTIONS} from './fs-retry.js';
 import {terminateRuntimeTree} from './runtime-health.js';
 
 const execute = promisify(execFile);
@@ -509,7 +510,7 @@ export class ConfigurationInspector {
     try {
       if (slot.worker) await terminateWorker(slot.worker, immediate);
       stage = 'remove-directory';
-      if (slot.home) await rm(slot.home,{recursive:true,force:true});
+      if (slot.home) await rm(slot.home, WINDOWS_RM_RETRY_OPTIONS);
     } catch (error) {
       const cause = error as NodeJS.ErrnoException & {signal?:NodeJS.Signals;killed?:boolean};
       this.log('cleanup.error', {...trace,inspection_home:slot.home,worker_pid:slot.worker?.process.pid,stage,
@@ -815,7 +816,7 @@ export class ConfigurationInspector {
         } catch (error) {
           if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
             // Node crashed during prepareProfile before spawning a worker and writing its lease.
-            await rm(home, { recursive: true, force: true });
+            await rm(home, WINDOWS_RM_RETRY_OPTIONS);
             this.orphanTotal++;
             this.log('orphan.reclaimed', {
               refresh_id: entry.name.slice('inspection-'.length, 'inspection-'.length + 36),
@@ -849,7 +850,7 @@ export class ConfigurationInspector {
           // Retain its lease/home and refuse inspections instead of deleting live state.
           throw cleanupFailed();
         }
-        await rm(home,{recursive:true,force:true});
+        await rm(home, WINDOWS_RM_RETRY_OPTIONS);
         this.orphanTotal++;
         this.log('orphan.reclaimed', {refresh_id:lease.id});
       } catch {

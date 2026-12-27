@@ -212,7 +212,7 @@ const message = z.object({
   attachment_annotation:attachmentAnnotationRef.optional(),
   attachment_annotations:z.array(attachmentAnnotationBatchItemRef).min(1).max(50).optional(),
   thread_root_message_id:string.optional(),thread:z.object({
-    reply_count:number,unread_count:z.int().nonnegative().optional(),recent_replies:z.array(z.object({id:string,sender_user_id:string,display_name:string,preview:string})).optional(),
+    reply_count:number,unread_count:z.int().nonnegative().optional(),title:string.optional(),title_source:z.enum(['manual','auto','fallback']).optional(),recent_replies:z.array(z.object({id:string,sender_user_id:string,display_name:string,preview:string})).optional(),
     latest_preview:string.optional(),latest_at:string.optional(),participants:z.array(z.object({id:string,display_name:string})).optional(),
   }).optional(),
   interactive:interactive.optional(),interaction_reply:interactionReply.extend({
@@ -309,7 +309,7 @@ const messagePreviewRefInput = z.object({
   message_id: string.min(1),
 });
 const unreadThread=z.object({
-  root_message_id:string,unread_count:z.int().positive(),root_created_at:string,latest_reply_at:string,
+  root_message_id:string,unread_count:z.int().positive(),root_created_at:string,latest_reply_at:string,thread_title:string.optional(),
 }) satisfies z.ZodType<UnreadThreadSummary>;
 const unreadThreads=z.object({unread_threads:z.array(unreadThread)});
 const historyPage = unreadThreads.partial().extend({
@@ -474,10 +474,14 @@ export const chatRelayHttp = {
   unreadThreads:imJsonOperation('/im/v1/conversations/:conversation_id/unread-threads','GET',unreadThreads),
   thread:imJsonOperation(threadPath,'GET',z.object({
     root:resultMessage,following:bool,next_before:string.nullable().optional(),
+    title:string.optional(),title_source:z.enum(['manual','auto','fallback']).optional(),
     viewer_last_read_message_id:string.nullable().optional(),first_unread_message_id:string.nullable().optional(),unread_count:z.int().nonnegative().optional(),
     items:z.array(z.object({type:z.literal('message'),message:resultMessage})),
   })),
   follow:imJsonOperation(`${threadPath}/follow`,'POST',z.object({following:bool}),z.object({following:bool})),
+  updateThreadTitle:imJsonOperation(`${threadPath}/title`,'PATCH',
+    z.object({root_message_id:string,title:string,title_source:z.enum(['manual','auto'])}),
+    z.object({title:string})),
   permission:imJsonOperation('/im/v1/conversations/:conversation_id/permissions/:request_id','POST',
     z.looseObject({status:z.enum(['submitted','resolved']),request_id:string,decision:string,decided_by:text}),
     z.object({message_id:string,decision:string,reason:string.optional()})),
@@ -491,6 +495,7 @@ export const chatRelayHttp = {
 };
 
 export {isCanonicalChatStreamEventType,UserStreamRecoveryError,validateCanonicalUserStreamEvent} from './im-user-events.js';
+export {deriveRootFallbackTitle,sanitizeGeneratedThreadTitle,validateManualThreadTitle,THREAD_TITLE_SOURCES,type ThreadTitleSource} from './thread-title.js';
 export {USER_STREAM_CLOSE_CODES, type UserStreamCloseCode} from './client-parity.js';
 export {GatewayReplyError,gatewayReplyCorrelation,checkNodeNotice,nodeNotices,checkGatewayReply,checkNodeChatOperation,gatewayOperationNames,nodeChatReceipt,receiptStatus,nodeRegistration,nodeRegistrationAck,nodeToImFrame,imToNodeFrame,userResume,userPing,userPong,userStreamReady,USER_STREAM_CLOSE_REPLACED,USER_STREAM_CLOSE_REPLACED_REASON,userResync,userControl,userEventFrame,type ImGatewayFrame} from './im-chat-frames.js';
 
