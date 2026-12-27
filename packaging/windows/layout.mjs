@@ -33,6 +33,12 @@ if (action === 'runtime') {
   const dsh = createRequire(at.resolve('@nano/dsh-integration/client'));
   for (const name of ['@deepseek-ai/dsh', '@deepseek-ai/dsh-base']) dsh.resolve(name + '/package.json');
   await import(pathToFileURL(at.resolve('@nano/personal-assistant')).href);
+  if (process.platform === 'win32') {
+    const jobRunner = join(stage, 'packages/cli-runtime/lib/WindowsJobRunner.exe');
+    if (!existsSync(jobRunner)) {
+      throw new Error(`Missing required WindowsJobRunner.exe at ${jobRunner}`);
+    }
+  }
   const gitBin = join(stage, 'runtime/git/git.exe');
   if (!existsSync(gitBin)) {
     throw new Error(`Missing required bundled private Git at ${gitBin}`);

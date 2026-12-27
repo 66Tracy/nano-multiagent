@@ -549,7 +549,14 @@ def attach_platform_runtime_and_host(
             f"Missing compiled Windows gateway host at {desktop_host_exe}; "
             "compile packaging/desktop/windows/DesktopGatewayHost.cs before building desktop-win32-x64 archives"
         )
+    job_runner_exe = root / "dist/desktop-windows-build/WindowsJobRunner.exe"
+    if not job_runner_exe.is_file():
+        raise RuntimeError(
+            f"Missing compiled Windows job runner at {job_runner_exe}; "
+            "compile packaging/windows-host/WindowsJobRunner.cs before building desktop-win32-x64 archives"
+        )
     app["apps/node/lib/DesktopGatewayHost.exe"] = desktop_host_exe
+    app["packages/cli-runtime/lib/WindowsJobRunner.exe"] = job_runner_exe
     desktop_host_config = (
         root / "dist/desktop-windows-build/DesktopGatewayHost.exe.config"
     )

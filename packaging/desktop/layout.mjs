@@ -69,6 +69,12 @@ if (action === 'runtime') {
   if (!png || png.length < 8) {
     throw new Error('Bundled sharp native smoke failed to encode PNG');
   }
+  if (process.platform === 'win32') {
+    const jobRunner = join(stage, 'packages/cli-runtime/lib/WindowsJobRunner.exe');
+    if (!existsSync(jobRunner)) {
+      throw new Error(`Missing required WindowsJobRunner.exe at ${jobRunner}`);
+    }
+  }
   // Verify bundled private Git only for real Desktop payloads (identified by apps/im-server/lib/main.js),
   // preserving compatibility with Headless Unix archives and synthetic update-publication fixtures.
   if (existsSync(imMain) && (process.platform === 'win32' || process.platform === 'darwin')) {
