@@ -97,6 +97,30 @@ describe('Unit 4: Windows security guards, interpreter bindings, skill boundarie
       'F1',
     );
 
+    // Legitimate Windows backslash support-file paths normalize cleanly within the target skill.
+    await files.skill(
+      {
+        action: 'write_file',
+        name: 'alpha-skill',
+        file_path: 'references\\sub\\guide.md',
+        file_content: 'windows guide',
+      },
+      'F1',
+    );
+    expect(await readFile(join(files.skillRoot, 'alpha-skill', 'references', 'sub', 'guide.md'), 'utf8')).toBe('windows guide');
+
+    await expect(
+      files.skill(
+        {
+          action: 'write_file',
+          name: 'alpha-skill',
+          file_path: 'references\\..\\..\\beta-skill\\SKILL.md',
+          file_content: 'pwned',
+        },
+        'F1',
+      ),
+    ).rejects.toThrow(/Invalid Skill support-file path/);
+
     await expect(
       files.skill(
         {
@@ -120,6 +144,18 @@ describe('Unit 4: Windows security guards, interpreter bindings, skill boundarie
         'F1',
       ),
     ).rejects.toThrow(/Invalid Skill support-file path|Path leaves the controlled root/);
+
+    await expect(
+      files.skill(
+        {
+          action: 'write_file',
+          name: 'alpha-skill',
+          file_path: 'references\\C:\\evil.md',
+          file_content: 'pwned',
+        },
+        'F1',
+      ),
+    ).rejects.toThrow(/Invalid Skill support-file path/);
 
     // Verify CRLF legacy memory entries split cleanly on replace/remove.
     await mkdir(files.memoryRoot, { recursive: true });

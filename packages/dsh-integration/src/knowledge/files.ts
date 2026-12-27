@@ -116,13 +116,15 @@ export class KnowledgeFiles {
         content = existing.replace(change.old_string, () => change.new_string ?? '');
       }
       if (change.action === 'write_file' || change.action === 'remove_file') {
+        const normalizedPath = change.file_path?.replace(/\\/g, '/');
+        const segments = normalizedPath?.split('/') ?? [];
         if (
-          !change.file_path
-          || change.file_path.includes('\\')
-          || !/^(references|templates|scripts|assets)\//.test(change.file_path)
-          || change.file_path.split('/').includes('..')
+          !normalizedPath
+          || normalizedPath.includes(':')
+          || !/^(references|templates|scripts|assets)\//.test(normalizedPath)
+          || segments.some(segment => !segment || segment === '.' || segment === '..')
         ) throw new Error('Invalid Skill support-file path');
-        path = join(directory, change.file_path); await safePath(directory, path); content = change.file_content;
+        path = join(directory, ...segments); await safePath(directory, path); content = change.file_content;
         if (review) {
           let previous: string | undefined;
           try { previous = await readFile(path, 'utf8'); } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
