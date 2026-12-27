@@ -16,6 +16,31 @@ export const THREAD_TITLE_FALLBACK_MAX_GRAPHEMES = 48;
 const CONTROL_CHAR_RE = /[\r\n\u2028\u2029\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/;
 const MENTION_TAG_RE = /<mention\s+type="user"\s+target_id="([^"]+)"\s*\/>/g;
 const LEADING_PREFIX_RE = /^(?:(?:标题|主题|话题标题|话题|摘要|title|topic|subject)\s*[:：]\s*)+/i;
+const THINK_BLOCK_RE = /(?:<think>[\s\S]*?<\/think>|◁think▷[\s\S]*?◁\/think▷)/gi;
+const UNCLOSED_THINK_RE = /(?:<think>|◁think▷)/i;
+const PLACEHOLDER_TITLES = new Set([
+  'title',
+  'topic',
+  'subject',
+  'thread',
+  'new thread',
+  'untitled',
+  '标题',
+  '话题',
+  '新话题',
+  '主题',
+]);
+const FALLBACK_FILLER_PATTERNS: ReadonlyArray<RegExp> = [
+  /^(?:can|could|would)\s+you(?:\s+please)?\s+/i,
+  /^please(?:\s+|$)/i,
+  /^i\s+(?:want|need)\s+(?:you\s+)?to\s+/i,
+  /^help\s+me(?:\s+to)?\s+/i,
+  /^help\s+/i,
+  /^let'?s\s+/i,
+  /^we\s+need\s+to\s+/i,
+  /^(?:请帮我|麻烦帮我|能不能帮我|可以帮我|帮我看看|帮我看下|帮我查下|帮我|麻烦看看|麻烦看下|麻烦|请问)\s*/u,
+];
+const TRUNCATED_EXCERPT_MARKER = '\n[Content truncated]\n';
 const WRAPPING_QUOTES: ReadonlyArray<readonly [string, string]> = [
   ['"', '"'],
   ["'", "'"],
@@ -51,6 +76,28 @@ export function truncateThreadTitleGraphemes(value: string, maxGraphemes: number
 }
 
 /**
+ * Truncate a long message excerpt for LLM title distillation while keeping BOTH head and tail.
+ *
+ * Preserves opening background and closing requests/constraints (T3 Code pattern) and avoids
+ * splitting UTF-16 surrogate pairs so JSON serializers never emit lone surrogates.
+ */
+export function limitThreadTitleExcerpt(text: string, maxCodeUnits: number): string {
+  const trimmed = text.trim();
+  if (trimmed.length <= maxCodeUnits) return trimmed;
+  if (maxCodeUnits <= TRUNCATED_EXCERPT_MARKER.length + 2) {
+    return trimmed.slice(0, Math.max(0, maxCodeUnits));
+  }
+  const available = maxCodeUnits - TRUNCATED_EXCERPT_MARKER.length;
+  let head = Math.ceil(available / 2);
+  let tail = available - head;
+  const lastHead = trimmed.charCodeAt(head - 1);
+  if (lastHead >= 0xd800 && lastHead <= 0xdbff) head -= 1;
+  const firstTail = trimmed.charCodeAt(trimmed.length - tail);
+  if (tail > 0 && firstTail >= 0xdc00 && firstTail <= 0xdfff) tail -= 1;
+  return `${trimmed.slice(0, head).trimEnd()}${TRUNCATED_EXCERPT_MARKER}${tail > 0 ? trimmed.slice(-tail).trimStart() : ''}`;
+}
+
+/**
  * Validate and normalize a user-submitted manual thread title.
  *
  * Rejects control characters (including line breaks), empty strings, and titles exceeding
@@ -75,15 +122,25 @@ export function validateManualThreadTitle(raw: unknown): string | null {
  */
 export function sanitizeGeneratedThreadTitle(raw: unknown): string | null {
   if (typeof raw !== 'string') return null;
-  const lines = raw
+  const withoutThink = raw.replace(THINK_BLOCK_RE, ' ').trim();
+  if (!withoutThink || UNCLOSED_THINK_RE.test(withoutThink)) return null;
+  const lines = withoutThink
     .split(/\r?\n/)
     .map((line) => line.replace(/[\u0000-\u001f\u007f\u2028\u2029]/g, ' ').replace(/\s+/g, ' ').trim())
     .filter(Boolean);
   if (lines.length === 0 || lines.length > 3) return null;
-  let candidate = lines[0]!.replace(LEADING_PREFIX_RE, '').trim();
+  let candidate = lines[0]!
+    .replace(/^#{1,6}\s*/u, '')
+    .replace(LEADING_PREFIX_RE, '')
+    .trim();
   let stripped = true;
   while (stripped && candidate.length >= 1) {
     stripped = false;
+    const boldUnwrapped = candidate.replace(/^(\*\*|__)(.+?)\1$/u, '$2').trim();
+    if (boldUnwrapped !== candidate) {
+      candidate = boldUnwrapped;
+      stripped = true;
+    }
     const noTrail = candidate.replace(/[。！!？?；;，,、.]+$/u, '').trim();
     if (noTrail !== candidate) {
       candidate = noTrail;
@@ -95,16 +152,57 @@ export function sanitizeGeneratedThreadTitle(raw: unknown): string | null {
         stripped = true;
       }
     }
+    const prefixStripped = candidate.replace(LEADING_PREFIX_RE, '').trim();
+    if (prefixStripped !== candidate) {
+      candidate = prefixStripped;
+      stripped = true;
+    }
   }
   candidate = candidate.replace(/\s+/g, ' ').trim();
   if (!candidate) return null;
   if (/^[\p{P}\p{S}\s]+$/u.test(candidate)) return null;
+  if (PLACEHOLDER_TITLES.has(candidate.toLowerCase())) return null;
   const len = splitThreadTitleGraphemes(candidate).length;
   // Reject runaway explanations/refusals rather than silently mangling them.
   if (len > 80) return null;
   return len > THREAD_TITLE_AUTO_MAX_GRAPHEMES
     ? truncateThreadTitleGraphemes(candidate, THREAD_TITLE_AUTO_MAX_GRAPHEMES)
     : candidate;
+}
+
+/**
+ * Parse a structured JSON `{ title, needsRefinement }` response from an LLM, with clean
+ * fallback to bare single-line text so non-JSON-compliant models remain resilient.
+ */
+export function parseGeneratedThreadTitleResponse(
+  raw: unknown,
+): { title: string; needsRefinement: boolean } | null {
+  if (typeof raw !== 'string') return null;
+  const withoutThink = raw.replace(THINK_BLOCK_RE, ' ').trim();
+  if (!withoutThink || UNCLOSED_THINK_RE.test(withoutThink)) return null;
+
+  // Attempt JSON extraction first (handles raw JSON or ```json ... ``` fences).
+  const unfenced = withoutThink.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
+  const firstBrace = unfenced.indexOf('{');
+  const lastBrace = unfenced.lastIndexOf('}');
+  if (firstBrace >= 0 && lastBrace > firstBrace) {
+    try {
+      const parsed = JSON.parse(unfenced.slice(firstBrace, lastBrace + 1)) as Record<string, unknown>;
+      if (parsed && typeof parsed === 'object' && typeof parsed.title === 'string') {
+        const title = sanitizeGeneratedThreadTitle(parsed.title);
+        if (!title) return null;
+        return {
+          title,
+          needsRefinement: parsed.needsRefinement === true || parsed.needs_refinement === true,
+        };
+      }
+    } catch {
+      // Fall through to plain-text sanitization below.
+    }
+  }
+
+  const title = sanitizeGeneratedThreadTitle(withoutThink);
+  return title ? { title, needsRefinement: false } : null;
 }
 
 export interface RootFallbackTitleInput {
@@ -178,7 +276,24 @@ export function deriveRootFallbackTitle(input: RootFallbackTitleInput): string {
       const withoutLeadingMentions = cleanMarkdownLine(
         firstLine.replace(/^(?:@[^\s@，,：:；;。!?！？]+[\s,，:：]*)+/u, '').trim(),
       );
-      const chosen = withoutLeadingMentions || firstLine;
+      let chosen = withoutLeadingMentions || firstLine;
+      // Orca pattern: strip bare URLs when substantive text remains so URL path fragments don't clutter the title.
+      const withoutUrls = chosen.replace(/https?:\/\/\S+/gi, ' ').replace(/\s+/g, ' ').trim();
+      if (splitThreadTitleGraphemes(withoutUrls).length >= 4) {
+        chosen = withoutUrls;
+      }
+      // Orca pattern: strip redundant conversational filler prefixes only when meaningful content remains.
+      let defilled = chosen;
+      for (let i = 0; i < 2; i += 1) {
+        const before = defilled;
+        for (const pattern of FALLBACK_FILLER_PATTERNS) {
+          defilled = defilled.replace(pattern, '').trim();
+        }
+        if (defilled === before) break;
+      }
+      if (splitThreadTitleGraphemes(defilled).length >= 4) {
+        chosen = defilled;
+      }
       return truncateThreadTitleGraphemes(chosen, THREAD_TITLE_FALLBACK_MAX_GRAPHEMES);
     }
   }

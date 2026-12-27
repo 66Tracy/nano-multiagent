@@ -205,7 +205,7 @@ CREATE TABLE IF NOT EXISTS thread_titles (
     root_message_id TEXT NOT NULL,
     title TEXT NOT NULL DEFAULT '',
     source TEXT NOT NULL DEFAULT 'auto' CHECK (source IN ('auto', 'manual')),
-    status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'ready', 'failed')),
+    status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'provisional', 'ready', 'failed')),
     claimed_agent_id TEXT,
     generation TEXT NOT NULL,
     attempts INTEGER NOT NULL DEFAULT 0,

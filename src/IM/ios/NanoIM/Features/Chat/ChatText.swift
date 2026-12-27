@@ -115,6 +115,36 @@ enum ChatText {
                     let cleanedCandidate = cleanThreadMarkdownLine(candidate)
                     if !cleanedCandidate.isEmpty { stripped = cleanedCandidate }
                 }
+                if let urlRegex = try? NSRegularExpression(pattern: #"https?://\S+"#, options: [.caseInsensitive]) {
+                    let withoutUrls = urlRegex
+                        .stringByReplacingMatches(in: stripped, range: NSRange(stripped.startIndex..., in: stripped), withTemplate: " ")
+                        .replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
+                        .trimmingCharacters(in: CharacterSet.whitespacesAndNewlines)
+                    if withoutUrls.count >= 4 { stripped = withoutUrls }
+                }
+                let fillerPatterns = [
+                    #"^(?:can|could|would)\s+you(?:\s+please)?\s+"#,
+                    #"^please(?:\s+|$)"#,
+                    #"^i\s+(?:want|need)\s+(?:you\s+)?to\s+"#,
+                    #"^help\s+me(?:\s+to)?\s+"#,
+                    #"^help\s+"#,
+                    #"^let'?s\s+"#,
+                    #"^we\s+need\s+to\s+"#,
+                    #"^(?:请帮我|麻烦帮我|能不能帮我|可以帮我|帮我看看|帮我看下|帮我查下|帮我|麻烦看看|麻烦看下|麻烦|请问)\s*"#,
+                ]
+                var defilled = stripped
+                for _ in 0..<2 {
+                    let before = defilled
+                    for pattern in fillerPatterns {
+                        if let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) {
+                            defilled = regex
+                                .stringByReplacingMatches(in: defilled, range: NSRange(defilled.startIndex..., in: defilled), withTemplate: "")
+                                .trimmingCharacters(in: CharacterSet.whitespacesAndNewlines)
+                        }
+                    }
+                    if defilled == before { break }
+                }
+                if defilled.count >= 4 { stripped = defilled }
                 return truncateThreadTitle(stripped, maxChars: threadTitleFallbackMaxLength)
             }
         }

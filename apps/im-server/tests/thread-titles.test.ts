@@ -218,6 +218,102 @@ describe('im-server thread titles: fallback, Human-Agent DM, manual CAS lock, an
       expect(zhMedia.json().title).toBe('[图片]');
       expect(enMedia.json().title).toBe('[Image]');
       expect(bobBrowser.frames.length).toBeGreaterThanOrEqual(0);
+
+      // --- 5. Provisional needs_refinement triggers at most ONE refinement pass with context & roles ---
+      rpcCalls.length = 0;
+      const longRootContent = `Investigate Android pairing. ${'noise log '.repeat(220)} Preserve iOS flow.`;
+      const rootRefine = await app.inject({
+        method: 'POST',
+        url: '/im/v1/conversations/c_ha/messages',
+        headers: { authorization: `Bearer ${aliceToken}` },
+        payload: { sender: { type: 'user', id: 'alice' }, content: longRootContent },
+      });
+      const rootRefineId = rootRefine.json().id as string;
+      fx.setRpcBehavior(async () => ({ title: '初步排查问题', needs_refinement: true }));
+      const tRef1 = app.im.gateway.chat.receive(nodeConns.get('node-alice')!, {
+        kind: 'turn_start',
+        agent_id: 'coder',
+        conversation_id: 'c_ha',
+        thread_root_message_id: rootRefineId,
+        run_id: 'run-ref-1',
+        lifecycle_revision: 1,
+      });
+      app.im.gateway.chat.receive(nodeConns.get('node-alice')!, {
+        kind: 'message_completed',
+        message_id: tRef1.message_id!,
+        run_id: 'run-ref-1',
+        lifecycle_revision: 1,
+        final_content: '请补充具体配对报错。',
+        delivery_status: 'completed',
+      });
+      await flushAsync();
+      expect(rpcCalls.length).toBe(1);
+      expect(rpcCalls[0]?.payload).toMatchObject({
+        conversation_title: 'Coder',
+        conversation_type: 'direct',
+        root_role: 'user',
+        reply_role: 'agent',
+      });
+      expect(String(rpcCalls[0]?.payload.root_text)).toContain('[Content truncated]');
+      expect(String(rpcCalls[0]?.payload.root_text)).toContain('Preserve iOS flow.');
+
+      // Provisional title is already immediately visible.
+      const provDetail = await app.inject({
+        method: 'GET',
+        url: `/im/v1/conversations/c_ha/threads/${rootRefineId}`,
+        headers: { authorization: `Bearer ${aliceToken}` },
+      });
+      expect(provDetail.json().title).toBe('初步排查问题');
+      expect(provDetail.json().title_source).toBe('auto');
+
+      // Second substantive Agent reply triggers the ONE refinement pass with previous_title.
+      fx.setRpcBehavior(async () => ({ title: 'Android 配对异常排查', needs_refinement: true }));
+      const tRef2 = app.im.gateway.chat.receive(nodeConns.get('node-alice')!, {
+        kind: 'turn_start',
+        agent_id: 'coder',
+        conversation_id: 'c_ha',
+        thread_root_message_id: rootRefineId,
+        run_id: 'run-ref-2',
+        lifecycle_revision: 1,
+      });
+      app.im.gateway.chat.receive(nodeConns.get('node-alice')!, {
+        kind: 'message_completed',
+        message_id: tRef2.message_id!,
+        run_id: 'run-ref-2',
+        lifecycle_revision: 1,
+        final_content: '已定位是 Android 端配对令牌过期导致的失败，且不影响 iOS 流程。',
+        delivery_status: 'completed',
+      });
+      await flushAsync();
+      expect(rpcCalls.length).toBe(2);
+      expect(rpcCalls[1]?.payload.previous_title).toBe('初步排查问题');
+      const refinedDetail = await app.inject({
+        method: 'GET',
+        url: `/im/v1/conversations/c_ha/threads/${rootRefineId}`,
+        headers: { authorization: `Bearer ${aliceToken}` },
+      });
+      expect(refinedDetail.json().title).toBe('Android 配对异常排查');
+      expect(refinedDetail.json().title_source).toBe('auto');
+
+      // Third reply does NOT trigger a 3rd distillation (bounded at most one refinement).
+      const tRef3 = app.im.gateway.chat.receive(nodeConns.get('node-alice')!, {
+        kind: 'turn_start',
+        agent_id: 'coder',
+        conversation_id: 'c_ha',
+        thread_root_message_id: rootRefineId,
+        run_id: 'run-ref-3',
+        lifecycle_revision: 1,
+      });
+      app.im.gateway.chat.receive(nodeConns.get('node-alice')!, {
+        kind: 'message_completed',
+        message_id: tRef3.message_id!,
+        run_id: 'run-ref-3',
+        lifecycle_revision: 1,
+        final_content: '后续补充说明。',
+        delivery_status: 'completed',
+      });
+      await flushAsync();
+      expect(rpcCalls.length).toBe(2);
     } finally {
       await fx.close();
     }

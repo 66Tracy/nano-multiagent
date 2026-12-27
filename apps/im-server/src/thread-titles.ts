@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import {
   deriveRootFallbackTitle,
+  limitThreadTitleExcerpt,
   sanitizeGeneratedThreadTitle,
   validateManualThreadTitle,
   type MessageSticker,
@@ -13,9 +14,9 @@ import { threadRootOrFail } from './threads.js';
 const MAX_CONCURRENT_PER_NODE = 2;
 const STALE_PENDING_MS = 90_000;
 const MAX_AUTO_ATTEMPTS = 3;
-const EXCERPT_LIMIT = 800;
-const EARLIER_LIMIT = 2;
-const EARLIER_EXCERPT_LIMIT = 300;
+const EXCERPT_LIMIT = 1600;
+const EARLIER_LIMIT = 4;
+const EARLIER_EXCERPT_LIMIT = 500;
 
 export interface ResolvedThreadTitle {
   title?: string;
@@ -99,7 +100,9 @@ export function readStoredThreadTitle(
   );
   if (!row || typeof row.title !== 'string' || !row.title.trim()) return undefined;
   if (row.source === 'manual') return { title: row.title, title_source: 'manual' };
-  if (row.source === 'auto' && row.status === 'ready') return { title: row.title, title_source: 'auto' };
+  if (row.source === 'auto' && (row.status === 'ready' || row.status === 'provisional' || row.status === 'pending')) {
+    return { title: row.title, title_source: 'auto' };
+  }
   return undefined;
 }
 
@@ -158,7 +161,7 @@ export function resolveThreadTitlesBatch(
     if (!title) continue;
     if (row.source === 'manual') {
       out.set(String(row.root_message_id), { title, title_source: 'manual' });
-    } else if (row.source === 'auto' && row.status === 'ready') {
+    } else if (row.source === 'auto' && (row.status === 'ready' || row.status === 'provisional' || row.status === 'pending')) {
       out.set(String(row.root_message_id), { title, title_source: 'auto' });
     }
   }
@@ -234,6 +237,7 @@ function summarizeMessageExcerpt(
   row: Row | undefined,
   mentionNames: ReadonlyMap<string, string>,
   limit = EXCERPT_LIMIT,
+  locale: 'zh' | 'en' = 'zh',
 ): string {
   if (!row) return '';
   let content = typeof row.content === 'string' ? row.content.trim() : '';
@@ -243,12 +247,29 @@ function summarizeMessageExcerpt(
       return name ? `@${name}` : '@member';
     });
   }
+  const attachments = parseJsonSafe<Array<{ file_name?: string | null }>>(row.attachments_json);
+  const attachmentNames = Array.isArray(attachments)
+    ? attachments
+        .map((a) => (typeof a?.file_name === 'string' ? a.file_name.trim() : ''))
+        .filter(Boolean)
+        .slice(0, 4)
+    : [];
+  const attachmentSuffix = attachmentNames.length > 0 ? `[Attachments: ${attachmentNames.join(', ')}]` : '';
+
   if (content) {
-    const collapsed = content.replace(/\s+/g, ' ').trim();
-    return collapsed.length > limit ? `${collapsed.slice(0, limit - 1)}…` : collapsed;
+    const normalized = content
+      .replace(/\r\n/g, '\n')
+      .replace(/[ \t]+/g, ' ')
+      .replace(/\n{3,}/g, '\n\n')
+      .trim();
+    const combined = attachmentSuffix ? `${normalized}\n${attachmentSuffix}` : normalized;
+    return limitThreadTitleExcerpt(combined, limit);
   }
-  const fallback = deriveRootFallbackFromRow(row, mentionNames, 'zh');
-  return fallback.length > limit ? `${fallback.slice(0, limit - 1)}…` : fallback;
+  if (attachmentSuffix) {
+    return limitThreadTitleExcerpt(attachmentSuffix, limit);
+  }
+  const fallback = deriveRootFallbackFromRow(row, mentionNames, locale);
+  return limitThreadTitleExcerpt(fallback, limit);
 }
 
 function isSubstantiveReply(row: Row): boolean {
@@ -305,10 +326,11 @@ export class ThreadTitleJobs {
     const updatedAt = now();
 
     // Reclaim stuck pending rows (e.g. after server restart or dropped node connection).
+    // Rows that already had a provisional title finalize to 'ready' instead of reverting to fallback.
     db.prepare(
       `UPDATE thread_titles
-       SET status='failed',
-           retry_at=CASE WHEN attempts < ? THEN ? ELSE 0 END,
+       SET status=CASE WHEN trim(title) != '' THEN 'ready' ELSE 'failed' END,
+           retry_at=CASE WHEN trim(title) != '' THEN 0 WHEN attempts < ? THEN ? ELSE 0 END,
            updated_at=?
        WHERE source='auto' AND status='pending' AND updated_at < ?`,
     ).run(MAX_AUTO_ATTEMPTS, nowMs, updatedAt, staleCutoff);
@@ -533,8 +555,15 @@ export class ThreadTitleJobs {
       cid,
       rootId,
     );
+    let previousTitleForRefinement: string | undefined;
     if (existing) {
       if (existing.source === 'manual' || existing.status === 'ready') return;
+      if (existing.status === 'provisional') {
+        const attempts = Number(existing.attempts ?? 0);
+        const existingTitle = typeof existing.title === 'string' ? existing.title.trim() : '';
+        if (attempts >= MAX_AUTO_ATTEMPTS || !existingTitle) return;
+        previousTitleForRefinement = existingTitle;
+      }
       if (existing.status === 'pending') {
         const updatedMs = Date.parse(String(existing.updated_at ?? ''));
         if (Number.isFinite(updatedMs) && nowMs - updatedMs < STALE_PENDING_MS) return;
@@ -571,6 +600,10 @@ export class ThreadTitleJobs {
     if (claim.changes === 0) return;
 
     const mentionNames = conversationMentionNames(db, cid);
+    const excerptLocale = resolveViewerLocale(
+      db,
+      rootRow.sender_type === 'user' ? String(rootRow.sender_user_id) : String(replyRow.sender_user_id),
+    );
     const earlierRows = all(
       db,
       `SELECT m.*, i.message_id AS interactive_id,
@@ -580,6 +613,7 @@ export class ThreadTitleJobs {
        LEFT JOIN message_interactive i ON i.message_id=m.id
        WHERE m.conversation_id=? AND m.thread_root_id=? AND m.rowid < ?
          AND m.sender_type IN ('user','agent')
+         AND m.delivery_status NOT IN ('failed','running')
          AND coalesce(m.system_notice_json,'null')='null'
        ORDER BY m.rowid DESC LIMIT ?`,
       cid,
@@ -588,29 +622,40 @@ export class ThreadTitleJobs {
       EARLIER_LIMIT,
     ).reverse();
     const earlier_replies = earlierRows
+      .filter((row) => isSubstantiveReply(row))
       .map((row) => ({
         sender: String(row.resolved_sender_name ?? '').slice(0, 120),
-        text: summarizeMessageExcerpt(row, mentionNames, EARLIER_EXCERPT_LIMIT),
+        role: (row.sender_type === 'agent' ? 'agent' : 'user') as 'user' | 'agent',
+        text: summarizeMessageExcerpt(row, mentionNames, EARLIER_EXCERPT_LIMIT, excerptLocale),
       }))
       .filter((item) => item.text.length > 0);
 
+    const convTitle = typeof conv.title === 'string' ? conv.title.trim().slice(0, 120) : '';
+    const convType = conv.type === 'group' ? 'group' : 'direct';
     const payload = {
       agent_id: candidate.agentId,
+      ...(convTitle ? { conversation_title: convTitle } : {}),
+      conversation_type: convType as 'direct' | 'group',
       root_sender: String(rootRow.resolved_sender_name ?? '').slice(0, 120),
-      root_text: summarizeMessageExcerpt(rootRow, mentionNames, EXCERPT_LIMIT),
+      root_role: (rootRow.sender_type === 'agent' ? 'agent' : 'user') as 'user' | 'agent',
+      root_text: summarizeMessageExcerpt(rootRow, mentionNames, EXCERPT_LIMIT, excerptLocale),
       reply_sender: String(replyRow.resolved_sender_name ?? '').slice(0, 120),
-      reply_text: summarizeMessageExcerpt(replyRow, mentionNames, EXCERPT_LIMIT),
+      reply_role: (replyRow.sender_type === 'agent' ? 'agent' : 'user') as 'user' | 'agent',
+      reply_text: summarizeMessageExcerpt(replyRow, mentionNames, EXCERPT_LIMIT, excerptLocale),
       ...(earlier_replies.length ? { earlier_replies } : {}),
+      ...(previousTitleForRefinement ? { previous_title: previousTitleForRefinement } : {}),
     };
 
     this.activeByNode.set(candidate.nodeId, (this.activeByNode.get(candidate.nodeId) ?? 0) + 1);
     let title: string | null = null;
+    let needsRefinement = false;
     let transient = true;
     try {
       const result = await this.ctx.gateway.request(candidate.nodeId, 'node.thread.title.request', payload);
       transient = 'error' in result && result.error !== 'unsafe';
       if ('title' in result) {
         title = sanitizeGeneratedThreadTitle(result.title);
+        needsRefinement = !previousTitleForRefinement && result.needs_refinement === true;
         if (!title) transient = false;
       }
     } catch {
@@ -623,14 +668,16 @@ export class ThreadTitleJobs {
 
     const finishedAt = now();
     if (title) {
+      // Allow at most one follow-up refinement when initial distillation explicitly flags needs_refinement.
+      const nextStatus = needsRefinement && attempts < MAX_AUTO_ATTEMPTS ? 'provisional' : 'ready';
       const updated = db
         .prepare(
           `UPDATE thread_titles
-           SET title=?, status='ready', retry_at=0, updated_at=?
+           SET title=?, status=?, retry_at=0, updated_at=?
            WHERE conversation_id=? AND root_message_id=? AND generation=? AND source='auto'`,
         )
-        .run(title, finishedAt, cid, rootId, generation);
-      if (updated.changes > 0) {
+        .run(title, nextStatus, finishedAt, cid, rootId, generation);
+      if (updated.changes > 0 && title !== previousTitleForRefinement) {
         this.ctx.gateway.broadcast('conversation-readers', {
           op: 'event',
           event_type: 'thread.title_updated',
@@ -643,6 +690,16 @@ export class ThreadTitleJobs {
           },
         });
       }
+      return;
+    }
+
+    // If a refinement pass fails, finalize cleanly while preserving the existing provisional title.
+    if (previousTitleForRefinement) {
+      db.prepare(
+        `UPDATE thread_titles
+         SET status='ready', retry_at=0, updated_at=?
+         WHERE conversation_id=? AND root_message_id=? AND generation=? AND source='auto'`,
+      ).run(finishedAt, cid, rootId, generation);
       return;
     }
 

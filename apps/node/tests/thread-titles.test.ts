@@ -83,4 +83,42 @@ describe('ThreadTitleHandler', () => {
       }),
     ).toEqual({ error: 'unsafe' });
   });
+
+  it('includes conversation avoid-duplication rule, tail guard, needs_refinement, and refinement prompt', async () => {
+    const complete = vi
+      .fn()
+      .mockResolvedValueOnce({ text: '{"title":"问题排查","needsRefinement":true}' })
+      .mockResolvedValueOnce({ text: '{"title":"支付回调幂等排查","needsRefinement":true}' });
+    const handler = new ThreadTitleHandler([makeAgent()], () => true, complete);
+
+    const initial = await handler.generate({
+      agent_id: 'agent-1',
+      conversation_title: '支付网关群',
+      conversation_type: 'group',
+      root_sender: 'Alice',
+      root_role: 'user',
+      root_text: '帮我看下这个报错',
+      reply_sender: 'Bot',
+      reply_role: 'agent',
+      reply_text: '请贴一下日志',
+    });
+    expect(initial).toEqual({ title: '问题排查', needs_refinement: true });
+    expect(complete.mock.calls[0]?.[0]?.system).toContain('支付网关群');
+    expect(complete.mock.calls[0]?.[0]?.data).toContain('naming-only task');
+
+    const refined = await handler.generate({
+      agent_id: 'agent-1',
+      conversation_title: '支付网关群',
+      root_sender: 'Alice',
+      root_role: 'user',
+      root_text: '帮我看下这个报错',
+      reply_sender: 'Bot',
+      reply_role: 'agent',
+      reply_text: '重复回调触发订单状态抖动',
+      previous_title: '问题排查',
+    });
+    // Refinement pass never requests another refinement loop.
+    expect(refined).toEqual({ title: '支付回调幂等排查' });
+    expect(complete.mock.calls[1]?.[0]?.system).toContain('问题排查');
+  });
 });

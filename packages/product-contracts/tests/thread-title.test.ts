@@ -4,6 +4,8 @@ import {
   THREAD_TITLE_FALLBACK_MAX_GRAPHEMES,
   THREAD_TITLE_MANUAL_MAX_GRAPHEMES,
   deriveRootFallbackTitle,
+  limitThreadTitleExcerpt,
+  parseGeneratedThreadTitleResponse,
   sanitizeGeneratedThreadTitle,
   validateManualThreadTitle,
 } from '../src/thread-title.js';
@@ -33,6 +35,30 @@ describe('thread-title contract helpers', () => {
       expect(sanitizeGeneratedThreadTitle('标题：「排查登录 502 超时」。')).toBe('排查登录 502 超时');
       expect(sanitizeGeneratedThreadTitle('Title: "Fix iOS reconnect crash!"')).toBe('Fix iOS reconnect crash');
       expect(sanitizeGeneratedThreadTitle('《重构通知聚焦抑制》')).toBe('重构通知聚焦抑制');
+      expect(sanitizeGeneratedThreadTitle('<think>reasoning here</think>\n**登录 502 排查**')).toBe('登录 502 排查');
+      expect(sanitizeGeneratedThreadTitle('<think>unclosed')).toBeNull();
+      expect(sanitizeGeneratedThreadTitle('title')).toBeNull();
+      expect(sanitizeGeneratedThreadTitle('新话题')).toBeNull();
+    });
+
+    it('parses JSON { title, needsRefinement } responses and falls back to plain text', () => {
+      expect(
+        parseGeneratedThreadTitleResponse('<think>hmm</think>\n```json\n{"title":"排查连接池泄漏","needsRefinement":true}\n```'),
+      ).toEqual({ title: '排查连接池泄漏', needsRefinement: true });
+      expect(parseGeneratedThreadTitleResponse('「登录 502 超时排查」')).toEqual({
+        title: '登录 502 超时排查',
+        needsRefinement: false,
+      });
+    });
+
+    it('preserves head and tail with surrogate safety in limitThreadTitleExcerpt', () => {
+      const longMsg = `Investigate Android pairing. ${'log line '.repeat(80)} Preserve iOS pairing 🚀 flow.`;
+      const limited = limitThreadTitleExcerpt(longMsg, 120);
+      expect(limited.length).toBeLessThanOrEqual(120);
+      expect(limited).toContain('Investigate Android pairing');
+      expect(limited).toContain('[Content truncated]');
+      expect(limited).toContain('Preserve iOS pairing');
+      expect(() => JSON.stringify(limited)).not.toThrow();
     });
 
     it('caps slightly long single-line titles and rejects multi-paragraph or punctuation-only output', () => {
@@ -70,7 +96,19 @@ describe('thread-title contract helpers', () => {
           content: '<mention type="user" target_id="u_agent" /> 帮我排查下 502 错误',
           mentionNames,
         }),
-      ).toBe('帮我排查下 502 错误');
+      ).toBe('排查下 502 错误');
+      expect(
+        deriveRootFallbackTitle({
+          content: 'Can you please check https://github.com/org/repo/pull/999 auth timeout',
+          mentionNames,
+        }),
+      ).toBe('check auth timeout');
+      expect(
+        deriveRootFallbackTitle({
+          content: 'https://github.com/org/repo/pull/999',
+          mentionNames,
+        }),
+      ).toBe('https://github.com/org/repo/pull/999');
       expect(
         deriveRootFallbackTitle({
           content: '<mention type="user" target_id="u_agent" />',

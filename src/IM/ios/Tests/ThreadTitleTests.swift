@@ -41,6 +41,12 @@ final class ThreadTitleTests: XCTestCase {
         let onlyMention = makeMessage(content: #"<mention type="user" target_id="u-coder" />"#)
         XCTAssertEqual(ChatText.deriveRootFallbackTitle(root: onlyMention, participants: participants), "@Coder")
 
+        let fillerMsg = makeMessage(content: "帮我排查下 https://example.com/logs/123 登录 502 超时")
+        XCTAssertEqual(ChatText.deriveRootFallbackTitle(root: fillerMsg, participants: participants), "排查下 登录 502 超时")
+
+        let enFillerMsg = makeMessage(content: "Can you please check https://github.com/org/repo/pull/999 auth timeout")
+        XCTAssertEqual(ChatText.deriveRootFallbackTitle(root: enFillerMsg, participants: participants), "check auth timeout")
+
         let pdfMsg = makeMessage(attachments: [ChatAttachment(url: "/f/1", content_type: "application/pdf", file_name: "Q3-plan.pdf")])
         XCTAssertEqual(ChatText.deriveRootFallbackTitle(root: pdfMsg, participants: participants), "Q3-plan.pdf")
 
