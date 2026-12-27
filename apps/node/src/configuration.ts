@@ -716,10 +716,10 @@ export class NodeConfiguration {
       const entry = await lstat(stash).catch(error => { if (error.code === 'ENOENT') return; throw error; });
       if (entry) {
         if ((await workspaceIdentity(stash))?.witness !== workspace.witness) throw new Error('Unexpected workspace cleanup directory');
-        await rm(stash, {recursive:true, force:true});
+        await rm(stash, { recursive: true, force: true, maxRetries: 6, retryDelay: 50 });
       }
     }
-    await rm(homeStash, { recursive: true, force: true });
+    await rm(homeStash, { recursive: true, force: true, maxRetries: 6, retryDelay: 50 });
   }
 
   /** A persistent version also fences key-only edits and survives node restarts. */
