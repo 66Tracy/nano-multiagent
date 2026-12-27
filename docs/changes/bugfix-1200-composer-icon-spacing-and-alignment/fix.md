@@ -53,8 +53,29 @@ Agent 解读：用户指出 Web / Desktop 共享聊天输入框（`ChatComposer`
 
 ## 修复
 
-<!-- 待 M1-fix 完成后补填 -->
+- 提交：`d0c239573`（`fix(bugfix-1200): tighten composer icon spacing and align row vertically`）
+- 改动摘要：
+  1. [`src/IM/frontend/src/features/chat/components/chat-composer.tsx`](../../../src/IM/frontend/src/features/chat/components/chat-composer.tsx)：将左侧附件按钮与表情按钮包裹在 `.chat-composer-leading-actions` 内形成紧凑操作组；保持 `EmojiPicker`、`MentionPicker`、`SlashPicker` 仍为 `.chat-pane-composer-row` 直接子元素。
+  2. [`src/IM/frontend/src/styles/global.css`](../../../src/IM/frontend/src/styles/global.css)：
+     - 桌面态 `.chat-composer-attach` 与 `.chat-composer-emoji-btn` 尺寸统一为 `30px × 30px`（不动 `.chat-thread-follow`），`.chat-composer-leading-actions` 设为 `gap: 0; height: 32px; margin-bottom: 5px`，行容器 `.chat-pane-composer-row` 间距收紧为 `gap: 0.25rem; padding: 3px 4px`；
+     - `.chat-pane-composer-input` 与 `.chat-composer-highlight-mirror` 同步调整为 `padding: 0.5625rem 0.625rem 0.4375rem 0.375rem`（保持上下总和 `1rem`、保留 `feat-1158` 单行 `min-height: calc(1.5em + 1rem + 4px)` 与 `overflow-x: hidden` 防伪滚动条不变量），使单行文字垂直中线与框中心对齐；
+     - `.chat-pane-composer-send` 调整为 `margin: 0 2px 5px 0`，与 `.chat-composer-leading-actions` 共用同一底部基准线；
+     - 移动端（`@media (max-width: 767px)`）与粗指针（`@media (pointer: coarse)`）同步对齐：按钮保持圆形 `40px × 40px`（位于 `44px` 高容器内，宽屏粗指针为 `42px`），移动端输入框与镜像 `padding` 调整为 `0.5625rem 0.625rem 0.5625rem 0.375rem`（`min-height: calc(1.5em + 1.125rem + 2px)` = `44px`），发送按钮 `40px × 40px`、`margin: 2px 2px 2px 0`。
+  3. [`src/IM/frontend/src/features/chat/components/slash-and-menu-fixes.test.tsx`](../../../src/IM/frontend/src/features/chat/components/slash-and-menu-fixes.test.tsx)：新增结构回归断言，确认 `.chat-composer-attach` 与 `.chat-composer-emoji-btn` 位于 `.chat-composer-leading-actions` 内且 `.chat-slash-picker` 仍为 `.chat-pane-composer-row` 直接子项。
 
 ## 验证
 
-<!-- 待 M1-fix 完成后补填 -->
+- **Chromium 真实渲染前后对照（2x Retina）**：
+  - 桌面单行空态（100%）：
+    - 左侧两图标可见字形间距：`22.89px → 12.50px`（中心距 `40.39px → 30.00px`）；表情到文字间距：`27.39px → 17.00px`；
+    - 纵向中心偏差（相对文字中线）：附件 `5.50px → 0.50px`，表情 `5.50px → 0.50px`，发送按钮 `3.50px → 0.50px`，左图标与发送按钮差值 `2.00px → 0.00px`，文字相对框中心 `-1.50px → -0.50px`；
+    - 滚动条检查：`scrollHeight = clientHeight = 40`，无水平/垂直溢出。
+  - 桌面单行含 `@禅` 提及文本态：高亮镜像与正文对齐，纵向偏差保持 `0.50px`。
+  - 桌面多行展开态（3 行）：左图标与右发送按钮基准差 `0.00px`，均紧随末行底部齐平（相对末行中线 `-1.72px`），无溢出。
+  - 桌面分数缩放 `125%` / `140%`：`scrollHeight === clientHeight`（`40/40` 与 `41/41`），无伪滚动条，按钮与文字对齐稳定（`0.50px` / `1.29px`）。
+  - 移动端 `390×844`（触控模拟）：左侧图标字形间距 `32.89px → 22.50px`，附件/表情/发送按钮与文字、外框中心偏差全为 `0.00px`。
+- **自动化检查**：
+  - `tsc -b`：0 errors；
+  - Vitest：`slash-and-menu-fixes.test.tsx`、`thread-column.test.tsx`、`composer-mentions.test.tsx`、`composer-task-links.test.tsx`、`composer-slash-dnd.test.tsx`、`message-pane-composer-draft.test.tsx`、`message-pane-attachments.test.tsx`、`src/features/chat/emoji/` 全部通过；
+  - `git diff --check`：通过。
+
