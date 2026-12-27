@@ -100,8 +100,10 @@ internal static class GatewayHost {
                     if (call.ArgPid != "0" || (task != null && task.GetInstances(0).Count != 0)) {
                         try {
                             Request(key, WindowsPipeCall.Stop(call.ArgPid, call.ArgBirth));
-                        } catch (Exception ex) {
-                            if (!(ex is TimeoutException || ex is IOException)) throw;
+                        } catch (TimeoutException) {
+                            TerminateMatchingProcess(call.ArgPid, call.ArgBirth);
+                            if (task != null) task.Stop(0);
+                        } catch (IOException) {
                             TerminateMatchingProcess(call.ArgPid, call.ArgBirth);
                             if (task != null) task.Stop(0);
                         }
@@ -375,7 +377,8 @@ internal static class GatewayHost {
             using (var reader = new StreamReader(pipe, Utf8, false, 1024, true)) {
                 writer.WriteLine(command.Encode()); writer.Flush();
                 string reply = reader.ReadLine();
-                if (reply != WindowsPipeCall.Acknowledged) throw new Exception(reply ?? "Gateway control channel closed");
+                if (reply == null) throw new IOException("Gateway control channel closed");
+                if (reply != WindowsPipeCall.Acknowledged) throw new Exception(reply);
             }
         }
     }

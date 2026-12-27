@@ -131,7 +131,7 @@ begin
   AppExe := ExpandConstant('{app}\CrewdenDesktop.exe');
   HostExe := ExpandConstant('{app}\DesktopGatewayHost.exe');
   if FileExists(HostExe) then begin
-    if not Exec(HostExe,
+    if not Exec(ExpandConstant('{app}\DesktopGatewayHost.exe'),
         UninstallHostArgs(AppExe, DesktopHome('')), '', SW_HIDE, ewWaitUntilTerminated, ExitCode)
         or (ExitCode <> 0) then begin
       SuppressibleMsgBox(CustomMessage('StopFailed'), mbError, MB_OK, IDOK);
@@ -162,7 +162,8 @@ end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
-  InstalledExe: String;
+  InstalledExe, SavedPreparingCaption: String;
+  SavedPreparingVisible: Boolean;
   ExitCode: Integer;
 begin
   Result := '';
@@ -173,12 +174,21 @@ begin
   end;
   { Install WebView2 before creating directories, stopping services, or writing files/registry/shortcuts. }
   if not IsWebView2Installed() then begin
-    WizardForm.PreparingLabel.Caption := CustomMessage('InstallingWebView2');
-    ExtractTemporaryFile('MicrosoftEdgeWebView2Setup.exe');
-    ExitCode := -1;
-    if not Exec(ExpandConstant('{tmp}\MicrosoftEdgeWebView2Setup.exe'), '/silent /install', '', SW_HIDE, ewWaitUntilTerminated, ExitCode) or (ExitCode <> 0) then begin
-      Result := FmtMessage(CustomMessage('WebView2Failed'), [IntToStr(ExitCode)]);
-      Exit;
+    SavedPreparingCaption := WizardForm.PreparingLabel.Caption;
+    SavedPreparingVisible := WizardForm.PreparingLabel.Visible;
+    try
+      WizardForm.PreparingLabel.Caption := CustomMessage('InstallingWebView2');
+      WizardForm.PreparingLabel.Visible := True;
+      WizardForm.Repaint();
+      ExtractTemporaryFile('MicrosoftEdgeWebView2Setup.exe');
+      ExitCode := -1;
+      if not Exec(ExpandConstant('{tmp}\MicrosoftEdgeWebView2Setup.exe'), '/silent /install', '', SW_HIDE, ewWaitUntilTerminated, ExitCode) or (ExitCode <> 0) then begin
+        Result := FmtMessage(CustomMessage('WebView2Failed'), [IntToStr(ExitCode)]);
+        Exit;
+      end;
+    finally
+      WizardForm.PreparingLabel.Caption := SavedPreparingCaption;
+      WizardForm.PreparingLabel.Visible := SavedPreparingVisible;
     end;
   end;
   if (PreviousDir = '') and CustomLayout then begin

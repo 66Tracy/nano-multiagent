@@ -110,7 +110,14 @@ export async function extractTarGz(
       return;
     }
     child.stdin.on('error', (error: NodeJS.ErrnoException) => {
-      if (error.code === 'EPIPE' || error.code === 'ERR_STREAM_DESTROYED') return;
+      if (
+        error.code === 'EPIPE' ||
+        error.code === 'EOF' ||
+        error.code === 'ECONNRESET' ||
+        error.code === 'ERR_STREAM_DESTROYED'
+      ) {
+        return;
+      }
       stream.destroy();
       child.kill();
       finish(error);

@@ -181,9 +181,12 @@ pub(super) fn extract_tar_members(archive: &Path, dest: &Path, members: &[&str])
         if member.is_empty()
             || member.starts_with('-')
             || Path::new(member).is_absolute()
-            || Path::new(member)
-                .components()
-                .any(|c| matches!(c, Component::ParentDir))
+            || Path::new(member).components().any(|c| {
+                matches!(
+                    c,
+                    Component::ParentDir | Component::RootDir | Component::Prefix(_)
+                )
+            })
         {
             return Err(format!("Refusing unsafe tar member path: {member}"));
         }

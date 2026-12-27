@@ -613,4 +613,8 @@ fn extract_tar_handles_unicode_and_spaces_via_stdin_and_rejects_unsafe_members()
 
     assert!(extract_tar_members(&archive_path, &dest_member, &["--checkpoint=1"]).is_err());
     assert!(extract_tar_members(&archive_path, &dest_member, &["../escape.txt"]).is_err());
+    assert!(extract_tar_members(&archive_path, &dest_member, &["/etc/passwd"]).is_err());
+    assert!(extract_tar_members(&archive_path, &dest_member, &[r"\absolute.txt"]).is_err());
+    #[cfg(windows)]
+    assert!(extract_tar_members(&archive_path, &dest_member, &["C:drive-relative.txt"]).is_err());
 }
