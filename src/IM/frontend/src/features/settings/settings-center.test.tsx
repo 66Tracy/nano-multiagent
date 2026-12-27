@@ -79,6 +79,7 @@ describe("Settings Center IA and role/mode gating", () => {
     expect(isSettingsCenterPath("/settings/account")).toBe(true);
     expect(isSettingsCenterPath("/settings/general")).toBe(true);
     expect(isSettingsCenterPath("/settings/nodes")).toBe(true);
+    expect(isSettingsCenterPath("/settings/nodes/node-1")).toBe(true);
     expect(isSettingsCenterPath("/settings/models")).toBe(true);
     expect(isSettingsCenterPath("/settings/company")).toBe(true);
     expect(isSettingsCenterPath("/settings/policies")).toBe(true);
@@ -89,6 +90,21 @@ describe("Settings Center IA and role/mode gating", () => {
     expect(isSettingsCenterPath("/settings/agents/new")).toBe(false);
     expect(isSettingsCenterPath("/settings/agents/agent-1")).toBe(false);
     expect(isSettingsCenterPath("/settings/nodes/node-1/agents/new")).toBe(false);
+  });
+
+  it("keeps Settings Center nav visible with Nodes active on /settings/nodes/:nodeId", async () => {
+    installApiMocks({
+      nodes: [
+        { node_id: "node-1", node_name: "Studio", owner_id: TEST_AUTH_USER.owner_id, status: "online" },
+      ],
+    });
+    renderRouter({ routes: appRoutes, initialEntries: ["/settings/nodes/node-1"] });
+
+    const nav = await screen.findByTestId("settings-center-nav");
+    const nodesLink = within(nav).getByTestId("settings-nav-nodes");
+    expect(nodesLink).toHaveClass("is-active");
+    expect(nodesLink).toHaveAttribute("aria-current", "page");
+    expect(await screen.findByTestId("node-detail-page")).toBeInTheDocument();
   });
 
   it("shows Personal & Team groups for admins, gates Usage on summary_available, and activates the avatar ring", async () => {

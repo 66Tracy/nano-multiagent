@@ -1,6 +1,6 @@
 import { desktopWindowEvents } from "@nano/product-contracts/window-bridge";
 import { QueryClientProvider } from "@tanstack/react-query";
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useAuthStore } from "../features/auth/auth-store";
@@ -99,13 +99,13 @@ describe("DesktopLocalComputerCard gateway config mismatch UX", () => {
     expect(banner).toHaveTextContent("已隔离 2 条");
     expect(banner).toHaveTextContent("预览超时");
     expect(banner).not.toHaveTextContent("DO_NOT_RENDER");
-    expect(screen.getByRole("link",{name:/Alice/})).toHaveAttribute("href","/settings/agents/agent-one");
+    expect(within(banner).getByRole("link",{name:/Alice/})).toHaveAttribute("href","/settings/agents/agent-one");
     pid++;
     await user.click(screen.getByRole("button",{name:"重新检查"}));
     await waitFor(()=>expect(screen.queryByTestId("desktop-node-diagnostics")).toBeNull());
     owner="elsewhere"; pid--;
     await act(async()=>{window.dispatchEvent(new CustomEvent(desktopWindowEvents.context));});
-    await waitFor(()=>expect(globalThis.fetch).toHaveBeenCalledTimes(5));
+    await waitFor(()=>expect(globalThis.fetch).toHaveBeenCalledTimes(6));
     expect(screen.queryByTestId("desktop-node-diagnostics")).toBeNull();
   });
 

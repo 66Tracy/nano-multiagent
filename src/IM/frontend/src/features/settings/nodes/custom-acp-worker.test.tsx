@@ -491,8 +491,8 @@ describe("Custom ACP worker UI (2-stage Create, Single-page Edit + Rich Dropdown
       </MemoryRouter>,
     );
 
-    const summary = await screen.findByText(/高级运行设置/);
-    await user.click(summary);
+    const advancedBtn = await screen.findByRole("button", { name: /高级与诊断/ });
+    await user.click(advancedBtn);
 
     expect(await screen.findByTestId("local-node-proxy-summary")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: /\+ 添加变量/ }));

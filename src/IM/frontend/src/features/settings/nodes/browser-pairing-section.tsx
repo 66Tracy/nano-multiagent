@@ -46,6 +46,7 @@ export interface BrowserPairingSectionProps {
   nodeId?: string;
   computerName?: string;
   online?: boolean;
+  disabled?: boolean;
   variant: "desktop-strip" | "drawer" | "agent-callout";
   initialBrowser?: DesktopBrowserStatus;
   localDesktopTransport?: boolean;
@@ -62,6 +63,7 @@ function BrowserConnection({
   nodeId,
   computerName,
   online = true,
+  disabled = false,
   variant,
   initialBrowser,
   localDesktopTransport = false,
@@ -74,7 +76,7 @@ function BrowserConnection({
   const client = useQueryClient();
   const fieldId = useId();
 
-  const [setupOpen, setSetupOpen] = useState(Boolean(defaultExpanded));
+  const [setupOpen, setSetupOpen] = useState(Boolean(defaultExpanded) && !disabled);
   const [profile, setProfile] = useState<string>();
   const [action, setAction] = useState<"change" | "disconnect" | null>(null);
   const [browserToken, setBrowserToken] = useState("");
@@ -85,10 +87,12 @@ function BrowserConnection({
   const tokenInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
-    if (defaultExpanded) {
+    if (disabled) {
+      setSetupOpen(false);
+    } else if (defaultExpanded) {
       setSetupOpen(true);
     }
-  }, [defaultExpanded]);
+  }, [defaultExpanded, disabled]);
 
   const runAction = (input: DesktopBrowserActionInput): Promise<DesktopBrowserActionResponse> => {
     if (localDesktopTransport) {
@@ -251,7 +255,7 @@ function BrowserConnection({
           </div>
           <p>{summary}</p>
         </div>
-        <Dialog.Trigger type="button" className="chrome-btn">
+        <Dialog.Trigger type="button" className="chrome-btn" disabled={disabled}>
           {isConnected ? text("管理", "Manage") : reconnect ? text("重新连接", "Reconnect") : connect}
         </Dialog.Trigger>
       </div>

@@ -52,7 +52,7 @@ describe("Crewden Desktop local computer admin, direct trajectory, and path safe
     }) as typeof fetch;
     renderRouter({ routes: appRoutes, initialEntries: ["/settings/nodes"] });
     await user.click(await screen.findByRole("button", {name: "连接本机节点"}));
-    expect(await screen.findByTestId("desktop-local-computer-card")).toBeInTheDocument();
+    expect(await screen.findByTestId("nodes-local-row")).toBeInTheDocument();
     expect(await screen.findByRole("alert")).toHaveTextContent("Error: startup database unavailable");
     expect(screen.getByRole("button", {name: "重试连接"})).toBeEnabled();
   });
@@ -97,11 +97,15 @@ describe("Crewden Desktop local computer admin, direct trajectory, and path safe
       return Response.json({ items: [], max_event_id: 0 });
     }) as typeof fetch;
     renderRouter({ routes: appRoutes, initialEntries: ["/settings/nodes"] });
-    const card = within(await screen.findByTestId("desktop-local-computer-card"));
-    expect(card.getByText(label)).toBeInTheDocument();
-    expect(card.queryByText("在线 · 运行正常")).toBeNull();
-    expect(card.getByRole("button", { name: "+ 新建助手" })).toBeDisabled();
-    expect(card.getByRole("button", { name: "停止" })).toBeEnabled();
+    const row = within(await screen.findByTestId("nodes-local-row"));
+    expect(row.getByText(label)).toBeInTheDocument();
+    expect(row.queryByText("在线 · 运行正常")).toBeNull();
+    // Navigate into the unified full-width detail page to verify disabled create-assistant & active stop control.
+    await userEvent.click(row.getByRole("button", { name: /Windows/ }));
+    const detail = within(await screen.findByTestId("desktop-local-node-detail"));
+    expect(detail.getByText(label)).toBeInTheDocument();
+    expect(detail.getByRole("button", { name: /创建助手|新建助手/ })).toBeDisabled();
+    expect(detail.getByRole("button", { name: "停止" })).toBeEnabled();
   });
 
   it("renders '这台电脑' card with rename, update banner, autostart switch, rollback draft preservation, and workspace path safety", async () => {
@@ -333,13 +337,23 @@ describe("Crewden Desktop local computer admin, direct trajectory, and path safe
 
     renderRouter({ routes: appRoutes, initialEntries: ["/settings/nodes"] });
 
-    const localCard = await screen.findByTestId("desktop-local-computer-card");
-    expect(within(localCard).getByRole("heading", { name: "Air-Studio" })).toBeInTheDocument();
-    expect(within(localCard).getByRole("link", { name: "+ 新建助手" })).toHaveAttribute(
+    // Local node is pinned at top of the unified directory alongside remote nodes.
+    const localRow = await screen.findByTestId("nodes-local-row");
+    expect(within(localRow).getByRole("heading", { name: "Air-Studio" })).toBeInTheDocument();
+    expect(within(localRow).getByRole("link", { name: /创建助手|新建助手/ })).toHaveAttribute(
       "href",
       "/settings/nodes/local-1/agents/new",
     );
     expect(screen.getByRole("heading", { name: "Team-Build-Server" })).toBeInTheDocument();
+
+    // Enter the unified full-width Node Detail page for the local node.
+    await user.click(within(localRow).getByRole("button", { name: /Air-Studio/ }));
+    const localCard = await screen.findByTestId("desktop-local-node-detail");
+    expect(within(localCard).getByRole("heading", { name: "Air-Studio" })).toBeInTheDocument();
+    expect(within(localCard).getByRole("link", { name: /创建助手|新建助手/ })).toHaveAttribute(
+      "href",
+      "/settings/nodes/local-1/agents/new",
+    );
 
     const autostartSwitch = within(localCard).getByRole("switch", { name: "开机登录自启" });
     expect(autostartSwitch).toHaveAttribute("aria-checked", "true");
@@ -350,22 +364,21 @@ describe("Crewden Desktop local computer admin, direct trajectory, and path safe
     act(() => { window.dispatchEvent(new Event("crewden:login-autostart-changed")); });
     await waitFor(() => expect(autostartSwitch).toHaveAttribute("aria-checked", "true"));
 
-    await user.click(within(localCard).getByText(/高级运行设置/));
-    expect(within(localCard).getByText("开放的后台执行引擎")).toBeInTheDocument();
+    // Execution engines and safety review are directly visible on the full-width detail page (zero nested cards).
     expect(within(localCard).getByText("内置默认引擎（开箱即用）")).toBeInTheDocument();
     expect(within(localCard).getByText("随客户端内置 · 无需额外安装")).toBeInTheDocument();
     expect(within(localCard).queryByText(/node\.exe|DSH/)).toBeNull();
     expect(within(localCard).getByLabelText("安全审核模型")).toBeInTheDocument();
     expect(within(localCard).getByText(/Antigravity/)).toBeInTheDocument();
     expect(within(localCard).getByText(/已发现 2 个模型/)).toBeInTheDocument();
-    // Uninstalled CLI must NOT claim engine default still works (FE-W2) and checkbox renders explicit checkmark (FE-W1)
+    // Uninstalled CLI must NOT claim engine default still works and checkbox renders explicit checkmark
     expect(within(localCard).queryByText(/仍可使用该引擎默认模型/)).toBeNull();
     expect(within(localCard).getByText("安装后自动探测可用模型")).toBeInTheDocument();
-    const dshCheckIndicator = within(localCard).getByRole("checkbox", { name: /内置默认引擎/ }).querySelector(".local-worker-check");
+    const dshCheckIndicator = within(localCard).getByRole("checkbox", { name: /内置默认引擎/ });
     expect(dshCheckIndicator).toHaveClass("checked");
     expect(dshCheckIndicator).toHaveTextContent("✓");
     // Refresh models button calls /desktop/v1/local-node/refresh-workers
-    await user.click(within(localCard).getByRole("button", { name: "刷新可用模型" }));
+    await user.click(within(localCard).getByRole("button", { name: "刷新模型" }));
     await waitFor(() => expect(refreshCalls).toHaveLength(1));
     expect(await within(localCard).findByText(/已发现 3 个模型/)).toBeInTheDocument();
     // Zero-selection guard disables save and shows alert
@@ -373,7 +386,7 @@ describe("Crewden Desktop local computer admin, direct trajectory, and path safe
     const codexCheckbox = within(localCard).getByRole("checkbox", { name: /Codex CLI/ });
     expect(dshCheckbox).toHaveAttribute("aria-checked", "true");
     await user.click(dshCheckbox);
-    expect(within(localCard).getByRole("alert")).toHaveTextContent(/至少需要勾选 1 个/);
+    expect(within(localCard).getByText(/至少需要勾选 1 个/)).toBeInTheDocument();
     expect(within(localCard).getByRole("button", { name: "保存设置" })).toBeDisabled();
     // Multi-select dsh + codex without changing proxy/env hot-applies directly even when active_tasks > 0 (no restart modal!)
     await user.click(dshCheckbox);
@@ -434,7 +447,8 @@ describe("Crewden Desktop local computer admin, direct trajectory, and path safe
     expect(savedConfigPayloads).toHaveLength(1);
     await user.keyboard("{Escape}");
 
-    // Editing custom environment variables still triggers active-task restart confirmation on local-node/config (omitting proxy).
+    // Expand collapsible Advanced & Diagnostics to edit custom environment variables (triggers active-task restart confirmation).
+    await user.click(within(localCard).getByRole("button", { name: /高级与诊断/ }));
     await user.click(within(localCard).getByRole("button", { name: /\+ 添加变量/ }));
     const envNameInputs = within(localCard).getAllByLabelText("环境变量名");
     const envValInputs = within(localCard).getAllByLabelText("环境变量值");

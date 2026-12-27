@@ -1,4 +1,4 @@
-import { NavLink } from "react-router-dom";
+import { NavLink, useLocation } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 
 import { UserMenuIcon } from "../../app/shell/user-menu-icons";
@@ -21,16 +21,26 @@ const SETTINGS_CENTER_EXACT_PATHS = new Set([
   "/settings/usage",
 ]);
 
+/** Return true when `pathname` is a Settings Center node detail subpage (`/settings/nodes/:nodeId`). */
+export function isSettingsNodeDetailPath(pathname: string): boolean {
+  const normalized = pathname.length > 1 ? pathname.replace(/\/+$/, "") : pathname;
+  const parts = normalized.split("/").filter(Boolean);
+  return parts.length === 3 && parts[0] === "settings" && parts[1] === "nodes" && parts[2] !== "new";
+}
+
 /** Return true when `pathname` belongs to the unified Settings Center (excluding top-level Agents routes). */
 export function isSettingsCenterPath(pathname: string): boolean {
   const normalized = pathname.length > 1 ? pathname.replace(/\/+$/, "") : pathname;
-  return SETTINGS_CENTER_EXACT_PATHS.has(normalized);
+  return SETTINGS_CENTER_EXACT_PATHS.has(normalized) || isSettingsNodeDetailPath(normalized);
 }
 
 /** Grouped secondary navigation for the unified Settings Center (left sidebar on `>= 768px`). */
 export function SettingsCenterNav() {
   const { t } = useTranslation();
+  const location = useLocation();
   const zh = getCurrentLanguage().startsWith("zh");
+  const normalizedPath = location.pathname.length > 1 ? location.pathname.replace(/\/+$/, "") : location.pathname;
+  const nodesActive = normalizedPath === "/settings/nodes" || isSettingsNodeDetailPath(normalizedPath);
   const text = (cn: string, en: string) => (zh ? cn : en);
   const user = useAuthStore((s) => s.user);
   const hasAccessToken = useAuthStore((s) => Boolean(s.accessToken));
@@ -72,7 +82,12 @@ export function SettingsCenterNav() {
           <UserMenuIcon kind="language" />
           <span>{desktopMode ? t("settings.center.generalDesktop") : t("settings.center.generalWeb")}</span>
         </NavLink>
-        <NavLink to="/settings/nodes" end className={linkClass} data-testid="settings-nav-nodes">
+        <NavLink
+          to="/settings/nodes"
+          className={() => `im-settings-nav-item${nodesActive ? " is-active" : ""}`}
+          aria-current={nodesActive ? "page" : undefined}
+          data-testid="settings-nav-nodes"
+        >
           <UserMenuIcon kind="nodes" />
           <span>{t("settings.center.nodes")}</span>
           {!nodesQuery.isPending && !nodesQuery.isError && (
