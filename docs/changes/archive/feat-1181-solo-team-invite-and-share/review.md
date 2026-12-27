@@ -7,6 +7,7 @@
 - **executed_base**: `1273607322269a89c85a276dd73aff6ee8ca4561`
 - **pre_fix_head (Round 1)**: `60bc807231cdeda2365b3c5cec5b488299b2baf8`
 - **validated_at (Round 2 Approved)**: `c70e6fec676398d6e897c88b563922c0adf1e990`
+- **post_review_polish & real macOS E2E**: `06d84946ff7820f0e61bc4676b9e6905e84292d0`（同步 `origin/develop` `1c536de85` 后合并提交 `9ccaa877487ddddf8612eb665b8c10b1ffe45688`）
 - **总体裁决**: **`Approved`**（**0 CRITICAL / 0 WARNING**）
 
 ---
@@ -53,12 +54,21 @@
 
 ---
 
-## 关键旅程录屏（交接给 Owner，不入库）
+## 关键旅程录屏与真机端到端实测（交接给 Owner，不入库）
 
 - **本地保存位置**：`/Users/czj/.cache/nano-evidence/journeys/feat-1181-solo-team-invite-and-share/`
-  - `01-solo-invite-and-contextual-share.mp4`（22.8s，`1280×800`，commit `c70e6fec676398d6e897c88b563922c0adf1e990`）：Solo 克制入口 → 团队切换器 → 数字员工配置页「分享给同事」→ 统一弹窗三态只升不降 + 改队名 + 一键开启 + 真实二维码 + 重新生成链接 → 开团后「同事」Tab 接棒与瘦身后多设备页
-  - `02-invitee-landing-and-direct-chat.mp4`（11.2s，`1280×800`，commit `c70e6fec676398d6e897c88b563922c0adf1e990`）：新同事打开真实分享链接 → 查看团队与公开助手签名预览卡 → 免审批注册 → 自动直达 1v1 私聊
-  - `README.md`：完整时间戳章节与录制环境说明（已抽取 8 帧关键帧自检无异常）
+  - `01-solo-invite-and-contextual-share.mp4`（57.4s，`1280×800`，慢速演示版）：Solo 克制入口 → 团队切换器 → 数字员工配置页「分享给同事」→ 统一弹窗三态只升不降 + 改队名 + 一键开启 + 真实二维码 + 重新生成链接 → 开团后「同事」Tab 接棒与瘦身后多设备页
+  - `02-invitee-landing-and-direct-chat.mp4`（16.9s，`1280×800`，慢速演示版）：新同事打开真实分享链接 → 查看团队与公开助手签名预览卡 → 免审批注册 → 自动直达 1v1 私聊
+  - `macos-desktop-e2e/`（`01`～`16` 真机截图 + `macos-desktop-e2e.md`）：使用 `06d84946ff7820f0e61bc4676b9e6905e84292d0` 实机运行隔离版 macOS `Crewden.app`（真实 Rust Desktop Host + 真实受管 Solo IM + 真实本机 Node），完成视觉打磨复验（Solo 私有分享条、团队态下拉旁柔紫「获取分享链接」按钮、受邀注册页单张合并公开助手预览卡）、真实局域网端口切换（`TCP *:18012`）、两次真机 `pbpaste` 系统剪贴板核对、独立无 mock 浏览器直连真实局域网 IP `http://192.168.1.51:18012/register?invite=K359-83NT&agent=code-reviewer` 注册 `Lin Xiaoyu` 并自动落位 `Code Reviewer` 1v1 私聊（`/chat/c_quimiu`），以及回到 `Crewden.app` 验证「同事」Tab 自动接棒（显示 `Lin Xiaoyu`）、左栏低干扰「邀请」图标退隐与「多设备与远程访问」瘦身页回显；完成后已完整回收隔离进程与临时目录。
+  - `README.md`：完整时间戳章节与录制环境说明
+
+---
+
+## 目标分支同步集成检查（`change-merge`）
+
+- **目标基线**：`origin/develop` `1c536de85`（相对旧基线 `127360732` 新增 `#971 bugfix-1184`、`#974 feat-1183`、`#975 bugfix-1186`）
+- **合并提交**：`9ccaa877487ddddf8612eb665b8c10b1ffe45688`（0 文本冲突，自动合并 6 个文件：`docs/specs/im/{agents-nodes,auth-tenancy,desktop-client}.md`、`src/IM/frontend/src/i18n/{en,zh}.json`、`src/IM/frontend/src/features/navigation/in-app-im-link.test.ts`）
+- **业务交集核对**：`bugfix-1184` 仅调整 PR CI diff 清单脚本，`feat-1183` 仅重构「设置 → 节点」目录与节点详情页，`bugfix-1186` 仅修复 Dreaming 运行态交接；均未改动 `feat-1181` 的 Solo 邀请弹窗、数字员工协作分享区、公开助手注册预览、同事页邀请入口、`RemoteAccessPage`、`apps/desktop/` 或剪贴板实现。合并后已确认三份 spec 双方契约完整保留、`en.json`/`zh.json` 语法有效，并重跑前端类型检查、生产构建及关联回归测试全部通过。
 
 ---
 
@@ -77,5 +87,5 @@
 
 | 桌面操作 | 客户端 | 验收 | 受审提交 | 系统输入 | 最终观察 | 证据或原因 |
 |---|---|---|---|---|---|---|
-| 剪贴板 | macOS WKWebView | 缺口 | `c70e6fec676398d6e897c88b563922c0adf1e990` | 无真机桌面构建运行 | 前端邀请弹窗复用既有 `useClipboardWrite` 与 `ManualCopy` 兜底，已在无头 Chromium 验证成功与双路径拒绝回退 | 本单无 `apps/desktop/` Rust 宿主改动，无头隔离现场未运行 macOS Tauri 真机二进制，留作后续桌面真机抽检边界。 |
-| 剪贴板 | Windows WebView2 | 缺口 | `c70e6fec676398d6e897c88b563922c0adf1e990` | 无 Windows 宿主运行环境 | 前端邀请弹窗复用既有 `useClipboardWrite` 与 `ManualCopy` 兜底，已在无头 Chromium 验证成功与双路径拒绝回退 | 本单无 `apps/desktop/` Rust 宿主改动，当前 macOS 开发环境无 Windows WebView2 真机，留作后续桌面真机抽检边界。 |
+| 剪贴板 | macOS WKWebView | 实测 | `9ccaa877487ddddf8612eb665b8c10b1ffe45688` | 在隔离真机 macOS `Crewden.app` 中预置 `pbcopy` 哨兵串，先后点击「开启并复制邀请」与「复制邀请」按钮 | 两次操作均把含真实局域网地址的完整多行邀请文案写入系统 `NSPasteboard`，`pbpaste` 独立进程读回结果与弹窗内可见全文逐字一致，同时弹窗反馈「已复制邀请文案」并成功展开二维码 | `/Users/czj/.cache/nano-evidence/journeys/feat-1181-solo-team-invite-and-share/macos-desktop-e2e/macos-desktop-e2e.md`（真机 `Crewden.app` 于 `06d84946ff7820f0e61bc4676b9e6905e84292d0` 实测并留存 `10`/`11` 截图；`9ccaa877487ddddf8612eb665b8c10b1ffe45688` 仅无冲突同步 `origin/develop`，未改动本单源码或剪贴板链路）。 |
+| 剪贴板 | Windows WebView2 | 缺口 | `9ccaa877487ddddf8612eb665b8c10b1ffe45688` | 无 Windows 宿主运行环境 | 前端邀请弹窗复用既有 `useClipboardWrite` 与 `ManualCopy` 兜底，已在 macOS 原生真机完成主路径验证 | 本单无 `apps/desktop/` Rust 宿主改动，当前 macOS 开发环境无 Windows WebView2 真机，留作后续 Windows 桌面真机抽检边界。 |
