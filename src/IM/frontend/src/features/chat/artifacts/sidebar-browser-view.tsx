@@ -269,7 +269,7 @@ export function SidebarBrowserView({
       const applyLiveTabState = (postAwait = false) => {
         cb.onUpdateTab(prev => {
           if (prev.source.kind !== "browser") return prev;
-          if (postAwait && prev.source.runtimeState === "error") return prev;
+          if (postAwait && prev.source.runtimeState === "error" && prev.source.url === targetUrl) return prev;
           const isDefaultTitle = !prev.title || prev.title === "浏览器" || prev.title === "Browser";
           const urlChanged = prev.source.url !== targetUrl;
           let nextTitle = prev.title;
@@ -292,16 +292,17 @@ export function SidebarBrowserView({
 
       try {
         if (shouldOpen) {
+          const optimisticPreOpen = !isBlank && forceCreate;
           liveInitializedTabRef.current = tabId;
-          // Non-blank retries enter live+loading before awaiting HTTP so fast WS failures are never clobbered.
-          if (!isBlank) applyLiveTabState(false);
+          // Retries/restores enter live+loading before awaiting HTTP so fast WS failures are never clobbered.
+          if (optimisticPreOpen) applyLiveTabState(false);
           const reply = await openDesktopSidebarBrowser({
             tab_id: tabId,
             conversation_id: conversationId,
             url: targetUrl,
             bounds,
           });
-          if (isBlank) applyLiveTabState(true);
+          if (!optimisticPreOpen) applyLiveTabState(true);
           cb.eventsClient?.clearCachedBounds(tabId);
           window.requestAnimationFrame(syncBoundsNow);
           if (reply.evicted_tab_ids.length > 0) {
@@ -357,7 +358,7 @@ export function SidebarBrowserView({
         }
       }
     },
-    [conversationId, isLive, measureViewportBounds, syncBoundsNow, tabId],
+    [conversationId, isBlank, isLive, measureViewportBounds, syncBoundsNow, tabId],
   );
 
   // Mount/activate live native WebView ONCE per `(tabId, runtimeState)` transition (never re-open on callback re-renders).

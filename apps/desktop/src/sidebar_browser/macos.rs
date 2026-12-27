@@ -1143,7 +1143,9 @@ pub fn cancel_download(
             let mgr_cb = manager.clone();
             let id_cb = dl_id.clone();
             let block = RcBlock::new(move |_resume_data: *mut NSData| {
-                DOWNLOAD_ID_BY_PTR.with(|m| { m.borrow_mut().remove(&ptr_key); });
+                DOWNLOAD_ID_BY_PTR.with(|m| {
+                    if m.borrow().get(&ptr_key).is_some_and(|v| v == &id_cb) { m.borrow_mut().remove(&ptr_key); }
+                });
                 mgr_cb.finalize_download_cancelled(&id_cb, None);
             });
             unsafe { download.cancel(Some(&block)); }

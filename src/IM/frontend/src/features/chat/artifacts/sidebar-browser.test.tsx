@@ -275,6 +275,44 @@ describe("feat-1031 M2: SidebarBrowserView & Overlay Occlusion", () => {
     expect(onUpdateTab).not.toHaveBeenCalled();
   });
 
+  it("transitions empty -> error -> live/loading cleanly when retrying after an initial open failure", async () => {
+    const openSpy = vi
+      .spyOn(desktopApi, "openDesktopSidebarBrowser")
+      .mockRejectedValueOnce(new Error("create webview timed out"))
+      .mockResolvedValueOnce({ ok: true, evicted_tab_ids: [] });
+    vi.spyOn(desktopApi, "actOnDesktopSidebarBrowser").mockResolvedValue({ ok: true });
+
+    let currentTab = makeBrowserTab({ url: null, runtimeState: "empty" });
+    const { rerender, props } = renderBrowserView({
+      tab: currentTab,
+      onUpdateTab: updater => {
+        currentTab = updater(currentTab);
+      },
+    });
+
+    const input = screen.getByTestId("sidebar-browser-address-input");
+    fireEvent.change(input, { target: { value: "https://recover-after-empty.example.test/" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() => expect(openSpy).toHaveBeenCalledTimes(1));
+    expect(currentTab.source.kind === "browser" && currentTab.source.runtimeState).toBe("error");
+
+    rerender(
+      <SidebarBrowserView
+        {...props}
+        tab={currentTab}
+        onUpdateTab={updater => {
+          currentTab = updater(currentTab);
+        }}
+      />,
+    );
+    expect(screen.getByTestId("sidebar-browser-error")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: /重试|Retry/i }));
+    await waitFor(() => expect(openSpy).toHaveBeenCalledTimes(2));
+    expect(currentTab.source.kind === "browser" && currentTab.source.runtimeState).toBe("live");
+    expect(currentTab.isLoading).toBe(true);
+  });
+
   it("does not re-invoke openDesktopSidebarBrowser when props like findState or download re-render a live tab", async () => {
     const openSpy = vi.spyOn(desktopApi, "openDesktopSidebarBrowser").mockResolvedValue({ ok: true, evicted_tab_ids: [] });
     vi.spyOn(desktopApi, "actOnDesktopSidebarBrowser").mockResolvedValue({ ok: true });
