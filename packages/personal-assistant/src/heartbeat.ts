@@ -37,7 +37,7 @@ export class Heartbeat {
   private now = () => Date.now();
   constructor(path: string, private readonly options: Options) {
     this.db = new DatabaseSync(path);
-    this.db.exec('PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; CREATE TABLE IF NOT EXISTS due(agent TEXT, task TEXT, time INTEGER, PRIMARY KEY(agent,task)); CREATE TABLE IF NOT EXISTS pending(agent TEXT PRIMARY KEY, intent TEXT NOT NULL); CREATE TABLE IF NOT EXISTS resets(agent TEXT PRIMARY KEY,generation INTEGER NOT NULL,time INTEGER NOT NULL)');
+    this.db.exec('PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; CREATE TABLE IF NOT EXISTS due(agent TEXT, task TEXT, time INTEGER, PRIMARY KEY(agent,task)); CREATE TABLE IF NOT EXISTS pending(agent TEXT PRIMARY KEY, intent TEXT NOT NULL); CREATE TABLE IF NOT EXISTS resets(agent TEXT PRIMARY KEY,generation INTEGER NOT NULL,time INTEGER NOT NULL)');
   }
   /** Use an isolated monotonic clock and disable wall-clock background polling. */
   useClock(now: () => number): void {

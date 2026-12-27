@@ -75,6 +75,7 @@ export class NodeStore {
   readonly threadDelegations: ThreadDelegationStore;
   constructor(path: string, readonly ownerId: string) {
     this.db = new DatabaseSync(path);
+    this.db.exec('PRAGMA busy_timeout=5000;');
     const migrateInputs=!this.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='input_lifecycles'").get();
     this.db.exec(`
       PRAGMA journal_mode=WAL;
