@@ -853,10 +853,10 @@
         draftArgs: "acp",
         draftMode: "auto",
         engines: [
-          { id: "dsh", name: "Crewden 内置引擎", icon: "dsh", tile: "crewden", enabled: true, available: true, models: 11, defModel: "deepseek-v4-flash", custom: false },
-          { id: "codex", name: "Codex", icon: "codex", tile: "openai", enabled: true, available: true, models: 9, defModel: "gpt-6.3-astra", custom: false },
-          { id: "claude", name: "Claude Code", icon: "claude", tile: "claude", enabled: false, available: true, models: 0, defModel: "Claude 默认模型", custom: false },
-          { id: "antigravity", name: "Antigravity", icon: "antigravity", tile: "antigravity", enabled: true, available: true, models: 8, defModel: "gemini-4-neon", custom: false }
+          { id: "dsh", name: "Crewden 内置引擎", icon: "dsh", tile: "crewden", enabled: true, available: true, restartRequired: false, models: 11, defModel: "deepseek-v4-flash", custom: false, mode: null },
+          { id: "codex", name: "Codex", icon: "codex", tile: "openai", enabled: true, available: true, restartRequired: false, models: 9, defModel: "gpt-6.3-astra", custom: false, mode: null },
+          { id: "claude", name: "Claude Code", icon: "claude", tile: "claude", enabled: false, available: true, restartRequired: false, models: 0, defModel: "Claude 默认模型", custom: false, mode: null },
+          { id: "antigravity", name: "Antigravity", icon: "antigravity", tile: "antigravity", enabled: false, available: false, restartRequired: false, models: 0, defModel: "gemini-4-neon", custom: false, mode: null }
         ]
       };
     }
@@ -871,37 +871,60 @@
 
       const html = state.engines.map(eng => {
         const isLastEnabled = eng.enabled && enabledCount === 1;
-        const statusPill = eng.enabled
-          ? '<span class="pill online">' + (eng.models > 0 ? '已启用 · ' + eng.models + ' 个模型' : '已启用') + '</span>'
-          : (eng.available ? '<span class="pill muted">可开启</span>' : '<span class="pill warn">未安装</span>');
-        const meta = eng.enabled
-          ? ('默认使用 ' + eng.defModel + (eng.custom ? ' · 外部 ACP 连接' : ' · 本机就绪'))
-          : (eng.available
-              ? (isLastEnabled ? '' : '本机已就绪 · 拨动右侧开关即可供助手调用')
-              : '本机尚未安装 · 安装后自动识别');
+        let statusPill = "";
+        let meta = "";
+        if (eng.restartRequired) {
+          statusPill = '<span class="pill warn">' + (eng.enabled ? '已开启 · 需重启节点' : '需重启节点') + '</span>';
+          meta = '已检测到新安装路径 · 重启本机节点后即可调用';
+        } else if (eng.available) {
+          statusPill = eng.enabled
+            ? '<span class="pill online">' + (eng.models > 0 ? '已启用 · ' + eng.models + ' 个模型' : '已启用') + '</span>'
+            : '<span class="pill muted">可开启</span>';
+          meta = eng.enabled
+            ? ('默认使用 ' + eng.defModel + (eng.custom ? ' · 外部 ACP 连接' : ' · 本机就绪'))
+            : '本机已就绪 · 拨动右侧开关即可供助手调用';
+        } else {
+          statusPill = eng.enabled
+            ? '<span class="pill warn">' + (eng.custom ? '已开启 · 不可用' : '已开启 · 未安装') + '</span>'
+            : '<span class="pill muted">' + (eng.custom ? '待验证' : '未安装') + '</span>';
+          meta = eng.custom
+            ? '尚未通过连接验证 · 点击右侧「编辑」重新探测后生效'
+            : (eng.enabled ? '已预先开启 · 在本机安装对应工具后将自动生效' : '本机尚未安装 · 安装后自动识别');
+        }
+        const modePill = eng.custom && eng.available && eng.mode
+          ? ' <span class="pill tint">模式: ' + eng.mode + '</span>'
+          : '';
         const lockNote = isLastEnabled ? ' <span class="pill tint" title="至少保留 1 个启用引擎">至少保留 1 项</span>' : '';
+        const confirming = state.confirmDeleteId === eng.id;
+        const customActions = eng.custom
+          ? (confirming
+              ? '<button type="button" class="btn sm" style="background:var(--im-danger);border-color:var(--im-danger);color:#fff;" onclick="removeCustom(\'' + eng.id + '\')">确认删除</button><button type="button" class="btn sm" onclick="state.confirmDeleteId=null;renderEngines();">取消</button>'
+              : '<button type="button" class="btn sm" onclick="openConnectModal()">编辑</button><button type="button" class="btn sm" ' + (isLastEnabled ? 'disabled title="至少保留 1 个启用引擎"' : '') + ' onclick="state.confirmDeleteId=\'' + eng.id + '\';renderEngines();">删除</button>')
+          : '';
+        const draftLocked = eng.custom && !eng.available && !eng.enabled;
         return `
-          <div class="engine-row ${eng.enabled ? '' : 'off'}">
+          <div class="engine-row ${eng.enabled && eng.available ? '' : 'off'}">
             <div class="media-left">
               <div class="brand-logo-tile ${eng.tile}">${ICONS[eng.icon]}</div>
               <div>
                 <div class="row-title-line">
                   <span class="row-title">${eng.name}</span>
                   ${statusPill}
+                  ${modePill}
                   ${lockNote}
                 </div>
                 <p class="row-meta">${meta}</p>
               </div>
             </div>
             <div class="row-right">
-              ${eng.custom ? '<button type="button" class="btn sm" onclick="removeCustom(\'' + eng.id + '\')">移除</button>' : ''}
+              ${customActions}
               <button
                 type="button"
                 role="switch"
                 aria-checked="${eng.enabled}"
                 aria-label="${eng.name}"
                 class="pill-switch ${eng.enabled ? 'checked' : ''}"
-                ${isLastEnabled ? 'disabled title="至少需要保留 1 个开启的执行引擎"' : ''}
+                ${(isLastEnabled || draftLocked) ? 'disabled title="' + (isLastEnabled ? '至少需要保留 1 个开启的执行引擎' : '请先点击编辑完成连接验证后再启用') + '"' : ''}
                 onclick="toggleEngine('${eng.id}')"
               ><span class="pill-knob"></span></button>
             </div>
@@ -1019,7 +1042,8 @@
 
     function openConnectModal() {
       state.modalStep = 1;
-      selectPreset("opencode");
+      const firstUnadded = PRESETS.find(p => p.id !== "custom" && !state.engines.some(e => e.id === "acp:" + p.id));
+      selectPreset(firstUnadded ? firstUnadded.id : "custom");
       document.getElementById("connect-modal").style.display = "flex";
       document.getElementById("tab-modal").classList.add("active");
     }
@@ -1044,16 +1068,18 @@
       const foot = document.getElementById("modal-foot");
       if (state.modalStep === 1) {
         const p = PRESETS.find(x => x.id === state.selectedPreset);
-        const grid = PRESETS.map(item => `
+        const grid = PRESETS.map(item => {
+          const already = item.id !== "custom" && state.engines.some(e => e.id === "acp:" + item.id);
+          return `
           <button type="button" class="preset-btn ${state.selectedPreset === item.id ? 'selected' : ''}" onclick="selectPreset('${item.id}')">
             <div class="brand-logo-tile ${item.tile}" style="width:34px;height:34px;">${ICONS[item.icon]}</div>
             <div style="min-width:0;">
-              <div class="row-title" style="font-size:13.5px;">${item.name}</div>
+              <div class="row-title-line"><span class="row-title" style="font-size:13.5px;">${item.name}</span>${already ? '<span class="pill muted" style="font-size:10.5px;">已连接</span>' : ''}</div>
               <div class="row-meta" style="font-size:11.5px;margin-top:1px;">${item.hint}</div>
             </div>
             ${state.selectedPreset === item.id ? '<span class="preset-check">✓</span>' : ''}
           </button>
-        `).join("");
+        `;}).join("");
 
         const showForm = state.advancedOpen || state.selectedPreset === "custom";
         body.innerHTML = `
@@ -1119,20 +1145,25 @@
 
     function confirmAddEngine() {
       const p = PRESETS.find(x => x.id === state.selectedPreset) || PRESETS[0];
-      const newId = "acp:" + (state.selectedPreset === "custom" ? "custom-acp" : state.selectedPreset);
-      if (!state.engines.some(e => e.id === newId)) {
-        state.engines.push({
-          id: newId,
-          name: state.draftName || p.name,
-          icon: p.icon,
-          tile: p.tile,
-          enabled: true,
-          available: true,
-          models: 3,
-          defModel: (state.draftName || p.name) + " 默认模型",
-          custom: true
-        });
+      const baseSlug = state.selectedPreset === "custom" ? "custom-acp" : state.selectedPreset;
+      let newId = "acp:" + baseSlug;
+      let idx = 2;
+      while (state.engines.some(e => e.id === newId)) {
+        newId = "acp:" + baseSlug + "-" + idx++;
       }
+      state.engines.push({
+        id: newId,
+        name: state.draftName || p.name,
+        icon: p.icon,
+        tile: p.tile,
+        enabled: true,
+        available: true,
+        restartRequired: false,
+        models: 3,
+        defModel: (state.draftName || p.name) + " 默认模型",
+        custom: true,
+        mode: state.draftMode === "auto" ? "Auto" : "Default"
+      });
       state.syncText = "✓ 已连接并启用「" + (state.draftName || p.name) + "」";
       closeConnectModal();
       switchView("node");
