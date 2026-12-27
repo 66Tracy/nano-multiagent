@@ -746,33 +746,53 @@ fn reap_persisted_solo_im_preserves_pid_file_when_termination_cannot_be_confirme
     })
     .unwrap();
     let marker_arg = tmp.path().join("im-server-fake-marker.js");
-    // Spawn a harmless child whose argv contains `im-server` so `verify_solo_im_process_identity` matches it.
+    // Trailing `; true` prevents `/bin/sh -c` from exec-ing `sleep` and erasing argv[0] (`marker_arg`).
     let mut child = Command::new("/bin/sh")
-        .args(["-c", "sleep 30", &marker_arg.to_string_lossy()])
+        .args(["-c", "sleep 30; true", &marker_arg.to_string_lossy()])
         .spawn()
         .unwrap();
     let pid = child.id();
-    write_private_json(
-        &paths.solo_im_pid_path(),
-        &PersistedSoloImPid {
-            pid,
-            port: 18099,
-            entry_path: marker_arg.to_string_lossy().to_string(),
-            started_at: 1,
-            command_hint: "im-server".to_string(),
-            process_start: None,
-            process_image: None,
-        },
-    )
-    .unwrap();
+    let info = PersistedSoloImPid {
+        pid,
+        port: 18099,
+        entry_path: marker_arg.to_string_lossy().to_string(),
+        started_at: 1,
+        command_hint: "im-server".to_string(),
+        process_start: None,
+        process_image: None,
+    };
+    write_private_json(&paths.solo_im_pid_path(), &info).unwrap();
+
+    // Wait until `ps` stably observes the shell process with `im-server` in its command line.
+    let observe_deadline = Instant::now() + Duration::from_secs(3);
+    while Instant::now() < observe_deadline
+        && !process::verify_solo_im_process_identity(&info, &paths)
+    {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(
+        process::verify_solo_im_process_identity(&info, &paths),
+        "test child argv must retain im-server identity in ps"
+    );
 
     // Simulate terminator failing to confirm exit -> `.solo-im.pid` MUST be preserved!
     let reaped_failed = reap_persisted_solo_im_with_terminator(&paths, |_, _| false);
     assert!(!reaped_failed);
     assert!(paths.solo_im_pid_path().is_file());
 
-    // Real bounded terminator kills child, confirms exit, and removes `.solo-im.pid`.
+    // Reap the direct child on a helper thread so Unix doesn't leave a `<defunct>` zombie
+    // while `terminate_os_pid_bounded` confirms exit.
+    let waiter = std::thread::spawn(move || {
+        let _ = child.wait();
+    });
+    let started = Instant::now();
     reap_persisted_solo_im(&paths);
-    let _ = child.wait();
+    waiter.join().unwrap();
+    assert!(
+        started.elapsed() < Duration::from_secs(10),
+        "reap_persisted_solo_im should terminate child quickly, took {:?}",
+        started.elapsed()
+    );
+    assert!(!crate::is_os_pid_alive(pid));
     assert!(!paths.solo_im_pid_path().exists());
 }

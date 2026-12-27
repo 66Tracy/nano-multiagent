@@ -292,13 +292,22 @@ pub(super) async fn query_tailscale_serve_target(bin: &Path) -> Result<Https443S
 /// and port 443 currently points to one of Crewden's Solo loopback ports.
 /// Preserves `tailscale_served_port` and returns `Err` if probing or turning off `serve` fails.
 pub async fn disable_tailscale_serve_for_solo(state: &HostSharedState) -> Result<(), String> {
+    disable_tailscale_serve_for_solo_explicit(state, false).await
+}
+
+/// Turn off `tailscale serve --https=443 off`, optionally forcing the check even when
+/// `cfg.solo_tailscale_enabled` has already been toggled to `false` and `tailscale_served_port` is `None`.
+pub async fn disable_tailscale_serve_for_solo_explicit(
+    state: &HostSharedState,
+    force_check: bool,
+) -> Result<(), String> {
     let (cfg_ts_enabled, cfg_port) = {
         let cfg = state.host_config.read().unwrap();
         (cfg.solo_tailscale_enabled, cfg.solo_im_port)
     };
     let active_proc_port = state.solo_im.lock().unwrap().as_ref().map(|p| p.port);
     let tracked_port = *state.tailscale_served_port.lock().unwrap();
-    if !cfg_ts_enabled && tracked_port.is_none() {
+    if !force_check && !cfg_ts_enabled && tracked_port.is_none() {
         return Ok(());
     }
     let mut owned_ports = Vec::new();

@@ -421,5 +421,13 @@ async fn solo_network_lan_toggle_restarts_im_and_mock_tailscale_serve_enable_con
         host.state.host_config.read().unwrap().solo_tailscale_enabled,
         "solo_tailscale_enabled must roll back when sync_solo_access_policy fails"
     );
+    let ts_after_policy_rollback: Value =
+        serde_json::from_str(&fs::read_to_string(&ts_state_path).unwrap()).unwrap();
+    assert!(
+        ts_after_policy_rollback["serve"]
+            .as_object()
+            .is_some_and(|o| !o.is_empty()),
+        "Tailscale serve must be restored back ON when policy sync rollback reverts tailscale_enabled=false"
+    );
     let _ = fs::remove_file(&fail_policy_flag);
 }

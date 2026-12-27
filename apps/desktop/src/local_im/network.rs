@@ -27,6 +27,18 @@ pub async fn reconcile_or_inspect_solo_network(
     apply_changes: bool,
     previous_solo_port: Option<u16>,
 ) -> SoloNetworkStatus {
+    reconcile_or_inspect_solo_network_with_intent(state, apply_changes, previous_solo_port, false)
+        .await
+}
+
+/// Inspect or reconcile Solo LAN + Tailscale HTTPS exposure, surfacing probe/query errors when
+/// explicitly disabling a previously enabled or tracked Tailscale mapping.
+pub async fn reconcile_or_inspect_solo_network_with_intent(
+    state: &HostSharedState,
+    apply_changes: bool,
+    previous_solo_port: Option<u16>,
+    disabling_tailscale: bool,
+) -> SoloNetworkStatus {
     let (is_solo, lan_enabled, tailscale_enabled, cfg_port) = {
         let cfg = state.host_config.read().unwrap();
         (
@@ -64,8 +76,14 @@ pub async fn reconcile_or_inspect_solo_network(
     let mut tailscale_serve_active = false;
 
     if !probe.installed || !probe.running || probe.origin.is_none() {
+        let tracked = state.tailscale_served_port.lock().unwrap().is_some();
         if tailscale_enabled {
             tailscale_error = probe.status_error.clone();
+        } else if probe.installed && apply_changes && (disabling_tailscale || tracked) {
+            tailscale_error = probe
+                .status_error
+                .clone()
+                .or_else(|| Some("Tailscale 客户端未运行，无法关闭 HTTPS 映射。".to_string()));
         }
         if !probe.installed {
             *state.tailscale_served_port.lock().unwrap() = None;
@@ -74,7 +92,9 @@ pub async fn reconcile_or_inspect_solo_network(
         match query_tailscale_serve_target(bin).await {
             Err(err) => {
                 if tailscale_enabled
-                    || (apply_changes && state.tailscale_served_port.lock().unwrap().is_some())
+                    || (apply_changes
+                        && (disabling_tailscale
+                            || state.tailscale_served_port.lock().unwrap().is_some()))
                 {
                     tailscale_error = Some(err);
                 }

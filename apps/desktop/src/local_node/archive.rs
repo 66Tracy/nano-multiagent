@@ -57,11 +57,8 @@ pub(crate) fn retire_broken_runtime_slot(runtimes_dir: &Path, target: &Path) -> 
         }
     };
     if crate::file_io::is_symlink_or_junction(&meta) {
-        #[cfg(windows)]
-        let res = fs::remove_dir(target).or_else(|_| fs::remove_file(target));
-        #[cfg(not(windows))]
-        let res = fs::remove_file(target).or_else(|_| fs::remove_dir(target));
-        return res.map_err(|e| format!("Remove broken runtime link {}: {e}", target.display()));
+        return crate::file_io::remove_dir_all_with_retry(target)
+            .map_err(|e| format!("Remove broken runtime link {}: {e}", target.display()));
     }
     let broken = runtimes_dir.join(format!(".broken-runtime-{}", uuid::Uuid::new_v4()));
     crate::file_io::rename_with_retry(target, &broken).map_err(|e| {

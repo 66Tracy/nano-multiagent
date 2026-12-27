@@ -54,8 +54,9 @@ pub(super) async fn handle_put_solo_network(
         let _ = write_private_json(&state.paths.host_config_path(), &*cfg);
     };
 
-    if !next_lan && prev_lan {lan::disable(&state);}
     let mut old_port_opt = Some(prev_port);
+    let mut im_restarted_for_lan = false;
+    let mut restarted_bundle: Option<ActiveBundlePaths> = None;
     let solo_active = is_solo || state.is_solo_process_running();
     if solo_active && state.is_seed_ready() {
         let need_im_restart = {
@@ -79,6 +80,8 @@ pub(super) async fn handle_put_solo_network(
             };
             match start_and_rebootstrap_solo_im_process(&state, &bundle, None).await {
                 Ok((session_view, old_p)) => {
+                    im_restarted_for_lan = true;
+                    restarted_bundle = Some(bundle.clone());
                     old_port_opt = Some(old_p);
                     let new_port = state.host_config.read().unwrap().solo_im_port;
                     let runtime_origin = state.active_solo_runtime_origin();
@@ -127,21 +130,62 @@ pub(super) async fn handle_put_solo_network(
                 }
             }
         }
-        let net_status = reconcile_or_inspect_solo_network(&state, true, old_port_opt).await;
+        let net_status = crate::local_im::reconcile_or_inspect_solo_network_with_intent(
+            &state,
+            true,
+            old_port_opt,
+            prev_ts && !next_ts,
+        )
+        .await;
         if !next_ts && prev_ts {
             if let Some(ref ts_err) = net_status.tailscale_error {
                 restore_flags(next_lan, prev_ts);
+                // Keep Solo IM's access policy and LAN monitor consistent with any committed LAN toggle.
+                if im_restarted_for_lan {
+                    let synced_status =
+                        reconcile_or_inspect_solo_network(&state, false, old_port_opt).await;
+                    let policy_ok = sync_solo_access_policy(&state, &synced_status).await;
+                    if !next_lan && prev_lan {
+                        lan::disable(&state);
+                    } else if policy_ok && next_lan && !prev_lan {
+                        let _ = lan::record(&state, synced_status.primary_lan_origin.clone());
+                    }
+                }
                 return json_error(StatusCode::BAD_GATEWAY, ts_err.clone());
             }
         }
         if !sync_solo_access_policy(&state, &net_status).await {
             restore_flags(prev_lan, prev_ts);
+            // Revert Tailscale serve and/or Solo IM listen mode back to the previous committed state.
+            if next_ts != prev_ts {
+                let _ = crate::local_im::reconcile_or_inspect_solo_network_with_intent(
+                    &state,
+                    true,
+                    old_port_opt,
+                    next_ts && !prev_ts,
+                )
+                .await;
+            }
+            if im_restarted_for_lan {
+                if let Some(bundle) = restarted_bundle.as_ref() {
+                    if start_and_rebootstrap_solo_im_process(&state, bundle, None)
+                        .await
+                        .is_ok()
+                    {
+                        let reverted_status =
+                            reconcile_or_inspect_solo_network(&state, false, None).await;
+                        let _ = sync_solo_access_policy(&state, &reverted_status).await;
+                    }
+                }
+            }
             return json_error(
                 StatusCode::BAD_GATEWAY,
                 "同步本机工作区访问策略失败，请重试",
             );
         }
-        if next_lan && !prev_lan {
+        if !next_lan && prev_lan {
+            lan::disable(&state);
+        } else if next_lan && !prev_lan {
             if let Err(err) = lan::record(&state, net_status.primary_lan_origin.clone()) {
                 return json_error(StatusCode::INTERNAL_SERVER_ERROR, err);
             }
@@ -150,10 +194,15 @@ pub(super) async fn handle_put_solo_network(
     }
 
     if !next_ts {
-        if let Err(err) = disable_tailscale_serve_for_solo(&state).await {
-            restore_flags(next_lan, prev_ts);
+        if let Err(err) =
+            crate::local_im::disable_tailscale_serve_for_solo_explicit(&state, prev_ts).await
+        {
+            restore_flags(prev_lan, prev_ts);
             return json_error(StatusCode::BAD_GATEWAY, err);
         }
+    }
+    if !next_lan && prev_lan {
+        lan::disable(&state);
     }
     let net_status = reconcile_or_inspect_solo_network(&state, false, None).await;
     Json(net_status).into_response()

@@ -26,7 +26,10 @@ pub use configuration::{
     sync_solo_connection_config_origin,
 };
 pub use lan::{build_lan_origins, detect_lan_ipv4_addresses, is_rfc1918_private_ipv4};
-pub use network::{reconcile_or_inspect_solo_network, SoloNetworkStatus};
+pub use network::{
+    reconcile_or_inspect_solo_network, reconcile_or_inspect_solo_network_with_intent,
+    SoloNetworkStatus,
+};
 use process::{
     stop_managed_solo_im_blocking, terminate_os_pid_bounded, verify_solo_im_process_identity,
 };
@@ -40,8 +43,8 @@ use std::process::{Child, ChildStdin, Command};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 pub use tailscale::{
-    disable_tailscale_serve_for_solo, parse_tailscale_serve_https_443, resolve_tailscale_bin,
-    Https443ServeTarget,
+    disable_tailscale_serve_for_solo, disable_tailscale_serve_for_solo_explicit,
+    parse_tailscale_serve_https_443, resolve_tailscale_bin, Https443ServeTarget,
 };
 use tokio::sync::watch;
 

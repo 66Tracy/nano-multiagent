@@ -249,19 +249,27 @@ pub(super) async fn handle_post_workspaces_manage(
             let target_key =
                 normalize_im_origin(trimmed_raw).unwrap_or_else(|_| trimmed_raw.to_string());
             {
-                let cfg = state.host_config.read().unwrap();
+                let mut cfg = state.host_config.write().unwrap();
                 if cfg.storage_key() == target_key || cfg.storage_key() == trimmed_raw {
                     return json_error(
                         StatusCode::CONFLICT,
                         "当前正在使用该空间，请先切换到其他空间后再移除",
                     );
                 }
-                if !cfg
+                let Some(entry) = cfg
                     .saved_workspaces
-                    .iter()
-                    .any(|w| w.storage_key == target_key || w.storage_key == trimmed_raw)
-                {
+                    .iter_mut()
+                    .find(|w| w.storage_key == target_key || w.storage_key == trimmed_raw)
+                else {
                     return json_error(StatusCode::NOT_FOUND, "未找到该团队");
+                };
+                // Clear background keep-alive BEFORE stopping the managed node so any supervisor
+                // or background starter waking on `node_lifecycle_lock` sees it is no longer eligible.
+                if entry.keep_alive_in_background {
+                    entry.keep_alive_in_background = false;
+                    if let Err(msg) = write_private_json(&state.paths.host_config_path(), &*cfg) {
+                        return json_error(StatusCode::INTERNAL_SERVER_ERROR, msg);
+                    }
                 }
             }
 
