@@ -763,7 +763,7 @@ fn reap_persisted_solo_im_preserves_pid_file_when_termination_cannot_be_confirme
     };
     write_private_json(&paths.solo_im_pid_path(), &info).unwrap();
 
-    // Wait until `ps` stably observes the shell process with `im-server` in its command line.
+    // Wait until the OS stably reports the shell process with `im-server` in its command line.
     let observe_deadline = Instant::now() + Duration::from_secs(3);
     while Instant::now() < observe_deadline
         && !process::verify_solo_im_process_identity(&info, &paths)
@@ -772,7 +772,7 @@ fn reap_persisted_solo_im_preserves_pid_file_when_termination_cannot_be_confirme
     }
     assert!(
         process::verify_solo_im_process_identity(&info, &paths),
-        "test child argv must retain im-server identity in ps"
+        "test child argv must retain im-server identity in process arguments"
     );
 
     // Simulate terminator failing to confirm exit -> `.solo-im.pid` MUST be preserved!
