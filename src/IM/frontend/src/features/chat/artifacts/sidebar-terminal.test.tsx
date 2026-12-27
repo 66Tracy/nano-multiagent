@@ -62,6 +62,7 @@ function makeFakePooledTerminal(
       entry.meta = { ...entry.meta, searchMatch: { active: 0, total: 0 } };
       listeners.forEach(fn => fn(entry.meta));
     }),
+    reconnect: vi.fn(),
   };
   return entry;
 }
@@ -134,6 +135,13 @@ describe("feat-1031 M3: SidebarTerminalView & active-child close guard", () => {
     expect(fakeEntry.clearFind).toHaveBeenCalled();
 
     // Shell exit retains output and displays exit code banner with Restart & Close actions.
+    fakeEntry.meta = { ...fakeEntry.meta, status: "disconnected", errorMessage: null };
+    fakeEntry.listeners.forEach(fn => fn(fakeEntry.meta));
+    await waitFor(() => expect(screen.getByTestId("sidebar-terminal-banner-reconnect")).toBeTruthy());
+    fireEvent.click(screen.getByTestId("sidebar-terminal-banner-reconnect"));
+    expect(fakeEntry.reconnect).toHaveBeenCalledTimes(1);
+    expect(closeSpy).not.toHaveBeenCalled();
+
     fakeEntry.meta = { ...fakeEntry.meta, status: "exited", exitCode: 130 };
     fakeEntry.listeners.forEach(fn => fn(fakeEntry.meta));
 
@@ -142,7 +150,7 @@ describe("feat-1031 M3: SidebarTerminalView & active-child close guard", () => {
 
     fireEvent.click(screen.getByTestId("sidebar-terminal-banner-restart"));
     await waitFor(() => expect(disposeSpy).toHaveBeenCalledWith("term-1"));
-    expect(closeSpy).toHaveBeenCalledWith("term-sess-1");
+    await waitFor(() => expect(closeSpy).toHaveBeenCalledWith("term-sess-1"));
 
     fireEvent.click(screen.getByTestId("sidebar-terminal-banner-close"));
     expect(onCloseTab).toHaveBeenCalled();

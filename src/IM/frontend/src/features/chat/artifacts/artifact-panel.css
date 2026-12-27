@@ -3224,7 +3224,8 @@ tr:has(.artifact-anchor-gutter--draft) {
   background: #22c55e;
 }
 
-.sidebar-terminal-status-dot.is-starting {
+.sidebar-terminal-status-dot.is-starting,
+.sidebar-terminal-status-dot.is-disconnected {
   background: #f59e0b;
 }
 
