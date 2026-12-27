@@ -118,6 +118,8 @@ test(
     assert.equal(existsSync(RUNNER_EXE), true, `Expected compiled ${RUNNER_EXE}`);
     const { wrapWithWindowsJobRunner } = await import('../../packages/cli-runtime/lib/drivers/windows-job-runner.js');
     const dir = mkdtempSync(join(tmpdir(), 'nano-win-job-s23-'));
+    let runner3;
+    let parentProc;
     try {
       // Sweep 3: killing wrapper directly triggers KILL_ON_JOB_CLOSE for child + grandchild.
       const pidFile3 = join(dir, 'grand3.pid');
@@ -130,7 +132,7 @@ test(
         },
         { platform: 'win32', runnerPath: RUNNER_EXE, parentPid: process.pid },
       );
-      const runner3 = spawn(wrapped3.command, wrapped3.args, {
+      runner3 = spawn(wrapped3.command, wrapped3.args, {
         env: wrapped3.env,
         stdio: ['pipe', 'pipe', 'pipe'],
         shell: false,
@@ -140,6 +142,7 @@ test(
       assert.equal(isPidAlive(grandPid3), true);
       runner3.kill();
       await new Promise((r) => runner3.once('close', r));
+      runner3 = undefined;
       await waitForPidGone(grandPid3, 4_000);
 
       // Sweep 2: killing intermediate parent Node triggers parent-handle watch to sweep grandchild.
@@ -161,7 +164,7 @@ test(
         });
         setInterval(() => {}, 60000);
       `;
-      const parentProc = spawn(
+      parentProc = spawn(
         process.execPath,
         ['-e', parentScript, RUNNER_EXE, CHILD_WITH_GRANDCHILD_SCRIPT, pidFile2],
         { stdio: 'ignore', windowsHide: true },
@@ -170,8 +173,11 @@ test(
       assert.equal(isPidAlive(grandPid2), true);
       parentProc.kill();
       await new Promise((r) => parentProc.once('close', r));
+      parentProc = undefined;
       await waitForPidGone(grandPid2, 5_000);
     } finally {
+      try { runner3?.kill(); } catch {}
+      try { parentProc?.kill(); } catch {}
       rmSync(dir, { recursive: true, force: true });
     }
   },
