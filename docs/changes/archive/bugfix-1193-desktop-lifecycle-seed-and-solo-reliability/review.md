@@ -13,6 +13,15 @@
 | Independent Code Review (`cd028a58c`) | Approved | Round 1 (`df83f2451`) raised 4 blocking + 2 non-blocking items; Round 2 (`cd028a58c`) verified all 6 closed, 0 remaining |
 | Automated Desktop Rust & Contract Verification | Pass | 203 lib + 9 attachment_transfer + 1 instance_lock Rust tests + 19 contract pytests + source size & docs checks pass |
 
+## 桌面原生验收表
+
+| 桌面操作 | 客户端 | 验收 | 受审提交 | 系统输入 | 最终观察 | 证据或原因 |
+| --- | --- | --- | --- | --- | --- | --- |
+| 外链与协议 | macOS WKWebView | 不涉及 | — | — | — | 本单仅涉及 Windows 资源管理器文件揭示（`SHOpenFolderAndSelectItems`）与 `crewden-desktop://` 前缀 ASCII 大小写归一，未改动 macOS 外链打开路径 |
+| 外链与协议 | Windows WebView2 | 缺口 | — | — | — | 当前开发机为 macOS，无交互式 Windows 桌面真机会话；已由 Windows CI `desktop-candidate / windows-x64` 构建与 Rust 单元测试覆盖 DeepLink 大小写和路径斜杠归一化 |
+| 系统确认 | macOS WKWebView | 不涉及 | — | — | — | 本单仅调整 Windows 提示框实现为 `user32::MessageBoxW` 并禁止 `--stop`/`--headless-host`/`--prepare-seed` 无界面弹窗，macOS 弹窗路径未修改 |
+| 系统确认 | Windows WebView2 | 缺口 | — | — | — | 当前开发机为 macOS，无交互式 Windows 桌面真机会话；已由 Windows CI `desktop-candidate / windows-x64` 与无界面参数单元测试验证 |
+
 ## Closed Findings
 
 1. **Finding 1 (`apps/desktop/src/host_server/workspaces.rs`) — Closed**: `action == "remove"` now clears and persists `keep_alive_in_background = false` in `host_config` before calling `stop_managed_node_for_storage_key_async`, closing the lock-handoff resurrection window.
