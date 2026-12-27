@@ -16,7 +16,12 @@ $launcher = @('/r:System.IO.Compression.dll','/r:System.IO.Compression.FileSyste
 Checked $csc ($ref + @('/target:winexe',"/out:$build\Crewden.exe") + $launcher)
 Copy-Item packaging/windows/Crewden.exe.config $build -Force
 Checked $csc ($ref + @('/target:winexe',"/out:$build\GatewayHost.exe",'packaging\windows-host\GatewayHost.cs', 'packaging\windows-host\WindowsHostContract.generated.cs'))
+$jobRunnerRef = @('/nologo','/platform:x64','/optimize+','/codepage:65001','/target:exe','/r:System.Web.Extensions.dll')
+New-Item -ItemType Directory -Force 'packages\cli-runtime\lib' | Out-Null
+Checked $csc ($jobRunnerRef + @("/out:$build\WindowsJobRunner.exe",'packaging\windows-host\WindowsJobRunner.cs'))
+Copy-Item "$build\WindowsJobRunner.exe" 'packages\cli-runtime\lib\WindowsJobRunner.exe' -Force
 Checked 'node' @('--test','apps/node/tests/windows-host.test.mjs')
+Checked 'node' @('--test','tests/integration/windows-job-runner.test.mjs')
 $iscc = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6/ISCC.exe'
 Checked $iscc @('packaging\windows\Crewden.iss')
 if ((Get-Item "$out/Crewden-Setup-x64.exe").Length -gt 5MB) { throw 'Installer exceeded the 5 MiB budget' }

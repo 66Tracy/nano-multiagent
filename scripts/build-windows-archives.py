@@ -92,6 +92,24 @@ def archive(name, entries, groups=None):
     return {"name": name, "size": path.stat().st_size, "sha256": digest(path)}
 
 
+def attach_windows_helpers(app, build_dir=BUILD):
+    """Verify and attach compiled Windows host and CLI job-runner helper executables."""
+    gateway_host = build_dir / "GatewayHost.exe"
+    if not gateway_host.is_file():
+        raise RuntimeError(
+            f"Missing compiled Windows gateway host at {gateway_host}; "
+            "compile packaging/windows-host/GatewayHost.cs before building Windows archives"
+        )
+    job_runner = build_dir / "WindowsJobRunner.exe"
+    if not job_runner.is_file():
+        raise RuntimeError(
+            f"Missing compiled Windows job runner at {job_runner}; "
+            "compile packaging/windows-host/WindowsJobRunner.cs before building Windows archives"
+        )
+    app["apps/node/lib/GatewayHost.exe"] = gateway_host
+    app["packages/cli-runtime/lib/WindowsJobRunner.exe"] = job_runner
+
+
 def main():
     commit = normalize_commit_sha(os.environ.get("SOURCE_COMMIT", ""), ROOT)
     version = os.environ.get("RELEASE_VERSION") or commit
@@ -106,9 +124,9 @@ def main():
             "connection-name.cjs": ROOT / "packaging/windows/connection-name.cjs",
             "Crewden.exe": BUILD / "Crewden.exe",
             "Crewden.exe.config": BUILD / "Crewden.exe.config",
-            "apps/node/lib/GatewayHost.exe": BUILD / "GatewayHost.exe",
         }
     )
+    attach_windows_helpers(app, BUILD)
     if "apps/node/lib/cli.js" not in app:
         raise ValueError("Build the Node workspace before creating archives")
     runtime["node.exe"] = Path(sys.argv[1])

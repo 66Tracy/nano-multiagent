@@ -356,11 +356,37 @@ def test_attach_platform_runtime_and_host_requires_compiled_windows_gateway_host
     host_exe = tmp_path / "dist/desktop-windows-build/DesktopGatewayHost.exe"
     host_exe.parent.mkdir(parents=True)
     host_exe.write_bytes(b"MZ")
+    with pytest.raises(RuntimeError, match="WindowsJobRunner.exe"):
+        bda.attach_platform_runtime_and_host(
+            "desktop-win32-x64", win_app, win_runtime, node_root, tmp_path
+        )
+
+    job_runner_exe = tmp_path / "dist/desktop-windows-build/WindowsJobRunner.exe"
+    job_runner_exe.write_bytes(b"MZ")
     bda.attach_platform_runtime_and_host(
         "desktop-win32-x64", win_app, win_runtime, node_root, tmp_path
     )
     assert win_runtime["node.exe"] == node_root / "node.exe"
     assert win_app["apps/node/lib/DesktopGatewayHost.exe"] == host_exe
+    assert win_app["packages/cli-runtime/lib/WindowsJobRunner.exe"] == job_runner_exe
+
+    # Standalone Windows archive builder must also enforce both compiled helpers.
+    bwa = _load_module("build_windows_archives", "scripts/build-windows-archives.py")
+    standalone_build = tmp_path / "dist/windows-build"
+    standalone_build.mkdir(parents=True)
+    standalone_app: dict[str, object] = {}
+    with pytest.raises(RuntimeError, match="GatewayHost.exe"):
+        bwa.attach_windows_helpers(standalone_app, standalone_build)
+    (standalone_build / "GatewayHost.exe").write_bytes(b"MZ")
+    with pytest.raises(RuntimeError, match="WindowsJobRunner.exe"):
+        bwa.attach_windows_helpers(standalone_app, standalone_build)
+    (standalone_build / "WindowsJobRunner.exe").write_bytes(b"MZ")
+    bwa.attach_windows_helpers(standalone_app, standalone_build)
+    assert standalone_app["apps/node/lib/GatewayHost.exe"] == standalone_build / "GatewayHost.exe"
+    assert (
+        standalone_app["packages/cli-runtime/lib/WindowsJobRunner.exe"]
+        == standalone_build / "WindowsJobRunner.exe"
+    )
 
 
 def test_dev_host_probe_command_windows_python_fallback_and_exit_code_validation(

@@ -65,6 +65,10 @@ $ref = @(
 )
 Checked $csc ($ref + @('/target:winexe', "/out:$build\DesktopGatewayHost.exe", 'packaging\desktop\windows\DesktopGatewayHost.cs', 'packaging\windows-host\WindowsHostContract.generated.cs'))
 Copy-Item "$build\DesktopGatewayHost.exe" 'apps\node\lib\DesktopGatewayHost.exe' -Force
+$jobRunnerRef = @('/nologo', '/platform:x64', '/optimize+', '/codepage:65001', '/target:exe', '/r:System.Web.Extensions.dll')
+New-Item -ItemType Directory -Force 'packages\cli-runtime\lib' | Out-Null
+Checked $csc ($jobRunnerRef + @("/out:$build\WindowsJobRunner.exe", 'packaging\windows-host\WindowsJobRunner.cs'))
+Copy-Item "$build\WindowsJobRunner.exe" 'packages\cli-runtime\lib\WindowsJobRunner.exe' -Force
 
 if (!$SkipHostTests) {
     if (Test-Path 'packaging\windows-host\GatewayHost.cs') {
@@ -72,6 +76,7 @@ if (!$SkipHostTests) {
         Checked $csc ($ref + @('/target:winexe', '/out:dist\windows-build\GatewayHost.exe', 'packaging\windows-host\GatewayHost.cs', 'packaging\windows-host\WindowsHostContract.generated.cs'))
     }
     Checked 'node' @('--test', 'apps/node/tests/desktop-windows-host.test.mjs')
+    Checked 'node' @('--test', 'tests/integration/windows-job-runner.test.mjs')
     Checked 'cargo' @('test', '--manifest-path', 'apps/desktop/Cargo.toml')
 }
 

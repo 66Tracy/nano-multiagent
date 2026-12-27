@@ -67,6 +67,12 @@ if (action === 'runtime') {
   if (!png || png.length < 8) {
     throw new Error('Bundled sharp native smoke failed to encode PNG');
   }
+  if (process.platform === 'win32') {
+    const jobRunner = join(stage, 'packages/cli-runtime/lib/WindowsJobRunner.exe');
+    if (!existsSync(jobRunner)) {
+      throw new Error(`Missing required WindowsJobRunner.exe at ${jobRunner}`);
+    }
+  }
 } else {
   throw new Error('Unknown layout operation');
 }

@@ -1,5 +1,5 @@
 // ZIPs contain regular files only. Recreate the locked pnpm graph with local user junctions.
-import { readFileSync, readdirSync, mkdirSync, symlinkSync, linkSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, mkdirSync, symlinkSync, linkSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
@@ -31,6 +31,12 @@ if (action === 'runtime') {
   const dsh = createRequire(at.resolve('@nano/dsh-integration/client'));
   for (const name of ['@deepseek-ai/dsh', '@deepseek-ai/dsh-base']) dsh.resolve(name + '/package.json');
   await import(pathToFileURL(at.resolve('@nano/personal-assistant')).href);
+  if (process.platform === 'win32') {
+    const jobRunner = join(stage, 'packages/cli-runtime/lib/WindowsJobRunner.exe');
+    if (!existsSync(jobRunner)) {
+      throw new Error(`Missing required WindowsJobRunner.exe at ${jobRunner}`);
+    }
+  }
 } else {
   throw new Error('Unknown layout operation');
 }

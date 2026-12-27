@@ -116,7 +116,9 @@ describe('CLI-3a: windowsHide: true on CliProcess, spawnWindowsSafe, and browser
       );
 
       spawnSpy.mockClear();
-      const proc = new cliProcessMod.CliProcess(process.execPath, ['-e', 'setTimeout(() => {}, 50)'], tmpdir());
+      const proc = new cliProcessMod.CliProcess(process.execPath, ['-e', 'setTimeout(() => {}, 50)'], tmpdir(), {
+        env: { NANO_DISABLE_WINDOWS_JOB_RUNNER: '1' },
+      });
       await proc.close();
       expect(spawnSpy).toHaveBeenCalledWith(
         process.execPath, ['-e', 'setTimeout(() => {}, 50)'],
