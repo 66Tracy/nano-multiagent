@@ -5,6 +5,7 @@ import { migrateAgentHomes } from './agent-home-migration.js';
 import { type NodeParams } from '@nano/product-contracts/node-rpc';
 import { validateCapabilities, definitionsForRole, effectiveFeatures } from '@nano/product-contracts/capabilities';
 import { type AgentDeletionLedger } from './agent-deletion.js';
+import { type NodeAgentLifecycle } from './agent-lifecycle.js';
 import { join, resolve } from 'node:path';
 import { type NodeConfiguration } from './configuration.js';
 import { type RuntimeVerification } from './runtime-verification.js';
@@ -81,6 +82,7 @@ interface AgentConfigurationOptions {
   scheduleDeletions: ScheduleDeletions;
   recovery: RuntimeRecovery;
   readonly heartbeat: Heartbeat;
+  readonly agentLifecycle?: NodeAgentLifecycle;
   reportError(error: unknown): void;
   pendingGraceMs?: number;
   onConfigSettled?(result: import('@nano/product-contracts/node-rpc').NodeReply<'agent.config.apply'>): void;
@@ -567,6 +569,7 @@ export function createAgentConfiguration(options: AgentConfigurationOptions) {
         const primary = rotated.find((r) => r.conversationId === `global:${next.agentId}`) ?? rotated[0];
         if (primary) hostScheduler.rebindAgentSessions(next.agentId, primary.newBinding.sessionId);
       }
+      if (!previous) options.agentLifecycle?.seedCreated(next.agentId);
       const applied = (await runtime.request('configuration.apply', {
         ...next,
         operationId: intent.operation_id,

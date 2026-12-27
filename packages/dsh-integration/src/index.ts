@@ -140,7 +140,7 @@ export default class NanoRuntime {
   private readonly configurations = new Map<string, AgentConfiguration>();
   private readonly inputs = new Map<string, ReturnType<NanoRuntime['submit']>>();
   private readonly approvals = new Map<string, (answer: ApprovalOutcome, reason?: string) => void>();
-  private readonly unregisterPresets: (() => Promise<void>)[] = [];
+  private readonly unregisterPresets = new Map<string, (() => Promise<void>)[]>();
   private accepting = false;
   private markRecovery = false;
   private readonly lifecycle: ColdLifecycleBarrier;
@@ -820,7 +820,7 @@ export default class NanoRuntime {
         for (const revision of revisions) {
         const id = `nano:${agent.agentId}:${revision}`;
         this.configurations.set(id, agent);
-        this.unregisterPresets.push(await ctx.agentPresets.register({ id, plugins: [{ id: 'nano-agent-config', name: '@nano/dsh-integration/agent-config', config: { agentId: agent.agentId } }] }));
+        this.unregisterPresets.set(agent.agentId, [...(this.unregisterPresets.get(agent.agentId) ?? []), await ctx.agentPresets.register({ id, plugins: [{ id: 'nano-agent-config', name: '@nano/dsh-integration/agent-config', config: { agentId: agent.agentId } }] })]);
         }
       }
       for(const stop of config.taskStopFences??[]) {
@@ -1360,7 +1360,7 @@ export default class NanoRuntime {
       const id = `nano:${next.agentId}:${next.revision}`;
       if (!this.configurations.has(id)) {
         this.configurations.set(id, previous ?? next);
-        this.unregisterPresets.push(await ctx.agentPresets.register({ id, plugins: [{ id: 'nano-agent-config', name: '@nano/dsh-integration/agent-config', config: { agentId: next.agentId } }] }));
+        this.unregisterPresets.set(next.agentId, [...(this.unregisterPresets.get(next.agentId) ?? []), await ctx.agentPresets.register({ id, plugins: [{ id: 'nano-agent-config', name: '@nano/dsh-integration/agent-config', config: { agentId: next.agentId } }] })]);
       }
       await this.configureSchedules(next);
       this.peer.notify('heartbeat.subscription', { agentId: next.agentId, enabled: next.features?.heartbeat === true });
@@ -2075,8 +2075,8 @@ export default class NanoRuntime {
     }
     const deleting = new Set<string>();
     const removeAgentExecution = async (value: unknown, purge: boolean) => {
-      const {agentId, revision, operationId, plan, knownSessionIds = []} = value as {
-        agentId: string; revision: number; operationId: string; plan: unknown; knownSessionIds?: string[];
+      const {agentId, revision, operationId, plan, knownSessionIds = [], agentHome} = value as {
+        agentId: string; revision: number; operationId: string; plan: unknown; knownSessionIds?: string[]; agentHome?: string;
       };
       if (!this.accepting || !deletion) throw new Error('Scoped Agent deletion is unavailable');
       if (!agentId || !Number.isSafeInteger(revision) || !Array.isArray(knownSessionIds)) throw new Error('Invalid Agent deletion identity');
@@ -2102,21 +2102,20 @@ export default class NanoRuntime {
           const {known, links} = ownedLinks(ctx, agentId);
           return await deletion.plan(agentId, revision, this.bindings, [...knownSessionIds, ...known], preset => this.configurations.get(preset)?.agentId, links);
         }
+        const targetHome = agentHome ?? (config ? resolveAgentHome(config) : undefined);
         const sessionIds = await deletion.purge(agentId, revision, operationId, plan);
         const ids = new Set(sessionIds);
-        await Promise.all([
-          (await models).fallback.forget(ids),
-          inboxDelivery.forget(ids), this.chatScope.forget(ids), workers.forget(ids),
-          ctx.nanoTrajectoryRuns.forget(ids),
-          ctx.nanoTrajectoryAttachments.settle(ids),
-          toolViews.purge(ids),
-        ]);
+        await Promise.all([(await models).fallback.forget(ids), inboxDelivery.forget(ids), this.chatScope.forget(ids), workers.forget(ids), ctx.nanoTrajectoryRuns.forget(ids), ctx.nanoTrajectoryAttachments.settle(ids), toolViews.purge(ids)]);
         await purgeDerived(ctx, process.env.DSH_HOME!, agentId, sessionIds);
         await (await redactionReady).purgeAgent(agentId);
         descendantReader.forget(ids);
         (await workflow).forgetWorkChildren(ids);
         for (const id of ids) await catalogs.forget(id);
         await this.cron.disposeAgent(agentId, true);
+        for (const unregister of this.unregisterPresets.get(agentId) ?? []) await unregister();
+        this.unregisterPresets.delete(agentId);
+        await (await knowledge).documents.closeAgent(agentId);
+        await (await configuration).disposeAgent(agentId, targetHome);
         for (const id of sessionIds) {
           if (this.bindings.get(id)?.agentId === agentId) this.bindings.delete(id);
           if (this.historicalBindings.get(id)?.agentId === agentId) this.historicalBindings.delete(id);
@@ -2314,7 +2313,8 @@ export default class NanoRuntime {
       await Promise.all(agents.map(async agent => { await agent.whenIdle(); await this.flush(agent); }));
       await history.stop();
       await this.controller.dispose();
-      for (const unregister of this.unregisterPresets) await unregister();
+      for (const list of this.unregisterPresets.values()) for (const unregister of list) await unregister();
+      this.unregisterPresets.clear();
       return { stopped: true };
     });
   }

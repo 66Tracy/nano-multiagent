@@ -222,6 +222,37 @@ export class WorkspaceExtensions {
     }
     return [...result.values()];
   }
+  /** Close and remove the WorkspaceOwner (and its HMR config watchers) for a deleted Agent Home. */
+  async disposeAgent(agentId: string, agentHome?: string): Promise<void> {
+    await this.creating;
+    const targets = new Set<string>();
+    if (agentHome) {
+      const canonical = await canonicalAgentPath(agentHome).catch(() => undefined);
+      if (canonical) targets.add(canonical);
+    }
+    for (const mount of [...this.mounts]) {
+      if (mount.config.agentId === agentId) {
+        targets.add(mount.canonicalAgentHome);
+        this.mounts.delete(mount);
+      }
+    }
+    for (const key of targets) {
+      const pending = this.owners.get(key);
+      if (!pending) continue;
+      let owner: WorkspaceOwner;
+      try { owner = await pending; }
+      catch { this.owners.delete(key); continue; }
+      for (const mount of [...owner.mounts]) {
+        if (mount.config.agentId === agentId) {
+          mount.tree.root.stop();
+          owner.mounts.delete(mount);
+        }
+      }
+      if (owner.mounts.size > 0) continue;
+      this.owners.delete(key);
+      await owner.close();
+    }
+  }
 }
 
 class WorkspaceOwner {
@@ -515,7 +546,7 @@ class WorkspaceOwner {
       } finally { signal.removeEventListener('abort', cancel); this.changing = false; }
   }
   async close(): Promise<void> {
-    await this.chain;
+    await this.chain.catch(() => {});
     for (const dispose of this.watches) await dispose();
     for (const mount of this.mounts) {
       const fibers = [...mount.tree.entries()].flatMap(entry => entry.fiber ? [entry.fiber] : []);

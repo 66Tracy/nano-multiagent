@@ -3,10 +3,16 @@ import type { Message } from "../chat-types";
 import { findBottomEdgeVisibleMessageId } from "./use-unread-anchor";
 
 /** Scan backwards without allocating a reversed copy to find the latest readable message id. */
-export function findLastReadableMessageId(messages: readonly Pick<Message, "id">[]): string | undefined {
+export function findLastReadableMessageId(
+  messages: readonly (Pick<Message, "id"> & { conversation_id?: string })[],
+  conversationId?: string,
+): string | undefined {
   for (let i = messages.length - 1; i >= 0; i -= 1) {
-    const id = messages[i]?.id;
-    if (id && !id.includes(":relay:")) return id;
+    const msg = messages[i];
+    const id = msg?.id;
+    if (!id || id.includes(":relay:")) continue;
+    if (conversationId && msg.conversation_id && msg.conversation_id !== conversationId) continue;
+    return id;
   }
   return undefined;
 }
@@ -51,20 +57,27 @@ export function useMessageReadBoundary({
   const generationRef = useRef(0);
   const scrollReadRafRef = useRef<number | null>(null);
 
+  const targetConversationId = conversationId.split(":thread:")[0] ?? conversationId;
+  const scopedMessages = messages.filter(
+    (m) => !m.conversation_id || m.conversation_id === targetConversationId,
+  );
+  const hasForeignMessages = messages.length > 0 && scopedMessages.length === 0;
+
   function resolveCandidateId(): string | undefined {
+    if (hasForeignMessages) return undefined;
     const atBottom = isFollowing() && (isAtBottom ? isAtBottom() : true);
     if (atBottom) {
-      return directReadThroughId ?? findLastReadableMessageId(messages);
+      return directReadThroughId ?? findLastReadableMessageId(scopedMessages, targetConversationId);
     }
     if (!allowProgressiveBrowsingRead || !containerRef?.current) return undefined;
-    return findBottomEdgeVisibleMessageId(containerRef.current, messages, elementIdPrefix);
+    return findBottomEdgeVisibleMessageId(containerRef.current, scopedMessages, elementIdPrefix);
   }
 
   function isRegressingWatermark(nextId: string): boolean {
     const prevId = lastReadRef.current;
     if (!prevId || prevId === nextId) return prevId === nextId;
-    const prevIdx = messages.findIndex((m) => m.id === prevId);
-    const nextIdx = messages.findIndex((m) => m.id === nextId);
+    const prevIdx = scopedMessages.findIndex((m) => m.id === prevId);
+    const nextIdx = scopedMessages.findIndex((m) => m.id === nextId);
     if (prevIdx >= 0 && nextIdx >= 0) return nextIdx <= prevIdx;
     return false;
   }
@@ -113,6 +126,7 @@ export function useMessageReadBoundary({
 
   useLayoutEffect(() => {
     generationRef.current += 1;
+    lastReadRef.current = null;
     inFlightRef.current = null;
     return () => {
       generationRef.current += 1;
@@ -144,7 +158,7 @@ export function useMessageReadBoundary({
       window.removeEventListener("focus", check);
       window.removeEventListener("online", check);
     };
-  }, [messages, onReadMessage, directReadThroughId, isMobile, openThreadId]);
+  }, [conversationId, messages, onReadMessage, directReadThroughId, isMobile, openThreadId]);
 
   return { reportReadBoundary, scheduleScrollReadBoundary, lastReadRef };
 }
