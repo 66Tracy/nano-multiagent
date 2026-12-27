@@ -39,10 +39,17 @@ function Assert-PrivateAcl($actual, $inheritance) {
 
 function Test-NonNtfsOrNetworkPath([string]$targetPath) {
   try {
-    if ($targetPath.StartsWith('\\\\') -or $targetPath.StartsWith('//')) {
+    $normalized = $targetPath
+    if ($normalized.StartsWith('\\\\?\\UNC\\', [StringComparison]::OrdinalIgnoreCase)) {
       return $true
     }
-    $root = [IO.Path]::GetPathRoot($targetPath)
+    if ($normalized.StartsWith('\\\\?\\') -and $normalized.Length -ge 6 -and $normalized[5] -eq ':') {
+      $normalized = $normalized.Substring(4)
+    }
+    if ($normalized.StartsWith('\\\\') -or $normalized.StartsWith('//')) {
+      return $true
+    }
+    $root = [IO.Path]::GetPathRoot($normalized)
     if ([string]::IsNullOrWhiteSpace($root)) { return $false }
     if ($root.StartsWith('\\\\')) { return $true }
     $drive = [IO.DriveInfo]::new($root)
@@ -68,6 +75,7 @@ function Resolve-ExitCode($errRecord) {
   if ($ex.Message -eq 'Expected private IM ACL' -or $base.Message -eq 'Expected private IM ACL') { return 50 }
   if ($base -is [PlatformNotSupportedException] -or $base -is [NotSupportedException]) { return 50 }
   if ($isWin32 -and ($win32 -in 1, 50, 1332, 1338)) { return 50 }
+  if ($base -is [InvalidOperationException] -and (Test-NonNtfsOrNetworkPath $rawPath)) { return 50 }
   if ($base -is [UnauthorizedAccessException] -or ($isWin32 -and $win32 -eq 5)) {
     if (Test-NonNtfsOrNetworkPath $rawPath) { return 50 }
     return 5

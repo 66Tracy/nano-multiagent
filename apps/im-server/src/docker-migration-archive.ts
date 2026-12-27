@@ -42,6 +42,7 @@ export interface ArchivePlatformOps {
   rename?: (oldPath: string, newPath: string) => Promise<void>;
   unlink?: (path: string) => Promise<void>;
   mkdir?: (path: string, options: { recursive: boolean; mode?: number }) => Promise<string | undefined>;
+  streamCopy?: (sourcePath: string, destinationPath: string, flags: "r+" | "wx") => Promise<void>;
   tempRoot?: string;
 }
 
@@ -147,7 +148,9 @@ export async function preparePrivateStagingDir(params: {
   if (!isInsideOrEqual(params.resolvedOutputDir, sourceCandidate, platform)) {
     candidates.push({ kind: "source", root: sourceCandidate });
   }
-  candidates.push({ kind: "temp" });
+  if (!isInsideOrEqual(params.resolvedOutputDir, baseTemp, platform)) {
+    candidates.push({ kind: "temp" });
+  }
 
   let lastError: unknown;
   for (const candidate of candidates) {
@@ -165,16 +168,18 @@ export async function preparePrivateStagingDir(params: {
         const resolved = await resolveSafeUserTempStagingRoot(platform, baseTemp);
         parentRoot = resolved.root;
         if (resolved.isDedicated) dedicatedParent = parentRoot;
+        if (isInsideOrEqual(params.resolvedOutputDir, parentRoot, platform)) {
+          if (dedicatedParent) {
+            await rm(dedicatedParent, { recursive: true, force: true }).catch(() => {});
+          }
+          continue;
+        }
         if (platform === "win32") {
           await mkdirFn(parentRoot, { recursive: true, mode: 0o700 });
         }
         if (!resolved.isDedicated) {
           await cleanupStaleStagingDirs(parentRoot, { minAgeMs: SHARED_TEMP_STALE_MS }).catch(() => {});
         }
-      }
-
-      if (isInsideOrEqual(params.resolvedOutputDir, parentRoot, platform)) {
-        continue;
       }
 
       const stagingDir = join(parentRoot, `.staging-${randomUUID()}`);
@@ -360,6 +365,14 @@ export async function publishArchiveFile(
     ops?.unlink
       ? ops.unlink(target).catch(() => {})
       : unlinkWithRetry(target, { platform }).catch(() => {});
+  const streamCopy =
+    ops?.streamCopy ??
+    (async (src: string, dst: string, flags: "r+" | "wx") => {
+      await pipeline(
+        createReadStream(src),
+        createWriteStream(dst, flags === "wx" ? { flags, mode: 0o600 } : { flags }),
+      );
+    });
 
   if (platform === "win32") {
     // Tier 1: Same-volume NTFS hard link (O(1), atomic non-overwrite, keeps private ACL).
@@ -378,10 +391,7 @@ export async function publishArchiveFile(
     try {
       winPrivate(destinationTarGzPath, "archive");
       createdPrivateTarget = true;
-      await pipeline(
-        createReadStream(tempPath),
-        createWriteStream(destinationTarGzPath, { flags: "r+" }),
-      );
+      await streamCopy(tempPath, destinationTarGzPath, "r+");
       return { storageAclProtected: true };
     } catch (aclOrStreamErr) {
       if (createdPrivateTarget) {
@@ -397,10 +407,7 @@ export async function publishArchiveFile(
 
     // Tier 3: Non-NTFS / SMB volume without NTFS ACL support — exclusive non-overwrite stream.
     try {
-      await pipeline(
-        createReadStream(tempPath),
-        createWriteStream(destinationTarGzPath, { flags: "wx", mode: 0o600 }),
-      );
+      await streamCopy(tempPath, destinationTarGzPath, "wx");
       return {
         storageAclProtected: false,
         securityNotice: NON_NTFS_SECURITY_NOTICE,

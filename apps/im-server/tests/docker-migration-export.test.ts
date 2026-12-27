@@ -478,6 +478,129 @@ it("maps Windows private exit codes and handles 3-tier Windows publish, staging 
       }),
     ).rejects.toMatchObject({ code: "EEXIST" });
     expect(await readFile(existingTarget, "utf8")).toBe("precious-existing-archive");
+
+    // 7. Staging ENOSPC must NOT fall back to tempRoot and must immediately map to 507 disk_space_exhausted.
+    let stagingWinPrivateCalls = 0;
+    await expect(
+      exportDockerMigrationArchive({
+        sourceDbPath: seeded.dbPath,
+        outputDir: join(root, "enospc-staging-out"),
+        adminUsername: "founder",
+        adminPassword: "StrongPassword123!",
+        publicUrl: "https://im.team.example.com",
+        platformOps: {
+          platform: "win32",
+          tempRoot: altTempRoot,
+          createWindowsPrivate: () => {
+            stagingWinPrivateCalls += 1;
+            throw Object.assign(new Error("Windows disk full"), { code: "ENOSPC" });
+          },
+        },
+      }),
+    ).rejects.toMatchObject({ status: 507, errorCode: "disk_space_exhausted" });
+    expect(stagingWinPrivateCalls).toBe(1);
+
+    // 8. Read-only (EROFS) sourceDbDir staging candidate falls back cleanly to tempRoot.
+    let erofsStagingDir = "";
+    const erofsOutDir = join(root, "erofs-fallback-out");
+    const erofsRes = await exportDockerMigrationArchive({
+      sourceDbPath: seeded.dbPath,
+      outputDir: erofsOutDir,
+      adminUsername: "founder",
+      adminPassword: "StrongPassword123!",
+      publicUrl: "https://im.team.example.com",
+      onBeforeArchive({ stagingDir }) {
+        erofsStagingDir = stagingDir;
+      },
+      platformOps: {
+        tempRoot: altTempRoot,
+        mkdir: async (dirPath, opts) => {
+          if (dirPath.startsWith(seeded.soloDataDir)) {
+            throw Object.assign(new Error("read-only filesystem"), { code: "EROFS" });
+          }
+          return await mkdir(dirPath, opts);
+        },
+      },
+    });
+    expect(erofsStagingDir.startsWith(altTempRoot)).toBe(true);
+    expect(existsSync(erofsRes.archive_path)).toBe(true);
+
+    // 9. Mid-stream ENOSPC in Tier 2 (r+) and Tier 3 (wx) unlinks partial destination file and maps to 507.
+    const tier2EnospcOut = join(root, "tier2-enospc-out");
+    await expect(
+      exportDockerMigrationArchive({
+        sourceDbPath: seeded.dbPath,
+        outputDir: tier2EnospcOut,
+        adminUsername: "founder",
+        adminPassword: "StrongPassword123!",
+        publicUrl: "https://im.team.example.com",
+        platformOps: {
+          platform: "win32",
+          tempRoot: altTempRoot,
+          createWindowsPrivate: makeFakeWinExport(),
+          link: async () => {
+            throw Object.assign(new Error("cross-device"), { code: "EXDEV" });
+          },
+          streamCopy: async (_src, dst) => {
+            await writeFile(dst, "partial-tier2");
+            throw Object.assign(new Error("no space left on device"), { code: "ENOSPC" });
+          },
+        },
+      }),
+    ).rejects.toMatchObject({ status: 507, errorCode: "disk_space_exhausted" });
+    expect(await readdir(tier2EnospcOut)).toEqual([]);
+
+    const tier3EnospcOut = join(root, "tier3-enospc-out");
+    await expect(
+      exportDockerMigrationArchive({
+        sourceDbPath: seeded.dbPath,
+        outputDir: tier3EnospcOut,
+        adminUsername: "founder",
+        adminPassword: "StrongPassword123!",
+        publicUrl: "https://im.team.example.com",
+        platformOps: {
+          platform: "win32",
+          tempRoot: altTempRoot,
+          createWindowsPrivate: (p, kind) => {
+            if (kind === "archive") {
+              throw Object.assign(new Error("non-ntfs"), { code: "EACLUNSUPPORTED" });
+            }
+            makeFakeWinExport()(p, kind);
+          },
+          link: async () => {
+            throw Object.assign(new Error("hardlink unsupported"), { code: "ENOSYS" });
+          },
+          streamCopy: async (_src, dst) => {
+            await writeFile(dst, "partial-tier3");
+            throw Object.assign(new Error("no space left on device"), { code: "ENOSPC" });
+          },
+        },
+      }),
+    ).rejects.toMatchObject({ status: 507, errorCode: "disk_space_exhausted" });
+    expect(await readdir(tier3EnospcOut)).toEqual([]);
+
+    // 10. When outputDir contains tempRoot and sourceDbDir is read-only, temp candidate is skipped BEFORE mkdir/mkdtemp!
+    const tempOverlapOut = join(root, "temp-overlap-out");
+    await mkdir(tempOverlapOut, { recursive: true });
+    await expect(
+      exportDockerMigrationArchive({
+        sourceDbPath: seeded.dbPath,
+        outputDir: tempOverlapOut,
+        adminUsername: "founder",
+        adminPassword: "StrongPassword123!",
+        publicUrl: "https://im.team.example.com",
+        platformOps: {
+          tempRoot: tempOverlapOut,
+          mkdir: async (dirPath, opts) => {
+            if (dirPath.startsWith(seeded.soloDataDir)) {
+              throw Object.assign(new Error("read-only filesystem"), { code: "EROFS" });
+            }
+            return await mkdir(dirPath, opts);
+          },
+        },
+      }),
+    ).rejects.toMatchObject({ code: "EROFS" });
+    expect(await readdir(tempOverlapOut)).toEqual([]);
   } finally {
     seeded.db.close();
     await rm(root, { recursive: true, force: true });
