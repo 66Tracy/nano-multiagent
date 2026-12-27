@@ -23,3 +23,15 @@
 - **`R1-W4`（WARNING）**：关键旅程录屏填「不录」与可见多分支 UI 交互不相称。
   - **处置**：已改为在隔离 Desktop `--headless-host` 宿主 `1440×900` 视口录制完整关键旅程并自看交付。
 - **`R1-R1` / `R1-R2` / `R1-R3`（Recommendations）**：全部采纳——中英文错误码文案映射、`#[must_use]` 标注 `StopManagedNodeOutcome`、纳入 `apps/node/tests/lifecycle.test.ts`。
+
+## Round 2
+
+- **审查提交**：`0db0b3627f34f81dd13687c6ee0d81a49c2dc5dc`
+- **审查者**：Independent Design Reviewer (`b77799cc-579f-43a4-a58b-cc1e3db401b6`)
+- **结论**：`Changes Requested`（`0 CRITICAL / 1 WARNING / 1 Recommendation`；Round 1 全部 3 CRITICAL + 4 WARNING 均已关闭）
+
+### 问题与修订响应
+
+- **`R2-W1`（WARNING）**：Runbook 中隔离宿主文件布局与健康检查命令有误（真实状态文件为 `<tmp_root>/desktop/host-state.json`，健康检查为带 `X-Crewden-Reload-Token` 请求 `/desktop/internal/status`，Playwright 入口为 `/desktop/bootstrap?nonce=<boot_nonce>&next=/chat`）。
+  - **处置**：已按源码精确修正 `design.md` `Runbook for Reviewer`。
+- **`R2-R1`（Recommendation）**：已将 `apps/desktop/src/local_im.rs`、`apps/desktop/src/updater/solo.rs`、`apps/desktop/src/updater/activation.rs` 补入 `M1` 范围列。
