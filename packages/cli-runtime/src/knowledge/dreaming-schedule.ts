@@ -319,21 +319,21 @@ export function resolveColdDreamingSchedule(
   if (
     snapshot
     && (
-      snapshot.lastCompletedCycle !== undefined
-      || snapshot.lastConsolidatedCycle !== undefined
+      Boolean(snapshot.lastCompletedCycle)
+      || Boolean(snapshot.lastConsolidatedCycle)
       || snapshot.lastSuccessAutomatic !== undefined
     )
   ) {
     const fallbackCycle = snapshot.lastSuccessAutomatic !== undefined
       ? cycleSlotKey(snapshot.lastSuccessAutomatic, options.timeZone, options.anchorHour)
       : undefined;
-    const lastCompletedCycle = snapshot.lastCompletedCycle ?? fallbackCycle;
-    const lastConsolidatedCycle = snapshot.lastConsolidatedCycle ?? lastCompletedCycle;
+    const lastCompletedCycle = snapshot.lastCompletedCycle || snapshot.lastConsolidatedCycle || fallbackCycle;
+    const lastConsolidatedCycle = snapshot.lastConsolidatedCycle || lastCompletedCycle;
     return {
       activationAt: snapshot.lastSuccessAutomatic ?? options.nowMs,
       ...(snapshot.lastSuccessAutomatic !== undefined ? { lastSuccessAutomatic: snapshot.lastSuccessAutomatic } : {}),
-      ...(lastCompletedCycle !== undefined ? { lastCompletedCycle } : {}),
-      ...(lastConsolidatedCycle !== undefined ? { lastConsolidatedCycle } : {}),
+      ...(lastCompletedCycle ? { lastCompletedCycle } : {}),
+      ...(lastConsolidatedCycle ? { lastConsolidatedCycle } : {}),
     };
   }
   const dayZeroCycle = cycleSlotKey(options.nowMs, options.timeZone, options.anchorHour);

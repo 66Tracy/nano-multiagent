@@ -135,10 +135,16 @@ describe('Unit 2: Windows memory CRLF, dirty retention, cold Dreaming handoff, a
       integratedTaskContextIds: ['task-1'],
     };
 
-    // Pure schedule helper checks: cold with history vs day-0 empty snapshot.
+    // Pure schedule helper checks: cold with history, consolidated-only, and day-0 empty snapshot.
     const coldWithHistory = resolveColdDreamingSchedule(incomingMissed, { nowMs, timeZone: 'UTC', anchorHour: 3 });
     expect(coldWithHistory.lastCompletedCycle).toBe('2026-12-25');
     expect(coldWithHistory.lastConsolidatedCycle).toBe('2026-12-25');
+    const coldConsolidatedOnly = resolveColdDreamingSchedule(
+      { lastConsolidatedCycle: '2026-12-25' },
+      { nowMs, timeZone: 'UTC', anchorHour: 3 },
+    );
+    expect(coldConsolidatedOnly.lastCompletedCycle).toBe('2026-12-25');
+    expect(coldConsolidatedOnly.lastConsolidatedCycle).toBe('2026-12-25');
     const coldEmpty = resolveColdDreamingSchedule({}, { nowMs, timeZone: 'UTC', anchorHour: 3 });
     expect(coldEmpty.lastCompletedCycle).toBe('2026-12-26');
 

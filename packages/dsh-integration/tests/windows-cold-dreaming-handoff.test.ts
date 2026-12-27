@@ -82,5 +82,21 @@ describe('Unit 2: DSH cold Dreaming handoff does not fabricate current-cycle com
     const exported3 = await f3.dreaming.exportHandoff('a');
     expect(exported3?.lastCompletedCycle).toBe('2026-12-26');
     expect(exported3?.lastConsolidatedCycle).toBe('2026-12-26');
+
+    // Case D: Concurrent cold importHandoff calls never drop the second snapshot due to TOCTOU.
+    const f4 = await makeDreamingWatchdogFixture(cleanups, { now: () => nowMs, timeZone: 'UTC' });
+    await Promise.all([
+      f4.dreaming.importHandoff('a', missedSnapshot),
+      f4.dreaming.importHandoff('a', {
+        lastCompletedCycle: '2026-12-25',
+        lastConsolidatedCycle: '2026-12-25',
+        integratedTaskContextIds: ['task-concurrent'],
+      }),
+    ]);
+    const exported4 = await f4.dreaming.exportHandoff('a');
+    expect(exported4?.lastCompletedCycle).toBe('2026-12-25');
+    expect(exported4?.integratedTaskContextIds).toEqual(
+      expect.arrayContaining(['task-missed', 'task-concurrent']),
+    );
   });
 });

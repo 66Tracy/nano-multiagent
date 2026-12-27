@@ -311,8 +311,9 @@ export class Dreaming {
   async importHandoff(agentId: string, snapshot: DreamingHandoffSnapshot): Promise<{ merged: boolean }> {
     const config = this.configuration(agentId);
     if (!config) return { merged: false };
-    const existing = this.owners.has(agentId) ? await this.owner(config) : await this.ownerState(agentId);
-    if (!existing) {
+    // Branch synchronously on `this.owners.has(agentId)` so no concurrent caller can race into
+    // `owner()` between an async pre-check and `this.owners.set(...)`.
+    if (!this.owners.has(agentId)) {
       await this.owner(config, snapshot);
       return { merged: true };
     }
@@ -347,7 +348,9 @@ export class Dreaming {
     }
     return undefined;
   }
-  private async readColdHandoff(agentHome: string | undefined): Promise<DreamingHandoffSnapshot | undefined> {
+  private async readColdHandoff(
+    agentHome: string | undefined,
+  ): Promise<{ path: string; snapshot: DreamingHandoffSnapshot } | undefined> {
     if (!agentHome) return undefined;
     const handoffPath = join(agentHome, 'maintenance/dreaming-handoff.json');
     let parsed: DreamingHandoffSnapshot | undefined;
@@ -357,16 +360,7 @@ export class Dreaming {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
       throw error;
     }
-    await rm(handoffPath, { force: true }).catch(() => {});
-    return parsed && typeof parsed === 'object' ? parsed : undefined;
-  }
-  private async consumeColdHandoff(agentHome: string | undefined, owner: DreamingOwner): Promise<boolean> {
-    const parsed = await this.readColdHandoff(agentHome);
-    if (!parsed) return false;
-    const merged = mergeDreamingScheduleHandoff(owner, parsed);
-    Object.assign(owner, merged);
-    if (merged.retryAt === undefined) delete owner.retryAt;
-    return true;
+    return parsed && typeof parsed === 'object' ? { path: handoffPath, snapshot: parsed } : undefined;
   }
   private async owner(config: AgentConfiguration, incomingHandoff?: DreamingHandoffSnapshot): Promise<DreamingOwner> {
     const existing = this.owners.get(config.agentId); if (existing) return existing;
@@ -385,14 +379,16 @@ export class Dreaming {
           dirtyOwner = true;
         }
         const agentHome = await this.resolveAgentHome(config);
-        if (await this.consumeColdHandoff(agentHome, saved)) dirtyOwner = true;
-        if (incomingHandoff) {
-          const merged = mergeDreamingScheduleHandoff(saved, incomingHandoff);
+        const coldDisk = await this.readColdHandoff(agentHome);
+        for (const handoff of [coldDisk?.snapshot, incomingHandoff]) {
+          if (!handoff) continue;
+          const merged = mergeDreamingScheduleHandoff(saved, handoff);
           Object.assign(saved, merged);
           if (merged.retryAt === undefined) delete saved.retryAt;
           dirtyOwner = true;
         }
         if (dirtyOwner) await table.put(key(config.agentId), saved);
+        if (coldDisk) await rm(coldDisk.path, { force: true }).catch(() => {});
         return saved;
       }
       const agentHome = await this.resolveAgentHome(config);
@@ -401,7 +397,8 @@ export class Dreaming {
         try { imported = JSON.parse(await readFile(join(agentHome, 'maintenance/dreaming-state.json'), 'utf8')) as DreamingOwner; }
         catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
       }
-      const coldDiskHandoff = await this.readColdHandoff(agentHome);
+      const coldDisk = await this.readColdHandoff(agentHome);
+      const coldDiskHandoff = coldDisk?.snapshot;
       const nowMs = this.now();
       let owner: DreamingOwner;
       if (imported) {
@@ -422,7 +419,7 @@ export class Dreaming {
         };
       } else {
         const hasHistory = (s?: DreamingHandoffSnapshot) => Boolean(
-          s && (s.lastCompletedCycle !== undefined || s.lastConsolidatedCycle !== undefined || s.lastSuccessAutomatic !== undefined),
+          s && (Boolean(s.lastCompletedCycle) || Boolean(s.lastConsolidatedCycle) || s.lastSuccessAutomatic !== undefined),
         );
         const seedSnapshot = hasHistory(incomingHandoff) ? incomingHandoff : coldDiskHandoff;
         const schedule = resolveColdDreamingSchedule(seedSnapshot, { nowMs, timeZone: tz, anchorHour });
@@ -444,7 +441,9 @@ export class Dreaming {
         Object.assign(owner, merged);
         if (merged.retryAt === undefined) delete owner.retryAt;
       }
-      await table.put(key(config.agentId), owner); return owner;
+      await table.put(key(config.agentId), owner);
+      if (coldDisk) await rm(coldDisk.path, { force: true }).catch(() => {});
+      return owner;
     })();
     this.owners.set(config.agentId, promise);
     try { return await promise; } catch (error) { this.owners.delete(config.agentId); throw error; }
