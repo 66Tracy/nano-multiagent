@@ -364,17 +364,30 @@ async function serveStdio(path: string, mode: 'parent' | 'computer' | 'tools' | 
   }
 }
 
-function isDirectEntrypoint(argv1: string | undefined, metaUrl: string): boolean {
+/** Check whether `argv1` targets this module, expanding Windows 8.3 short paths and junctions via `realpathSync.native`. */
+export function isDirectEntrypoint(
+  argv1: string | undefined,
+  metaUrl: string,
+  platform: NodeJS.Platform = process.platform,
+  resolveNativePath: (target: string) => string = target => (realpathSync.native ?? realpathSync)(target),
+): boolean {
   if (!argv1) return false;
   const canonical = (target: string) => {
     const resolved = (() => {
       try {
-        return realpathSync(target);
+        return resolveNativePath(target);
       } catch {
-        return resolve(target);
+        try {
+          return realpathSync(target);
+        } catch {
+          return resolve(target);
+        }
       }
     })();
-    return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+    if (platform === 'win32') {
+      return resolved.replace(/^\\\\\?\\/, '').replaceAll('/', '\\').toLowerCase();
+    }
+    return resolved;
   };
   return canonical(argv1) === canonical(fileURLToPath(metaUrl));
 }

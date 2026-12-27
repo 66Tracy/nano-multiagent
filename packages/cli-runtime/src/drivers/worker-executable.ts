@@ -1,10 +1,7 @@
 import { createHash } from 'node:crypto';
-import { realpathSync } from 'node:fs';
 import { access, constants, stat } from 'node:fs/promises';
-import { delimiter, isAbsolute, join, resolve, win32 } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { delimiter, isAbsolute, resolve, win32 } from 'node:path';
 import type { ResolvedAcpWorkerLaunchConfig } from '@nano/product-contracts';
-import { sameCanonicalPath } from '../knowledge/role-document.js';
 
 const WINDOWS_EXTENSIONS = ['.exe', '.cmd', '.bat'] as const;
 
@@ -156,22 +153,4 @@ export function acpWorkerConfigFingerprint(launch: ResolvedAcpWorkerLaunchConfig
       }),
     )
     .digest('hex');
-}
-
-/** Check whether `argv1` points to the same script as `metaUrl`, tolerating Windows junctions/8.3/casing. */
-export function isDirectEntrypoint(
-  argv1: string | undefined,
-  metaUrl: string,
-  platform: NodeJS.Platform = process.platform,
-): boolean {
-  if (!argv1) return false;
-  const selfPath = fileURLToPath(metaUrl);
-  const canonical = (target: string) => {
-    try {
-      return realpathSync(target);
-    } catch {
-      return resolve(target);
-    }
-  };
-  return sameCanonicalPath(canonical(argv1), canonical(selfPath), platform);
 }

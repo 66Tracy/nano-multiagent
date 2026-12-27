@@ -68,12 +68,15 @@ const MCP_WINDOWS_DEFAULT_ENV_KEYS = new Set([
   'LOCALAPPDATA',
   'PATH',
   'PROCESSOR_ARCHITECTURE',
+  'PROGRAMDATA',
+  'PROGRAMFILES',
+  'PROGRAMFILES(X86)',
+  'PROGRAMW6432',
   'SYSTEMDRIVE',
   'SYSTEMROOT',
   'TEMP',
   'USERNAME',
   'USERPROFILE',
-  'PROGRAMFILES',
   'COMSPEC',
   'PATHEXT',
   'WINDIR',
@@ -141,15 +144,32 @@ export function buildDynamicMcpStdioEnv(
   return env;
 }
 
-async function closeMcpClientAndTree(
-  client: Client,
-  transport: StreamableHTTPClientTransport | StdioClientTransport,
+/**
+ * Close a dynamic MCP client and, on Windows, terminate the stdio process tree FIRST while the
+ * root `cmd.exe`/shim PID is still alive so `taskkill /T` can reap grandchild `node.exe` workers.
+ *
+ * Args:
+ *   client: MCP client instance to close.
+ *   transport: Underlying HTTP or stdio transport.
+ *   options: Optional platform and tree-terminator overrides for deterministic tests.
+ */
+export async function closeMcpClientAndTree(
+  client: Pick<Client, 'close'>,
+  transport: StreamableHTTPClientTransport | StdioClientTransport | { pid?: number | null },
+  options: {
+    platform?: NodeJS.Platform;
+    terminateTree?: (pid: number) => Promise<void>;
+  } = {},
 ): Promise<void> {
-  const pid = transport instanceof StdioClientTransport ? transport.pid : null;
-  await client.close().catch(() => {});
-  if (process.platform === 'win32' && typeof pid === 'number' && pid > 0) {
-    await terminateRuntimeTree(pid).catch(() => {});
+  const platform = options.platform ?? process.platform;
+  const terminate = options.terminateTree ?? terminateRuntimeTree;
+  const pid = transport instanceof StdioClientTransport
+    ? transport.pid
+    : (typeof (transport as { pid?: unknown }).pid === 'number' ? (transport as { pid: number }).pid : null);
+  if (platform === 'win32' && typeof pid === 'number' && pid > 0) {
+    await terminate(pid).catch(() => {});
   }
+  await client.close().catch(() => {});
 }
 
 function mountKey(agentId: string, serverName: string): string {
