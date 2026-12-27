@@ -105,6 +105,7 @@ export class HostEventLedger {
     if (!lstatSync(path, {throwIfNoEntry:false})) return [];
     const db = new DatabaseSync(path, {readOnly:true});
     try {
+      db.exec('PRAGMA busy_timeout = 5000;');
       const rows = db.prepare('SELECT session_id FROM sessions WHERE agent_id=? UNION SELECT child_session_id FROM dreaming_runs WHERE agent_id=?').all(agentId, agentId);
       return rows.map(row => String(row.session_id));
     } finally { db.close(); }
@@ -115,6 +116,7 @@ export class HostEventLedger {
     this.dbPath = join(agentHome, 'cli-ledger.sqlite3');
     this.db = new DatabaseSync(this.dbPath);
     this.db.exec(`
+      PRAGMA busy_timeout = 5000;
       PRAGMA journal_mode = WAL;
       CREATE TABLE IF NOT EXISTS sessions (
         session_id TEXT PRIMARY KEY,

@@ -1,10 +1,11 @@
-import { lstat, mkdir, open, readdir, realpath, rename, rm } from 'node:fs/promises';
+import { lstat, mkdir, open, readdir, realpath, rm } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import type { Context } from '@deepseek-ai/cordis';
 import { SESSION_FORMAT_VERSION, SessionId, type SessionHeader } from '@deepseek-ai/dsh-session/types';
 import { name as jsonlPersistenceName, type Config as JsonlPersistenceConfig } from '@deepseek-ai/dsh-session-persistence-jsonl';
 import { defineDomain, domainTable } from '@deepseek-ai/dsh-storage-domain';
 import { z } from 'zod';
+import { renameWithRetry, WINDOWS_RM_RETRY_OPTIONS } from './fs-retry.js';
 import type { SessionBinding } from './index.js';
 
 const retirement = z.object({ revision: z.number().int(), sessionIds: z.array(z.string()) });
@@ -281,7 +282,7 @@ export class SessionDeletion {
           for (const {name} of artifacts) {
             const staged = join(staging, `${id}-${name}`);
             if (await witness(staged) !== undefined) throw new Error(`Duplicate staged session artifact: ${id}`);
-            await rename(join(directory, name), staged);
+            await renameWithRetry(join(directory, name), staged);
           }
           if (artifacts.length) await Promise.all([syncDirectory(directory), syncDirectory(staging), syncDirectory(dirname(staging))]);
         } finally { await lease.release(); }
@@ -291,7 +292,7 @@ export class SessionDeletion {
       if (await this.storage.stat(sessionId)) throw new Error(`Native session still exists: ${id}`);
     }
     await this.removeProjectionFiles(ids);
-    await rm(staging, { recursive: true, force: true });
+    await rm(staging, WINDOWS_RM_RETRY_OPTIONS);
     await syncDirectory(dirname(staging)).catch(error => { if (error.code !== 'ENOENT') throw error; });
     const reviewers = (await this.state).table('reviewers');
     for (const id of ids) await reviewers.delete(id);
@@ -352,7 +353,7 @@ export class SessionDeletion {
       const id = /^(.*?)\.json(?:\.bak\..+)?$/.exec(record.name)?.[1];
       if (id && ids.has(id)) {
         if (!record.isFile()) throw new Error('Unexpected projection cache file type');
-        await rm(join(storage, record.name), { force: true });
+        await rm(join(storage, record.name), { force: true, maxRetries: 6, retryDelay: 50 });
       }
     }
   }
