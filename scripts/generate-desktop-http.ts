@@ -46,6 +46,7 @@ const handlers = {
   localProbeWorkers: 'handle_local_probe_workers',
   localRefreshWorkers: 'handle_local_refresh_workers', localProbeAcpWorker: 'handle_local_probe_acp_worker', localUpsertAcpWorker: 'handle_local_upsert_acp_worker', localDeleteAcpWorker: 'handle_local_delete_acp_worker', localBrowser: 'handle_local_browser', localConnect: 'handle_local_connect', localLifecycle: 'handle_local_lifecycle',
   localConfig: 'handle_local_config', workspaceOpen: 'handle_workspace_open',
+  workspacePickDirectory: 'directory_picker::handle_workspace_pick_directory',
   workspaceFileMeta: 'handle_workspace_file_meta', workspaceFileRead: 'handle_workspace_file_read',
   workspaceHtmlPreview: 'handle_workspace_html_preview', trajectoryPrepare: 'handle_local_trajectory_prepare',
   trajectorySocket: 'handle_local_trajectory_ws', workPrepare: 'handle_local_work_prepare', workSocket: 'handle_local_work_ws',
@@ -93,7 +94,7 @@ const clients = [
   ...(['bootstrap','internalStatus','internalDeepLink','internalShutdown','seedRetry','soloRetry','switchServer','dismissPendingServer','context',
     'authLogin','authRegister','authSetup','authPairRedeem','authRefresh','authLogout'] as const).map(op => constant(op, desktopHttp[op])),
   ...(['displayUpdatePrefs','usagePreference','setUsagePreference','usageEvent','networkProxy','updateNetworkProxy','soloNetwork','updateSoloNetwork','workspaces','manageWorkspaces','soloDockerExport','soloDockerExportReveal',
-    'localSoloAssets','localImportSoloModels','localCloneSoloAgent','openDesktopPermissions','workspaceFileMeta','workspaceFileRead','workspaceHtmlPreview','workPrepare',
+    'localSoloAssets','localImportSoloModels','localCloneSoloAgent','openDesktopPermissions','workspacePickDirectory','workspaceFileMeta','workspaceFileRead','workspaceHtmlPreview','workPrepare',
     'imageViewerOpen','imageViewerState','imageViewerInvalidate',
     'sidebarBootstrap','sidebarUpdatePrefs','sidebarEventsPrepare','sidebarBrowserOpen','sidebarBrowserAction','sidebarBrowserSnapshot','sidebarBrowserSnapshotBytes','sidebarBrowserDownloadAction','sidebarRecentDelete','sidebarConversationClose','sidebarTerminalCreate','sidebarTerminalStatus','sidebarTerminalClose'] as const).map(op => constant(op, desktopHttp[op], true)),
 ];

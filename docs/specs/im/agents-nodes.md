@@ -287,9 +287,7 @@ IM 进程**绝不**直读 gateway 侧 workspace 文件（IM 与 gateway 可跨�
 
 前端在节点下创建 Agent(`POST /im/v1/nodes/{node_id}/agents`):IM 校验该节点已绑定、归属当前
 owner；经网关 `agent.create` 由节点分配或校验 workspace root，成功回传 canonical
-`workspace_root` 与 `workspace_is_default` 后 IM 才持久化 `AgentProfile`。创建页初态告知默认自动分配，有模板和非空 Agent ID 时直接展示目标 Gateway 返回的真实默认路径，无需展开；用户不修改时不发送该展示路径。用户点击「自定义路径」
-后，页面原地显示预填该默认路径的自定义输入框，只有编辑态的非空输入才作为 custom root 原样发给
-Gateway。未知节点在 owner 门禁处 404，重复 `agent_id` 409。
+`workspace_root` 与 `workspace_is_default` 后 IM 才持久化 `AgentProfile`。创建页初态告知默认自动分配，有模板和非空 Agent ID 时直接展示目标 Gateway 返回的真实默认路径，无需展开；用户不修改时不发送该展示路径。在 Web、iOS、Desktop 远端节点或不支持原生目录选择的旧版 Desktop 壳中，用户点击「自定义路径」后页面原地显示预填该默认路径的自定义输入框，只有编辑态的非空输入才作为 custom root 原样发给 Gateway；在支持 `directoryPicker` 能力的 Crewden Desktop 且目标节点为本机节点时，默认态提供「选择文件夹…」一键呼出操作系统原生目录选择窗口（取消保留默认态），选定后进入自定义态回填规范化绝对路径并保留可编辑输入框与「重新选择…」「使用默认路径」，未手动改写前原地展示温和提示并直接携带 `confirm_existing_workspace: true` 一次提交完成创建，手动改写后则恢复既有已有目录二次确认，切换节点时自动重置自定义路径与确认态。未知节点在 owner 门禁处 404，重复 `agent_id` 409。
 
 IM 为每个尚未落 profile 的创建请求先持久化一个仅限该请求的 `create_operation_id`，并把它随
 `agent.create` 发送给目标 Gateway。Gateway 仅把已持久化的 operation id 写入新 Agent 本地配置，
@@ -311,12 +309,21 @@ operation-id 广告都不是可认领证据；任意一次正常 profile 更新�
 - **THEN** 不显示模式选择器，最终创建请求使用全局模式
 
 #### Scenario: 创建页显示真实默认路径并原地编辑
-- **GIVEN** 当前 owner 选中在线节点 `node-1` 并填写 Agent ID A
+- **GIVEN** 当前 owner 在非本机原生目录选择场景（Web、iOS、Desktop 选中远端节点，或不支持原生目录选择的旧版 Desktop 壳）选中在线节点 `node-1` 并填写 Agent ID A
 - **WHEN** 页面取得节点能力
 - **THEN** Workspace 区直接显示 `default_workspace_template` 以 A 展开的真实默认路径，不显示默认/自定义
   模式选择器、重复节点 ID 或重复 outcome 文案
 - **WHEN** 用户点击「自定义路径」
 - **THEN** 原地显示自动聚焦的自定义路径输入框，且初始值为该 ID 对应的默认路径
+
+#### Scenario: Desktop 为本机节点一键唤起原生目录选择器并一次创建已有目录
+- **GIVEN** 用户在支持 `directoryPicker` 能力的 Crewden Desktop（macOS 或 Windows）打开新建 Agent 页面，且当前选中的目标节点为本机节点
+- **WHEN** 用户在默认态点击「选择文件夹…」并在系统原生目录选择窗口中取消
+- **THEN** 工作区保持默认自动创建态且不显示错误提示，已填身份信息保留
+- **WHEN** 用户点击「选择文件夹…」并在系统原生窗口选定本机文件夹 P 后直接点击「创建 Agent」
+- **THEN** 页面切入自定义态并回填规范化路径 P，保留可编辑输入框及「重新选择…」「使用默认路径」，原地展示温和提示（不覆盖已有文件、助手后续可读写此目录文件）而不要求先拦截勾选，一次提交即完成创建
+- **WHEN** 用户在原生选定 P 后手动改写输入框内容，或将目标节点切换为另一台电脑
+- **THEN** 手动改写立即撤销原生免拦截确认（指向已有目录时按既有流程触发二次勾选确认）；切换节点时工作区自动重置为目标节点的默认自动分配，不将本机路径带入远端节点
 
 #### Scenario: 在已知节点创建返回带 node_id+workspace_root 的配置
 - **GIVEN** 当前 owner 名下一个已知节点 `node-1`
@@ -331,7 +338,7 @@ operation-id 广告都不是可认领证据；任意一次正常 profile 更新�
 #### Scenario: 自定义路径由节点校验并在已有目录前确认
 - **WHEN** P 的父目录不存在或不可用，或 P 存在但不是目录
 - **THEN** 不创建 AgentProfile，页面在路径字段说明 Gateway 返回的稳定错误原因
-- **WHEN** P 是已有目录
+- **WHEN** 用户通过手动输入或手动改写指定路径 P 且 P 是已有目录
 - **THEN** 第一次提交不创建并明确提醒；用户确认后才创建，且不覆盖已有文件
 - **AND** 同一节点的多个 Agent 可共享同一 canonical workspace 目录（各自状态隔离在独立 `~/.nanoassistant/agents/<agentId>/`），不再按 workspace 唯一性拦截创建
 

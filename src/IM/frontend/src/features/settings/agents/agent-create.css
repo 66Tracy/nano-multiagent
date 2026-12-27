@@ -50,4 +50,5 @@
   background:none; padding:5px 0; cursor:pointer;
 }
 .create-workspace-choice button:hover { text-decoration:underline; }
+.create-workspace-choice button:disabled { opacity:0.6; cursor:wait; text-decoration:none; }
 .create-workspace-choice code { flex-basis:100%; overflow-wrap:anywhere; font-size:13px; line-height:1.65; }

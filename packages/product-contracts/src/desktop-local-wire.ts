@@ -209,6 +209,7 @@ export type DesktopSoloStartupState = z.output<typeof desktopSoloStartupStates>;
 export const desktopDisplayZoomPercent = int.min(80).max(150);
 export const desktopShellCapabilities = z.object({
   imageViewer: bool.optional(),
+  directoryPicker: bool.optional(),
 });
 export type DesktopShellCapabilities = z.output<typeof desktopShellCapabilities>;
 export const desktopBootGlobal = '__CREWDEN_DESKTOP__';

@@ -2,6 +2,7 @@ pub mod generated_desktop_local;
 use crate::generated_desktop_local::LocalAdminCommand;
 pub mod autostart;
 pub mod config;
+pub mod directory_picker;
 pub mod display_zoom;
 mod file_io;
 mod image_viewer_window;

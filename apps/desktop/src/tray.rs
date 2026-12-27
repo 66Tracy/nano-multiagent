@@ -890,6 +890,21 @@ impl DesktopUiBridge for TauriUiCoordinator {
             crate::image_viewer_window::close_image_viewer_window(&app_clone);
         });
     }
+
+    fn pick_directory(
+        &self,
+        initial_dir: Option<std::path::PathBuf>,
+        title: Option<String>,
+        guard: crate::directory_picker::PickerGuard,
+    ) -> tokio::sync::oneshot::Receiver<Result<Option<std::path::PathBuf>, String>> {
+        let Some(app) = self.app_handle.lock().unwrap().clone() else {
+            drop(guard);
+            let (tx, rx) = tokio::sync::oneshot::channel();
+            let _ = tx.send(Err("Desktop app handle is not ready".to_string()));
+            return rx;
+        };
+        crate::directory_picker::open_native_directory_picker(&app, initial_dir, title, guard)
+    }
 }
 
 pub fn install_system_tray(

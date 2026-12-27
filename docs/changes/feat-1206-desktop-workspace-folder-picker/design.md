@@ -4,6 +4,8 @@
 
 ## Changelog
 
+- 2026-12-28 (M1): 变基至最新 `origin/develop`（`32d57427c`，其中 `feat-1204` 已占用 macOS `9` / Windows `10`），本单 `shell_protocol` 同步调整为 macOS `9 -> 10`、Windows `10 -> 11`，其余设计与接口保持不变。
+
 ## 现状分析
 
 ### 涉及范围

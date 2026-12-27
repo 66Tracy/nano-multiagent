@@ -1,10 +1,10 @@
 {
   "platforms": {
     "desktop-darwin-arm64": {
-      "shell_protocol": 9
+      "shell_protocol": 10
     },
     "desktop-win32-x64": {
-      "shell_protocol": 10
+      "shell_protocol": 11
     }
   },
   "optional_capabilities": {
@@ -19,7 +19,17 @@
         "desktop-win32-x64": 8
       },
       "fallback": "in-page ChatImageViewerCanvas lightbox when host lacks capability or returns 404/405/non-auth runtime error"
+    },
+    "directoryPicker": {
+      "operations": [
+        "workspacePickDirectory"
+      ],
+      "min_shell_protocol": {
+        "desktop-darwin-arm64": 10,
+        "desktop-win32-x64": 11
+      },
+      "fallback": "keep manual custom path text input in AgentCreatePage when host lacks directoryPicker capability or returns 404/405/unavailable"
     }
   },
-  "contract_fingerprint": "e917cb670425a6f915119d5a71a777952b7bc5a5741b458a005ef40c80d530aa"
+  "contract_fingerprint": "3081a1e4ff727e96ed12e94fd31747519c0ef575e0f0ad22b0da13468d601e13"
 }

@@ -64,6 +64,7 @@ mod asset_cache;
 mod auth_routes;
 mod boot_context;
 mod diagnostics;
+mod directory_picker;
 mod history;
 mod host_control;
 mod html_preview;
@@ -248,6 +249,7 @@ pub struct HostSharedState {
     pub(crate) sidebar_events_tickets: Mutex<HashMap<String, crate::sidebar_state::SidebarEventsTicket>>,
     pub(crate) sidebar_terminal_tickets: Mutex<HashMap<String, crate::sidebar_state::SidebarTerminalTicket>>,
     pub(crate) image_viewer_store: Mutex<image_viewer::ImageViewerStore>,
+    pub(crate) directory_picker_active: Arc<std::sync::atomic::AtomicBool>,
     pub session_tx: watch::Sender<Option<ActiveDaemonSession>>,
     pub session_epoch_tx: watch::Sender<u64>,
     pub notification_center: Arc<NotificationCenterState>,
@@ -467,6 +469,7 @@ pub async fn start_host_server_full(
         sidebar_events_tickets: Mutex::new(HashMap::new()),
         sidebar_terminal_tickets: Mutex::new(HashMap::new()),
         image_viewer_store: Mutex::new(image_viewer::ImageViewerStore::default()),
+        directory_picker_active: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         session_tx,
         session_epoch_tx,
         notification_center: notification_center.clone(),

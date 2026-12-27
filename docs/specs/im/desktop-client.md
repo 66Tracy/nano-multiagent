@@ -630,3 +630,18 @@ Crewden Desktop（macOS 与 Windows）SHALL 为主窗口提供 80%–150% 范围
 - **WHEN** 用户聚焦右侧内置浏览器网页内容后按下 `⌘/Ctrl + / - / 0`，随后切回主聊天区按下 `⌘/Ctrl + / - / 0`
 - **THEN** 焦点在右侧网页内时仅缩放当前内置浏览器标签页、主窗口缩放保持不变；焦点回到主聊天区时仅缩放主窗口界面、已打开网页标签页的独立缩放保持不变
 - **AND** 主窗口缩放变化后，右侧内置浏览器原生视图与侧边栏占位区域保持准确贴合，不出现偏移、裁剪或遮挡主聊天区
+
+
+### Requirement: Desktop 为本机节点新建 Agent 提供原生系统目录选择窗口及旧壳兼容降级
+
+Crewden Desktop（macOS 与 Windows）SHALL 在 boot context 中声明可选宿主能力 `capabilities.directoryPicker: true`，并提供经本地存储会话（`authenticate_local_session_caller`）与前后 `context_epoch` 双校验保护的回环接口 `POST /desktop/v1/workspace/pick-directory`，供新建 Agent 页在目标节点为当前本机节点时呼出操作系统原生目录选择窗口。macOS SHALL 在主线程通过附着主窗口的 `NSOpenPanel` Sheet（仅选目录、允许面板内新建文件夹），Windows SHALL 在独立 STA 线程通过主窗口模态 `IFileOpenDialog`（`FOS_PICKFOLDERS` 并归一化 verbatim 路径）呈现原生目录选择器；起始目录仅做纯本地只读解析（逐级回溯至 `initial_path` 最近存在的目录或用户主目录，绝不创建目录）。宿主 SHALL 维护绑定弹窗真实生命周期的单飞互斥锁防止并发双弹窗（并发返回 `409 { code: "directory_picker_busy", detail }`），并在弹窗关闭后二次核验 `context_epoch` 与登录会话一致性；不支持该能力的旧版 Desktop 壳或弹窗唤起失败时，前端 SHALL 优雅降级回手动输入路径而不阻断创建流程。
+
+#### Scenario: 本机节点通过原生系统目录选择窗口选定或取消目录
+- **GIVEN** Crewden Desktop（macOS 或 Windows）已登录并加载新建 Agent 页面，宿主声明 `capabilities.directoryPicker: true`
+- **WHEN** 用户在默认态点击「选择文件夹…」或在自定义态点击「重新选择…」，在系统原生窗口中选定目录（或在窗口内新建文件夹后选定）或点击取消
+- **THEN** 宿主按 `initial_path` 最近存在目录定位弹窗，选定时返回 `{ ok: true, cancelled: false, path }`，取消时返回 `{ ok: true, cancelled: true, path: null }`，且始终不修改磁盘、不授予额外本地文件读取令牌
+
+#### Scenario: 并发防重入、跨会话隔离与旧壳/不可用降级
+- **GIVEN** 一个系统目录选择窗口已经打开，或弹窗打开期间用户发生团队切换/登出导致 `context_epoch` 变化，或前端运行在不含该能力的旧版 Desktop 壳中
+- **WHEN** 收到并发目录选择请求、弹窗关闭时上下文已变化，或宿主返回 `404`/`405`/`503`
+- **THEN** 并发请求返回 `409 directory_picker_busy`（且不会因首请求 HTTP 断开提前释放锁）；上下文变化返回 `409 desktop_session_changed` 并由前端静默丢弃；旧版壳缺失能力或返回 `404`/`405`/`503` 时前端自动降级为可手输的自定义路径输入框，绝不阻塞创建助手
