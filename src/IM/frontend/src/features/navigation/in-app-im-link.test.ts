@@ -41,7 +41,7 @@ const ZH_DICT: Record<string, string> = {
   "chat.inAppLinks.pairBrowser": "连接日常 Chrome",
   "chat.inAppLinks.usage": "使用统计",
   "chat.inAppLinks.models": "模型服务",
-  "chat.inAppLinks.remoteAccess": "多设备与团队邀请",
+  "chat.inAppLinks.remoteAccess": "多设备与远程连接",
   "chat.inAppLinks.company": "成员管理",
   "chat.inAppLinks.policies": "存储容量",
   "chat.inAppLinks.general": "通用与桌面",
