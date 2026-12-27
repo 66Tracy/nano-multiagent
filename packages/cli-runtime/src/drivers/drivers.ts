@@ -15,6 +15,7 @@ import { WorkerTurnDetails, codexItem, type CodexItem } from './work-details.js'
 import { findWindowsWorker, isWindowsBatch, resolveWorkerExecutable } from './worker-executable.js';
 import { cliSearchPath, mergeCliEnvironment, nativeCliEnvironment } from './cli-environment.js';
 import { CliProcess, acknowledged } from './cli-process.js';
+import { protectWindowsPrivateDirectory } from './windows-private-acl.js';
 import { runAcpV1Worker } from './acp-driver.js';
 import {
   hostedWorkerMcp,
@@ -650,7 +651,10 @@ async function claude(options: CliWorkerOptions, executable: string) {
   let proc: CliProcess;
   try {
     // Keep MCP credentials out of argv and long/free-form text out of Windows batch command lines.
-    if (directory) await writeFile(config, payload, {mode: 0o600});
+    if (directory) {
+      await protectWindowsPrivateDirectory(directory);
+      await writeFile(config, payload, {mode: 0o600});
+    }
     if (usePromptFile && directory) await writeFile(prompt, options.instructions, {mode: 0o600});
     proc = new CliProcess(executable, args, options.cwd, {
       env: options.runtimeEnv, signal: options.signal, onActivity: options.onActivity, onSpawn: options.onSpawn, onCleanup: cleanup,
