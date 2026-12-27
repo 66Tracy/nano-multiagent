@@ -41,8 +41,7 @@
   - 新增 `pinExactLineEndings()`：在新建与打开既有可写记忆仓时设置仓库级 `core.autocrlf=false` 并写入 `.git/info/attributes` 的 `* -text`，同时所有 `git` 命令附带 `-c core.autocrlf=false`，彻底隔离 Windows 全局/环境变量 `core.autocrlf=true`；
   - `versions()` 遇非 `ENOENT` 读错误（如 `EBUSY`）时将 `path` 重新写回 `this.dirty`，确保锁释放后下次查询即时更新哈希。
 - `packages/cli-runtime/src/knowledge/dreaming-schedule.ts`、`packages/cli-runtime/src/runtime/cli-main-runtime.ts`、`packages/dsh-integration/src/knowledge/dreaming.ts`：
-  - 新增共享 `resolveColdDreamingSchedule()`：当冷目标引擎收到包含真实历史周期（`lastCompletedCycle` / `lastConsolidatedCycle` / `lastSuccessAutomatic`）的交接快照时原样继承，不再伪造当日 `cycleSlotKey(now)`；无历史时保留首日初始化语义；
-  - `Dreaming.importHandoff()` 同步分支 `this.owners.has(agentId)` 消除并发冷切 TOCTOU 竞态；`readColdHandoff()` 改为在 `table.put()` 持久化成功后再删除 `maintenance/dreaming-handoff.json`。
+  - 合并上游 `origin/develop`（PR #975 / `bugfix-1186`）已落地的 `combineDreamingHandoffs` + `resolveInitialDreamingCycles` 实现，保留冷切 Harness 不伪造当日完成、持久化后再清理磁盘交接文件与首日/热切不变量，并在本仓回归测试中保持完整覆盖。
 - `packages/cli-runtime/src/knowledge/cli-dreaming-runner.ts`、`memory-index.ts`、`atomic-write.ts`、`packages/cli-runtime/src/ledger/event-ledger.ts`、`dreaming-sources.ts`、`pending-context.ts`：
   - `cli-dreaming-runner.ts` `removeStage` 加 `maxRetries: 6, retryDelay: 50` 容忍退出句柄释放延迟；
   - `memory-index.ts` 改用 `sameCanonicalPath(real, abs)` 修复 Windows 目录大小写漏索引；

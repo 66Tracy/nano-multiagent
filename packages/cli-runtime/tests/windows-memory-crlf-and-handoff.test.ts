@@ -10,7 +10,7 @@ import {
   evaluateDreamingTiming,
   HostEventLedger,
   MemoryDocuments,
-  resolveColdDreamingSchedule,
+  resolveInitialDreamingCycles,
 } from '../src/index.js';
 import { summarizeAttachments } from '../src/ledger/dreaming-sources.js';
 
@@ -136,16 +136,18 @@ describe('Unit 2: Windows memory CRLF, dirty retention, cold Dreaming handoff, a
     };
 
     // Pure schedule helper checks: cold with history, consolidated-only, and day-0 empty snapshot.
-    const coldWithHistory = resolveColdDreamingSchedule(incomingMissed, { nowMs, timeZone: 'UTC', anchorHour: 3 });
+    const coldWithHistory = resolveInitialDreamingCycles({ nowMs, timeZone: 'UTC', anchorHour: 3, handoff: incomingMissed });
     expect(coldWithHistory.lastCompletedCycle).toBe('2026-12-25');
     expect(coldWithHistory.lastConsolidatedCycle).toBe('2026-12-25');
-    const coldConsolidatedOnly = resolveColdDreamingSchedule(
-      { lastConsolidatedCycle: '2026-12-25' },
-      { nowMs, timeZone: 'UTC', anchorHour: 3 },
-    );
-    expect(coldConsolidatedOnly.lastCompletedCycle).toBe('2026-12-25');
+    const coldConsolidatedOnly = resolveInitialDreamingCycles({
+      nowMs,
+      timeZone: 'UTC',
+      anchorHour: 3,
+      handoff: { lastConsolidatedCycle: '2026-12-25' },
+    });
+    expect(coldConsolidatedOnly.lastCompletedCycle).toBe('2026-12-26');
     expect(coldConsolidatedOnly.lastConsolidatedCycle).toBe('2026-12-25');
-    const coldEmpty = resolveColdDreamingSchedule({}, { nowMs, timeZone: 'UTC', anchorHour: 3 });
+    const coldEmpty = resolveInitialDreamingCycles({ nowMs, timeZone: 'UTC', anchorHour: 3, handoff: {} });
     expect(coldEmpty.lastCompletedCycle).toBe('2026-12-26');
 
     // End-to-end CliMainRuntime cold importDreamingHandoff check.

@@ -2,6 +2,7 @@
 
 - **Change Unit**: `bugfix-1187-windows-memory-crlf-and-dreaming-handoff` (Bugfix lite)
 - **Executed Base**: `9cda078913626f8c582152f65d5eca0e7c8f5a9a`
+- **Effective Base**: `1c536de853a2cde84e5493cbd73b8b78c0ddcceb`（同步合入上游 PR #975 / `bugfix-1186` 后重验通过）
 - **Pre-Fix Reviewed HEAD**: `ea3df42a33c3b89d350114041f3b0f4ede86adaa`
 - **Reviewed HEAD (`validated_at`)**: `7fccf190f30b041981c9700f6ca3e6a22a6c3a08`
 - **Reviewer**: Independent Code Reviewer (`change-code-review`, subagent `e3a9e55d-938f-440b-beb9-07d23b10914d`)

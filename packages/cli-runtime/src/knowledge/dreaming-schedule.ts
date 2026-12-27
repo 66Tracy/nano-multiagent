@@ -306,44 +306,6 @@ function laterDateKey(a?: string, b?: string): string | undefined {
   return a >= b ? a : b;
 }
 
-/** Seed a cold target engine's Dreaming schedule from an optional handoff snapshot.
- *
- * When the incoming handoff carries real persisted cycle history, inherit it verbatim
- * instead of fabricating today's cycle key (which would suppress overnight catch-up
- * across a cold harness switch).
- */
-export function resolveColdDreamingSchedule(
-  snapshot: DreamingHandoffSnapshot | undefined,
-  options: { nowMs: number; timeZone: string; anchorHour: number },
-): Pick<DreamingScheduleState, 'activationAt' | 'lastSuccessAutomatic' | 'lastCompletedCycle' | 'lastConsolidatedCycle'> {
-  if (
-    snapshot
-    && (
-      Boolean(snapshot.lastCompletedCycle)
-      || Boolean(snapshot.lastConsolidatedCycle)
-      || snapshot.lastSuccessAutomatic !== undefined
-    )
-  ) {
-    const fallbackCycle = snapshot.lastSuccessAutomatic !== undefined
-      ? cycleSlotKey(snapshot.lastSuccessAutomatic, options.timeZone, options.anchorHour)
-      : undefined;
-    const lastCompletedCycle = snapshot.lastCompletedCycle || snapshot.lastConsolidatedCycle || fallbackCycle;
-    const lastConsolidatedCycle = snapshot.lastConsolidatedCycle || lastCompletedCycle;
-    return {
-      activationAt: snapshot.lastSuccessAutomatic ?? options.nowMs,
-      ...(snapshot.lastSuccessAutomatic !== undefined ? { lastSuccessAutomatic: snapshot.lastSuccessAutomatic } : {}),
-      ...(lastCompletedCycle ? { lastCompletedCycle } : {}),
-      ...(lastConsolidatedCycle ? { lastConsolidatedCycle } : {}),
-    };
-  }
-  const dayZeroCycle = cycleSlotKey(options.nowMs, options.timeZone, options.anchorHour);
-  return {
-    activationAt: options.nowMs,
-    lastCompletedCycle: dayZeroCycle,
-    lastConsolidatedCycle: dayZeroCycle,
-  };
-}
-
 /** Merge an incoming hot-switch handoff snapshot without resetting existing cycle or stream progress. */
 export function mergeDreamingScheduleHandoff<T extends DreamingScheduleState & { integratedTaskContextIds?: string[] }>(
   current: T,
@@ -374,4 +336,76 @@ export function mergeDreamingScheduleHandoff<T extends DreamingScheduleState & {
   };
   if (cycleAdvanced) delete merged.retryAt;
   return merged;
+}
+
+/**
+ * Combine two optional Dreaming handoff snapshots (e.g., cold `dreaming-handoff.json` and live
+ * `importHandoff`) before seeding a fresh target state, without pre-seeding wall-clock defaults.
+ *
+ * Args:
+ *   first: Optional first handoff snapshot (for example from cold disk handoff).
+ *   second: Optional second handoff snapshot (for example from live RPC handoff).
+ * Returns:
+ *   Combined handoff snapshot, or `undefined` if neither snapshot is provided.
+ */
+export function combineDreamingHandoffs(
+  first?: DreamingHandoffSnapshot | null,
+  second?: DreamingHandoffSnapshot | null,
+): DreamingHandoffSnapshot | undefined {
+  if (!first && !second) return undefined;
+  if (!first) return second ?? undefined;
+  if (!second) return first;
+  const lastCompletedCycle = laterDateKey(first.lastCompletedCycle?.trim() || undefined, second.lastCompletedCycle?.trim() || undefined);
+  const lastConsolidatedCycle = laterDateKey(first.lastConsolidatedCycle?.trim() || undefined, second.lastConsolidatedCycle?.trim() || undefined);
+  const lastSuccessAutomatic =
+    first.lastSuccessAutomatic !== undefined && second.lastSuccessAutomatic !== undefined
+      ? Math.max(first.lastSuccessAutomatic, second.lastSuccessAutomatic)
+      : (second.lastSuccessAutomatic ?? first.lastSuccessAutomatic);
+  const integratedTaskContextIds = [
+    ...new Set([
+      ...(first.integratedTaskContextIds ?? []),
+      ...(second.integratedTaskContextIds ?? []),
+    ]),
+  ].slice(-DREAMING_MAX_INTEGRATED_TASK_IDS);
+  const proactivitySignalsMd =
+    second.proactivitySignalsMd !== undefined && second.proactivitySignalsMd !== null && second.proactivitySignalsMd.trim()
+      ? second.proactivitySignalsMd
+      : first.proactivitySignalsMd;
+  return {
+    ...(lastSuccessAutomatic !== undefined ? { lastSuccessAutomatic } : {}),
+    ...(lastCompletedCycle ? { lastCompletedCycle } : {}),
+    ...(lastConsolidatedCycle ? { lastConsolidatedCycle } : {}),
+    ...(integratedTaskContextIds.length ? { integratedTaskContextIds } : {}),
+    ...(proactivitySignalsMd !== undefined ? { proactivitySignalsMd } : {}),
+  };
+}
+
+/**
+ * Resolve initial `lastCompletedCycle` and `lastConsolidatedCycle` when seeding a brand-new
+ * Dreaming state from an optional incoming handoff snapshot.
+ *
+ * Preserves incoming cycles earlier than `nowMs` (such as a low-volume deferred day where
+ * `lastConsolidatedCycle` intentionally lags behind `lastCompletedCycle` and wall-clock today)
+ * instead of clobbering them with `cycleSlotKey(nowMs)` before merging. Empty strings are treated
+ * as absent.
+ *
+ * Args:
+ *   input: Current clock timestamp, canonical timezone, nightly anchor hour, and optional handoff snapshot.
+ * Returns:
+ *   Initial `{ lastCompletedCycle, lastConsolidatedCycle }` pair for the newly seeded state.
+ */
+export function resolveInitialDreamingCycles(input: {
+  nowMs: number;
+  timeZone: string;
+  anchorHour: number;
+  handoff?: DreamingHandoffSnapshot;
+}): { lastCompletedCycle: string; lastConsolidatedCycle: string } {
+  const fallbackCycle = cycleSlotKey(
+    input.handoff?.lastSuccessAutomatic ?? input.nowMs,
+    input.timeZone,
+    input.anchorHour,
+  );
+  const lastCompletedCycle = input.handoff?.lastCompletedCycle?.trim() || fallbackCycle;
+  const lastConsolidatedCycle = input.handoff?.lastConsolidatedCycle?.trim() || lastCompletedCycle;
+  return { lastCompletedCycle, lastConsolidatedCycle };
 }

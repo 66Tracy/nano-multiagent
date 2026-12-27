@@ -10,7 +10,7 @@ import {
   qualifiedEvents,
   safeBoundary,
 } from '../src/knowledge/memory-source-view.js';
-import { mergeDreamingScheduleHandoff } from '@nano/cli-runtime';
+import { mergeDreamingScheduleHandoff, resolveInitialDreamingCycles } from '@nano/cli-runtime';
 import { makeDreamingWatchdogFixture, makeFakeAgentHandle } from './dreaming-timeout-watchdog-fixture.js';
 
 const tempDirs: string[] = [];
@@ -190,6 +190,87 @@ describe('DSH Dreaming pre-launch Work failure and handoff continuity (feat-1176
     expect(afterCold?.lastCompletedCycle).toBe('2026-12-25');
     expect(afterCold?.integratedTaskContextIds).toEqual(expect.arrayContaining(['tc-1', 'tc-2', 'tc-3']));
     expect(cold.owners.get(key).streams).toEqual({ 'root-a': { baseline: 5, cursor: 42 } });
+  });
+
+  it('preserves earlier incoming cycles on first-time CLI -> DSH importHandoff and cold handoff when now is later', async () => {
+    const laterNow = Date.parse('2027-01-05T09:00:00Z');
+
+    // Case 1: Fresh DSH owner (no prior owners record) receiving live CLI -> DSH importHandoff
+    const live = await makeDreamingWatchdogFixture(cleanups, { nowMs: () => laterNow });
+    await live.dreaming.importHandoff('a', {
+      lastCompletedCycle: '2026-12-27',
+      lastConsolidatedCycle: '2026-12-26',
+      lastSuccessAutomatic: Date.parse('2026-12-26T19:05:00Z'),
+      integratedTaskContextIds: ['tc-live-1'],
+    });
+    const afterLive = await live.dreaming.exportHandoff('a');
+    expect(afterLive).toMatchObject({
+      lastCompletedCycle: '2026-12-27',
+      lastConsolidatedCycle: '2026-12-26',
+      integratedTaskContextIds: ['tc-live-1'],
+    });
+
+    // Subsequent stale import MUST NOT regress the now-persisted DSH owner
+    await live.dreaming.importHandoff('a', {
+      lastCompletedCycle: '2026-12-24',
+      lastConsolidatedCycle: '2026-12-23',
+      integratedTaskContextIds: ['tc-live-stale'],
+    });
+    const afterStale = await live.dreaming.exportHandoff('a');
+    expect(afterStale).toMatchObject({
+      lastCompletedCycle: '2026-12-27',
+      lastConsolidatedCycle: '2026-12-26',
+      integratedTaskContextIds: ['tc-live-1', 'tc-live-stale'],
+    });
+
+    // Case 2: Fresh DSH owner consuming cold maintenance/dreaming-handoff.json on later clock
+    const cold = await makeDreamingWatchdogFixture(cleanups, { nowMs: () => laterNow });
+    mkdirSync(join(cold.workspace, 'maintenance'), { recursive: true });
+    writeFileSync(
+      join(cold.workspace, 'maintenance', 'dreaming-handoff.json'),
+      JSON.stringify({
+        lastCompletedCycle: '2026-12-27',
+        lastConsolidatedCycle: '2026-12-26',
+        integratedTaskContextIds: ['tc-cold-1'],
+      }),
+      'utf8',
+    );
+    await cold.dreaming.nightlyStatus('a');
+    const afterCold = await cold.dreaming.exportHandoff('a');
+    expect(afterCold).toMatchObject({
+      lastCompletedCycle: '2026-12-27',
+      lastConsolidatedCycle: '2026-12-26',
+      integratedTaskContextIds: ['tc-cold-1'],
+    });
+
+    // Case 3: Empty `{}` cold dreaming-handoff.json alongside live CLI -> DSH importHandoff
+    // MUST NOT seed wall-clock "today" and clobber live importHandoff's earlier cycles.
+    const both = await makeDreamingWatchdogFixture(cleanups, { nowMs: () => laterNow });
+    mkdirSync(join(both.workspace, 'maintenance'), { recursive: true });
+    writeFileSync(join(both.workspace, 'maintenance', 'dreaming-handoff.json'), '{}', 'utf8');
+    await both.dreaming.importHandoff('a', {
+      lastCompletedCycle: '2026-12-27',
+      lastConsolidatedCycle: '2026-12-26',
+      integratedTaskContextIds: ['tc-both-1'],
+    });
+    const afterBoth = await both.dreaming.exportHandoff('a');
+    expect(afterBoth).toMatchObject({
+      lastCompletedCycle: '2026-12-27',
+      lastConsolidatedCycle: '2026-12-26',
+      integratedTaskContextIds: ['tc-both-1'],
+    });
+
+    // Case 4: Empty-string cycles in handoff fall back cleanly instead of persisting ""
+    const emptyCycles = resolveInitialDreamingCycles({
+      nowMs: laterNow,
+      timeZone: 'UTC',
+      anchorHour: 3,
+      handoff: { lastCompletedCycle: '', lastConsolidatedCycle: '  ' },
+    });
+    expect(emptyCycles).toEqual({
+      lastCompletedCycle: '2027-01-05',
+      lastConsolidatedCycle: '2027-01-05',
+    });
   });
 
 });
