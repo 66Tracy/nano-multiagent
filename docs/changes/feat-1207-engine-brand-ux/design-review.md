@@ -96,3 +96,57 @@ N/A（本轮为 Round 1）。
 - **`R1-R1` (`accepted`)**：已在 `design.md` 关键决策 2 与 `prototype.html` 中同步：自定义 ACP 列表行去除裸 `acp:<slug>` 代码标签，完整保留有效模式胶囊（`模式: <label>`）、紧凑「编辑」与二次确认「删除」（唯一开启引擎时同步锁定删除按钮）。
 - **`R1-R2` (`accepted`)**：已在 `design.md` 关键决策 5 中明确保持 `#main-runtime` 为 `.im-agent-field` 直接子元素（兼容 `agent-details.css` `:has(> #main-runtime)` 横跨双列网格）、设置 `tabIndex={-1}` 避免键盘双重焦点，并将未就绪禁用态与原因副标题同步到品牌选择卡。
 - **`R1-R3` (`accepted`)**：已在 `design.md` 关键决策 1、关键决策 4 与 `prototype.html` 中同步：已连接的品牌预设标注 `已连接`、默认预选首个未添加预设、重复添加时自动生成不冲突 `slug`（如 `opencode-2`），并在 `ModelSelect` 中将图标置于 `Select.ItemText` 相邻槽位之外。
+
+
+## Round 2
+
+### Metadata
+
+- **reviewer**: independent `change-design-reviewer` + `frontend-experience-review` subagent (`b8e4e7e6-e9ef-4e69-97c7-69c6beb6bdd5`)
+- **target**: `docs/changes/feat-1207-engine-brand-ux/spec.md`, `docs/changes/feat-1207-engine-brand-ux/design.md`, `docs/changes/feat-1207-engine-brand-ux/prototype.html` @ worktree `/Users/czj/Repos/nano-multiagent/.worktrees/feat-1207-engine-brand-ux` (frozen HEAD `007187cb88d24206a34c64878674bb5fdde4b89e`, stacked on `unit/feat-1202-consumer-settings-ux`)
+- **review_mode**: `delta`
+- **mode_reason**: `git diff 3ef50af..007187c` 仅包含围绕 Round 1 问题与建议的有界设计收口（`design.md` §既有约束、§关键决策 1/2/4/5、§接口与数据流、§Milestones `M1`，`prototype.html` 状态矩阵/自定义 ACP 操作行/预设防撞同步及对应双视口重渲染截图），`spec.md`、架构总览、delta-spec、五端对齐矩阵、审查编组、录屏计划与 Runbook 保持不变
+- **started_at**: `2026-12-28T02:42:28+09:00`
+- **completed_at**: `2026-12-28T02:44:05+09:00`
+- **duration**: `1m37s`
+
+### Verdict
+
+`Approved` — `0 CRITICAL / 0 WARNING`（另有 `1 Recommendation` 可选实施细节提示）
+
+### Coverage 与证据
+
+- **`retained_from: Round 1`**：`spec.md` 需求与验收标准、前端生产组装入口核实、官方品牌矢量 SVG 源与 ACP 官方注册表 7 组启动命令真实性、`no spec delta` 判断、五端对齐矩阵、随包 Skill 零影响核查、Stage 4 审查编组与关键旅程录屏计划、Runbook 可执行性在 `3ef50af..007187c` 间无变化，继续沿用 Round 1 核实证据。
+- **本轮增量与波及范围核实（`pass`）**：
+  1. **状态矩阵与原型视觉/交互复验（`frontend-experience-review` 设计模式，`pass`）**：独立检阅更新后的 `/Users/czj/.cache/nano-evidence/feat-1207-prototype/s1-node-clean-1280x800.png`、`s1c-node-enabled-uninstalled-1280x800.png`、`s1b-node-after-add-1280x800.png` 与 `s1b-node-after-add-900x640.png`，并使用 Playwright Chromium 实测新版 `prototype.html`：
+     - `Antigravity` 初态（`available: false, enabled: false`）展示中性 `未安装`；拨开开关后（`available: false, enabled: true`）展示暖琥珀色 `.pill.warn` `已开启 · 未安装` 与说明「已预先开启 · 在本机安装对应工具后将自动生效」，不再误显绿色 `已启用`，完全符合 `docs/specs/im/desktop-client.md:213-215`「未就绪不冒充可用」契约；
+     - 新增自定义 ACP 引擎 `OpenCode` 后，列表行去除生硬的 `acp:opencode` 裸标签，清晰呈现 `已启用 · 3 个模型` + `模式: Auto` + 右侧紧凑 `[编辑]` / 二次确认 `[删除]`（点击 `[删除]` 原地切换 `[确认删除] [取消]`）+ 即时胶囊开关；当关闭其余引擎仅剩 `OpenCode` 唯一开启时，其开关与 `[删除]` 按钮同步禁用锁定（`disabled === true`），`900×640` 紧凑视口零水平溢出（`scrollWidth <= innerWidth`）；
+     - 再次打开「＋ 连接其他引擎」弹窗时，`OpenCode` 预设卡片自动标记 `已连接`、默认焦点自动顺延至首个未连接预设 `Cursor`，再次点选 `OpenCode` 并保存可无冲突生成第二实例（`acp:opencode-2`）。
+  2. **桌面端即时热保存与 `DesktopLocalSaveBar` 状态解耦核实（`pass`）**：`design.md` §接口与数据流（L88）明确在 `useDesktopLocalNode` 中引入独立于表单草稿的卡片级状态（`instantRuntimePending`、`instantRuntimeNotice`、`instantRuntimeError`），非 `dirty` 且服务运行中的引擎开关与预设审核模型切换（含从已保存的 `__custom__` 切回预设/自动默认时清空 `customApprovalModel = ""`）不触碰驱动 `DesktopLocalSaveBar`（`desktop-local-save-bar.tsx:30, 115`）及阻断 `inspect` 同步（`use-desktop-local-node.ts:258`）的 `saveNotice` / `saveError`，数据流闭合无冲突。
+  3. **官方品牌色保真与色板契约门禁对齐核实（`pass`）**：`design.md` §既有约束（L25）、§关键决策 1（L56）与 §Milestones `M1`（L188）已将 `tests/contract/test_web_palette_contract.py` 纳入范围，仅对纯官方矢量字典文件 `features/settings/shared/brand-svg-paths.tsx` 登记 `BRAND_MARK_FILES`（Crewden `NanoBrand` `var(--im-brand)`）与 `DEEP_PURPLE_EXEMPTIONS`（Kiro 官方 `#9046FF` 行级豁免），兼顾 100% 官方品牌保真与 UI 控件层色板纪律。
+
+### 历史问题闭环
+
+- **`R1-W1` (`closed`)**
+  - **Author Resolution**: `accepted` — 补齐 `(checked, available, restartRequired, isCustom)` 完整状态胶囊与开关矩阵，在 `prototype.html` 实装未安装开启警示态与 `skip_probe` 草稿锁定态并重渲染截图。
+  - **本轮证据**: 核对 `design.md:59-67, 188`、`prototype.html:856-925`、`s1c-node-enabled-uninstalled-1280x800.png` 及 Playwright 实测输出（`1a. Initial Antigravity pill: 未安装` → `1b. Toggled ON Antigravity pill: 已开启 · 未安装 class: pill warn`），未就绪引擎绝不显示绿色 `.online`，与 `desktop-client.md` 完全一致。
+- **`R1-W2` (`closed`)**
+  - **Author Resolution**: `accepted` — 桌面端即时热保存改用独立卡片级 `instantRuntime*` 状态，与 `DesktopLocalSaveBar` 表单草稿状态解耦，并处理 `__custom__` 切回预设模型时的清理分支。
+  - **本轮证据**: 核对 `design.md:88, 188` 对照 `desktop-local-save-bar.tsx:30, 115` 与 `use-desktop-local-node.ts:258`，即时开关成功/失败均在卡片原位反馈与回滚，不再误唤出底部粘性保存栏或阻断 `inspect` 同步。
+- **`R1-W3` (`closed`)**
+  - **Author Resolution**: `accepted` — 将 `tests/contract/test_web_palette_contract.py` 纳入 `M1` 范围，仅对 `features/settings/shared/brand-svg-paths.tsx` 登记 `BRAND_MARK_FILES` 与 Kiro `#9046FF` 行级豁免。
+  - **本轮证据**: 核对 `design.md:25, 56-57, 188` 对照 `tests/contract/test_web_palette_contract.py:49-83, 148-181`，豁免粒度精确限定在纯矢量数据模块，不放开交互组件深紫限制。
+- **`R1-R1` / `R1-R2` / `R1-R3`（上轮可选建议采纳核实）**
+  - 均已在 `design.md:56, 66, 75, 79` 与 `prototype.html:894-919, 1045-1082, 1148-1166`（及 `s1b-node-after-add-1280x800.png` / `900x640.png`）妥善落实并经 Playwright 交互验证无回归。
+
+### Issues
+
+无（`0 CRITICAL / 0 WARNING`）。
+
+### Recommendations
+
+- **`R2-R1` `ModelSelect` 真实路径确认**：`M1` 范围已包含 `src/IM/frontend/src/features/settings/models/**`（现行 `ModelSelect` 位于 `src/IM/frontend/src/features/settings/models/model-select.tsx`），实施时直接原地扩展该文件即可，无需在 `src/IM/frontend/src/components/model-select.tsx` 另建重复组件。
+
+### Author Resolutions
+
+- **`R2-R1` (`accepted`)**：实施阶段直接在现行位置 `src/IM/frontend/src/features/settings/models/model-select.tsx`（属于 `M1` 范围 `src/IM/frontend/src/features/settings/models/**`）原地扩展图标插槽，不在 `components/` 下另建重复文件。
