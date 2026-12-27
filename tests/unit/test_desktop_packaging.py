@@ -382,7 +382,10 @@ def test_attach_platform_runtime_and_host_requires_compiled_windows_gateway_host
         bwa.attach_windows_helpers(standalone_app, standalone_build)
     (standalone_build / "WindowsJobRunner.exe").write_bytes(b"MZ")
     bwa.attach_windows_helpers(standalone_app, standalone_build)
-    assert standalone_app["apps/node/lib/GatewayHost.exe"] == standalone_build / "GatewayHost.exe"
+    assert (
+        standalone_app["apps/node/lib/GatewayHost.exe"]
+        == standalone_build / "GatewayHost.exe"
+    )
     assert (
         standalone_app["packages/cli-runtime/lib/WindowsJobRunner.exe"]
         == standalone_build / "WindowsJobRunner.exe"
