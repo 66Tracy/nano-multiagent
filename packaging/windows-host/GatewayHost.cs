@@ -296,64 +296,71 @@ internal static class GatewayHost {
             var gate = new object();
             GatewayJob child = null;
             var control = new Thread(() => {
-                while (!graceful.WaitOne(0)) {
-                    try {
-                        IAsyncResult pending = pipe.BeginWaitForConnection(null, null);
-                        if (WaitHandle.WaitAny(new WaitHandle[] { pending.AsyncWaitHandle, graceful }) == 1) return;
-                        pipe.EndWaitForConnection(pending);
-                        using (var reader = new StreamReader(pipe, Utf8, false, 1024, true))
-                        using (var writer = new StreamWriter(pipe, Utf8, 1024, true)) {
-                            try {
-                                var request = WindowsPipeCall.Decode(reader.ReadLine());
-                                bool stop = request.StopsGateway;
-                                lock (gate) {
-                                    if (!(stop && request.Pid == 0) && (child == null || request.Pid != child.Pid || request.Birth != child.Birth))
-                                        throw new Exception("Gateway process identity changed");
-                                    if (stop) {
-                                        graceful.Set();
-                                        if (child != null) child.Stop(grace);
-                                    } else ScheduleWorker(config, key, request.Operation.Value.ToString(), package);
-                                }
-                                writer.WriteLine(WindowsPipeCall.Acknowledged);
-                            } catch (Exception e) { writer.WriteLine(e.Message); }
-                            writer.Flush();
+                try {
+                    while (!graceful.WaitOne(0)) {
+                        try {
+                            IAsyncResult pending = pipe.BeginWaitForConnection(null, null);
+                            if (WaitHandle.WaitAny(new WaitHandle[] { pending.AsyncWaitHandle, graceful }) == 1) return;
+                            pipe.EndWaitForConnection(pending);
+                            using (var reader = new StreamReader(pipe, Utf8, false, 1024, true))
+                            using (var writer = new StreamWriter(pipe, Utf8, 1024, true)) {
+                                try {
+                                    var request = WindowsPipeCall.Decode(reader.ReadLine());
+                                    bool stop = request.StopsGateway;
+                                    lock (gate) {
+                                        if (!(stop && request.Pid == 0) && (child == null || request.Pid != child.Pid || request.Birth != child.Birth))
+                                            throw new Exception("Gateway process identity changed");
+                                        if (stop) {
+                                            graceful.Set();
+                                            if (child != null) child.Stop(grace);
+                                        } else ScheduleWorker(config, key, request.Operation.Value.ToString(), package);
+                                    }
+                                    writer.WriteLine(WindowsPipeCall.Acknowledged);
+                                } catch (Exception e) { writer.WriteLine(e.Message); }
+                                writer.Flush();
+                            }
+                            try { pipe.Disconnect(); } catch { }
+                            if (graceful.WaitOne(0)) return;
+                        } catch (ObjectDisposedException) { return; }
+                        catch (IOException) {
+                            // Unconditionally call Disconnect() so PipeState.Broken (IsConnected == false) resets cleanly.
+                            try { pipe.Disconnect(); } catch { }
+                            if (graceful.WaitOne(0)) return;
+                        } catch (InvalidOperationException) {
+                            try { pipe.Disconnect(); } catch { }
+                            if (graceful.WaitOne(0)) return;
                         }
-                        pipe.Disconnect();
-                        if (graceful.WaitOne(0)) return;
-                    } catch (ObjectDisposedException) { return; }
-                    catch (IOException) {
-                        try { if (pipe.IsConnected) pipe.Disconnect(); } catch { }
-                        if (graceful.WaitOne(0)) return;
-                    } catch (InvalidOperationException) {
-                        try { if (pipe.IsConnected) pipe.Disconnect(); } catch { }
-                        if (graceful.WaitOne(0)) return;
                     }
-                }
+                } catch (ObjectDisposedException) { }
             });
             control.IsBackground = true;
             control.Start();
-            while (true) {
-                lock (gate) {
+            try {
+                while (true) {
+                    lock (gate) {
+                        if (graceful.WaitOne(0)) break;
+                        child = new GatewayJob(node, args, package, Path.Combine(Path.GetDirectoryName(config), "gateway.log"));
+                    }
+                    try { child.Wait(); }
+                    finally { lock (gate) { child.Dispose(); child = null; } }
                     if (graceful.WaitOne(0)) break;
-                    child = new GatewayJob(node, args, package, Path.Combine(Path.GetDirectoryName(config), "gateway.log"));
+                    // A task started on demand can finish with exit code 1 without a scheduler retry.
+                    // Keep its control pipe available during recovery so Stop and updates still work.
+                    dynamic scheduler = Activator.CreateInstance(Type.GetTypeFromProgID("Schedule.Service"));
+                    scheduler.Connect();
+                    dynamic folder = scheduler.GetFolder("\\");
+                    dynamic task = FindTask(folder, key);
+                    if (task == null) return 1;
+                    if (!Enabled(task)) return 0;
+                    // The terminated Gateway's runtime lock expires after ten seconds.
+                    if (graceful.WaitOne(15000)) break;
+                    if (!Enabled(FindTask(folder, key))) return 0;
                 }
-                try { child.Wait(); }
-                finally { lock (gate) { child.Dispose(); child = null; } }
-                if (graceful.WaitOne(0)) break;
-                // A task started on demand can finish with exit code 1 without a scheduler retry.
-                // Keep its control pipe available during recovery so Stop and updates still work.
-                dynamic scheduler = Activator.CreateInstance(Type.GetTypeFromProgID("Schedule.Service"));
-                scheduler.Connect();
-                dynamic folder = scheduler.GetFolder("\\");
-                dynamic task = FindTask(folder, key);
-                if (task == null) return 1;
-                if (!Enabled(task)) return 0;
-                // The terminated Gateway's runtime lock expires after ten seconds.
-                if (graceful.WaitOne(15000)) break;
-                if (!Enabled(FindTask(folder, key))) return 0;
+                return 0;
+            } finally {
+                graceful.Set();
+                control.Join(5000);
             }
-            control.Join(5000);
-            return 0;
         }
     }
 

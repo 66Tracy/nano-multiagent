@@ -354,7 +354,13 @@ async function prepareSplitArchiveUpdate(
       if (readyCheck === 'valid') return;
       verifyError = new Error('Cached split-archive version failed integrity verification');
     } else if (existsSync(join(finalVersionRoot, '.release-manifest.json'))) {
-      if (!matches(await loadNodeRelease(finalVersionRoot), target)) {
+      let installed: NodeRelease | undefined;
+      try {
+        installed = await loadNodeRelease(finalVersionRoot);
+      } catch (error) {
+        verifyError = error as Error;
+      }
+      if (!verifyError && !matches(installed, target)) {
         throw new Error('Installed split-archive version does not match the selected target');
       }
     } else {
@@ -415,6 +421,10 @@ async function prepareSplitArchiveUpdate(
   });
   try {
     signal?.throwIfAborted();
+    if (!existsSync(finalVersionRoot)) {
+      // Remove any dangling symlink/junction occupying finalVersionRoot before publishing.
+      await retireBrokenSlot(versionsDir, finalVersionRoot, '.rejected');
+    }
     if (existsSync(finalVersionRoot) && !(await finishVersion())) return result;
     if (!fetched) await fetchApp();
 

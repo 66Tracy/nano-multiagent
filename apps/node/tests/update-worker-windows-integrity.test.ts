@@ -209,5 +209,19 @@ describe('prepareDesktopUpdate damaged .ready slot and runtime recovery', () => 
     await prepareDesktopUpdate(target, oldEntry, async () => {}, undefined, {});
     await access(join(runtimeRoot, '.ready'));
     await access(join(versionRoot, '.ready'));
+
+    // Case 4: versionRoot is a dangling symlink (must be retired rather than failing publishDirectory).
+    await rm(versionRoot, { recursive: true, force: true });
+    await symlink(join(home, 'nonexistent-version-target'), versionRoot, process.platform === 'win32' ? 'junction' : 'dir');
+    await prepareDesktopUpdate(target, oldEntry, async () => {}, undefined, {});
+    await access(join(versionRoot, '.ready'));
+
+    // Case 5: unready versionRoot with truncated/corrupt .release-manifest.json recovers cleanly.
+    await rm(versionRoot, { recursive: true, force: true });
+    await mkdir(versionRoot, { recursive: true });
+    await writeFile(join(versionRoot, '.release-manifest.json'), '{truncated');
+    await prepareDesktopUpdate(target, oldEntry, async () => {}, undefined, {});
+    await access(join(versionRoot, '.ready'));
+    expect(await readFile(join(versionRoot, '.ready'), 'utf8')).toBe(`${target.sha256}\n`);
   }, 30_000);
 });

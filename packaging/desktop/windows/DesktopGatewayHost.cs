@@ -699,73 +699,80 @@ internal static class DesktopGatewayHost {
             var gate = new object();
             GatewayJob child = null;
             var control = new Thread(() => {
-                while (!graceful.WaitOne(0)) {
-                    try {
-                        IAsyncResult pending = pipe.BeginWaitForConnection(null, null);
-                        if (WaitHandle.WaitAny(new WaitHandle[] { pending.AsyncWaitHandle, graceful }) == 1) return;
-                        pipe.EndWaitForConnection(pending);
-                        using (var reader = new StreamReader(pipe, Utf8, false, 1024, true))
-                        using (var writer = new StreamWriter(pipe, Utf8, 1024, true)) {
-                            try {
-                                var request = WindowsPipeCall.Decode(reader.ReadLine());
-                                bool stop = request.StopsGateway;
-                                lock (gate) {
-                                    if (!(stop && request.Pid == 0) && (child == null || request.Pid != child.Pid || request.Birth != child.Birth))
-                                        throw new Exception("Gateway process identity changed");
-                                    if (stop) {
-                                        graceful.Set();
-                                        if (child != null) child.Stop(grace);
-                                    } else ScheduleWorker(config, taskKey, request.Operation.Value.ToString(), package);
-                                }
-                                writer.WriteLine(WindowsPipeCall.Acknowledged);
-                            } catch (Exception e) { writer.WriteLine(e.Message); }
-                            writer.Flush();
+                try {
+                    while (!graceful.WaitOne(0)) {
+                        try {
+                            IAsyncResult pending = pipe.BeginWaitForConnection(null, null);
+                            if (WaitHandle.WaitAny(new WaitHandle[] { pending.AsyncWaitHandle, graceful }) == 1) return;
+                            pipe.EndWaitForConnection(pending);
+                            using (var reader = new StreamReader(pipe, Utf8, false, 1024, true))
+                            using (var writer = new StreamWriter(pipe, Utf8, 1024, true)) {
+                                try {
+                                    var request = WindowsPipeCall.Decode(reader.ReadLine());
+                                    bool stop = request.StopsGateway;
+                                    lock (gate) {
+                                        if (!(stop && request.Pid == 0) && (child == null || request.Pid != child.Pid || request.Birth != child.Birth))
+                                            throw new Exception("Gateway process identity changed");
+                                        if (stop) {
+                                            graceful.Set();
+                                            if (child != null) child.Stop(grace);
+                                        } else ScheduleWorker(config, taskKey, request.Operation.Value.ToString(), package);
+                                    }
+                                    writer.WriteLine(WindowsPipeCall.Acknowledged);
+                                } catch (Exception e) { writer.WriteLine(e.Message); }
+                                writer.Flush();
+                            }
+                            try { pipe.Disconnect(); } catch { }
+                            if (graceful.WaitOne(0)) return;
+                        } catch (ObjectDisposedException) { return; }
+                        catch (IOException) {
+                            // Unconditionally call Disconnect() so PipeState.Broken (IsConnected == false) resets cleanly.
+                            try { pipe.Disconnect(); } catch { }
+                            if (graceful.WaitOne(0)) return;
+                        } catch (InvalidOperationException) {
+                            try { pipe.Disconnect(); } catch { }
+                            if (graceful.WaitOne(0)) return;
                         }
-                        pipe.Disconnect();
-                        if (graceful.WaitOne(0)) return;
-                    } catch (ObjectDisposedException) { return; }
-                    catch (IOException) {
-                        try { if (pipe.IsConnected) pipe.Disconnect(); } catch { }
-                        if (graceful.WaitOne(0)) return;
-                    } catch (InvalidOperationException) {
-                        try { if (pipe.IsConnected) pipe.Disconnect(); } catch { }
-                        if (graceful.WaitOne(0)) return;
                     }
-                }
+                } catch (ObjectDisposedException) { }
             });
             control.IsBackground = true;
             control.Start();
             int[] crashBackoffMs = new int[] { 1000, 2000, 5000, 15000 };
             int rapidCrashStreak = 0;
-            while (true) {
-                var runTimer = Stopwatch.StartNew();
-                lock (gate) {
+            try {
+                while (true) {
+                    var runTimer = Stopwatch.StartNew();
+                    lock (gate) {
+                        if (graceful.WaitOne(0)) break;
+                        child = new GatewayJob(node, args, package, Path.Combine(Path.GetDirectoryName(config), "gateway.log"));
+                    }
+                    try { child.Wait(); }
+                    finally { lock (gate) { child.Dispose(); child = null; } }
+                    runTimer.Stop();
                     if (graceful.WaitOne(0)) break;
-                    child = new GatewayJob(node, args, package, Path.Combine(Path.GetDirectoryName(config), "gateway.log"));
+                    dynamic scheduler = Activator.CreateInstance(Type.GetTypeFromProgID("Schedule.Service"));
+                    scheduler.Connect();
+                    dynamic folder = scheduler.GetFolder("\\");
+                    dynamic task = FindTask(folder, taskKey);
+                    if (task == null) return 1;
+                    if (!Enabled(task)) return 0;
+                    int waitMs = 2000;
+                    if (runTimer.ElapsedMilliseconds < 5000) {
+                        waitMs = crashBackoffMs[Math.Min(rapidCrashStreak, crashBackoffMs.Length - 1)];
+                        rapidCrashStreak++;
+                    } else {
+                        rapidCrashStreak = 0;
+                    }
+                    // Back off rapid deterministic startup crashes while preserving recovery after transient exits.
+                    if (graceful.WaitOne(waitMs)) break;
+                    if (!Enabled(FindTask(folder, taskKey))) return 0;
                 }
-                try { child.Wait(); }
-                finally { lock (gate) { child.Dispose(); child = null; } }
-                runTimer.Stop();
-                if (graceful.WaitOne(0)) break;
-                dynamic scheduler = Activator.CreateInstance(Type.GetTypeFromProgID("Schedule.Service"));
-                scheduler.Connect();
-                dynamic folder = scheduler.GetFolder("\\");
-                dynamic task = FindTask(folder, taskKey);
-                if (task == null) return 1;
-                if (!Enabled(task)) return 0;
-                int waitMs = 2000;
-                if (runTimer.ElapsedMilliseconds < 5000) {
-                    waitMs = crashBackoffMs[Math.Min(rapidCrashStreak, crashBackoffMs.Length - 1)];
-                    rapidCrashStreak++;
-                } else {
-                    rapidCrashStreak = 0;
-                }
-                // Back off rapid deterministic startup crashes while preserving recovery after transient exits.
-                if (graceful.WaitOne(waitMs)) break;
-                if (!Enabled(FindTask(folder, taskKey))) return 0;
+                return 0;
+            } finally {
+                graceful.Set();
+                control.Join(5000);
             }
-            control.Join(5000);
-            return 0;
         }
     }
 

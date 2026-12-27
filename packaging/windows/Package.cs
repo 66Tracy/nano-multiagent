@@ -225,10 +225,22 @@ internal static class Package {
     static bool IsCacheComplete(string final, string expectedSha, bool runtime) {
         if (!MarkerMatches(Path.Combine(final, ".complete"), expectedSha)) return false;
         if (runtime) {
-            return File.Exists(Path.Combine(final, "node.exe")) &&
-                File.Exists(Path.Combine(final, "layout.mjs")) &&
-                File.Exists(Path.Combine(final, "dependencies.json")) &&
-                File.Exists(Path.Combine(final, "tooling", "node_modules", "pnpm", "bin", "pnpm.cjs"));
+            string depsPath = Path.Combine(final, "dependencies.json");
+            if (!File.Exists(Path.Combine(final, "node.exe")) ||
+                !File.Exists(Path.Combine(final, "layout.mjs")) ||
+                !File.Exists(depsPath) ||
+                !File.Exists(Path.Combine(final, "tooling", "node_modules", "pnpm", "bin", "pnpm.cjs"))) return false;
+            try {
+                var edges = Json.Deserialize<Dictionary<string, object>>(File.ReadAllText(depsPath));
+                if (edges == null) return false;
+                foreach (string edge in edges.Keys) {
+                    string edgeFull = ExtendedPath(Path.Combine(final, edge.Replace('/', Path.DirectorySeparatorChar)));
+                    if (!Directory.Exists(edgeFull) && !File.Exists(edgeFull)) return false;
+                }
+            } catch {
+                return false;
+            }
+            return true;
         }
         return File.Exists(Path.Combine(final, "apps/node/lib/cli.js")) &&
             File.Exists(Path.Combine(final, ".nano-release.json")) &&
