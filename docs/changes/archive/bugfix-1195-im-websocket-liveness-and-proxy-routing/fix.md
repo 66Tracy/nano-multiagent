@@ -21,7 +21,7 @@ IM 实时消息 WebSocket（前端与 Desktop 原生守护进程）以及 Deskto
 1. **前端 `user-stream-runtime.ts` 握手超时、卡死可中止与周期 ping/pong 活性检测**：
    - 新增 `HANDSHAKE_TIMEOUT_MS = 15_000` 与 `handshakeTimer`：在 `createSocket(url)` 后启动，进入 `onopen` 或清理连接时取消；超时仍未打开则主动关闭该 socket 并进入重连退避。
    - 抽取 `abortActiveSocket()` 消除重复清理逻辑；`retryNow()` 对 `CONNECTING` 状态 socket 主动中止并立即重新 `beginConnection()`（联动 `online` 与 `visibilitychange`）。
-   - 25s 周期心跳统一走 `probeSocketLiveness()`（发送 `{ op: "ping" }` 并武装 `FOREGROUND_LIVENESS_TIMEOUT_MS` pong 截止计时器；收到任意服务端帧即解除计时器，超时则判定半开并关闭重连）。
+   - 25s 周期心跳统一走 `probeSocketLiveness(PERIODIC_LIVENESS_TIMEOUT_MS)`（发送 `{ op: "ping" }` 并武装 10s pong 截止计时器，与 Desktop Rust 侧 `WS_PONG_TIMEOUT = 10s` 对齐，避免弱网 5s 短抖动误断；前台切回/联网恢复仍使用 5s `FOREGROUND_LIVENESS_TIMEOUT_MS` 快检；收到任意服务端帧即解除计时器，超时则判定半开并关闭重连）。
 2. **Rust `network_proxy` 协议感知路由与全链路有界超时**：
    - 拆分 `apps/desktop/src/network_proxy/ws_tunnel.rs` 承载 `connect_ws`、`WsConnectError` 及有界超时（`WS_CONNECT_TIMEOUT = 15s`，含测试可注入超时入口 `connect_ws_with_timeout`）。
    - `connect_ws` 向本地认证 broker 发送内部路由提示头 `X-Crewden-Target-Scheme: http|https`；`broker.rs::handle_connect` 解析该头（仅作本地路由选择，绝不透传至上游代理），同时 `resolve_route` 将 `"http"` / `"ws"` 归入 HTTP 代理优先、`https` / `wss` 归入 HTTPS 代理优先。

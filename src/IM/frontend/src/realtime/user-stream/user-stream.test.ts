@@ -6,6 +6,7 @@ import {
   HANDSHAKE_TIMEOUT_MS,
   HEALTHY_CONNECTION_UPTIME_MS,
   LEGACY_READY_PROBE_MS,
+  PERIODIC_LIVENESS_TIMEOUT_MS,
   REPLACED_VISIBLE_BACKOFF_MS,
   UserStreamRecoveryError,
   UserStreamCooldownError,
@@ -1004,13 +1005,15 @@ describe("user stream runtime", () => {
     await vi.advanceTimersByTimeAsync(25_000);
     expect(first.sent.filter((m) => m === JSON.stringify({ op: "ping" }))).toHaveLength(1);
     first.message({ op: "pong" });
-    await vi.advanceTimersByTimeAsync(FOREGROUND_LIVENESS_TIMEOUT_MS + 100);
+    await vi.advanceTimersByTimeAsync(PERIODIC_LIVENESS_TIMEOUT_MS + 100);
     expect(first.closed).toBe(false);
 
-    // Next 25s ping goes unanswered -> closes half-open socket after liveness timeout and reconnects.
-    await vi.advanceTimersByTimeAsync(25_000);
+    // Next 25s ping goes unanswered -> tolerates brief 5s jitter and closes only after PERIODIC_LIVENESS_TIMEOUT_MS.
+    await vi.advanceTimersByTimeAsync(25_000 - (PERIODIC_LIVENESS_TIMEOUT_MS + 100));
     expect(first.sent.filter((m) => m === JSON.stringify({ op: "ping" }))).toHaveLength(2);
     await vi.advanceTimersByTimeAsync(FOREGROUND_LIVENESS_TIMEOUT_MS);
+    expect(first.closed).toBe(false);
+    await vi.advanceTimersByTimeAsync(PERIODIC_LIVENESS_TIMEOUT_MS - FOREGROUND_LIVENESS_TIMEOUT_MS);
     expect(first.closed).toBe(true);
     await vi.advanceTimersByTimeAsync(1_000);
     await settle();

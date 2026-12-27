@@ -80,6 +80,8 @@ const SOCKET_OPEN = 1;
 const MAX_BACKOFF_EXPONENT = 5;
 export const SILENT_RECONNECT_GRACE_MS = 5_000;
 export const FOREGROUND_LIVENESS_TIMEOUT_MS = 5_000;
+/** Allow more jitter on periodic background heartbeats than on foreground wakeups (matches Desktop Rust 10s). */
+export const PERIODIC_LIVENESS_TIMEOUT_MS = 10_000;
 /** Bound stalled WebSocket handshakes so black-holed proxies/networks trigger reconnects. */
 export const HANDSHAKE_TIMEOUT_MS = 15_000;
 /** Probe older IM servers that do not emit `stream.ready` so ready confirmation still completes promptly. */
@@ -688,7 +690,7 @@ export function createUserStreamRuntime(dependencies: UserStreamRuntimeDependenc
     void beginConnection();
   }
 
-  function probeSocketLiveness(): void {
+  function probeSocketLiveness(timeoutMs = FOREGROUND_LIVENESS_TIMEOUT_MS): void {
     if (subscribers.size === 0 || socket?.readyState !== SOCKET_OPEN || livenessTimer !== null) return;
     const probedSocket = socket;
     const probedGeneration = generation;
@@ -706,7 +708,7 @@ export function createUserStreamRuntime(dependencies: UserStreamRuntimeDependenc
       if (probedGeneration !== generation || socket !== probedSocket) return;
       abortActiveSocket();
       scheduleReconnect();
-    }, FOREGROUND_LIVENESS_TIMEOUT_MS);
+    }, timeoutMs);
   }
 
   const handleOnline = () => {
@@ -873,7 +875,7 @@ export function createUserStreamRuntime(dependencies: UserStreamRuntimeDependenc
       }, LEGACY_READY_PROBE_MS);
       pingTimer = window.setInterval(() => {
         if (currentGeneration === generation && socket === nextSocket && nextSocket.readyState === SOCKET_OPEN) {
-          probeSocketLiveness();
+          probeSocketLiveness(PERIODIC_LIVENESS_TIMEOUT_MS);
         }
       }, 25_000);
     };
