@@ -824,7 +824,8 @@ pub(super) fn valid_solo_docker_export_reply(v: &Value) -> bool {
         && obj.get("file_name").is_some_and(|v| v.is_string())
         && obj.get("size_bytes").is_some_and(|v| v.as_i64().is_some_and(|n| n >= -9007199254740991 && n <= 9007199254740991))
         && obj.get("admin_username").is_some_and(|v| v.is_string())
-        && obj.get("public_url").is_some_and(|v| v.is_string()))
+        && obj.get("public_url").is_some_and(|v| v.is_string())
+        && obj.get("security_notice").is_none_or(|v| v.is_string() || v.is_null()))
 }
 
 pub(super) fn valid_attachment_save_reply(v: &Value) -> bool {

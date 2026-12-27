@@ -208,6 +208,7 @@ const soloDockerExportResult = z.object({
   size_bytes: z.number().int(),
   admin_username: z.string(),
   public_url: z.string(),
+  security_notice: z.string().nullable().optional(),
 });
 export type DesktopSoloDockerExportInput = {admin_username: string; admin_password: string; public_url: string};
 export type DesktopSoloDockerExportResponse = z.output<typeof soloDockerExportResult>;

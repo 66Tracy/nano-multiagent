@@ -10,3 +10,8 @@
   - `R1-W1`：将打包、暂存与三档发布抽离至新模块 `apps/im-server/src/docker-migration-archive.ts`，严守 `check_source_size.py` 800 行上限。
   - `R1-W2`：补齐只读候选回退、`outputDir` 重叠检测、共享 `tmpdir()` UID 隔离 + `lstat` 核验 + 2h 过期清理，以及档位 1 错误码精修（去 `EISDIR` 补 `ENOSYS`）。
   - `R1-W3`：修正 Runbook Rust 测试过滤为 `docker_export`，`M1` 补入 `asset_transfer.rs` 并标注新建前端单测。
+
+## Round 2
+- **基线提交**：`9ae8be8ecd1dd41327d8d332fe1bc644728fe65f`
+- **结论**：`Approved`（`0 CRITICAL / 0 WARNING`）
+- **核验结果**：`R1-C1`、`R1-C2`、`R1-C3`、`R1-C4`、`R1-W1`、`R1-W2`、`R1-W3` 全部 `closed`，放行进入 `M1` 实施阶段。
