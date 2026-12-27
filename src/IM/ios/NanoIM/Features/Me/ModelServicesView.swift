@@ -681,7 +681,7 @@ private struct ModelServiceEditorFields: View {
                                 .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(NanoTheme.border, lineWidth: 1))
                         }
                         Toggle(L("支持图片输入", "Supports image input"), isOn: Binding(get: { model.input?.contains("image") == true }, set: { model.input = $0 ? ["text", "image"] : ["text"] }))
-                            .tint(NanoTheme.accent)
+                            .tint(NanoTheme.toggleOn)
                         if isCustom {
                             Divider()
                             Toggle(L("推理等级", "Reasoning levels"), isOn: Binding(
@@ -691,7 +691,7 @@ private struct ModelServiceEditorFields: View {
                                     model.reasoningRows = enabled ? ModelServiceModel.defaultRows(for: draft.protocolName) : nil
                                 }
                             ))
-                                .tint(NanoTheme.accent)
+                                .tint(NanoTheme.toggleOn)
                             if let rows = model.reasoningRows {
                                 let used = Set(rows.map(\.level))
                                 Text(
