@@ -1,5 +1,5 @@
 import { PersonalAgentPrivacyNote } from "../../personal-agent/personal-agent-privacy-note";
-import { CircleHelp } from "lucide-react";
+import { CircleHelp, Link2, Lock, Share2 } from "lucide-react";
 import { useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { bindAnchoredPopover } from "../../chat/components/bind-anchored-popover";
@@ -256,22 +256,27 @@ export function CollaborationScopeField({
     if (!canShareDigitalEmployee) return null;
     return (
       <div className="im-agent-field" data-testid="solo-agent-share-row">
-        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
-          <div>
-            <Label.Root>{t("agents.form.behavior.scope")}</Label.Root>
-            <p className="im-settings-feature-help" style={{ marginTop: 3 }}>
-              {zh ? "当前：私有（仅自己可见）。" : "Current: Private (only visible to you)."}
-            </p>
+        <Label.Root>{t("agents.form.behavior.scope")}</Label.Root>
+        <div className="im-agent-share-strip">
+          <div className="im-agent-share-status">
+            <span className="im-agent-scope-pill">
+              <Lock size={12} aria-hidden="true" />
+              <span>{zh ? "私有" : "Private"}</span>
+            </span>
+            <span className="im-agent-share-note">
+              {zh ? "当前仅自己可见，可随时分享给同事协作" : "Only visible to you. Share anytime to collaborate."}
+            </span>
           </div>
           <button
             type="button"
-            className="im-settings-action"
+            className="im-agent-share-btn"
             data-testid="agent-share-with-teammates-btn"
             disabled={Boolean(offline)}
             title={offline ? (zh ? "节点离线，暂无法开放共享" : "Node is offline") : undefined}
             onClick={() => openSoloTeamInviteDialog({ agentId })}
           >
-            {zh ? "分享给同事" : "Share with teammates"}
+            <Share2 size={14} aria-hidden="true" />
+            <span>{zh ? "分享给同事" : "Share with teammates"}</span>
           </button>
         </div>
       </div>
@@ -286,37 +291,40 @@ export function CollaborationScopeField({
   };
   return (
     <div className="im-agent-field">
-      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10 }}>
-        <Label.Root htmlFor="collaboration-scope">{t("agents.form.behavior.scope")}</Label.Root>
+      <Label.Root htmlFor="collaboration-scope">{t("agents.form.behavior.scope")}</Label.Root>
+      <div className="im-agent-scope-row">
+        <select
+          disabled={readOnly}
+          id="collaboration-scope"
+          className="im-input"
+          value={personal && value === "project" ? "team" : value}
+          onChange={event => {
+            const scope = event.target.value;
+            onChange(scope === "owner_only" || (scope === "project" && !personal) ? scope : "team");
+          }}
+        >
+          <option value="team">{t("agents.form.behavior.team")}</option>
+          {!personal && <option value="project">{t("agents.form.behavior.project")}</option>}
+          <option value="owner_only">{t("agents.form.behavior.ownerOnly")}</option>
+        </select>
         {canShareDigitalEmployee && (
           <button
             type="button"
-            className="im-settings-action"
+            className="im-agent-share-btn is-input-height"
             data-testid="agent-share-with-teammates-btn"
             disabled={Boolean(offline && value !== "team")}
             onClick={() => openSoloTeamInviteDialog({ agentId })}
           >
-            {value === "team"
-              ? (zh ? "获取分享链接" : "Get share link")
-              : (zh ? "分享给同事" : "Share with teammates")}
+            {value === "team" ? <Link2 size={14} aria-hidden="true" /> : <Share2 size={14} aria-hidden="true" />}
+            <span>
+              {value === "team"
+                ? (zh ? "获取分享链接" : "Get share link")
+                : (zh ? "分享给同事" : "Share with teammates")}
+            </span>
           </button>
         )}
       </div>
-      <select
-        disabled={readOnly}
-        id="collaboration-scope"
-        className="im-input"
-        value={personal && value === "project" ? "team" : value}
-        onChange={event => {
-          const scope = event.target.value;
-          onChange(scope === "owner_only" || (scope === "project" && !personal) ? scope : "team");
-        }}
-      >
-        <option value="team">{t("agents.form.behavior.team")}</option>
-        {!personal && <option value="project">{t("agents.form.behavior.project")}</option>}
-        <option value="owner_only">{t("agents.form.behavior.ownerOnly")}</option>
-      </select>
-      <p className="im-settings-feature-help">{t(help[value] ?? help.team)}</p>
+      <p className="im-agent-field-help">{t(help[value] ?? help.team)}</p>
       {privacy}
       {savedScope && savedScope !== "owner_only" && value === "owner_only" && (
         <p className="im-settings-feature-help" role="status">{t("agents.form.behavior.tightenScopeNotice")}</p>

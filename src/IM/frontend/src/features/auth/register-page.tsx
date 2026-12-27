@@ -358,19 +358,23 @@ export function RegisterPage() {
   const inviter = invitePreview?.inviter_display_name;
   const agentMarkBg = previewAgent ? colorForAgentSeed(previewAgent.display_name) : undefined;
   const agentMarkFg = agentMarkBg ? foregroundForAvatar(agentMarkBg) : undefined;
+  const zh = getCurrentLanguage() === "zh";
   const invitationBanner = invited ? (
-    <>
-      <div className="im-auth-admin-notice team-join-invite-banner">
-        <span className="team-join-mark" aria-hidden="true">{Array.from(teamName).slice(0, 2).join("")}</span>
-        <div>
-          <strong>{t("teamJoin.invitationBanner", { name: teamName })}</strong>
-          {inviter && <small>{t("teamJoin.inviter", { name: inviter })}</small>}
+    previewAgent ? (
+      <div className="im-auth-admin-notice team-join-invite-banner team-join-invite-banner--agent">
+        <div className="team-join-invite-meta">
+          <span>
+            {inviter
+              ? (zh ? `${inviter} 邀请你加入「${teamName}」` : `${inviter} invited you to join ${teamName}`)
+              : t("teamJoin.invitationBanner", { name: teamName })}
+          </span>
+          <span className="team-join-agent-chip">
+            {zh ? "注册后直达对话" : "Direct chat on join"}
+          </span>
         </div>
-      </div>
-      {previewAgent && (
-        <div className="team-join-agent-preview" data-testid="register-shared-agent-preview">
+        <div className="team-join-agent-body" data-testid="register-shared-agent-preview">
           <span
-            className="team-join-mark"
+            className="team-join-mark team-join-mark--agent"
             aria-hidden="true"
             style={agentMarkBg ? { background: agentMarkBg, color: agentMarkFg } : undefined}
           >
@@ -381,8 +385,16 @@ export function RegisterPage() {
             {previewAgent.signature && <small>{previewAgent.signature}</small>}
           </div>
         </div>
-      )}
-    </>
+      </div>
+    ) : (
+      <div className="im-auth-admin-notice team-join-invite-banner">
+        <span className="team-join-mark" aria-hidden="true">{Array.from(teamName).slice(0, 2).join("")}</span>
+        <div>
+          <strong>{t("teamJoin.invitationBanner", { name: teamName })}</strong>
+          {inviter && <small>{t("teamJoin.inviter", { name: inviter })}</small>}
+        </div>
+      </div>
+    )
   ) : <DesktopServerBar />;
 
   if (emailRequired && !inEmailDetailsStep) {
