@@ -78,4 +78,3 @@ Agent 解读：用户指出 Web / Desktop 共享聊天输入框（`ChatComposer`
   - `tsc -b`：0 errors；
   - Vitest：`slash-and-menu-fixes.test.tsx`、`thread-column.test.tsx`、`composer-mentions.test.tsx`、`composer-task-links.test.tsx`、`composer-slash-dnd.test.tsx`、`message-pane-composer-draft.test.tsx`、`message-pane-attachments.test.tsx`、`src/features/chat/emoji/` 全部通过；
   - `git diff --check`：通过。
-
