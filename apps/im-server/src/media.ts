@@ -522,7 +522,10 @@ export async function registerMediaRoutes(app: FastifyInstance, ctx: ImContext) 
           (req.body as Readable).destroy(error);
         }
       });
-      const closedPromise = once(output, "close").catch(() => {});
+      const closedPromise = new Promise<void>((resolveClose) => {
+        if (output.closed) resolveClose();
+        else output.once("close", () => resolveClose());
+      });
       try {
         const timeout = setTimeout(() => {
           (req.body as Readable).destroy(new Error("upload timed out"));

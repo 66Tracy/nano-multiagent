@@ -43,7 +43,8 @@ function sanitizeDownloadFilename(rawName: string): string {
   if (!leaf) return 'attachment';
   const ext = extname(leaf).slice(0, 16).replace(/[. ]+$/, '');
   const rawStem = leaf.slice(0, leaf.length - ext.length).slice(0, 80).replace(/[. ]+$/, '') || 'attachment';
-  const stem = WINDOWS_RESERVED_STEM_RE.test(rawStem) ? `_${rawStem}` : rawStem;
+  const firstSegment = rawStem.split('.')[0] ?? rawStem;
+  const stem = WINDOWS_RESERVED_STEM_RE.test(firstSegment) ? `_${rawStem}` : rawStem;
   return `${stem}${ext}`;
 }
 
@@ -394,7 +395,10 @@ export async function downloadAttachment(config: {
       rejectWrite(error);
     }
   });
-  const closedPromise = once(output, 'close').catch(() => {});
+  const closedPromise = new Promise<void>((resolveClose) => {
+    if (output.closed) resolveClose();
+    else output.once('close', () => resolveClose());
+  });
   const hash = createHash('sha256');
   let size = 0;
   let committed = false;

@@ -7,7 +7,6 @@ import {
   readFile,
   rmdir,
   writeFile,
-  rename,
   mkdir,
   rm,
   realpath,

@@ -289,6 +289,11 @@ export function installMaterials(
   };
 }
 
+/** Normalize shell installer templates to LF so Windows hosts never serve CRLF bash scripts. */
+export function normalizeShellScriptLineEndings(template: string): string {
+  return template.replace(/\r\n/g, '\n');
+}
+
 /** Register metadata and script routes without serving package bytes.
  *
  * Args:
@@ -318,7 +323,7 @@ export function registerInstallRoutes(app: FastifyInstance, ctx: ImContext, dire
     const security = classifyOriginSecurity(originUrl.origin);
     const allowPrivateHttpDownload =
       security.kind === 'loopback_http' || Boolean(activeOpts.allowPrivateHttp);
-    const template = readFileSync(new URL('../assets/install.sh', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+    const template = normalizeShellScriptLineEndings(readFileSync(new URL('../assets/install.sh', import.meta.url), 'utf8'));
     const rendered = template
       .replace('__NANO_ORIGIN__', quote(originUrl.origin))
       .replace('__NANO_RELEASE_MODE__', quote(releaseMode))

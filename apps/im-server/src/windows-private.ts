@@ -59,27 +59,31 @@ try {
 
 const WINDOWS_TRANSIENT_LOCK_CODES = new Set(['EPERM', 'EBUSY', 'EACCES']);
 
-/** Resolve the Windows system root directory with safe fallbacks for stripped environments. */
+/** Resolve the Windows system root directory with case-insensitive lookup and safe fallbacks. */
 export function resolveWindowsSystemRoot(env: NodeJS.ProcessEnv = process.env): string {
-  return env.SystemRoot || env.WINDIR || 'C:\\Windows';
+  const find = (target: string) => {
+    const key = Object.keys(env).find((k) => k.toUpperCase() === target);
+    return key ? env[key]?.trim() : undefined;
+  };
+  return find('SYSTEMROOT') || find('WINDIR') || 'C:\\Windows';
 }
 
 /** Rename a file with bounded backoff on transient Windows antivirus/indexer locks. */
 export async function renameWithRetry(
   source: string,
   destination: string,
-  options: { platform?: NodeJS.Platform; renameFn?: typeof rename; maxAttempts?: number; baseDelayMs?: number } = {},
+  options: { platform?: NodeJS.Platform; renameFn?: typeof rename; maxRetries?: number; baseDelayMs?: number } = {},
 ): Promise<void> {
   const platform = options.platform ?? process.platform;
   const renameFn = options.renameFn ?? rename;
-  const maxAttempts = options.maxAttempts ?? 6;
+  const maxRetries = options.maxRetries ?? 6;
   const baseDelayMs = options.baseDelayMs ?? 25;
   for (let attempt = 0; ; attempt++) {
     try {
       return await renameFn(source, destination);
     } catch (error) {
       const code = (error as NodeJS.ErrnoException).code ?? '';
-      if (platform !== 'win32' || attempt >= maxAttempts || !WINDOWS_TRANSIENT_LOCK_CODES.has(code)) {
+      if (platform !== 'win32' || attempt >= maxRetries || !WINDOWS_TRANSIENT_LOCK_CODES.has(code)) {
         throw error;
       }
       await delay(baseDelayMs * 2 ** attempt);
@@ -90,11 +94,11 @@ export async function renameWithRetry(
 /** Unlink a file tolerating ENOENT and transient Windows file locks. */
 export async function unlinkWithRetry(
   target: string,
-  options: { platform?: NodeJS.Platform; unlinkFn?: typeof unlink; maxAttempts?: number; baseDelayMs?: number } = {},
+  options: { platform?: NodeJS.Platform; unlinkFn?: typeof unlink; maxRetries?: number; baseDelayMs?: number } = {},
 ): Promise<void> {
   const platform = options.platform ?? process.platform;
   const unlinkFn = options.unlinkFn ?? unlink;
-  const maxAttempts = options.maxAttempts ?? 5;
+  const maxRetries = options.maxRetries ?? 5;
   const baseDelayMs = options.baseDelayMs ?? 25;
   for (let attempt = 0; ; attempt++) {
     try {
@@ -102,7 +106,7 @@ export async function unlinkWithRetry(
     } catch (error) {
       const code = (error as NodeJS.ErrnoException).code ?? '';
       if (code === 'ENOENT') return;
-      if (platform !== 'win32' || attempt >= maxAttempts || !WINDOWS_TRANSIENT_LOCK_CODES.has(code)) {
+      if (platform !== 'win32' || attempt >= maxRetries || !WINDOWS_TRANSIENT_LOCK_CODES.has(code)) {
         throw error;
       }
       await delay(baseDelayMs * 2 ** attempt);
