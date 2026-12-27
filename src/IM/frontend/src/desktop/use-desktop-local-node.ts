@@ -232,8 +232,10 @@ export function useDesktopLocalNode(nodes: NodeSettingsProfile[]) {
     setDirty(false);
   }
 
+  const instantRuntimeInFlightRef = useRef(false);
+
   useEffect(() => {
-    if (inspect && !dirty && !saveError && isManagedLocal) {
+    if (inspect && !dirty && !saveError && !instantRuntimeInFlightRef.current && isManagedLocal) {
       syncDraftFromInspect(inspect);
     }
   }, [inspect, dirty, saveError, isManagedLocal]);
@@ -438,15 +440,20 @@ export function useDesktopLocalNode(nodes: NodeSettingsProfile[]) {
       prevRuntimes: WorkerRuntime[];
       prevApprovalSelect: string;
       prevCustomApproval: string;
-    }) =>
-      saveDesktopLocalNodeConfig({
+    }) => {
+      instantRuntimeInFlightRef.current = true;
+      return saveDesktopLocalNodeConfig({
         worker_runtimes: vars.worker_runtimes,
         worker_runtime: vars.worker_runtimes[0],
         tool_approval_model: vars.tool_approval_model,
         environment: (inspect?.environment ?? []).filter(
           (r) => r.key.trim() !== "" || r.value.trim() !== "",
         ),
-      }),
+      });
+    },
+    onSettled: () => {
+      instantRuntimeInFlightRef.current = false;
+    },
     onSuccess: (next) => {
       setInstantRuntimeError(null);
       setInstantRuntimeNotice(text("已免重启热更新生效", "Synced live without restart"));

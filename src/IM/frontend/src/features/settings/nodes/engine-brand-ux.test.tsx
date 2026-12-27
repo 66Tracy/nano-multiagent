@@ -43,6 +43,8 @@ describe("feat-1207 authentic brand logos, status matrix, preset gallery, and vi
 
     expect(resolveProviderBrand("deepseek", { displayName: "DeepSeek" })?.svgKey).toBe("deepseek");
     expect(resolveProviderBrand("codexOAuth", { displayName: "ChatGPT" })?.svgKey).toBe("openai");
+    expect(resolveProviderBrand("zai", { displayName: "Zai" })?.svgKey).toBe("zhipuai");
+    expect(resolveProviderBrand("opencode-go", { displayName: "Opencode Go" })?.svgKey).toBe("opencode");
     expect(
       resolveProviderBrand("custom-gw", {
         displayName: "OpenRouter Proxy",
@@ -374,5 +376,6 @@ describe("feat-1207 authentic brand logos, status matrix, preset gallery, and vi
 
     await user.click(codexCard);
     expect(onMainRuntimeChange).toHaveBeenCalledWith("codex");
+    expect(screen.getByTestId("main-runtime-select")).not.toHaveClass("im-input");
   });
 });

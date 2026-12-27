@@ -152,6 +152,7 @@ export function NodeRuntimeSettingsSection({
   const [selectedRuntimes, setSelectedRuntimes] = useState<WorkerRuntime[]>(["dsh"]);
   const [approvalModel, setApprovalModel] = useState<string>("");
   const [syncNotice, setSyncNotice] = useState<string | null>(null);
+  const [syncTarget, setSyncTarget] = useState<"engines" | "guardrail">("engines");
   const [saveError, setSaveError] = useState<string | null>(null);
   const [refreshError, setRefreshError] = useState<string | null>(null);
 
@@ -221,6 +222,7 @@ export function NodeRuntimeSettingsSection({
     mutationFn: () => refreshNodeWorkers(nodeId),
     onSuccess: (res) => {
       setRefreshError(null);
+      setSyncTarget("engines");
       setSyncNotice(text("已刷新可用模型", "Refreshed available models"));
       queryClient.setQueryData(
         ["settings", "node-capabilities", nodeId],
@@ -246,6 +248,7 @@ export function NodeRuntimeSettingsSection({
       setSaveError(null);
       setEditingAcpItem((prev) => (prev?.runtime === variables.runtimeId ? res.catalog_item : prev));
       if (res.catalog_item.available || variables.payload.skip_probe) {
+        setSyncTarget("engines");
         setSyncNotice(
           res.catalog_item.available
             ? text(
@@ -284,6 +287,7 @@ export function NodeRuntimeSettingsSection({
     onSuccess: (res, runtimeId) => {
       setConfirmDeleteId(null);
       setSaveError(null);
+      setSyncTarget("engines");
       setSyncNotice(text("已移除外部引擎", "Removed external engine"));
       setSelectedRuntimes((prev) => prev.filter((rt) => rt !== runtimeId));
       queryClient.setQueryData(
@@ -313,6 +317,7 @@ export function NodeRuntimeSettingsSection({
     const prevRuntimes = selectedRuntimes;
     const prevApproval = approvalModel;
     setSaveError(null);
+    setSyncTarget("engines");
     setSelectedRuntimes(nextRuntimes);
     saveMutation.mutate({
       workerRuntimes: nextRuntimes,
@@ -327,6 +332,7 @@ export function NodeRuntimeSettingsSection({
     const prevRuntimes = selectedRuntimes;
     const prevApproval = approvalModel;
     setSaveError(null);
+    setSyncTarget("guardrail");
     setApprovalModel(nextApproval);
     saveMutation.mutate({
       workerRuntimes: selectedRuntimes,
@@ -352,7 +358,7 @@ export function NodeRuntimeSettingsSection({
           <div>
             <div className="node-runtime-head-title-row">
               <h2 className="nodes-card-title">{text("AI 执行引擎", "AI execution engines")}</h2>
-              {canManage && capabilitiesQuery.data && (
+              {canManage && capabilitiesQuery.data && syncTarget === "engines" && (
                 saveMutation.isPending ? (
                   <span className="nodes-chip local" role="status">
                     {text("同步中…", "Syncing…")}
@@ -637,6 +643,8 @@ export function NodeRuntimeSettingsSection({
           approvalOutOfCatalog={approvalOutOfCatalog}
           disabled={saveMutation.isPending}
           returnTo={effectiveReturnTo}
+          syncPending={syncTarget === "guardrail" && saveMutation.isPending}
+          syncNotice={syncTarget === "guardrail" ? syncNotice : null}
           onChange={handleChangeApprovalModel}
         />
       )}

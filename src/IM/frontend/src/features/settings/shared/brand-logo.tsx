@@ -75,6 +75,7 @@ export function resolveProviderBrand(
     return { svgKey: "openai", tone: "chatgpt" };
   }
   if (hay.includes("openrouter")) return { svgKey: "openrouter", tone: "neutral" };
+  if (hay.includes("opencode")) return { svgKey: "opencode", tone: "neutral" };
   if (hay.includes("deepseek")) return { svgKey: "deepseek", tone: "deepseek" };
   if (hay.includes("anthropic") || hay.includes("claude")) return { svgKey: "claude", tone: "claude" };
   if (hay.includes("gemini") || hay.includes("generativelanguage.googleapis") || /\bgoogle\b/.test(hay) || hay.includes("vertex")) {
@@ -86,7 +87,9 @@ export function resolveProviderBrand(
   }
   if (hay.includes("moonshot") || hay.includes("kimi")) return { svgKey: "moonshotai", tone: "kimi" };
   if (hay.includes("minimax")) return { svgKey: "minimax", tone: "neutral" };
-  if (hay.includes("zhipu") || hay.includes("bigmodel") || /\bglm\b/.test(hay)) return { svgKey: "zhipuai", tone: "neutral" };
+  if (hay.includes("zhipu") || hay.includes("bigmodel") || /\bglm\b/.test(hay) || /\bzai\b/.test(hay) || hay.includes("z.ai")) {
+    return { svgKey: "zhipuai", tone: "neutral" };
+  }
   if (hay.includes("mistral")) return { svgKey: "mistral", tone: "neutral" };
   if (hay.includes("groq")) return { svgKey: "groq", tone: "neutral" };
   if (hay.includes("perplexity")) return { svgKey: "perplexity", tone: "neutral" };

@@ -19,6 +19,8 @@ export interface NodeRuntimeGuardrailBlockProps {
   allowCustomInput?: boolean;
   customModelValue?: string;
   onCustomModelChange?: (value: string) => void;
+  syncPending?: boolean;
+  syncNotice?: string | null;
   onChange(value: string): void;
 }
 
@@ -49,6 +51,8 @@ export function NodeRuntimeGuardrailBlock({
   allowCustomInput = false,
   customModelValue = "",
   onCustomModelChange,
+  syncPending = false,
+  syncNotice = null,
   onChange,
 }: NodeRuntimeGuardrailBlockProps) {
   const text = (cn: string, en: string) => (zh ? cn : en);
@@ -103,6 +107,15 @@ export function NodeRuntimeGuardrailBlock({
                   {text("AI 安全与隐私把关", "AI safety & privacy guardrail")}
                 </label>
                 <span className="nodes-chip online">{text("守护中", "Active")}</span>
+                {syncPending ? (
+                  <span className="nodes-chip local" role="status" data-testid="guardrail-sync-status">
+                    {text("同步中…", "Syncing…")}
+                  </span>
+                ) : syncNotice ? (
+                  <span className="nodes-chip online" role="status" data-testid="guardrail-sync-status">
+                    ✓ {syncNotice}
+                  </span>
+                ) : null}
               </div>
               <div className="nodes-flat-sub">
                 {text(

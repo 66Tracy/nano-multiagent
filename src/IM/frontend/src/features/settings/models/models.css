@@ -71,16 +71,16 @@
 .model-services button.model-select-trigger[data-state='open'] { border-color: var(--im-action); box-shadow: 0 0 0 2px var(--im-tint); }
 .model-select-trigger-icon, .model-select-item-icon { display: inline-flex; align-items: center; flex-shrink: 0; }
 .model-select-trigger-icon { margin-right: 7px; }
-.model-select-item-icon { margin-right: 8px; }
+.model-select-item-icon { margin-right: 0; }
 .model-select-value { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .model-select-chevron { display: inline-flex; align-items: center; flex-shrink: 0; color: var(--im-text-muted); transition: transform .15s ease; }
 .model-select-trigger[data-state='open'] .model-select-chevron { transform: rotate(180deg); color: var(--im-action); }
 .model-select-content { z-index: 90; min-width: var(--radix-select-trigger-width); max-height: min(280px, var(--radix-select-content-available-height)); overflow: hidden; padding: 4px; border: 1px solid var(--im-border); border-radius: 10px; background: var(--im-surface); color: var(--im-text); box-shadow: 0 10px 28px rgba(32, 56, 70, 0.14), 0 2px 6px rgba(32, 56, 70, 0.06); font-size: 13px; line-height: 1.4; }
 .model-select-viewport { padding: 2px; }
-.model-select-item { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 34px; padding: 7px 10px; border-radius: 6px; color: var(--im-text); cursor: pointer; user-select: none; outline: none; white-space: nowrap; }
+.model-select-item { display: flex; align-items: center; justify-content: flex-start; gap: 8px; min-height: 34px; padding: 7px 10px; border-radius: 6px; color: var(--im-text); cursor: pointer; user-select: none; outline: none; white-space: nowrap; }
 .model-select-item[data-highlighted] { background: var(--im-hover); }
 .model-select-item[data-state='checked'] { color: var(--im-action); font-weight: 500; background: var(--im-tint); }
-.model-select-check { display: inline-flex; align-items: center; flex-shrink: 0; color: var(--im-action); }
+.model-select-check { display: inline-flex; align-items: center; flex-shrink: 0; margin-left: auto; color: var(--im-action); }
 .model-services .model-reasoning-select { margin-top: 0; }
 .model-combobox { position: relative; margin-top: 6px; }
 .model-combobox-control { position: relative; display: flex; align-items: center; }

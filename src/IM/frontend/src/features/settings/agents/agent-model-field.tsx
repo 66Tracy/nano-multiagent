@@ -261,7 +261,7 @@ export function AgentModelField({
         aria-describedby="main-runtime-help"
         data-testid="main-runtime-select"
         tabIndex={-1}
-        className="im-input im-sr-only-select"
+        className="im-sr-only-select"
         value={mainRuntime}
         disabled={isRuntimeFieldDisabled}
         onChange={(event) => {

@@ -4,6 +4,7 @@ import {
   type WorkerRuntime,
 } from "@nano/product-contracts/worker-runtimes";
 import { RefreshCw } from "lucide-react";
+import { useState } from "react";
 import { Link } from "react-router-dom";
 import { Avatar, agentAvatarId } from "../features/chat/components/avatar";
 import { DesktopProxySummaryRow } from "../features/settings/general/general-settings-page";
@@ -93,6 +94,7 @@ export function DesktopLocalNodeDetailSections({
 
   if (!inspect) return null;
 
+  const [syncTarget, setSyncTarget] = useState<"engines" | "guardrail">("engines");
   const writeLocked = local.conflictLocked;
   const recheckBusy = inspectQuery.isFetching || lifecycleMutation.isPending;
   const canInstantApply = running && !dirty && !requiresRestart && !writeLocked;
@@ -119,6 +121,7 @@ export function DesktopLocalNodeDetailSections({
       : Array.from(new Set<WorkerRuntime>([...selectedWorkerRuntimes, rt])).sort(compareWorkerRuntimes);
 
     if (canInstantApply) {
+      setSyncTarget("engines");
       applyInstantRuntimePatch({ worker_runtimes: nextRuntimes });
       return;
     }
@@ -131,6 +134,7 @@ export function DesktopLocalNodeDetailSections({
 
   function handleDesktopApprovalChange(nextValue: string) {
     if (nextValue !== "__custom__" && canInstantApply) {
+      setSyncTarget("guardrail");
       applyInstantRuntimePatch({ tool_approval_model: nextValue || null });
       return;
     }
@@ -267,14 +271,16 @@ export function DesktopLocalNodeDetailSections({
             <div>
               <div className="node-runtime-head-title-row">
                 <h2 className="nodes-card-title">{text("AI 执行引擎", "AI execution engines")}</h2>
-                {instantRuntimePending ? (
-                  <span className="nodes-chip local" role="status">
-                    {text("同步中…", "Syncing…")}
-                  </span>
-                ) : instantRuntimeNotice ? (
-                  <span className="nodes-chip online" role="status">
-                    ✓ {instantRuntimeNotice}
-                  </span>
+                {syncTarget === "engines" ? (
+                  instantRuntimePending ? (
+                    <span className="nodes-chip local" role="status">
+                      {text("同步中…", "Syncing…")}
+                    </span>
+                  ) : instantRuntimeNotice ? (
+                    <span className="nodes-chip online" role="status">
+                      ✓ {instantRuntimeNotice}
+                    </span>
+                  ) : null
                 ) : null}
               </div>
               <p className="nodes-card-sub">
@@ -289,7 +295,10 @@ export function DesktopLocalNodeDetailSections({
                 type="button"
                 className="nodes-btn accent-ghost sm"
                 disabled={writeLocked || refreshWorkersMutation.isPending}
-                onClick={() => refreshWorkersMutation.mutate()}
+                onClick={() => {
+                  setSyncTarget("engines");
+                  refreshWorkersMutation.mutate();
+                }}
               >
                 <RefreshCw size={13} className={refreshWorkersMutation.isPending ? "node-spin" : ""} aria-hidden="true" />
                 {refreshWorkersMutation.isPending ? text("刷新中…", "Refreshing…") : text("刷新模型", "Refresh models")}
@@ -513,6 +522,8 @@ export function DesktopLocalNodeDetailSections({
             setSaveError(null);
             setSaveNotice(null);
           }}
+          syncPending={syncTarget === "guardrail" && instantRuntimePending}
+          syncNotice={syncTarget === "guardrail" ? instantRuntimeNotice : null}
           onChange={handleDesktopApprovalChange}
         />
       </div>
