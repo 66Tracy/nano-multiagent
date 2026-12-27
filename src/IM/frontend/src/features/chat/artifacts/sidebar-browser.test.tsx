@@ -7,6 +7,7 @@ import {
   resetDesktopLinkRouterForTests,
   setCachedDesktopSidebarPreferences,
 } from "../../../desktop/desktop-link-router";
+import { DesktopSidebarEventsClient } from "../../../desktop/desktop-sidebar-stream";
 import type { ArtifactTab } from "./artifact-types";
 import { hasIntersectingOverlay } from "./overlay-occlusion";
 import { SidebarBrowserView, type SidebarBrowserViewProps } from "./sidebar-browser-view";
@@ -458,6 +459,40 @@ describe("feat-1031 M2: SidebarBrowserView & Overlay Occlusion", () => {
     } finally {
       rectSpy.mockRestore();
       resetDesktopDisplayZoomForTest();
+    }
+  });
+
+  it("includes window.devicePixelRatio in bounds dedup key so mixed-DPI moves always resync", () => {
+    const sent: string[] = [];
+    const client = new DesktopSidebarEventsClient({ onEvent: () => {} });
+    (client as unknown as { ws: { readyState: number; send: (data: string) => void } }).ws = {
+      readyState: WebSocket.OPEN,
+      send: (data: string) => {
+        sent.push(data);
+      },
+    };
+    const origDpr = window.devicePixelRatio;
+    try {
+      Object.defineProperty(window, "devicePixelRatio", { configurable: true, value: 1 });
+      client.sendBounds("web-1", { x: 800, y: 74, width: 420, height: 600 });
+      // Same rect & same DPR is deduplicated.
+      client.sendBounds("web-1", { x: 800, y: 74, width: 420, height: 600 });
+      expect(sent).toHaveLength(1);
+
+      // Moving to a 150%-DPI monitor with the exact same logical CSS rect MUST NOT be dropped.
+      Object.defineProperty(window, "devicePixelRatio", { configurable: true, value: 1.5 });
+      client.sendBounds("web-1", { x: 800, y: 74, width: 420, height: 600 });
+      expect(sent).toHaveLength(2);
+      expect(JSON.parse(sent[1])).toEqual({
+        type: "bounds",
+        tab_id: "web-1",
+        x: 800,
+        y: 74,
+        width: 420,
+        height: 600,
+      });
+    } finally {
+      Object.defineProperty(window, "devicePixelRatio", { configurable: true, value: origDpr });
     }
   });
 });

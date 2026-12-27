@@ -294,6 +294,31 @@ fn format_tray_tooltip(zh: bool, total_unread: u64) -> String {
     }
 }
 
+/// Translate missing Windows WebView2 Runtime errors (`0x80070002` / `ERROR_FILE_NOT_FOUND` /
+/// missing `WebView2` runtime) into actionable installation guidance.
+pub(crate) fn format_main_webview_init_error(raw_error: &str) -> String {
+    let lower = raw_error.to_ascii_lowercase();
+    let missing_webview2 = lower.contains("0x80070002")
+        || lower.contains("-2147024894")
+        || lower.contains("error_file_not_found")
+        || (lower.contains("webview2")
+            && (lower.contains("not found")
+                || lower.contains("missing")
+                || lower.contains("cannot find")
+                || lower.contains("not installed")
+                || lower.contains("找不到")
+                || lower.contains("未安装")
+                || lower.contains("runtime")));
+    if missing_webview2 {
+        format!(
+            "未检测到 Microsoft Edge WebView2 Runtime，无法加载 Crewden 主界面。\n请前往 https://developer.microsoft.com/microsoft-edge/webview2/ 下载并安装「Evergreen Bootstrapper（常青引导程序）」后重新启动 Crewden。\n\n原始错误：{}",
+            raw_error
+        )
+    } else {
+        format!("无法创建主界面视图（WebView 初始化失败）：{}", raw_error)
+    }
+}
+
 pub(crate) fn is_loopback_host_url(url: &url::Url, expected_port: Option<u16>) -> bool {
     url.scheme() == "http"
         && url.host_str() == Some("127.0.0.1")
@@ -494,7 +519,10 @@ impl TauriUiCoordinator {
             .unwrap_or_else(|| LogicalSize::new(1280.0, 840.0));
         win.add_child(main_wv_builder, LogicalPosition::new(0.0, 0.0), initial_size)
             .map_err(|e| {
-                let msg = format!("无法创建主界面视图（WebView 初始化失败）：{}", e);
+                // Close the empty host window immediately so no blank `"main"` window leaks
+                // and blocks subsequent tray activation attempts (DEC-W03).
+                let _ = win.close();
+                let msg = format_main_webview_init_error(&e.to_string());
                 append_host_log(paths_for_log.as_ref(), "ERROR", &msg);
                 msg
             })?;
@@ -519,10 +547,22 @@ impl TauriUiCoordinator {
         let coord_clone = app.state::<Arc<TauriUiCoordinator>>().inner().clone();
         let app_for_window = app.clone();
         win.on_window_event(move |event| match event {
-            WindowEvent::Moved(_) | WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
+            WindowEvent::Moved(_) | WindowEvent::Resized(_) => {
                 if let Some(window) = app_for_window.get_window(MAIN_WINDOW_LABEL) {
                     let _ = minimum.update(&window);
                 }
+            }
+            WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
+                if let Some(window) = app_for_window.get_window(MAIN_WINDOW_LABEL) {
+                    let _ = minimum.update(&window);
+                }
+                #[cfg(target_os = "windows")]
+                if let Some(ref st) = state_for_hide {
+                    st.sidebar_browser
+                        .resync_visible_bounds_for_scale_factor(*scale_factor);
+                }
+                #[cfg(not(target_os = "windows"))]
+                let _ = scale_factor;
             }
             WindowEvent::CloseRequested { api, .. } => {
                 if !coord_clone.explicit_quit.load(Ordering::SeqCst) {
@@ -984,26 +1024,33 @@ pub fn install_system_tray(
                     let coord_u = coord_for_menu.clone();
                     let app_u = app_handle.clone();
                     let phase = coord_for_menu.updater_phase.lock().unwrap().clone();
+                    let open_general_settings = move |app: &AppHandle, coord: &Arc<TauriUiCoordinator>| {
+                        let app_c = app.clone();
+                        let coord_c = coord.clone();
+                        let _ = app.run_on_main_thread(move || {
+                            coord_c.ensure_main_window_or_report(&app_c, Some("/settings/general"));
+                        });
+                    };
                     tauri::async_runtime::spawn(async move {
                         match phase.as_str() {
                             "ready_to_switch" => {
                                 let _ = crate::updater::apply_desktop_update(st, None).await;
                             }
                             "manual_install" => {
-                                let _ = coord_u.ensure_main_window(&app_u, Some("/settings/general"));
+                                open_general_settings(&app_u, &coord_u);
                             }
                             "installer_ready" => {
                                 let result = crate::updater::open_downloaded_installer(st).await;
                                 if result.is_err() || result.is_ok_and(|s| s.error_code.is_some()) {
-                                    let _ = coord_u.ensure_main_window(&app_u, Some("/settings/general"));
+                                    open_general_settings(&app_u, &coord_u);
                                 }
                             }
                             "available" => {
-                                let _ = coord_u.ensure_main_window(&app_u, Some("/settings/general"));
+                                open_general_settings(&app_u, &coord_u);
                                 let _ = crate::updater::apply_desktop_update(st, None).await;
                             }
                             _ => {
-                                let _ = coord_u.ensure_main_window(&app_u, Some("/settings/general"));
+                                open_general_settings(&app_u, &coord_u);
                                 let _ = crate::updater::check_for_updates(st, true).await;
                             }
                         }
@@ -1175,197 +1222,5 @@ pub(crate) fn tray_icon_bytes_and_template(target_os: &str) -> (&'static [u8], b
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn main_window_minimum_fits_the_usable_display_at_its_scale() {
-        let inner = PhysicalSize::new(1200, 800);
-        let outer = PhysicalSize::new(1216, 839);
-        assert_eq!(
-            minimum_content_size(PhysicalSize::new(1920, 1040), 1.0, outer, inner),
-            PhysicalSize::new(900, 600)
-        );
-        assert_eq!(
-            minimum_content_size(PhysicalSize::new(1920, 1040), 1.5, outer, inner),
-            PhysicalSize::new(1350, 900)
-        );
-        assert_eq!(
-            minimum_content_size(PhysicalSize::new(1280, 720), 1.5, outer, inner),
-            PhysicalSize::new(1264, 681)
-        );
-    }
-
-    #[test]
-    fn windows_tray_icon_uses_colorful_brand_rgba_while_macos_keeps_template() {
-        let (mac_bytes, mac_template) = tray_icon_bytes_and_template("macos");
-        assert!(mac_template);
-        let mac_img = Image::from_bytes(mac_bytes).unwrap();
-        assert!(mac_img.width() > 0 && mac_img.height() > 0);
-
-        let (win_bytes, win_template) = tray_icon_bytes_and_template("windows");
-        assert!(!win_template);
-        let win_img = Image::from_bytes(win_bytes).unwrap();
-        let colorful_pixels = win_img
-            .rgba()
-            .chunks_exact(4)
-            .filter(|px| px[3] > 32 && (px[0] != px[1] || px[1] != px[2]))
-            .count();
-        assert!(
-            colorful_pixels > 100,
-            "Windows tray icon must use colorful brand RGBA pixels instead of pure black monochrome silhouette, got {colorful_pixels} colorful pixels"
-        );
-    }
-
-    #[test]
-    fn bootstrap_url_supports_cache_bust_nonce_while_preserving_target_route() {
-        let coord = TauriUiCoordinator::default();
-        *coord.bootstrap_base.lock().unwrap() = Some((19876, "boot-nonce-1".to_string()));
-        let normal = coord.build_bootstrap_url("/settings/nodes").unwrap();
-        assert_eq!(
-            normal.as_str(),
-            "http://127.0.0.1:19876/desktop/bootstrap?nonce=boot-nonce-1&next=%2Fsettings%2Fnodes"
-        );
-        let busted = coord
-            .build_bootstrap_url_with_cache_bust("/settings/nodes", Some("reload123"))
-            .unwrap();
-        assert!(busted.as_str().contains("_cb=reload123"), "{busted}");
-        assert!(busted.as_str().contains("next=%2Fsettings%2Fnodes"), "{busted}");
-    }
-
-    #[derive(Default)]
-    struct RecordingTrayBridge {
-        autostart_updates: Mutex<Vec<bool>>,
-        context_updates: Mutex<u64>,
-    }
-
-    impl DesktopUiBridge for RecordingTrayBridge {
-        fn login_autostart_changed(&self, enabled: bool) {
-            self.autostart_updates.lock().unwrap().push(enabled);
-        }
-
-        fn notify_host_context_updated(&self) {
-            *self.context_updates.lock().unwrap() += 1;
-        }
-
-        fn window_attention(&self) -> WindowAttentionState {
-            WindowAttentionState::default()
-        }
-
-        fn update_current_route(&self, _route: &str) -> Option<String> {
-            None
-        }
-
-        fn update_unread_badge(&self, _total_unread: u64) {}
-
-        fn activate_route(&self, _target_route: &str) {}
-
-        fn reload_webview(&self, _target_route: Option<&str>) {}
-    }
-
-    #[tokio::test]
-    async fn tray_lifecycle_and_login_toggle_surface_errors_revert_checkmark_and_notify_context() {
-        use crate::config::{
-            write_private_json, DesktopCliOptions, DesktopPaths, StoredSessionEntry,
-        };
-        use crate::host_server::start_host_server_full;
-
-        let tmp = tempfile::tempdir().unwrap();
-        let paths = DesktopPaths::resolve(&DesktopCliOptions {
-            isolated_root: Some(tmp.path().join("iso")),
-            ..Default::default()
-        })
-        .unwrap();
-        let fake_repo = tmp.path().join("fake-repo");
-        std::fs::create_dir_all(fake_repo.join("apps/node/lib")).unwrap();
-        let mode_file = tmp.path().join("cli-mode.txt");
-        let cli_script = format!(
-            r#"const fs = require('node:fs');
-const mode = fs.existsSync({mode:?}) ? fs.readFileSync({mode:?}, 'utf8').trim() : 'ok';
-const sub = process.argv[3];
-let raw = '';
-process.stdin.setEncoding('utf8');
-process.stdin.on('data', c => raw += c);
-process.stdin.on('end', () => {{
-  if (mode === 'supervise_fail' && sub === 'inspect') {{
-    process.stdout.write(JSON.stringify({{ ok: false, status: 409, error_code: 'node_locked', message: '本机节点正在切换中' }}) + '\n');
-    process.exit(2);
-  }}
-  if (mode === 'lifecycle_fail' && sub === 'lifecycle') {{
-    process.stdout.write(JSON.stringify({{ ok: false, status: 409, error_code: 'not_managed', message: '请先连接本机节点' }}) + '\n');
-    process.exit(2);
-  }}
-  if (sub === 'lifecycle') {{
-    process.stdout.write(JSON.stringify({{ ok: true, status: 200, data: {{ ok: true, autostart: true, running: true, active_tasks: 0 }} }}) + '\n');
-    return;
-  }}
-  process.stdout.write(JSON.stringify({{ ok: true, status: 200, data: {{ ownership: 'managed_online', node_id: 'n1', autostart: false, running: true, active_tasks: 0 }} }}) + '\n');
-}});
-"#,
-            mode = mode_file.to_string_lossy()
-        );
-        std::fs::write(fake_repo.join("apps/node/lib/cli.js"), cli_script).unwrap();
-
-        let origin = "https://team.example.com";
-        let bridge = Arc::new(RecordingTrayBridge::default());
-        let host = start_host_server_full(
-            paths.clone(),
-            Some(origin),
-            None,
-            Some(fake_repo),
-            None,
-            bridge.clone(),
-        )
-        .await
-        .unwrap();
-
-        // 1. Signed-out tray lifecycle returns explicit prompt instead of silent no-op.
-        let signed_out_err = execute_tray_lifecycle_action(&host.state, "start").unwrap_err();
-        assert_eq!(signed_out_err, "请先登录本机节点所属账号");
-
-        // 2. Managed active pointer exists while signed out -> login toggle reverts CheckMenuItem checkmark.
-        let active_path = paths.desktop_active_path(origin).unwrap();
-        std::fs::create_dir_all(active_path.parent().unwrap()).unwrap();
-        write_private_json(&active_path, &json!({ "managed_by": "crewden-desktop" })).unwrap();
-        let toggle_signed_out = execute_tray_login_toggle(&host.state).unwrap_err();
-        assert_eq!(toggle_signed_out, "请先登录本机节点所属账号");
-        assert_eq!(*bridge.autostart_updates.lock().unwrap(), vec![false]);
-
-        // 3. Sign in owner: failed Supervise precheck reverts CheckMenuItem checkmark and surfaces message.
-        host.state.sessions.write().unwrap().by_origin.insert(
-            origin.to_string(),
-            StoredSessionEntry {
-                user_id: "u-owner".to_string(),
-                owner_id: "u-owner".to_string(),
-                username: "owner".to_string(),
-                refresh_token: "rt".to_string(),
-                cached_user: None,
-                updated_at: 1,
-            },
-        );
-        bridge.autostart_updates.lock().unwrap().clear();
-        std::fs::write(&mode_file, "supervise_fail").unwrap();
-        let supervise_err = execute_tray_login_toggle(&host.state).unwrap_err();
-        assert_eq!(supervise_err, "本机节点正在切换中");
-        assert!(
-            bridge
-                .autostart_updates
-                .lock()
-                .unwrap()
-                .iter()
-                .all(|&v| !v)
-                && !bridge.autostart_updates.lock().unwrap().is_empty(),
-            "failed Supervise precheck must revert tray CheckMenuItem to actual autostart state"
-        );
-
-        // 4. Lifecycle failure surfaces detail & notifies context; success notifies context.
-        std::fs::write(&mode_file, "lifecycle_fail").unwrap();
-        let life_err = execute_tray_lifecycle_action(&host.state, "restart").unwrap_err();
-        assert_eq!(life_err, "请先连接本机节点");
-        assert_eq!(*bridge.context_updates.lock().unwrap(), 1);
-
-        std::fs::write(&mode_file, "ok").unwrap();
-        execute_tray_lifecycle_action(&host.state, "start").unwrap();
-        assert_eq!(*bridge.context_updates.lock().unwrap(), 2);
-    }
-}
+#[path = "tray_tests.rs"]
+mod tests;

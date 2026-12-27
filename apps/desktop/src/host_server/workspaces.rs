@@ -303,14 +303,14 @@ pub(super) async fn handle_post_workspaces_manage(
             {
                 let mut retired = {
                     let mut sidebar = state.sidebar_store.lock().unwrap();
-                    let mut uuids = sidebar.forget_origin(&target_key);
+                    let mut uuids = sidebar.retire_origin(&target_key);
                     if let Some(uid) = removed_norm_uid.as_deref() {
-                        uuids.extend(sidebar.forget_identity(&target_key, uid));
+                        uuids.extend(sidebar.retire_identity(&target_key, uid));
                     }
                     if target_key != trimmed_raw {
-                        uuids.extend(sidebar.forget_origin(trimmed_raw));
+                        uuids.extend(sidebar.retire_origin(trimmed_raw));
                         if let Some(uid) = removed_raw_uid.as_deref() {
-                            uuids.extend(sidebar.forget_identity(trimmed_raw, uid));
+                            uuids.extend(sidebar.retire_identity(trimmed_raw, uid));
                         }
                     }
                     uuids
