@@ -3,8 +3,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   createUserStreamRuntime,
   FOREGROUND_LIVENESS_TIMEOUT_MS,
+  HANDSHAKE_TIMEOUT_MS,
   HEALTHY_CONNECTION_UPTIME_MS,
   LEGACY_READY_PROBE_MS,
+  PERIODIC_LIVENESS_TIMEOUT_MS,
   REPLACED_VISIBLE_BACKOFF_MS,
   UserStreamRecoveryError,
   UserStreamCooldownError,
@@ -943,6 +945,79 @@ describe("user stream runtime", () => {
     expect(FakeSocket.instances).toHaveLength(2);
     FakeSocket.instances[1]!.admit();
     expect(onConnectionStatus).toHaveBeenLastCalledWith(null);
+
+    dispose();
+  });
+
+  it("times out stalled CONNECTING handshakes and allows retryNow, online, and visibilitychange to abort them", async () => {
+    const { runtime, errors } = setup();
+    const dispose = runtime.subscribe({ onEvent: vi.fn() });
+    await settle();
+
+    // 1. Stalled CONNECTING socket closes automatically after HANDSHAKE_TIMEOUT_MS and schedules reconnect.
+    const first = FakeSocket.instances[0]!;
+    expect(first.readyState).toBe(FakeSocket.CONNECTING);
+    await vi.advanceTimersByTimeAsync(HANDSHAKE_TIMEOUT_MS - 1);
+    expect(first.closed).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(first.closed).toBe(true);
+    // Spurious browser error event fired on an intentionally aborted socket must be ignored.
+    first.onerror?.();
+    expect(errors).toHaveLength(0);
+    await vi.advanceTimersByTimeAsync(1_000);
+    await settle();
+    expect(FakeSocket.instances).toHaveLength(2);
+
+    // 2. Manual retryNow() aborts a stalled CONNECTING socket immediately without waiting for handshake timeout.
+    const second = FakeSocket.instances[1]!;
+    expect(second.readyState).toBe(FakeSocket.CONNECTING);
+    runtime.retryNow();
+    await settle();
+    expect(second.closed).toBe(true);
+    expect(FakeSocket.instances).toHaveLength(3);
+
+    // 3. `online` and foreground `visibilitychange` also abort a stalled CONNECTING socket immediately.
+    const third = FakeSocket.instances[2]!;
+    window.dispatchEvent(new Event("online"));
+    await settle();
+    expect(third.closed).toBe(true);
+    expect(FakeSocket.instances).toHaveLength(4);
+
+    const fourth = FakeSocket.instances[3]!;
+    Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" });
+    document.dispatchEvent(new Event("visibilitychange"));
+    await settle();
+    expect(fourth.closed).toBe(true);
+    expect(FakeSocket.instances).toHaveLength(5);
+
+    dispose();
+  });
+
+  it("closes half-open admitted sockets when periodic 25s ping gets no pong", async () => {
+    const { runtime } = setup();
+    const dispose = runtime.subscribe({ onEvent: vi.fn() });
+    await settle();
+
+    const first = FakeSocket.instances[0]!;
+    first.admit();
+
+    // First 25s ping answered with pong keeps socket alive.
+    await vi.advanceTimersByTimeAsync(25_000);
+    expect(first.sent.filter((m) => m === JSON.stringify({ op: "ping" }))).toHaveLength(1);
+    first.message({ op: "pong" });
+    await vi.advanceTimersByTimeAsync(PERIODIC_LIVENESS_TIMEOUT_MS + 100);
+    expect(first.closed).toBe(false);
+
+    // Next 25s ping goes unanswered -> tolerates brief 5s jitter and closes only after PERIODIC_LIVENESS_TIMEOUT_MS.
+    await vi.advanceTimersByTimeAsync(25_000 - (PERIODIC_LIVENESS_TIMEOUT_MS + 100));
+    expect(first.sent.filter((m) => m === JSON.stringify({ op: "ping" }))).toHaveLength(2);
+    await vi.advanceTimersByTimeAsync(FOREGROUND_LIVENESS_TIMEOUT_MS);
+    expect(first.closed).toBe(false);
+    await vi.advanceTimersByTimeAsync(PERIODIC_LIVENESS_TIMEOUT_MS - FOREGROUND_LIVENESS_TIMEOUT_MS);
+    expect(first.closed).toBe(true);
+    await vi.advanceTimersByTimeAsync(1_000);
+    await settle();
+    expect(FakeSocket.instances).toHaveLength(2);
 
     dispose();
   });

@@ -17,11 +17,11 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 if __package__:
-    from . import admission, release, release_worker
+    from . import admission, release, release_worker, source_cache
 else:
     # launchd uses python -I, so only add the trusted install directory.
     sys.path.insert(0, str(ROOT))
-    import admission, release, release_worker
+    import admission, release, release_worker, source_cache
 
 TASKS = ("ios", "desktop", "archive")
 PROTECTED = (".github/", "scripts/ci_", "scripts/mini_ios/", "src/IM/ios/scripts/")
@@ -295,10 +295,25 @@ def execute(run, job, nonce, window, guard, lane=None):
         return
     request = root / "request.json"
     try:
-        temp = root / "next.json"
-        temp.write_text(json.dumps(dict(nonce=nonce, sha=sha, journey=flag == "true")))
-        temp.chmod(0o644)
-        temp.replace(request)
+
+        def publish(data):
+            temp = root / "next.json"
+            temp.write_text(json.dumps(data))
+            temp.chmod(0o644)
+            temp.replace(request)
+
+        data = dict(nonce=nonce, sha=sha, journey=flag == "true")
+        if (ROOT / "source-cache-enabled").is_file():
+            try:
+                source_cache.issue(root, data, publish)
+            except (OSError, ValueError, KeyError, subprocess.SubprocessError) as exc:
+                print(ticket(run, job), "source", type(exc).__name__, flush=True)
+                if not request.exists():
+                    notify(run, job, "cloud:download")
+                    return
+                # Once published the worker alone owns the verdict.
+        else:
+            publish(data)
         deadline = time.monotonic() + 1140
         recheck = time.monotonic() + 30
         errors = 0

@@ -36,8 +36,13 @@ WRAPPER
 chmod 700 bin/xcodebuild
 export PATH="$PWD/bin:$PATH"
 cd source
-curl -fsS --retry 2 --max-time 90 "https://codeload.github.com/Mrchen116/nano-multiagent/tar.gz/$1" |
-  tar -xz --strip-components=1 || exit 75
+if [[ -f ../source.tar ]]; then
+  [[ $(git get-tar-commit-id < ../source.tar) == "$1" ]] || exit 75
+else
+  curl -fsS --retry 2 --max-time 90 -o ../source.tar "https://codeload.github.com/Mrchen116/nano-multiagent/tar.gz/$1" || exit 75
+fi
+tar -xf ../source.tar --strip-components=1 || exit 75
+unlink ../source.tar
 mark sync
 case "$NANO_TASK" in
   desktop)

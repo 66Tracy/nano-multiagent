@@ -25,6 +25,7 @@ export * from './computer/surface-lock.js';
 export * from './computer/computer-gate-executor.js';
 export * from './computer/host-computer-executor.js';
 export * from './knowledge/atomic-write.js';
+export * from './knowledge/private-git.js';
 export * from './knowledge/memory-documents.js';
 export * from './knowledge/role-document.js';
 export * from './knowledge/dreaming-prompts.js';
