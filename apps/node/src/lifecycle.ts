@@ -20,7 +20,7 @@ import { createHash, randomUUID } from "node:crypto";
 import {applyLanRoute} from './lan-identity.js';
 import { setGlobalProxyFromEnv } from "node:http";
 import lockfile from "proper-lockfile";
-import { windowsHost } from "./windows-platform.js";
+import { windowsHost, windowsStopTimeoutMs } from "./windows-platform.js";
 import { renameWithRetry, syncDirectoryIfSupported, syncFileIfPermitted } from "./platform-io.js";
 import { loadNodeRelease } from "./release.js";
 import { cliEnvironmentKey, cliSearchPath } from "@nano/cli-runtime";
@@ -152,7 +152,7 @@ export async function inspectGatewayStateConflict(
     typeof state.config_path === "string" && state.config_path.length > 0
       ? await realpath(state.config_path).catch(() => resolve(state.config_path))
       : "";
-  if (resolvedStateConfig === resolvedConfig) return { kind: "same_config", state };
+  if (process.platform === "win32" ? resolvedStateConfig.toLowerCase() === resolvedConfig.toLowerCase() : resolvedStateConfig === resolvedConfig) return { kind: "same_config", state };
   if (await isBeforeCurrentWindowsBoot(state.process_start)) {
     return { kind: "dead_mismatch", state };
   }
@@ -763,7 +763,7 @@ export async function stopForDesktopExit(configPath: string, deadline: number) {
   while (existsSync(join(dir, ".gateway-lifecycle.lock")) && Date.now() < waitUntil)
     await delay(20);
   const observed = await gatewayState(path);
-  if (observed && (observed.config_path !== path || observed.desktop_managed === false ||
+  if (observed && ((process.platform === "win32" ? observed.config_path.toLowerCase() !== path.toLowerCase() : observed.config_path !== path) || observed.desktop_managed === false ||
       !Number.isSafeInteger(observed.pid) || observed.pid <= 1 || !observed.process_start))
     throw new Error("Refusing to stop a foreign gateway");
   if (process.platform === "win32") {
@@ -877,7 +877,7 @@ export async function manageGateway(
       await unload(path);
       const state = await ownedState(path, undefined, { cleanupStaleMismatch: true });
       if (process.platform === "win32") {
-        await windowsHost("stop", {config:path, pid:String(state?.pid ?? 0), birth:state?.process_start ?? ""});
+        await windowsHost("stop", {config:path, pid:String(state?.pid ?? 0), birth:state?.process_start ?? ""}, {timeoutMs: windowsStopTimeoutMs(grace)});
         await rm(statePath(path), { force: true });
         return;
       }

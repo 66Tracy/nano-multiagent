@@ -184,3 +184,63 @@ def test_standalone_windows_installer_supports_clean_uninstall() -> None:
     assert uninstall_body.index("Package.RemoveTree(") < uninstall_body.index(
         "DeleteSubKeyTree(Scheme, false)"
     )
+
+
+def test_windows_host_long_path_configs_async_pipe_and_package_integrity() -> None:
+    manifest_xml = (ROOT / "packaging/windows-host/long-path.manifest").read_text(
+        encoding="utf-8"
+    )
+    assert "<longPathAware" in manifest_xml
+    assert ">true</longPathAware>" in manifest_xml
+
+    for cfg_rel in (
+        "packaging/desktop/windows/DesktopGatewayHost.exe.config",
+        "packaging/windows-host/GatewayHost.exe.config",
+    ):
+        cfg = (ROOT / cfg_rel).read_text(encoding="utf-8")
+        assert "Switch.System.IO.UseLegacyPathHandling=false" in cfg
+        assert "Switch.System.IO.BlockLongPaths=false" in cfg
+
+    for script_rel in (
+        "scripts/build-desktop-windows.ps1",
+        "scripts/build-windows-installer.ps1",
+        "tests/integration/windows/build-helpers.ps1",
+        "packaging/windows/smoke.ps1",
+        ".github/workflows/ci.yml",
+    ):
+        script = (ROOT / script_rel).read_text(encoding="utf-8")
+        assert "/win32manifest:packaging\\windows-host\\long-path.manifest" in script
+
+    installer_ps1 = (ROOT / "scripts/build-windows-installer.ps1").read_text(
+        encoding="utf-8"
+    )
+    assert "Programs/Inno Setup 6/ISCC.exe" in installer_ps1
+    desktop_ps1 = (ROOT / "scripts/build-desktop-windows.ps1").read_text(
+        encoding="utf-8"
+    )
+    assert "Get-Content -Raw -Encoding UTF8" in desktop_ps1
+
+    for host_rel in (
+        "packaging/windows-host/GatewayHost.cs",
+        "packaging/desktop/windows/DesktopGatewayHost.cs",
+    ):
+        host_cs = (ROOT / host_rel).read_text(encoding="utf-8")
+        assert "PipeOptions.Asynchronous" in host_cs
+        assert "BeginWaitForConnection(null, null)" in host_cs
+        assert "StandardOutputEncoding = Utf8, StandardErrorEncoding = Utf8" in host_cs
+        # Must call pipe.Disconnect() unconditionally so PipeState.Broken resets cleanly.
+        assert "if (pipe.IsConnected) pipe.Disconnect();" not in host_cs
+    gateway_cs = (ROOT / "packaging/windows-host/GatewayHost.cs").read_text(
+        encoding="utf-8"
+    )
+    assert 'return key + "-Update-" + operationId.ToString("N");' in gateway_cs
+
+    package_cs = (ROOT / "packaging/windows/Package.cs").read_text(encoding="utf-8")
+    assert "static bool IsCacheComplete(" in package_cs
+    assert "static bool IsVersionReady(" in package_cs
+    assert "ReplaceDirectoryWithRetry(stage, final);" in package_cs
+    assert "ReplaceDirectoryWithRetry(stage, version);" in package_cs
+    assert 'Path.Combine(final, "dependencies.json")' in package_cs
+    # Ensure pure C# 5.0 compatibility for Windows inbox v4.0.30319 csc.exe (no C# 6 catch-when).
+    assert "} catch (" in package_cs
+    assert ") when (" not in package_cs
