@@ -45,7 +45,7 @@
   - `file-approval.ts` 导出并在 `ordinary()` 中对 `win32` 启用大小写无关保护与 `/[\\/]/` 拆段。
 - **知识库、Dreaming 沙箱与文件锁重试**（`packages/dsh-integration/src/fs-retry.ts`、`packages/dsh-integration/src/knowledge/{files,runtime,dreaming-agent,document-memory,review-files,dreaming}.ts`、`packages/dsh-integration/src/{history,configuration-inspector,index}.ts`、`packages/dsh-integration/src/workflow/catalog.ts`）：
   - 新增 `fs-retry.ts`（`renameWithRetry` 与 `WINDOWS_RM_RETRY_OPTIONS`），统一修复 `files.ts`、`history.ts`、`workflow/catalog.ts`、`dolphinbench.ts`、`configuration-inspector.ts`、`index.ts` 的瞬时锁 `rename`/`rm` 失败；
-  - `knowledge/files.ts` 拒绝 `skill_manage` 的 `\` 路径并改用 `safePath(directory, path)` 锁死单技能目录，`curate()` 遇 `EXDEV` 降级 `cp(verbatimSymlinks:true)` + `rm`，旧记忆改按 `/\r?\n§\r?\n/` 拆分，`F4`/统计改用 `sameCanonicalPath`；
+  - `knowledge/files.ts` 将 `skill_manage` 的 `file_path` 统一把 `\` 归一化为 `/` 后再校验白名单根（`references/`、`templates/`、`scripts/`、`assets/`）、禁止 `..`/空段/盘符冒号，并改用 `safePath(directory, path)` 锁死单技能目录（合法 Windows 反斜杠子路径可直接使用，穿越仍完全拦截）；`curate()` 遇 `EXDEV` 降级 `cp(verbatimSymlinks:true)` + `rm`，旧记忆改按 `/\r?\n§\r?\n/` 拆分，`F4`/统计改用 `sameCanonicalPath`；
   - `knowledge/runtime.ts` `used()` 补 `!isAbsolute(path)` 防止跨盘 `relative()` 误命中技能根；`dreaming-agent.ts`、`document-memory.ts`（含 `bash || pwsh` 拦截大小写 `PROACTIVITY-SIGNALS.md`）、`review-files.ts`（`realpathSync.native` + `\\?\UNC\`/`\\?\` 规范化）、`dreaming.ts` 全面对齐 Windows 路径语义。
 
 ## 验证

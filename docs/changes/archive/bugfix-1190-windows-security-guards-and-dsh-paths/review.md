@@ -3,7 +3,7 @@
 - **Change Unit**: `bugfix-1190-windows-security-guards-and-dsh-paths` (Bugfix lite)
 - **Executed Base**: `66c80c9f565ebaa7b1aef7ac21b531fa60d7e0bb`
 - **Pre-Fix Reviewed HEAD**: `7a9149b475d38387a80259d3302f7a085b7c91d3`
-- **Reviewed HEAD (`validated_at`)**: `6b28944d362d5489ab00f534f905d995a873d289`
+- **Reviewed HEAD (`validated_at`)**: `28051f57d2ddd0fca3ce23b14998b3fc1f47687d`
 - **Reviewer**: Independent Code Reviewer (`change-code-review`, subagent `3bb597ea-a29f-4b15-a1a7-8d87f27333de`)
 - **Overall Verdict**: `Approved`
 
@@ -13,7 +13,7 @@
 |---|---|---|
 | HALO ESM 包导出与评估沙箱（`halo.ts`、`halo-runtime.ts`、`dolphinbench*`、`evaluation*`） | pass | 统一改用 `'@nano/dsh-integration/evaluation/halo-runtime'`；`halo-runtime.ts` 在省略 `path` 前拦截 `glob` 穿越与盘符路径并补 `windowsHide`；Windows 退出与中止改用进程树终止 |
 | 凭据守卫、解释器绑定与 CC 文件审批（`guard.ts`、`target-binding.ts`、`file-approval.ts`） | pass | 多盘符驱动器相对路径锚定到 `baseDir` 盘符；`/c`/`/k` 粘连开关严格限定 `CMD_EXECUTABLES` 不误拒 POSIX 路径；`mshta(.exe)` 移入禁止表；CC 审批在 Windows 大小写无关 |
-| 知识库、Dreaming 沙箱与 `ReviewFiles`（`files.ts`、`runtime.ts`、`dreaming-agent.ts`、`document-memory.ts`、`review-files.ts`） | pass | `skill_manage` 拒 `\` 且锁死单技能目录、`EXDEV` 跨盘降级拷贝、CRLF `§` 拆分、`used()` 判 `!isAbsolute`、`DocumentMemory` 覆盖 `bash || pwsh` 拦截 `PROACTIVITY-SIGNALS.md`、`ReviewFiles` 正确保留 UNC 前缀 |
+| 知识库、Dreaming 沙箱与 `ReviewFiles`（`files.ts`、`runtime.ts`、`dreaming-agent.ts`、`document-memory.ts`、`review-files.ts`） | pass | `skill_manage` 将合法 Windows `\` 路径归一化为 `/` 后再校验白名单根/禁止 `..` 与冒号并锁死单技能目录、`EXDEV` 跨盘降级拷贝、CRLF `§` 拆分、`used()` 判 `!isAbsolute`、`DocumentMemory` 覆盖 `bash || pwsh` 拦截 `PROACTIVITY-SIGNALS.md`、`ReviewFiles` 正确保留 UNC 前缀 |
 | DSH 文件锁重试与环境变量合并（`fs-retry.ts`、`history.ts`、`catalog.ts`、`configuration-inspector.ts`、`index.ts`、`mcp-apps.ts`） | pass | 统一 `renameWithRetry` 与 `WINDOWS_RM_RETRY_OPTIONS`，`mcp-apps.ts` 改用 `mergeCliEnvironment()` |
 | 依赖边界与类型检查 | pass | 受影响包构建 0 错误，`check_source_size.py` 0 阻断，契约 pytest 19/19 通过 |
 | 契约 Delta 对齐 | no spec delta | Bugfix lite 安全边界与运行时可靠性修复，无外部契约变更 |
