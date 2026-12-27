@@ -53,14 +53,26 @@ function relativeFile(root: string, target: string): string | undefined {
   const path = relative(canonicalAlias(root), canonicalAlias(target));
   return path && path !== '..' && !path.startsWith(`..${sep}`) && !isAbsolute(path) ? path : undefined;
 }
-function ordinary(root: string, target: string, codex = false): boolean {
+
+/** Check whether a path relative to `root` avoids protected dotfiles/directories (case-insensitive on Windows or Codex). */
+export function isOrdinaryWorkspaceFile(
+  root: string,
+  target: string,
+  codex = false,
+  platform: NodeJS.Platform = process.platform,
+): boolean {
   const path = relativeFile(root, target);
   if (!path) return false;
-  const parts = (codex ? path.toLowerCase() : path).split(sep);
-  const protectedFiles = codex ? codexProtectedFiles : files;
+  const caseInsensitive = codex || platform === 'win32';
+  const parts = (caseInsensitive ? path.toLowerCase() : path).split(/[\\/]/);
+  const protectedFiles = caseInsensitive ? codexProtectedFiles : files;
   return !parts.some((part, index) => protectedFiles.some(name => part === name || part.startsWith(`${name}.`))
     || codex && codexProtectedDirectories.has(part)
     || directories.has(part) && !(part === '.claude' && parts[index + 1] === 'worktrees' && index + 2 < parts.length));
+}
+
+function ordinary(root: string, target: string, codex = false): boolean {
+  return isOrdinaryWorkspaceFile(root, target, codex);
 }
 async function resolvedTarget(path: string, resolveReal: (path: string) => Promise<string> = realpath): Promise<string> {
   try { return await resolveReal(path); }

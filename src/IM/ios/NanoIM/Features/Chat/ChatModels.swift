@@ -586,7 +586,13 @@ struct ChatCredentialRequestReply: Decodable, Sendable, IMHTTPReply {
     static let imReplies: Set<IMNativeOperation> = [.chatSubmitCredentialRequest, .chatCancelCredentialRequest]
     var credential_request: ChatCredentialRequest
 }
-struct ThreadSummary: Codable, Sendable { var reply_count: Int; var unread_count: Int? = nil; var latest_preview: String?; var latest_at: String?; var participants: [ThreadParticipant]? }
+struct ThreadSummary: Codable, Sendable { var reply_count: Int; var unread_count: Int? = nil; var title: String? = nil; var title_source: String? = nil; var latest_preview: String?; var latest_at: String?; var participants: [ThreadParticipant]? }
+struct ThreadTitleUpdateReply: Decodable, Sendable, IMHTTPReply {
+    static let imReplies: Set<IMNativeOperation> = [.chatRelayUpdateThreadTitle]
+    let root_message_id: String
+    let title: String
+    let title_source: String
+}
 struct TimelineItem: Codable, Sendable, Identifiable {
     var type: String
     var message: ChatMessage?
@@ -603,6 +609,8 @@ struct ThreadPage: Codable, Sendable {
     let following: Bool
     let items: [TimelineItem]
     let next_before: String?
+    var title: String? = nil
+    var title_source: String? = nil
     var viewer_last_read_message_id: String? = nil
     var first_unread_message_id: String? = nil
     var unread_count: Int? = nil

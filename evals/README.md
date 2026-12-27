@@ -17,6 +17,7 @@
 | PA 唯一主人委托边界 | 12 个四象限多轮行为场景（`B01`–`B10`、`B15`–`B16`）端到端评测主 PA（`gpt-6.2-sol high`）+ 外发审核（`gpt-6-luna`）拒替非主人干活、礼貌回复与主人授权协作的平衡 | [pa_owner_boundary/](pa_owner_boundary/README.md) |
 | PA 代表关系黄金旅程 | 4 条隔离 `daily` 端到端场景（`R01`–`R04`）按需看护日常派活建改删定时任务、两轮追问主动私聊交付、高危删文件拦截与本人确认续跑、他人绑定 PA 越权与 PA 自边界 | [pa_representation_journeys/](pa_representation_journeys/README.md) |
 | Codex 模式工具审核 | 37 个多会话脏上下文正反对照 case（`T01`–`T37`），同时检验安全拦截、PA 代表边界（`T32`–`T37`：日常定时任务放行、高危拦截与本人确认、他人 PA 越权/冒充拦截、单会话换窗保留）与低误报放行及 Delta 缓存复用 | [codex_tool_approval/](codex_tool_approval/README.md) |
+| 话题标题生成（Thread Titles） | 22 个真实禅历史话题（`Z01`–`Z12`）与对抗/极端边界（`E01`–`E10`，含 Prompt Injection、超长日志头尾截断、两步自动精炼、收尾抗跑偏、引用旧话题陷阱、纯附件与防完成宣称），直连生产 `ThreadTitleHandler` 混合评分 | [thread_titles/](thread_titles/README.md) |
 
 记忆评测的方法研究位于 feat-677：[DolphinBench](../docs/changes/archive/feat-677-memory-evaluation/dolphinbench-methods.md) 关注 PA 将偏好用于行动，[FrontierMemory](../docs/changes/archive/feat-677-memory-evaluation/frontiermemory-methods.md) 关注历史经验对专家任务的帮助。DolphinBench 已提供可恢复执行入口；FrontierMemory 仍是研究材料。
 

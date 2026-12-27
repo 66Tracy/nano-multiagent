@@ -1541,7 +1541,13 @@ export class CliDreamingRunner {
     const stageMemoryDir = join(stageRoot, 'memory');
     const stageRolloutsDir = join(stageRoot, 'rollouts');
     const maxRepairTurns = this.options.maxRepairTurns ?? 2;
-    const removeStage = () => rmSync(stageRoot, { recursive: true, force: true });
+    const removeStage = () => {
+      try {
+        rmSync(stageRoot, { recursive: true, force: true, maxRetries: 6, retryDelay: 50 });
+      } catch {
+        // Best-effort temp cleanup so transient Windows handles never mask a completed Dreaming run.
+      }
+    };
     runState.cleanupStage = () => {
       delete runState.cleanupStage;
       if (!stageProcesses.size) return removeStage();

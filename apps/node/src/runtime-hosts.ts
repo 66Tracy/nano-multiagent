@@ -501,7 +501,7 @@ export function createRuntimeHosts(options: HostOptions) {
         } else if (method === 'runtime.workers.models.observed') {
           if (value.models.length > 0) {
             void workerModelCatalog
-              .observe(value.runtime, value.models, value.defaultModel, value.resolvedPath)
+              .observe(value.runtime, value.models, value.defaultModel, value.resolvedPath, value.configFingerprint)
               .then(async (changed) => {
                 if (changed) {
                   await options.workers.fanOutWorkerCatalog();

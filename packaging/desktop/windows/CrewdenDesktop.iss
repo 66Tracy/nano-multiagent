@@ -42,6 +42,7 @@ Type: files; Name: "{code:DesktopHome}\desktop-defaults.json"
 
 [Files]
 Source: "..\..\..\dist\desktop-windows-build\DesktopGatewayHost.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\..\..\dist\desktop-windows-build\DesktopGatewayHost.exe.config"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\..\..\dist\desktop-windows-build\CrewdenDesktop.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\..\..\apps\desktop\icons\128x128.png"; DestDir: "{app}"; DestName: "crewden-toast-icon.png"; Flags: ignoreversion
 Source: "..\..\..\dist\desktop-windows-build\seed-archives\manifest.desktop-win32-x64.json"; DestDir: "{app}\seed-archives"; Flags: ignoreversion
@@ -159,6 +160,7 @@ begin
   end;
   if (PreviousDir = '') and CustomLayout then begin
     ExtractTemporaryFile('DesktopGatewayHost.exe');
+    ExtractTemporaryFile('DesktopGatewayHost.exe.config');
     if not Exec(ExpandConstant('{tmp}\DesktopGatewayHost.exe'),
         PrepareInstallHostArgs(ExpandConstant('{app}')), '', SW_HIDE, ewWaitUntilTerminated, ExitCode) then begin
       Result := CustomMessage('InvalidLocation');
@@ -176,6 +178,7 @@ begin
   InstalledExe := ExpandConstant('{app}\CrewdenDesktop.exe');
   if FileExists(InstalledExe) then begin
     ExtractTemporaryFile('DesktopGatewayHost.exe');
+    ExtractTemporaryFile('DesktopGatewayHost.exe.config');
     if not Exec(ExpandConstant('{tmp}\DesktopGatewayHost.exe'),
         PrepareOverwriteHostArgs(InstalledExe, DesktopHome('')), '', SW_HIDE, ewWaitUntilTerminated, ExitCode)
         or (ExitCode <> 0) then begin

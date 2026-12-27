@@ -809,30 +809,15 @@ fn launch(target: &str, reveal: bool) -> Reply {
         command.arg(target).status().is_ok_and(|s| s.success())
     };
     #[cfg(windows)]
-    let accepted = {
+    let accepted = if reveal {
+        crate::local_node::open_or_reveal_windows_path(Path::new(target), true).is_ok()
+    } else {
         use windows::{
             core::{w, HSTRING, PCWSTR},
-            Win32::{
-                System::SystemInformation::GetWindowsDirectoryW,
-                UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL},
-            },
+            Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL},
         };
-        let (file, params) = if reveal {
-            let mut dir = [0u16; 260];
-            let len = unsafe { GetWindowsDirectoryW(Some(&mut dir)) } as usize;
-            if len == 0 || len >= dir.len() {
-                return Err(error("desktop_launch_failed"));
-            }
-            (
-                HSTRING::from(format!(
-                    "{}\\explorer.exe",
-                    String::from_utf16_lossy(&dir[..len])
-                )),
-                HSTRING::from(format!("/select,\"{target}\"")),
-            )
-        } else {
-            (HSTRING::from(target), HSTRING::new())
-        };
+        let file = HSTRING::from(target);
+        let params = HSTRING::new();
         let instance = unsafe {
             ShellExecuteW(
                 None,

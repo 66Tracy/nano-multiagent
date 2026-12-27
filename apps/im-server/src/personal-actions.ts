@@ -575,6 +575,12 @@ export class PersonalActions {
     if(!committed)return undefined;
     const m=this.pa.ctx.messaging.message(committed.message_id);
     try {this.pa.ctx.messaging.publishMessages([m],{deferDelivery:true});} catch { /* Browser events replay on reconnect. */ }
+    if (m.thread_root_message_id) {
+      const queuedAgentIds = this.pa.ctx.messaging.records.queuedRelays(m.id)
+        .map(relay => { try { return String(JSON.parse(relay.payload_json).agent_id ?? ''); } catch { return ''; } })
+        .filter(Boolean);
+      this.pa.ctx.threadTitles?.onThreadReply(m.id, { relayedAgentIds: queuedAgentIds });
+    }
     const recipientHint = resolveRecipientDeliveryStatus(this.db, destination, b.agent_id, {
       mentionedAgentIds: this.pa.ctx.messaging.mentionedAgents(destination, m.content),
       replyToAgentId: m.reply_to?.sender.type === 'agent' ? m.reply_to.sender.id : null,
@@ -675,6 +681,12 @@ export class PersonalActions {
     // Message, events and relays are durable; transport failure cannot revoke this receipt.
     // The existing delivery timer/reconnect path drains the queued Agent recipients.
     try {this.pa.ctx.messaging.publishMessages([m],{deferDelivery:true});} catch { /* Browser events replay on reconnect. */ }
+    if (m.thread_root_message_id) {
+      const queuedAgentIds = this.pa.ctx.messaging.records.queuedRelays(m.id)
+        .map(relay => { try { return String(JSON.parse(relay.payload_json).agent_id ?? ''); } catch { return ''; } })
+        .filter(Boolean);
+      this.pa.ctx.threadTitles?.onThreadReply(m.id, { relayedAgentIds: queuedAgentIds });
+    }
     const recipientHint = resolveRecipientDeliveryStatus(this.db, m.conversation_id, b.agent_id, {
       mentionedAgentIds: this.pa.ctx.messaging.mentionedAgents(m.conversation_id, m.content),
       replyToAgentId: m.reply_to?.sender.type === 'agent' ? m.reply_to.sender.id : null,

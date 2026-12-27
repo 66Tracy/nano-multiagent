@@ -211,7 +211,13 @@ pub(super) async fn handle_post_workspaces_manage(
                         let _solo_guard = state.solo_transition_lock.lock().await;
                         stop_solo_node_only(&state).await;
                         stop_active_solo_im(&state).await;
-                        disable_tailscale_serve_for_solo(&state).await;
+                        if let Err(err) = disable_tailscale_serve_for_solo(&state).await {
+                            append_host_log(
+                                Some(&state.paths),
+                                "WARN",
+                                &format!("disable_tailscale_serve_for_solo failed while stopping background Solo: {err}"),
+                            );
+                        }
                         state.set_solo_ready();
                     } else {
                         stop_managed_node_for_storage_key_async(&state, &updated_entry.storage_key)
@@ -243,19 +249,27 @@ pub(super) async fn handle_post_workspaces_manage(
             let target_key =
                 normalize_im_origin(trimmed_raw).unwrap_or_else(|_| trimmed_raw.to_string());
             {
-                let cfg = state.host_config.read().unwrap();
+                let mut cfg = state.host_config.write().unwrap();
                 if cfg.storage_key() == target_key || cfg.storage_key() == trimmed_raw {
                     return json_error(
                         StatusCode::CONFLICT,
                         "当前正在使用该空间，请先切换到其他空间后再移除",
                     );
                 }
-                if !cfg
+                let Some(entry) = cfg
                     .saved_workspaces
-                    .iter()
-                    .any(|w| w.storage_key == target_key || w.storage_key == trimmed_raw)
-                {
+                    .iter_mut()
+                    .find(|w| w.storage_key == target_key || w.storage_key == trimmed_raw)
+                else {
                     return json_error(StatusCode::NOT_FOUND, "未找到该团队");
+                };
+                // Clear background keep-alive BEFORE stopping the managed node so any supervisor
+                // or background starter waking on `node_lifecycle_lock` sees it is no longer eligible.
+                if entry.keep_alive_in_background {
+                    entry.keep_alive_in_background = false;
+                    if let Err(msg) = write_private_json(&state.paths.host_config_path(), &*cfg) {
+                        return json_error(StatusCode::INTERNAL_SERVER_ERROR, msg);
+                    }
                 }
             }
 

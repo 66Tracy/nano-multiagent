@@ -282,7 +282,13 @@ pub(super) async fn handle_put_server(
         let guard = state.solo_transition_lock.lock().await;
         stop_solo_node_only(&state).await;
         stop_active_solo_im(&state).await;
-        disable_tailscale_serve_for_solo(&state).await;
+        if let Err(err) = disable_tailscale_serve_for_solo(&state).await {
+            append_host_log(
+                Some(&state.paths),
+                "WARN",
+                &format!("disable_tailscale_serve_for_solo failed during server switch: {err}"),
+            );
+        }
         Some(guard)
     } else {
         if !was_solo && state.host_config.read().unwrap().origin_for_key(&prev_key) != normalized_target && !keep_prev_remote_alive {

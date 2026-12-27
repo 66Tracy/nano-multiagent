@@ -7,8 +7,9 @@ use super::{
 use crate::config::{random_hex_token, write_private_json, DesktopPaths};
 use crate::host_server::HostSharedState;
 use crate::local_node::{
-    extract_tar_gz, lock_versions, publish_version, run_bundle_layout, standalone_node_rel_path,
-    verify_ready_ui_version_root, RuntimeArchive,
+    extract_tar_gz, is_runtime_slot_healthy, lock_versions, publish_version, run_bundle_layout,
+    standalone_node_rel_path, verify_ready_ui_version_root, verify_ready_version_bundle_deep,
+    RuntimeArchive,
 };
 use serde_json::{json, Value};
 use std::fs;
@@ -30,7 +31,7 @@ fn unpack_staged_hot_bundle_blocking(
     fs::create_dir_all(&versions_dir).map_err(|e| e.to_string())?;
 
     let final_version_root = versions_dir.join(&target.sha256);
-    if verify_ready_ui_version_root(&final_version_root) {
+    if verify_ready_version_bundle_deep(&final_version_root) {
         return Ok(final_version_root);
     }
 
@@ -117,7 +118,7 @@ pub(super) async fn stage_hot_bundle(
     cancel_rx: watch::Receiver<bool>,
 ) -> Result<PathBuf, (String, &'static str)> {
     let final_version_root = state.paths.desktop_home.join("versions").join(&target.sha256);
-    if verify_ready_ui_version_root(&final_version_root) {
+    if verify_ready_version_bundle_deep(&final_version_root) {
         return Ok(final_version_root);
     }
 
@@ -175,7 +176,7 @@ pub(super) async fn stage_hot_bundle(
 
     let final_rt_root = state.paths.desktop_home.join("runtimes").join(rt_sha);
     let cached_rt = cache_dir.join(format!("{}-{}", rt_sha, rt_name));
-    if !final_rt_root.join(".ready").is_file() {
+    if !is_runtime_slot_healthy(&final_rt_root) {
         let state_p = state.clone();
         let origin_p = im_origin.clone();
         download_verified_file(

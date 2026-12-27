@@ -32,10 +32,15 @@ def task_of(job):
 
 
 def roots():
-    return {
+    paths = {
         "ios": ROOT,
         **{t: Path(f"/Users/Shared/nano-{t}-live") for t in ("desktop", "archive")},
     }
+
+    second = Path("/Users/Shared/nano-desktop2-live")
+    if (second / "volume-uuid").is_file():
+        paths["desktop2"] = second
+    return paths
 
 
 REPO = "Mrchen116/nano-multiagent"
@@ -266,10 +271,11 @@ def send_receipt(run, job, message):
     print(run["id"], run["run_attempt"], task_of(job), message, flush=True)
 
 
-def execute(run, job, nonce, window, guard):
+def execute(run, job, nonce, window, guard, lane=None):
     _, _, _, sha, flag = job["name"].split()
     task = task_of(job)
-    root = guard.roots[task]
+    lane = lane or task
+    root = guard.roots[lane]
     if guard.paused():
         notify(run, job, "cloud:policy")
         return
@@ -284,7 +290,7 @@ def execute(run, job, nonce, window, guard):
             )
         return
     notify(run, job, "claimed")
-    if not guard.begin(task, nonce):
+    if not guard.begin(lane, nonce):
         notify(run, job, "cloud:policy")
         return
     request = root / "request.json"
@@ -359,7 +365,7 @@ def execute(run, job, nonce, window, guard):
     finally:
         (root / "draining").touch()
         request.unlink(missing_ok=True)
-        guard.end(task)
+        guard.end(lane)
         (root / "out" / nonce).unlink(missing_ok=True)
         (root / "out" / (nonce + ".reason")).unlink(missing_ok=True)
 
@@ -422,8 +428,8 @@ class Dispatcher:
 
     def __init__(self, pool):
         self.pool = pool
-        self.slots = {task: Slot() for task in TASKS}
         self.guard = admission.Guard(roots())
+        self.slots = {lane: Slot() for lane in self.guard.roots}
         self.seen = admission.read_json(ROOT / "tickets.json")
         self.complete = set()
         self.safe = set()
@@ -448,12 +454,18 @@ class Dispatcher:
         temp.write_text(json.dumps(self.seen))
         temp.replace(ROOT / "tickets.json")
 
-    def start(self, run, job, window):
-        slot = self.slots[task_of(job)]
+    def start(self, run, job, window, lane):
+        slot = self.slots[lane]
         slot.nonce = secrets.token_hex(16)
         slot.started = time.monotonic()
         slot.active = self.pool.submit(
-            execute, run, job, slot.nonce, window, self.guard
+            execute,
+            run,
+            job,
+            slot.nonce,
+            window,
+            self.guard,
+            lane,
         )
 
     def busy(self, task):
@@ -491,15 +503,19 @@ class Dispatcher:
             for root in self.guard.roots.values()
         ):
             return False
-        if task in active or not ready(self.guard.roots[task]):
+        # Keep GitHub tickets keyed by task; only the physical slot varies.
+        lane = "desktop2" if task == "desktop" and task in active else task
+        if (
+            lane not in self.slots
+            or lane in active
+            or not ready(self.guard.roots[lane])
+        ):
             return False
-        return not active or (
-            len(active) == 1
-            and {task, active[0]} == {"ios", "desktop"}
-            # The first worker only publishes busy after download. Guard.begin
-            # serializes both admissions and rechecks resources before execution.
-            and self.guard.dual_ok()
-        )
+        if active and (
+            not admission.can_pair(active, lane) or not self.guard.dual_ok()
+        ):
+            return False
+        return lane
 
     def reserve(self, run, job, blocker):
         task = task_of(job)
@@ -596,8 +612,10 @@ class Dispatcher:
             return
         if state not in ("queued", "in_progress", "pending", "requested", "waiting"):
             return
-        if state != "in_progress" and not self.available(task, self.running()):
-            return
+        if state != "in_progress":
+            lane = self.available(task, self.running())
+            if not lane:
+                return
         if not current(run, job, job["name"].split()[3]):
             del self.waiting[key]
             withdraw(entry.child)
@@ -614,7 +632,7 @@ class Dispatcher:
         if state == "in_progress":
             notify(run, job, f"host:{entry.child}")
         else:
-            self.start(run, job, age(job) + 35)
+            self.start(run, job, age(job) + 35, lane)
             withdraw(entry.child)
 
     def route(self, run, job):
@@ -642,13 +660,14 @@ class Dispatcher:
                 notify(run, job, "cloud:policy")
                 return
         active = self.running()
-        if self.available(task, active):
+        lane = self.available(task, active)
+        if lane:
             if not pending and not 0 <= age(job) < 35:
                 return
             self.remember(run, job)
             if pending:
                 slot.pending = ()
-            self.start(run, job, slot.window if pending else 35)
+            self.start(run, job, slot.window if pending else 35, lane)
             return
         if (
             supports_standby(job)
@@ -689,7 +708,14 @@ class Dispatcher:
             # Reserve the next idle interval. Never interrupt a running PR.
             if age(job) >= 100:
                 self.release_request = None
-            elif not active and all(ready(r) for r in self.guard.roots.values()):
+            elif (
+                not active
+                and all(ready(self.guard.roots[t]) for t in TASKS)
+                and not any(
+                    (r / "draining").exists() and not ready(r)
+                    for r in self.guard.roots.values()
+                )
+            ):
                 self.save_ticket(key)
                 self.release_job = self.pool.submit(
                     release_worker.dispatch, api, ROOT, self.release_request

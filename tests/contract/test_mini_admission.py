@@ -262,3 +262,27 @@ def test_old_service_state_cannot_block_or_interrupt_ci(machine, monkeypatch):
         sample(5, **dict(legacy, captured_at=1205 + 5 * i))
         g.tick()
     assert not g.stopped("ios") and not g.stopped("desktop")
+
+
+def test_desktop_pair_sheds_only_newer_lease(machine):
+    g, sample = machine
+    second = g.root / "desktop2"
+    second.mkdir()
+    g.roots.update(desktop2=second, archive=g.root / "archive")
+    sample()
+    assert g.begin("desktop", "one")
+    assert not g.begin("desktop2", "two")
+    (second / "volume-uuid").write_bytes((g.root / "volume-uuid").read_bytes())
+    assert g.begin("desktop2", "two")
+    for lane in g.roots:
+        assert not g.begin(lane, "three")
+    sample(5, swap_growth_bytes=4096)
+    g.tick()
+    assert g.stopped("desktop2") and not g.stopped("desktop")
+    g.end("desktop2")
+    assert not g.begin("desktop2", "three")
+    sample(61)
+    assert g.begin("desktop2", "three")
+    g.end("desktop")
+    assert not g.begin("archive", "four")
+    assert g.begin("ios", "four")

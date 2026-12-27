@@ -590,7 +590,7 @@ export class RuntimePartitions {
       if (generation !== partition.generation) throw new Error('trajectory generation_changed');
       this.observers.set(id, {partition, generation}); return result;
     }
-    const readOnly = method.startsWith('configuration.') || ['session.export', 'session.work.check', 'session.work.children', 'session.work.child', 'task.execution.state', 'knowledge.usage'].includes(method);
+    const readOnly = method.startsWith('configuration.') || ['runtime.oneshot_text', 'session.export', 'session.work.check', 'session.work.children', 'session.work.child', 'task.execution.state', 'knowledge.usage'].includes(method);
     const effectiveParams =
       method === 'session.submit' && partition.key !== 'cli-main' && this.options.beforeDshSubmit && typeof value.sessionId === 'string'
         ? this.options.beforeDshSubmit(value.sessionId, value)

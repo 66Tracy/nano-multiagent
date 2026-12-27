@@ -82,6 +82,7 @@ export function streamReducer(
     | { type: "events"; events: WsEvent[]; sendersById?: Record<string, string | undefined> }
     | { type: "append_optimistic"; message: Message }
     | { type: "patch_thread_unread"; rootMessageId: string; unreadCount: number }
+    | { type: "patch_thread_title"; rootMessageId: string; title: string; titleSource: "manual" | "auto" }
     | { type: "patch_thread_root"; message: Message }
     | { type: "converge_credential_request"; conversationId: string; messageId: string; credentialRequest: import("@nano/product-contracts").ChatCredentialRequest }
 ): ConversationState {
@@ -108,6 +109,31 @@ export function streamReducer(
     };
   }
   if (action.type === "retire_history") return { ...emptyConversationState, conversation_id: action.conversationId };
+  if (action.type === "patch_thread_title") {
+    let changed = false;
+    const timeline = (state.timeline ?? []).map((item) => {
+      if (item.type !== "message" || item.message.id !== action.rootMessageId || !item.message.thread) return item;
+      if (item.message.thread.title === action.title && item.message.thread.title_source === action.titleSource) return item;
+      changed = true;
+      return {
+        type: "message" as const,
+        message: {
+          ...item.message,
+          thread: {
+            ...item.message.thread,
+            title: action.title,
+            title_source: action.titleSource,
+          },
+        },
+      };
+    });
+    if (!changed) return state;
+    return {
+      ...state,
+      timeline,
+      messages: timeline.flatMap((item) => (item.type === "message" ? [item.message] : [])),
+    };
+  }
   if (action.type === "patch_thread_unread") {
     let changed = false;
     const timeline = (state.timeline ?? []).map((item) => {

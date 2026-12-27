@@ -212,6 +212,62 @@ export function useChatStream({
           refreshChatQueries(queryClient, {queryKey:['chat','messages',conversationIdRef.current]});
           refreshChatQueries(queryClient, {queryKey:['chat','thread',conversationIdRef.current]});
         }
+        if (event.eventType === "thread.title_updated") {
+          const cid = event.payload.conversation_id;
+          const rootId = event.payload.root_message_id;
+          const title = event.payload.title;
+          const titleSource = event.payload.title_source;
+          if (
+            typeof cid === "string" &&
+            typeof rootId === "string" &&
+            typeof title === "string" &&
+            (titleSource === "manual" || titleSource === "auto")
+          ) {
+            queryClient.setQueriesData<Record<string, unknown>>(
+              { queryKey: ["chat", "thread", cid, rootId] },
+              (page) => {
+                if (!page || typeof page !== "object") return page;
+                const root = page.root as Message | undefined;
+                return {
+                  ...page,
+                  title,
+                  title_source: titleSource,
+                  ...(root?.thread
+                    ? { root: { ...root, thread: { ...root.thread, title, title_source: titleSource } } }
+                    : {}),
+                };
+              },
+            );
+            if (cid === conversationIdRef.current) {
+              dispatch({ type: "patch_thread_title", rootMessageId: rootId, title, titleSource });
+              setUnreadThreads((rows) =>
+                rows.map((row) => (row.root_message_id === rootId ? { ...row, thread_title: title } : row)),
+              );
+              patchPendingChatReads<ListMessagesResult>(
+                queryClient,
+                { queryKey: ["chat", "messages", cid] },
+                (page) => ({
+                  ...page,
+                  unread_threads: page.unread_threads?.map((row) =>
+                    row.root_message_id === rootId ? { ...row, thread_title: title } : row,
+                  ),
+                  items: page.items.map((item) =>
+                    item.type === "message" && item.message.id === rootId && item.message.thread
+                      ? {
+                          ...item,
+                          message: {
+                            ...item.message,
+                            thread: { ...item.message.thread, title, title_source: titleSource },
+                          },
+                        }
+                      : item,
+                  ),
+                }),
+              );
+            }
+          }
+          return;
+        }
         if (event.eventType === "conversation.read" && event.payload.conversation_id === conversationIdRef.current) {
           const readRoot = event.payload.thread_root_message_id;
           if (typeof readRoot === "string" && readRoot) {

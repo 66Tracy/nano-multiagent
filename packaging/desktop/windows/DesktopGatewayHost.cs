@@ -220,13 +220,20 @@ internal static class DesktopGatewayHost {
             dir.Create(acl);
         } else {
             // Never replace permissions on an unrelated folder. A private directory
-            // left by an uninstall may already contain the user's data.
+            // left by an uninstall (containing data/) or an interrupted PrepareInstall (empty) may be reused.
             if ((dir.Attributes & FileAttributes.ReparsePoint) != 0 ||
                 !User.Equals(dir.GetAccessControl().GetOwner(typeof(SecurityIdentifier))))
                 throw new IOException("Expected a dedicated user folder");
-            if (!Directory.Exists(Path.Combine(dir.FullName, "data")) ||
-                dir.GetAccessControl().GetSecurityDescriptorSddlForm(AccessControlSections.Access) !=
+            if (dir.GetAccessControl().GetSecurityDescriptorSddlForm(AccessControlSections.Access) !=
                 acl.GetSecurityDescriptorSddlForm(AccessControlSections.Access))
+                throw new IOException("Folder already in use");
+            bool reusable = Directory.Exists(Path.Combine(dir.FullName, "data"));
+            if (!reusable) {
+                using (var entries = Directory.EnumerateFileSystemEntries(dir.FullName).GetEnumerator()) {
+                    reusable = !entries.MoveNext();
+                }
+            }
+            if (!reusable)
                 throw new IOException("Folder already in use");
         }
         using (File.Create(Path.Combine(dir.FullName, Path.GetRandomFileName()), 4096, FileOptions.DeleteOnClose)) {}
@@ -276,26 +283,42 @@ internal static class DesktopGatewayHost {
     static string PipeKey(string config) { return "crewden-desktop-host-" + Hash24(config); }
     static string StandaloneKey(string config) { return "Crewden-Gateway-" + Hash24(config); }
 
+    static string UpdateTaskName(string taskKey, Guid operationId) {
+        return taskKey + "-Update-" + operationId.ToString("N");
+    }
+    static bool IsUpdateTaskForBase(string taskName, string expectedBase) {
+        return String.Equals(taskName, expectedBase + "-Update", StringComparison.OrdinalIgnoreCase) ||
+            Regex.IsMatch(taskName, "^" + Regex.Escape(expectedBase) + @"-Update-[0-9a-f]{32}$", RegexOptions.IgnoreCase);
+    }
+
     // Uninstall cannot depend on an active session or a current version pointer:
     // an old version can still own the registered action after logout or an upgrade.
     static List<string> InstalledTasks(dynamic folder, string versions, bool updates) {
+        string normalizedVersions = Path.GetFullPath(StripVerbatimPrefix(versions)).TrimEnd('\\', '/');
         var names = new List<string>();
         foreach (dynamic task in folder.GetTasks(0)) {
             string name = task.Name;
-            if (!Regex.IsMatch(name, updates ? @"^CrewdenDesktop-[0-9A-F]{24}-Update$" : @"^CrewdenDesktop-[0-9A-F]{24}$")) continue;
+            if (!Regex.IsMatch(name, updates ? @"^CrewdenDesktop-[0-9A-F]{24}-Update(?:-[0-9a-f]{32})?$" : @"^CrewdenDesktop-[0-9A-F]{24}$", RegexOptions.IgnoreCase)) continue;
             dynamic actions = task.Definition.Actions;
             if (actions.Count != 1) continue;
             dynamic action = actions[1];
             if (action.Type != 0) continue;
             string path = action.Path;
-            if (!Regex.IsMatch(path, "^" + Regex.Escape(versions) + @"\\[a-f0-9]{64}\\apps\\node\\lib\\DesktopGatewayHost\.exe$", RegexOptions.IgnoreCase)) continue;
+            if (!Regex.IsMatch(path, "^" + Regex.Escape(normalizedVersions) + @"\\[a-f0-9]{64}\\apps\\node\\lib\\DesktopGatewayHost\.exe$", RegexOptions.IgnoreCase)) continue;
             Match args = Regex.Match((string)action.Arguments, updates ? "^worker \"([^\"]+)\" " : "^serve \"([^\"]+)\" ");
-            if (args.Success && name == TaskKey(args.Groups[1].Value) + (updates ? "-Update" : "")) names.Add(name);
+            if (!args.Success) continue;
+            string expectedBase = TaskKey(args.Groups[1].Value);
+            bool matched = updates
+                ? IsUpdateTaskForBase(name, expectedBase)
+                : String.Equals(name, expectedBase, StringComparison.OrdinalIgnoreCase);
+            if (matched) names.Add(name);
         }
         return names;
     }
 
     static void StopInstallation(string shell, string desktopHome, bool uninstall) {
+        shell = String.IsNullOrEmpty(shell) ? shell : Path.GetFullPath(StripVerbatimPrefix(shell));
+        desktopHome = Path.GetFullPath(StripVerbatimPrefix(desktopHome)).TrimEnd('\\', '/');
         string versions = Path.Combine(desktopHome, "versions");
         dynamic service = Activator.CreateInstance(Type.GetTypeFromProgID("Schedule.Service"));
         service.Connect();
@@ -327,10 +350,16 @@ internal static class DesktopGatewayHost {
             using (process) {
                 try {
                     if (!String.Equals(process.MainModule.FileName, shell, StringComparison.OrdinalIgnoreCase)) continue;
-                } catch (InvalidOperationException) { if (process.HasExited) continue; throw; }
-                catch (Win32Exception ex) { if (ex.NativeErrorCode == 5) continue; throw; } // Inaccessible foreign process.
-                process.Kill();
-                if (!process.WaitForExit(10000)) throw new IOException("Desktop shell did not stop");
+                } catch (InvalidOperationException) { continue; } // Process exited between enumeration and inspection.
+                catch (Win32Exception ex) {
+                    // 5=ACCESS_DENIED, 299=PARTIAL_COPY (32/64-bit or exiting), 87=INVALID_PARAMETER (exited).
+                    if (ex.NativeErrorCode == 5 || ex.NativeErrorCode == 299 || ex.NativeErrorCode == 87) continue;
+                    throw;
+                }
+                try {
+                    process.Kill();
+                    if (!process.WaitForExit(10000)) throw new IOException("Desktop shell did not stop");
+                } catch (InvalidOperationException) { }
             }
         }
         foreach (string name in InstalledTasks(folder, versions, false)) {
@@ -362,15 +391,19 @@ internal static class DesktopGatewayHost {
 
     static void RemoveOwnedPointers(string install, string versions) {
         install = StripVerbatimPrefix(install);
+        string normalizedVersions = Path.GetFullPath(StripVerbatimPrefix(versions)).TrimEnd('\\', '/');
         string connections = Path.Combine(install, "connections");
         if (!Directory.Exists(connections)) return;
         foreach (string connection in Directory.GetDirectories(connections)) {
             var active = Read(connection, ".desktop-active.json");
             object owner, root;
             if (active != null && active.TryGetValue("managed_by", out owner) && Equals(owner, "crewden-desktop") &&
-                active.TryGetValue("version_root", out root) && root is string &&
-                String.Equals(Path.GetDirectoryName(StripVerbatimPrefix((string)root)), versions, StringComparison.OrdinalIgnoreCase))
-                File.Delete(Path.Combine(connection, ".desktop-active.json"));
+                active.TryGetValue("version_root", out root) && root is string) {
+                string parent = Path.GetDirectoryName(StripVerbatimPrefix((string)root));
+                if (!String.IsNullOrEmpty(parent) &&
+                    String.Equals(Path.GetFullPath(parent).TrimEnd('\\', '/'), normalizedVersions, StringComparison.OrdinalIgnoreCase))
+                    File.Delete(Path.Combine(connection, ".desktop-active.json"));
+            }
         }
     }
 
@@ -433,14 +466,57 @@ internal static class DesktopGatewayHost {
         action.WorkingDirectory = Package;
         return folder.RegisterTaskDefinition(name, def, 6, User.Value, null, 3);
     }
+    static void DeleteTaskIfPresent(dynamic folder, string name) {
+        try { folder.DeleteTask(name, 0); }
+        catch (Exception ex) {
+            if (ex.HResult != unchecked((int)0x80070002)) throw;
+        }
+    }
+    static void DeleteLegacyUpdateTaskIfMatches(dynamic folder, string key, Guid opId) {
+        string legacyName = key + "-Update";
+        dynamic task = FindTask(folder, legacyName);
+        if (task == null) return;
+        try {
+            string opD = opId.ToString("D");
+            string opN = opId.ToString("N");
+            bool matches = false;
+            foreach (dynamic action in task.Definition.Actions) {
+                try {
+                    string args = Convert.ToString(action.Arguments);
+                    if (!String.IsNullOrEmpty(args) &&
+                        (args.IndexOf(opD, StringComparison.OrdinalIgnoreCase) >= 0 ||
+                         args.IndexOf(opN, StringComparison.OrdinalIgnoreCase) >= 0)) {
+                        matches = true;
+                        break;
+                    }
+                } catch { }
+            }
+            if (matches) DeleteTaskIfPresent(folder, legacyName);
+        } catch { }
+    }
+    static void CleanupFinishedUpdateTasks(dynamic folder, string taskKey, string keepName) {
+        try {
+            foreach (dynamic existing in folder.GetTasks(0)) {
+                string existingName = existing.Name;
+                if (String.Equals(existingName, keepName, StringComparison.OrdinalIgnoreCase)) continue;
+                if (!IsUpdateTaskForBase(existingName, taskKey)) continue;
+                try {
+                    if (existing.GetInstances(0).Count == 0) DeleteTaskIfPresent(folder, existingName);
+                } catch { }
+            }
+        } catch { }
+    }
     static void ScheduleWorker(string config, string taskKey, string operation, string package) {
+        Guid opId = Guid.Parse(operation);
         dynamic service = Activator.CreateInstance(Type.GetTypeFromProgID("Schedule.Service"));
         service.Connect();
         dynamic folder = service.GetFolder("\\");
-        string name = taskKey + "-Update";
+        // Scope update tasks per operationId so a finishing task can never drop or delete a newer operation.
+        string name = UpdateTaskName(taskKey, opId);
+        CleanupFinishedUpdateTasks(folder, taskKey, name);
         dynamic task = FindTask(folder, name);
         if (task != null && task.GetInstances(0).Count > 0) return;
-        task = Register(service, folder, name, false, WindowsHostCall.WorkerArguments(config: Quote(config), operation: Guid.Parse(operation).ToString(), package: Quote(package)), "Crewden Desktop update coordinator", BackgroundTaskPriority);
+        task = Register(service, folder, name, false, WindowsHostCall.WorkerArguments(config: Quote(config), operation: opId.ToString(), package: Quote(package)), "Crewden Desktop update coordinator", BackgroundTaskPriority);
         task.Run(null);
     }
     static readonly string[] DesktopProxyEnvKeys = new[] {
@@ -518,14 +594,17 @@ internal static class DesktopGatewayHost {
         ApplyDesktopProxyBrokerEnv(Environment.GetEnvironmentVariable("CREWDEN_DESKTOP_HOME"));
     }
     static int Worker(string config, string operation, string package) {
+        Guid opId = Guid.Parse(operation);
         ApplyDesktopHostEnv(package);
         var start = new ProcessStartInfo(Path.Combine(package, @"runtime\node.exe"),
-            Quote(Path.Combine(package, @"apps\node\lib\update-worker.js")) + " " + Quote(config) + " " + Guid.Parse(operation).ToString()) {
-            UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = package, RedirectStandardOutput = true, RedirectStandardError = true
+            Quote(Path.Combine(package, @"apps\node\lib\update-worker.js")) + " " + Quote(config) + " " + opId.ToString()) {
+            UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = package,
+            RedirectStandardOutput = true, RedirectStandardError = true,
+            StandardOutputEncoding = Utf8, StandardErrorEncoding = Utf8
         };
         string updateLogPath = Path.Combine(Path.GetDirectoryName(config), "node-update.log");
         RotateLogIfNeeded(updateLogPath);
-        using (var log = TextWriter.Synchronized(File.AppendText(updateLogPath)))
+        using (var log = TextWriter.Synchronized(new StreamWriter(updateLogPath, true, Utf8)))
         using (var worker = new Process {StartInfo = start}) {
             worker.OutputDataReceived += (s, e) => { if (e.Data != null) { log.WriteLine(e.Data); log.Flush(); } };
             worker.ErrorDataReceived += (s, e) => { if (e.Data != null) { log.WriteLine(e.Data); log.Flush(); } };
@@ -533,7 +612,9 @@ internal static class DesktopGatewayHost {
             int code = worker.ExitCode;
             dynamic service = Activator.CreateInstance(Type.GetTypeFromProgID("Schedule.Service"));
             service.Connect();
-            service.GetFolder("\\").DeleteTask(TaskKey(config) + "-Update", 0);
+            dynamic folder = service.GetFolder("\\");
+            DeleteTaskIfPresent(folder, UpdateTaskName(TaskKey(config), opId));
+            DeleteLegacyUpdateTaskIfMatches(folder, TaskKey(config), opId);
             return code;
         }
     }
@@ -618,7 +699,7 @@ internal static class DesktopGatewayHost {
         acl.SetAccessRuleProtection(true, false);
         acl.AddAccessRule(new PipeAccessRule(new SecurityIdentifier(WellKnownSidType.NetworkSid, null), PipeAccessRights.FullControl, AccessControlType.Deny));
         acl.AddAccessRule(new PipeAccessRule(User, PipeAccessRights.FullControl, AccessControlType.Allow));
-        return new NamedPipeServerStream(pipeKey, PipeDirection.InOut, 1, PipeTransmissionMode.Byte, PipeOptions.None, 4096, 4096, acl);
+        return new NamedPipeServerStream(pipeKey, PipeDirection.InOut, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous, 4096, 4096, acl);
     }
     static string ResolveNodeBinary(string package) {
         string bundled = Path.Combine(package, @"runtime\node.exe");
@@ -641,65 +722,80 @@ internal static class DesktopGatewayHost {
             var gate = new object();
             GatewayJob child = null;
             var control = new Thread(() => {
-                while (true) {
-                    try {
-                        pipe.WaitForConnection();
-                        using (var reader = new StreamReader(pipe, Utf8, false, 1024, true))
-                        using (var writer = new StreamWriter(pipe, Utf8, 1024, true)) {
-                            try {
-                                var request = WindowsPipeCall.Decode(reader.ReadLine());
-                                bool stop = request.StopsGateway;
-                                lock (gate) {
-                                    if (!(stop && request.Pid == 0) && (child == null || request.Pid != child.Pid || request.Birth != child.Birth))
-                                        throw new Exception("Gateway process identity changed");
-                                    if (stop) {
-                                        graceful.Set();
-                                        if (child != null) child.Stop(grace);
-                                    } else ScheduleWorker(config, taskKey, request.Operation.Value.ToString(), package);
-                                }
-                                writer.WriteLine(WindowsPipeCall.Acknowledged);
-                            } catch (Exception e) { writer.WriteLine(e.Message); }
-                            writer.Flush();
+                try {
+                    while (!graceful.WaitOne(0)) {
+                        try {
+                            IAsyncResult pending = pipe.BeginWaitForConnection(null, null);
+                            if (WaitHandle.WaitAny(new WaitHandle[] { pending.AsyncWaitHandle, graceful }) == 1) return;
+                            pipe.EndWaitForConnection(pending);
+                            using (var reader = new StreamReader(pipe, Utf8, false, 1024, true))
+                            using (var writer = new StreamWriter(pipe, Utf8, 1024, true)) {
+                                try {
+                                    var request = WindowsPipeCall.Decode(reader.ReadLine());
+                                    bool stop = request.StopsGateway;
+                                    lock (gate) {
+                                        if (!(stop && request.Pid == 0) && (child == null || request.Pid != child.Pid || request.Birth != child.Birth))
+                                            throw new Exception("Gateway process identity changed");
+                                        if (stop) {
+                                            graceful.Set();
+                                            if (child != null) child.Stop(grace);
+                                        } else ScheduleWorker(config, taskKey, request.Operation.Value.ToString(), package);
+                                    }
+                                    writer.WriteLine(WindowsPipeCall.Acknowledged);
+                                } catch (Exception e) { writer.WriteLine(e.Message); }
+                                writer.Flush();
+                            }
+                            try { pipe.Disconnect(); } catch { }
+                            if (graceful.WaitOne(0)) return;
+                        } catch (ObjectDisposedException) { return; }
+                        catch (IOException) {
+                            // Unconditionally call Disconnect() so PipeState.Broken (IsConnected == false) resets cleanly.
+                            try { pipe.Disconnect(); } catch { }
+                            if (graceful.WaitOne(0)) return;
+                        } catch (InvalidOperationException) {
+                            try { pipe.Disconnect(); } catch { }
+                            if (graceful.WaitOne(0)) return;
                         }
-                        pipe.Disconnect();
-                        if (graceful.WaitOne(0)) return;
-                    } catch (ObjectDisposedException) { return; }
-                    catch (IOException) { if (pipe.IsConnected) pipe.Disconnect(); }
-                }
+                    }
+                } catch (ObjectDisposedException) { }
             });
             control.IsBackground = true;
             control.Start();
             int[] crashBackoffMs = new int[] { 1000, 2000, 5000, 15000 };
             int rapidCrashStreak = 0;
-            while (true) {
-                var runTimer = Stopwatch.StartNew();
-                lock (gate) {
+            try {
+                while (true) {
+                    var runTimer = Stopwatch.StartNew();
+                    lock (gate) {
+                        if (graceful.WaitOne(0)) break;
+                        child = new GatewayJob(node, args, package, Path.Combine(Path.GetDirectoryName(config), "gateway.log"));
+                    }
+                    try { child.Wait(); }
+                    finally { lock (gate) { child.Dispose(); child = null; } }
+                    runTimer.Stop();
                     if (graceful.WaitOne(0)) break;
-                    child = new GatewayJob(node, args, package, Path.Combine(Path.GetDirectoryName(config), "gateway.log"));
+                    dynamic scheduler = Activator.CreateInstance(Type.GetTypeFromProgID("Schedule.Service"));
+                    scheduler.Connect();
+                    dynamic folder = scheduler.GetFolder("\\");
+                    dynamic task = FindTask(folder, taskKey);
+                    if (task == null) return 1;
+                    if (!Enabled(task)) return 0;
+                    int waitMs = 2000;
+                    if (runTimer.ElapsedMilliseconds < 5000) {
+                        waitMs = crashBackoffMs[Math.Min(rapidCrashStreak, crashBackoffMs.Length - 1)];
+                        rapidCrashStreak++;
+                    } else {
+                        rapidCrashStreak = 0;
+                    }
+                    // Back off rapid deterministic startup crashes while preserving recovery after transient exits.
+                    if (graceful.WaitOne(waitMs)) break;
+                    if (!Enabled(FindTask(folder, taskKey))) return 0;
                 }
-                try { child.Wait(); }
-                finally { lock (gate) { child.Dispose(); child = null; } }
-                runTimer.Stop();
-                if (graceful.WaitOne(0)) break;
-                dynamic scheduler = Activator.CreateInstance(Type.GetTypeFromProgID("Schedule.Service"));
-                scheduler.Connect();
-                dynamic folder = scheduler.GetFolder("\\");
-                dynamic task = FindTask(folder, taskKey);
-                if (task == null) return 1;
-                if (!Enabled(task)) return 0;
-                int waitMs = 2000;
-                if (runTimer.ElapsedMilliseconds < 5000) {
-                    waitMs = crashBackoffMs[Math.Min(rapidCrashStreak, crashBackoffMs.Length - 1)];
-                    rapidCrashStreak++;
-                } else {
-                    rapidCrashStreak = 0;
-                }
-                // Back off rapid deterministic startup crashes while preserving recovery after transient exits.
-                if (graceful.WaitOne(waitMs)) break;
-                if (!Enabled(FindTask(folder, taskKey))) return 0;
+                return 0;
+            } finally {
+                graceful.Set();
+                control.Join(5000);
             }
-            control.Join();
-            return 0;
         }
     }
 

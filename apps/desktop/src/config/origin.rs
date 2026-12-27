@@ -389,5 +389,28 @@ mod tests {
         assert_eq!(parse_notification_link("crewden-desktop://open?route=%2Fchat%2Fold").unwrap(), None);
         assert!(parse_notification_link("crewden-desktop://open?route=%2F%2Fevil.example").is_err());
         assert!(parse_notification_link("crewden-desktop://open?route=https%3A%2F%2Fevil.example").is_err());
+
+        // Case-insensitive Windows shell deep-link scheme and unattended CLI flag detection.
+        let upper_cli = DesktopCliOptions::parse_from([
+            "crewden-desktop",
+            "CREWDEN-DESKTOP://connect?origin=https%3A%2F%2Fim.crewden.work",
+        ])
+        .unwrap();
+        assert_eq!(
+            upper_cli.deep_link_url.as_deref(),
+            Some("CREWDEN-DESKTOP://connect?origin=https%3A%2F%2Fim.crewden.work")
+        );
+        assert_eq!(
+            parse_deep_link_origin(upper_cli.deep_link_url.as_deref().unwrap())
+                .unwrap()
+                .as_deref(),
+            Some("https://im.crewden.work")
+        );
+        assert!(!upper_cli.is_unattended());
+        assert!(DesktopCliOptions::parse_from(["crewden-desktop", "--stop"]).unwrap().is_unattended());
+        assert!(DesktopCliOptions::parse_from(["crewden-desktop", "--headless-host"]).unwrap().is_unattended());
+        assert!(DesktopCliOptions::parse_from(["crewden-desktop", "--prepare-seed"]).unwrap().is_unattended());
+        assert!(DesktopCliOptions::has_unattended_flag(&["crewden-desktop", "--stop", "--im-origin"]));
+        assert!(!DesktopCliOptions::has_unattended_flag(&["crewden-desktop", "--background"]));
     }
 }

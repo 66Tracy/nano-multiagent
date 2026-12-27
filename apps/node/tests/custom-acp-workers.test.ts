@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { dump } from 'js-yaml';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  acpWorkerConfigFingerprint,
   acpWorkerSecretsPath,
   NodeConfiguration,
   readAcpWorkerSecrets,
@@ -394,7 +395,15 @@ describe('Node custom ACP worker configuration, secrets, and probing', () => {
     const readyCatalog = await manager.refresh(undefined, ['acp:moded']);
     expect(readyCatalog.find(item => item.runtime === 'acp:moded')?.acp?.available_modes?.length).toBe(3);
 
-    await manager.observe('acp:moded', [{ id: 'fake-acp-pro-v2', is_default: true }], 'fake-acp-pro-v2');
+    const currentLaunches = await config.resolveAcpWorkerLaunchConfigs();
+    const modedLaunch = currentLaunches.find(item => item.id === 'acp:moded')!;
+    await manager.observe(
+      'acp:moded',
+      [{ id: 'fake-acp-pro-v2', is_default: true }],
+      'fake-acp-pro-v2',
+      undefined,
+      acpWorkerConfigFingerprint(modedLaunch),
+    );
     const afterObserve = await manager.snapshot();
     const observedItem = afterObserve.find(item => item.runtime === 'acp:moded');
     expect(observedItem?.models[0]?.id).toBe('fake-acp-pro-v2');

@@ -106,20 +106,34 @@ pub(crate) fn show_error_dialog(full_msg: &str) {
     }
     #[cfg(target_os = "windows")]
     {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        let _ = std::process::Command::new("powershell.exe")
-            .creation_flags(CREATE_NO_WINDOW)
-            .args([
-                "-NoProfile",
-                "-NonInteractive",
-                "-WindowStyle",
-                "Hidden",
-                "-Command",
-                "Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.MessageBox]::Show($env:CREWDEN_FATAL_MSG, 'Crewden Desktop', 'OK', 'Error') | Out-Null",
-            ])
-            .env("CREWDEN_FATAL_MSG", &full_msg)
-            .status();
+        use std::os::windows::ffi::OsStrExt;
+        #[link(name = "user32")]
+        extern "system" {
+            fn MessageBoxW(
+                hwnd: *mut core::ffi::c_void,
+                lp_text: *const u16,
+                lp_caption: *const u16,
+                u_type: u32,
+            ) -> i32;
+        }
+        const MB_OK: u32 = 0x0000_0000;
+        const MB_ICONERROR: u32 = 0x0000_0010;
+        let text: Vec<u16> = std::ffi::OsStr::new(full_msg)
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect();
+        let caption: Vec<u16> = std::ffi::OsStr::new("Crewden Desktop")
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect();
+        unsafe {
+            let _ = MessageBoxW(
+                std::ptr::null_mut(),
+                text.as_ptr(),
+                caption.as_ptr(),
+                MB_OK | MB_ICONERROR,
+            );
+        }
     }
     #[cfg(target_os = "macos")]
     {

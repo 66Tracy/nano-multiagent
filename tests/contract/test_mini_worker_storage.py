@@ -384,3 +384,48 @@ def test_live_volume_matches_diskutil():
         assert bool(flags & 0x00200000) == (not info["GlobalPermissionsEnabled"])
     finally:
         os.close(fd)
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="Darwin sandbox")
+def test_desktop_sandboxes_cannot_read_or_clean_other_slot(monkeypatch):
+    import tempfile
+
+    # The deployed sandbox restricts /Users and /Volumes, not a generic /tmp.
+    with tempfile.TemporaryDirectory(dir=Path.home()) as folder:
+        top = Path(folder).resolve()
+        monkeypatch.setattr(worker, "MOUNT", top)
+        slots = []
+        for second in (False, True):
+            monkeypatch.setattr(worker, "SECOND", second)
+            slot = worker.external_slot("desktop")
+            (slot / "work/home").mkdir(parents=True)
+            (slot / "target").mkdir()
+            (slot / "target/cache").write_text("other build")
+            slots.append(slot)
+        for slot, peer in (slots, slots[::-1]):
+            subprocess.run(
+                [
+                    "/usr/bin/sandbox-exec",
+                    "-D",
+                    f"HOME={slot}/work/home",
+                    "-D",
+                    f"TOOLS={top}/tools",
+                    "-D",
+                    f"STATE={top}/state",
+                    "-D",
+                    f"SLOT={slot}",
+                    "-D",
+                    f"TEMP_USER={slot}",
+                    "-f",
+                    worker.ROOT / "worker.sb",
+                    "/bin/bash",
+                    "-ec",
+                    'echo ok > "$1/work/home/config"; cat "$1/target/cache"; '
+                    'if cat "$2/target/cache" || touch "$2/work/new" || unlink "$2/target/cache"; then exit 1; fi',
+                    "check",
+                    slot,
+                    peer,
+                ],
+                check=True,
+            )
+            assert (peer / "target/cache").read_text() == "other build"
