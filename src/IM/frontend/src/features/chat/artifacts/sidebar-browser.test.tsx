@@ -203,10 +203,12 @@ describe("feat-1031 M2: SidebarBrowserView & Overlay Occlusion", () => {
     );
     expect(screen.getByTestId("sidebar-browser-crashed")).toBeTruthy();
 
-    // 3. Loopback unreachable error shows multiplayer localhost sharing hint.
+    // 3. Loopback unreachable error shows multiplayer localhost sharing hint and retries into loading state.
+    const onUpdateTabSpy = vi.fn();
     rerender(
       <SidebarBrowserView
         {...props}
+        onUpdateTab={onUpdateTabSpy}
         tab={makeBrowserTab({
           url: "http://localhost:5173",
           runtimeState: "error",
@@ -216,6 +218,20 @@ describe("feat-1031 M2: SidebarBrowserView & Overlay Occlusion", () => {
       />,
     );
     expect(screen.getByTestId("sidebar-browser-loopback-hint")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /重试|Retry/i }));
+    await waitFor(() => expect(openSpy).toHaveBeenCalledWith(expect.objectContaining({ url: "http://localhost:5173" })));
+    await waitFor(() => expect(onUpdateTabSpy).toHaveBeenCalled());
+    const retryUpdater = onUpdateTabSpy.mock.calls.at(-1)![0] as (t: ArtifactTab) => ArtifactTab;
+    const retried = retryUpdater(
+      makeBrowserTab({
+        url: "http://localhost:5173",
+        runtimeState: "error",
+        errorMessage: "Connection refused",
+        isLoopbackError: true,
+      }),
+    );
+    expect(retried.isLoading).toBe(true);
+    expect(retried.source.kind === "browser" && retried.source.runtimeState).toBe("live");
 
     // 4. External scheme banner & completed download reveal action.
     rerender(

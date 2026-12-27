@@ -17,7 +17,7 @@ export interface PooledTerminalMetadata {
   cwd: string;
   cwdLabel: string;
   shellName: string;
-  status: "starting" | "running" | "exited" | "error";
+  status: "starting" | "running" | "disconnected" | "exited" | "error";
   exitCode: number | null;
   errorMessage: string | null;
   searchMatch: TerminalSearchMatchState;
@@ -38,9 +38,22 @@ export interface PooledTerminalInstance {
   focus(): void;
   find(query: string, direction: "start" | "next" | "prev"): void;
   clearFind(): void;
+  reconnect(): void;
 }
 
+const MAX_AUTO_RECONNECT_ATTEMPTS = 2;
+const AUTO_RECONNECT_DELAYS_MS = [350, 1200];
+
 const pool = new Map<string, PooledTerminalInstance>();
+const reconnectTimers = new Map<string, ReturnType<typeof setTimeout>>();
+
+function clearReconnectTimer(tabId: string): void {
+  const timer = reconnectTimers.get(tabId);
+  if (timer !== undefined) {
+    clearTimeout(timer);
+    reconnectTimers.delete(tabId);
+  }
+}
 
 function emitMeta(entry: PooledTerminalInstance, patch: Partial<PooledTerminalMetadata>): void {
   entry.meta = { ...entry.meta, ...patch };
@@ -135,6 +148,9 @@ export function ensurePooledTerminal(options: {
     return true;
   });
 
+  let autoReconnectAttempts = 0;
+  let connectSeq = 0;
+
   const entry: PooledTerminalInstance = {
     tabId: options.tabId,
     containerEl,
@@ -183,6 +199,108 @@ export function ensurePooledTerminal(options: {
       searchAddon.clearDecorations();
       emitMeta(entry, { searchMatch: { active: 0, total: 0 } });
     },
+    reconnect() {
+      autoReconnectAttempts = 0;
+      connectSession(true);
+    },
+  };
+
+  const connectSession = (isReconnect: boolean) => {
+    clearReconnectTimer(options.tabId);
+    const attemptSeq = ++connectSeq;
+    const prevStream = entry.stream;
+    entry.stream = null;
+    prevStream?.close();
+
+    emitMeta(entry, {
+      status: "starting",
+      errorMessage: null,
+    });
+
+    // Spawn or re-attach to an existing running PTY for this tab via Desktop host.
+    void createDesktopSidebarTerminal({
+      tab_id: options.tabId,
+      conversation_id: options.conversationId,
+      agent_id: options.agentId ?? undefined,
+      cols: terminal.cols || 80,
+      rows: terminal.rows || 24,
+    })
+      .then(created => {
+        if (pool.get(options.tabId) !== entry || attemptSeq !== connectSeq) {
+          if (pool.get(options.tabId) !== entry && !isReconnect) {
+            void closeDesktopSidebarTerminal(created.session_id).catch(() => {});
+          }
+          return;
+        }
+        emitMeta(entry, {
+          sessionId: created.session_id,
+          cwd: created.cwd,
+          cwdLabel: created.cwd_label,
+          shellName: created.shell_name,
+          status: "starting",
+          exitCode: null,
+          errorMessage: null,
+        });
+        options.onSessionMetadata?.(entry.meta);
+
+        const stream = new DesktopTerminalStream(created.session_id, created.ticket, {
+          onOpen: () => {
+            if (pool.get(options.tabId) !== entry || entry.stream !== stream) return;
+            autoReconnectAttempts = 0;
+            emitMeta(entry, { status: "running", errorMessage: null });
+            options.onSessionMetadata?.(entry.meta);
+            window.requestAnimationFrame(() => entry.fitAndSync());
+          },
+          onOutput: data => terminal.write(data),
+          onResync: data => {
+            terminal.reset();
+            if (data) {
+              terminal.write(data);
+            }
+          },
+          onExit: exitCode => {
+            clearReconnectTimer(options.tabId);
+            emitMeta(entry, { status: "exited", exitCode, errorMessage: null });
+            options.onSessionMetadata?.(entry.meta);
+          },
+          onRevoked: () => {
+            clearReconnectTimer(options.tabId);
+            emitMeta(entry, { status: "exited", exitCode: null, errorMessage: null });
+          },
+          onError: message => {
+            emitMeta(entry, { status: "error", errorMessage: message });
+          },
+          onDisconnect: () => {
+            if (pool.get(options.tabId) !== entry || entry.stream !== stream) return;
+            entry.stream = null;
+            emitMeta(entry, {
+              status: "disconnected",
+              errorMessage: null,
+            });
+            if (autoReconnectAttempts < MAX_AUTO_RECONNECT_ATTEMPTS) {
+              const delayMs = AUTO_RECONNECT_DELAYS_MS[autoReconnectAttempts] ?? 1200;
+              autoReconnectAttempts += 1;
+              const timer = setTimeout(() => {
+                reconnectTimers.delete(options.tabId);
+                if (pool.get(options.tabId) === entry && entry.meta.status === "disconnected") {
+                  connectSession(true);
+                }
+              }, delayMs);
+              reconnectTimers.set(options.tabId, timer);
+            }
+          },
+        });
+        entry.stream = stream;
+        stream.connect();
+      })
+      .catch(err => {
+        if (pool.get(options.tabId) !== entry || attemptSeq !== connectSeq) return;
+        const msg = err instanceof Error ? err.message : isReconnect ? "无法重新连接终端" : "无法启动本机终端";
+        emitMeta(entry, {
+          status: isReconnect ? "disconnected" : "error",
+          errorMessage: msg,
+        });
+      });
   };
 
   searchAddon.onDidChangeResults(res => {
@@ -207,61 +325,14 @@ export function ensurePooledTerminal(options: {
   });
 
   pool.set(options.tabId, entry);
-
-  // Spawn real local PTY via Desktop host.
-  void createDesktopSidebarTerminal({
-    tab_id: options.tabId,
-    conversation_id: options.conversationId,
-    agent_id: options.agentId ?? undefined,
-    cols: terminal.cols || 80,
-    rows: terminal.rows || 24,
-  })
-    .then(created => {
-      if (pool.get(options.tabId) !== entry) {
-        void closeDesktopSidebarTerminal(created.session_id).catch(() => {});
-        return;
-      }
-      emitMeta(entry, {
-        sessionId: created.session_id,
-        cwd: created.cwd,
-        cwdLabel: created.cwd_label,
-        shellName: created.shell_name,
-        status: "running",
-        exitCode: null,
-        errorMessage: null,
-      });
-      options.onSessionMetadata?.(entry.meta);
-
-      const stream = new DesktopTerminalStream(created.session_id, created.ticket, {
-        onOutput: data => terminal.write(data),
-        onExit: exitCode => {
-          emitMeta(entry, { status: "exited", exitCode });
-          options.onSessionMetadata?.(entry.meta);
-        },
-        onRevoked: () => {
-          emitMeta(entry, { status: "exited", exitCode: null });
-        },
-        onError: message => {
-          emitMeta(entry, { status: "error", errorMessage: message });
-        },
-      });
-      entry.stream = stream;
-      stream.connect();
-      window.requestAnimationFrame(() => entry.fitAndSync());
-    })
-    .catch(err => {
-      if (pool.get(options.tabId) !== entry) return;
-      emitMeta(entry, {
-        status: "error",
-        errorMessage: err instanceof Error ? err.message : "无法启动本机终端",
-      });
-    });
+  connectSession(false);
 
   return entry;
 }
 
 /** Dispose a single pooled terminal (called on tab close or restart). */
 export function disposePooledTerminal(tabId: string): string | null {
+  clearReconnectTimer(tabId);
   const entry = pool.get(tabId);
   if (!entry) return null;
   pool.delete(tabId);

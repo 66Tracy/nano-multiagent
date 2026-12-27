@@ -319,6 +319,11 @@ export function DesktopSidebarHostPanel(panelProps: DesktopSidebarHostPanelProps
         case "nav_state":
           updateBrowserTabById(event.tab_id, prev => {
             if (prev.source.kind !== "browser") return prev;
+            // Ignore passive metadata updates (title/history/favicon with no is_loading lifecycle change)
+            // while the tab is displaying an error card, so WebView2 error pages cannot clobber the error UI.
+            if (prev.source.runtimeState === "error" && (event.is_loading === undefined || event.is_loading === null)) {
+              return prev;
+            }
             const nextUrl = event.url ?? prev.source.url;
             const nextTitle = event.title?.trim() || prev.title;
             return {

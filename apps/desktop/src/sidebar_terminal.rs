@@ -6,10 +6,16 @@
 //! detects active child processes before tab close, and terminates process trees cleanly on
 //! close/logout/quit.
 
+#[path = "sidebar_terminal_buffer.rs"]
+pub(crate) mod buffer;
+
+pub use buffer::{TerminalStreamEvent, TerminalSubscriptionSnapshot, MAX_REPLAY_BYTES};
+use buffer::{drain_valid_utf8_prefix, TerminalRuntimeState};
+
 #[cfg(unix)]
 use portable_pty::{native_pty_system, CommandBuilder, MasterPty, PtySize};
 use serde::Serialize;
-use std::collections::{HashMap, VecDeque};
+use std::collections::HashMap;
 #[cfg(any(windows, test))]
 use std::ffi::{OsStr, OsString};
 use std::io::{Read, Write};
@@ -23,15 +29,8 @@ use std::time::Instant;
 use tokio::sync::broadcast;
 use uuid::Uuid;
 
-pub const MAX_REPLAY_BYTES: usize = 256 * 1024;
 #[cfg(unix)]
 const GRACEFUL_KILL_TIMEOUT: Duration = Duration::from_millis(1500);
-
-#[derive(Debug, Clone)]
-pub enum TerminalStreamEvent {
-    Output(String),
-    Exit(Option<i32>),
-}
 
 #[derive(Debug, Clone, Serialize)]
 pub struct TerminalStatusSnapshot {
@@ -49,65 +48,15 @@ pub struct CreatedTerminalInfo {
     pub shell: String,
 }
 
-struct ReplayBuffer {
-    chunks: VecDeque<String>,
-    total_bytes: usize,
-}
-
-impl ReplayBuffer {
-    fn new() -> Self {
-        Self {
-            chunks: VecDeque::new(),
-            total_bytes: 0,
-        }
-    }
-
-    fn push(&mut self, text: String) {
-        if text.is_empty() {
-            return;
-        }
-        let len = text.len();
-        self.chunks.push_back(text);
-        self.total_bytes += len;
-        while self.total_bytes > MAX_REPLAY_BYTES && self.chunks.len() > 1 {
-            if let Some(front) = self.chunks.pop_front() {
-                self.total_bytes = self.total_bytes.saturating_sub(front.len());
-            }
-        }
-        if self.total_bytes > MAX_REPLAY_BYTES {
-            if let Some(only) = self.chunks.front_mut() {
-                let drop_target = only.len().saturating_sub(MAX_REPLAY_BYTES);
-                let mut split_at = drop_target;
-                while split_at < only.len() && !only.is_char_boundary(split_at) {
-                    split_at += 1;
-                }
-                *only = only[split_at..].to_string();
-                self.total_bytes = only.len();
-            }
-        }
-    }
-
-    fn snapshot(&self) -> String {
-        let mut out = String::with_capacity(self.total_bytes);
-        for chunk in &self.chunks {
-            out.push_str(chunk);
-        }
-        out
-    }
-}
-
-struct TerminalRuntimeState {
-    running: bool,
-    exit_code: Option<i32>,
-    replay: ReplayBuffer,
-}
-
 struct LiveTerminalSession {
-    #[allow(dead_code)]
     session_id: String,
+    tab_id: String,
     conversation_id: String,
     storage_key: String,
     user_id: String,
+    cwd: String,
+    cwd_label: String,
+    shell_name: String,
     shell_pid: Option<u32>,
     #[cfg(unix)]
     master_raw_fd: Option<std::os::unix::io::RawFd>,
@@ -124,6 +73,7 @@ struct LiveTerminalSession {
     writer: Mutex<Option<Box<dyn Write + Send>>>,
     state: Arc<Mutex<TerminalRuntimeState>>,
     closed: Arc<AtomicBool>,
+    has_attached_once: AtomicBool,
     tx: broadcast::Sender<TerminalStreamEvent>,
 }
 
@@ -163,10 +113,17 @@ impl LiveTerminalSession {
         }
     }
 
-    fn subscribe_with_replay(&self) -> (String, bool, Option<i32>, broadcast::Receiver<TerminalStreamEvent>) {
-        let rx = self.tx.subscribe();
+    fn subscribe_with_replay(
+        &self,
+        force_resync: bool,
+    ) -> (TerminalSubscriptionSnapshot, broadcast::Receiver<TerminalStreamEvent>) {
+        let is_reattach = if force_resync {
+            true
+        } else {
+            self.has_attached_once.swap(true, Ordering::SeqCst)
+        };
         let st = self.state.lock().unwrap();
-        (st.replay.snapshot(), st.running, st.exit_code, rx)
+        st.subscribe_snapshot(&self.tx, is_reattach)
     }
 
     fn status(&self) -> TerminalStatusSnapshot {
@@ -265,12 +222,49 @@ impl SidebarTerminalManager {
         Self::default()
     }
 
+    /// Re-attach to an existing live running PTY for `(storage_key, user_id, conversation_id, tab_id)`
+    /// without killing the running shell, resizing it to `(cols, rows)`.
+    pub fn attach_running_session_for_tab(
+        &self,
+        storage_key: &str,
+        user_id: &str,
+        conversation_id: &str,
+        tab_id: &str,
+        cols: u16,
+        rows: u16,
+    ) -> Option<CreatedTerminalInfo> {
+        if tab_id.trim().is_empty() {
+            return None;
+        }
+        let existing = {
+            let map = self.sessions.lock().unwrap();
+            map.values()
+                .find(|s| {
+                    s.storage_key == storage_key
+                        && s.user_id == user_id
+                        && s.conversation_id == conversation_id
+                        && s.tab_id == tab_id
+                        && !s.closed.load(Ordering::SeqCst)
+                        && s.state.lock().unwrap().running
+                })
+                .cloned()
+        }?;
+        let _ = existing.resize(cols, rows);
+        Some(CreatedTerminalInfo {
+            session_id: existing.session_id.clone(),
+            cwd: existing.cwd.clone(),
+            cwd_label: existing.cwd_label.clone(),
+            shell: existing.shell_name.clone(),
+        })
+    }
+
     /// Spawn a real local login shell PTY rooted at `cwd` (falling back to user home if invalid).
     pub fn create_session(
         &self,
         storage_key: &str,
         user_id: &str,
         conversation_id: &str,
+        tab_id: &str,
         cwd: PathBuf,
         cols: u16,
         rows: u16,
@@ -288,11 +282,7 @@ impl SidebarTerminalManager {
 
         let session_id = format!("term-{}", Uuid::new_v4().simple());
         let (tx, _) = broadcast::channel(512);
-        let state = Arc::new(Mutex::new(TerminalRuntimeState {
-            running: true,
-            exit_code: None,
-            replay: ReplayBuffer::new(),
-        }));
+        let state = Arc::new(Mutex::new(TerminalRuntimeState::new()));
         let closed = Arc::new(AtomicBool::new(false));
 
         #[cfg(unix)]
@@ -338,9 +328,13 @@ impl SidebarTerminalManager {
 
             let session = Arc::new(LiveTerminalSession {
                 session_id: session_id.clone(),
+                tab_id: tab_id.to_string(),
                 conversation_id: conversation_id.to_string(),
                 storage_key: storage_key.to_string(),
                 user_id: user_id.to_string(),
+                cwd: cwd_str.clone(),
+                cwd_label: cwd_label.clone(),
+                shell_name: shell_name.clone(),
                 shell_pid,
                 master_raw_fd,
                 master: Mutex::new(pair.master),
@@ -348,6 +342,7 @@ impl SidebarTerminalManager {
                 writer: Mutex::new(Some(writer)),
                 state: state.clone(),
                 closed: closed.clone(),
+                has_attached_once: AtomicBool::new(false),
                 tx: tx.clone(),
             });
             (reader, session, child)
@@ -369,9 +364,13 @@ impl SidebarTerminalManager {
             let proc_handle = Arc::new(spawned.proc_handle);
             let session = Arc::new(LiveTerminalSession {
                 session_id: session_id.clone(),
+                tab_id: tab_id.to_string(),
                 conversation_id: conversation_id.to_string(),
                 storage_key: storage_key.to_string(),
                 user_id: user_id.to_string(),
+                cwd: cwd_str.clone(),
+                cwd_label: cwd_label.clone(),
+                shell_name: shell_name.clone(),
                 shell_pid: spawned.shell_pid,
                 conpty: conpty.clone(),
                 proc_handle: proc_handle.clone(),
@@ -379,6 +378,7 @@ impl SidebarTerminalManager {
                 writer: Mutex::new(Some(spawned.writer)),
                 state: state.clone(),
                 closed: closed.clone(),
+                has_attached_once: AtomicBool::new(false),
                 tx: tx.clone(),
             });
             (spawned.reader, session, proc_handle, conpty)
@@ -404,8 +404,7 @@ impl SidebarTerminalManager {
                             pending.extend_from_slice(&buf[..n]);
                             let emitted = drain_valid_utf8_prefix(&mut pending);
                             if !emitted.is_empty() {
-                                state_reader.lock().unwrap().replay.push(emitted.clone());
-                                let _ = tx_reader.send(TerminalStreamEvent::Output(emitted));
+                                state_reader.lock().unwrap().push_output(emitted, &tx_reader);
                             }
                         }
                         Err(_) => break,
@@ -413,8 +412,7 @@ impl SidebarTerminalManager {
                 }
                 if !pending.is_empty() {
                     let tail = String::from_utf8_lossy(&pending).into_owned();
-                    state_reader.lock().unwrap().replay.push(tail.clone());
-                    let _ = tx_reader.send(TerminalStreamEvent::Output(tail));
+                    state_reader.lock().unwrap().push_output(tail, &tx_reader);
                 }
             })
             .ok();
@@ -439,12 +437,7 @@ impl SidebarTerminalManager {
                     drop(con);
                     code
                 };
-                {
-                    let mut st = state_wait.lock().unwrap();
-                    st.running = false;
-                    st.exit_code = exit_code;
-                }
-                let _ = tx_wait.send(TerminalStreamEvent::Exit(exit_code));
+                state_wait.lock().unwrap().mark_exited(exit_code, &tx_wait);
             })
             .ok();
 
@@ -461,9 +454,19 @@ impl SidebarTerminalManager {
         session_id: &str,
         storage_key: &str,
         user_id: &str,
-    ) -> Option<(String, bool, Option<i32>, broadcast::Receiver<TerminalStreamEvent>)> {
+    ) -> Option<(TerminalSubscriptionSnapshot, broadcast::Receiver<TerminalStreamEvent>)> {
         let session = self.get_owned_session(session_id, storage_key, user_id)?;
-        Some(session.subscribe_with_replay())
+        Some(session.subscribe_with_replay(false))
+    }
+
+    pub fn resync_session(
+        &self,
+        session_id: &str,
+        storage_key: &str,
+        user_id: &str,
+    ) -> Option<(TerminalSubscriptionSnapshot, broadcast::Receiver<TerminalStreamEvent>)> {
+        let session = self.get_owned_session(session_id, storage_key, user_id)?;
+        Some(session.subscribe_with_replay(true))
     }
 
     pub fn write_input(
@@ -726,37 +729,6 @@ fn resolve_windows_shell_from_env(
         .unwrap_or("cmd.exe")
         .to_string();
     (fallback, Vec::new(), "cmd".into())
-}
-
-fn drain_valid_utf8_prefix(buf: &mut Vec<u8>) -> String {
-    let mut out = String::new();
-    loop {
-        match std::str::from_utf8(buf) {
-            Ok(valid) => {
-                out.push_str(valid);
-                buf.clear();
-                break;
-            }
-            Err(err) => {
-                let valid_len = err.valid_up_to();
-                if valid_len > 0 {
-                    out.push_str(&String::from_utf8_lossy(&buf[..valid_len]));
-                    buf.drain(..valid_len);
-                }
-                match err.error_len() {
-                    Some(invalid_len) => {
-                        out.push('\u{FFFD}');
-                        buf.drain(..invalid_len);
-                    }
-                    None => {
-                        // Incomplete multi-byte UTF-8 sequence at tail; wait for next read.
-                        break;
-                    }
-                }
-            }
-        }
-    }
-    out
 }
 
 #[cfg(target_os = "macos")]
@@ -1208,27 +1180,26 @@ mod tests {
     use tempfile::TempDir;
 
     #[test]
-    fn replay_buffer_bounds_memory_and_preserves_utf8_boundaries() {
-        let mut buf = ReplayBuffer::new();
-        let big = "中".repeat(MAX_REPLAY_BYTES / 2);
-        buf.push(big);
-        assert!(buf.total_bytes <= MAX_REPLAY_BYTES);
-        let snap = buf.snapshot();
-        assert!(!snap.is_empty());
-        assert!(snap.chars().all(|c| c == '中'));
-    }
-
-    #[test]
-    fn pty_session_runs_commands_detects_active_child_and_exits_cleanly() {
+    fn pty_session_runs_commands_detects_active_child_reattaches_and_exits_cleanly() {
         let mgr = SidebarTerminalManager::new();
         let dir = TempDir::new().unwrap();
         let created = mgr
-            .create_session("sk", "u1", "conv-1", dir.path().to_path_buf(), 80, 24)
+            .create_session("sk", "u1", "conv-1", "tab-pty-1", dir.path().to_path_buf(), 80, 24)
             .unwrap();
         assert!(!created.session_id.is_empty());
 
+        // Re-attaching the same live tab_id returns the exact same session without spawning a new shell.
+        let attached = mgr
+            .attach_running_session_for_tab("sk", "u1", "conv-1", "tab-pty-1", 100, 30)
+            .unwrap();
+        assert_eq!(attached.session_id, created.session_id);
+
         // Resize succeeds on live PTY.
         mgr.resize(&created.session_id, "sk", "u1", 100, 30).unwrap();
+
+        // First subscribe is initial attach; subsequent subscribe reports is_reattach = true.
+        let (first_snap, _rx1) = mgr.subscribe_session(&created.session_id, "sk", "u1").unwrap();
+        assert!(!first_snap.is_reattach);
 
         // Spawn a short child process to verify active-child detection, then exit shell cleanly.
         let echo_cmd: &[u8] = if cfg!(windows) {
@@ -1242,12 +1213,13 @@ mod tests {
         let mut saw_marker = false;
         let mut last_replay = String::new();
         for _ in 0..max_polls {
-            let (replay, _, _, _) = mgr.subscribe_session(&created.session_id, "sk", "u1").unwrap();
-            if replay.contains("CREWDEN_PTY_OK") {
+            let (snap, _) = mgr.subscribe_session(&created.session_id, "sk", "u1").unwrap();
+            assert!(snap.is_reattach);
+            if snap.replay.contains("CREWDEN_PTY_OK") {
                 saw_marker = true;
                 break;
             }
-            last_replay = replay;
+            last_replay = snap.replay;
             std::thread::sleep(Duration::from_millis(50));
         }
         assert!(

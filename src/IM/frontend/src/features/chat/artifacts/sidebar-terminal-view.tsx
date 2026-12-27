@@ -165,14 +165,19 @@ export function SidebarTerminalView({
 
   const handleRestart = useCallback(() => {
     if (!tabId) return;
-    void import("./sidebar-terminal-runtime").then(runtime => {
+    void import("./sidebar-terminal-runtime").then(async runtime => {
       const oldSessionId = runtime.disposePooledTerminal(tabId);
       if (oldSessionId) {
-        void closeDesktopSidebarTerminal(oldSessionId).catch(() => {});
+        // Await close before restarting so the host does not re-attach to the terminating session.
+        await closeDesktopSidebarTerminal(oldSessionId).catch(() => {});
       }
       setRestartSeq(n => n + 1);
     });
   }, [tabId]);
+
+  const handleReconnect = useCallback(() => {
+    instanceRef.current?.reconnect();
+  }, []);
 
   if (!source) return null;
 
@@ -286,20 +291,33 @@ export function SidebarTerminalView({
         </div>
       )}
 
-      {/* Exited / Error status bar preserving full scrollback */}
-      {(meta.status === "exited" || meta.status === "error") && (
+      {/* Exited / Disconnected / Error status bar preserving full scrollback */}
+      {(meta.status === "exited" || meta.status === "disconnected" || meta.status === "error") && (
         <div
-          className={`sidebar-browser-banner ${meta.status === "error" ? "is-warning" : "is-info"}`}
+          className={`sidebar-browser-banner ${meta.status === "exited" ? "is-info" : "is-warning"}`}
           role="status"
           data-testid="sidebar-terminal-exit-banner"
         >
           <span className="sidebar-browser-banner-text">
-            {meta.status === "error"
-              ? meta.errorMessage || (zh ? "本机终端启动失败" : "Terminal failed to start")
-              : zh
-                ? `终端进程已退出${meta.exitCode !== null ? `（退出码 ${meta.exitCode}）` : ""}`
-                : `Terminal exited${meta.exitCode !== null ? ` (exit code ${meta.exitCode})` : ""}`}
+            {meta.status === "disconnected"
+              ? meta.errorMessage || (zh ? "终端连接已断开" : "Terminal connection lost")
+              : meta.status === "error"
+                ? meta.errorMessage || (zh ? "本机终端启动失败" : "Terminal failed to start")
+                : zh
+                  ? `终端进程已退出${meta.exitCode !== null ? `（退出码 ${meta.exitCode}）` : ""}`
+                  : `Terminal exited${meta.exitCode !== null ? ` (exit code ${meta.exitCode})` : ""}`}
           </span>
+          {meta.status === "disconnected" && (
+            <button
+              type="button"
+              className="sidebar-browser-banner-action"
+              data-testid="sidebar-terminal-banner-reconnect"
+              onClick={handleReconnect}
+            >
+              <RotateCcw size={12} />
+              <span>{zh ? "重新连接" : "Reconnect"}</span>
+            </button>
+          )}
           <button
             type="button"
             className="sidebar-browser-banner-action"

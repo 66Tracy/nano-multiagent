@@ -1,11 +1,14 @@
 //! Windows WebView2 native adapter for sidebar browser tabs (aligned with `windows = 0.62` & `webview2-com = 0.39`).
 
-use super::{unique_downloads_destination, SidebarBrowserManager, TrackedDownload};
+use super::{
+    unique_downloads_destination, DownloadCancelOutcome, SidebarBrowserManager, TrackedDownload,
+};
 use crate::sidebar_state::is_loopback_host;
 use crate::tray::MAIN_WEBVIEW_LABEL;
 use serde_json::json;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
+use std::time::Duration;
 use tauri::{AppHandle, Manager, Webview};
 use tokio::sync::oneshot;
 use uuid::Uuid;
@@ -16,12 +19,13 @@ use webview2_com::Microsoft::Web::WebView2::Win32::{
     ICoreWebView2_15, ICoreWebView2_2, ICoreWebView2_28, ICoreWebView2_4, ICoreWebView2_8,
     COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_PNG,
     COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_USER_CANCELED, COREWEBVIEW2_DOWNLOAD_STATE_COMPLETED,
-    COREWEBVIEW2_DOWNLOAD_STATE_INTERRUPTED, COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN,
-    COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_DOWN, COREWEBVIEW2_PERMISSION_KIND_CAMERA,
-    COREWEBVIEW2_PERMISSION_KIND_CLIPBOARD_READ, COREWEBVIEW2_PERMISSION_KIND_GEOLOCATION,
-    COREWEBVIEW2_PERMISSION_KIND_MICROPHONE, COREWEBVIEW2_PERMISSION_KIND_NOTIFICATIONS,
-    COREWEBVIEW2_PERMISSION_KIND_OTHER_SENSORS, COREWEBVIEW2_PERMISSION_STATE_ALLOW,
-    COREWEBVIEW2_PERMISSION_STATE_DENY,
+    COREWEBVIEW2_DOWNLOAD_STATE_IN_PROGRESS, COREWEBVIEW2_DOWNLOAD_STATE_INTERRUPTED,
+    COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN, COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_DOWN,
+    COREWEBVIEW2_PERMISSION_KIND_CAMERA, COREWEBVIEW2_PERMISSION_KIND_CLIPBOARD_READ,
+    COREWEBVIEW2_PERMISSION_KIND_GEOLOCATION, COREWEBVIEW2_PERMISSION_KIND_MICROPHONE,
+    COREWEBVIEW2_PERMISSION_KIND_NOTIFICATIONS, COREWEBVIEW2_PERMISSION_KIND_OTHER_SENSORS,
+    COREWEBVIEW2_PERMISSION_STATE_ALLOW, COREWEBVIEW2_PERMISSION_STATE_DENY,
+    COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED,
 };
 use webview2_com::{
     take_pwstr, AcceleratorKeyPressedEventHandler, BytesReceivedChangedEventHandler,
@@ -105,16 +109,21 @@ pub fn attach_platform_hooks(
                             http_status,
                         );
                     } else {
+                        let mut web_err = Default::default();
+                        if ev.WebErrorStatus(&mut web_err).is_ok()
+                            && web_err == COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED
+                        {
+                            return Ok(());
+                        }
                         let is_loopback = url::Url::parse(&url).map(|u| is_loopback_host(&u)).unwrap_or(false);
-                        mgr.emit_event(json!({
-                            "type": "navigation_failed",
-                            "tab_id": tid,
-                            "conversation_id": cid,
-                            "url": url,
-                            "code": http_status.unwrap_or(0),
-                            "message": "页面加载失败",
-                            "is_loopback": is_loopback,
-                        }));
+                        mgr.record_nav_failure(
+                            &tid,
+                            &cid,
+                            url,
+                            http_status.unwrap_or(0) as i64,
+                            "页面加载失败".to_string(),
+                            is_loopback,
+                        );
                     }
                     Ok(())
                 },
@@ -275,13 +284,7 @@ pub fn attach_platform_hooks(
                             let mut rec = 0i64;
                             let _ = d.BytesReceived(&mut rec);
                             if reason == COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_USER_CANCELED {
-                                mgr_s.update_download_progress(
-                                    &id_s,
-                                    "cancelled",
-                                    rec.max(0) as u64,
-                                    None,
-                                    None,
-                                );
+                                mgr_s.finalize_download_cancelled(&id_s, Some(rec.max(0) as u64));
                             } else {
                                 mgr_s.update_download_progress(
                                     &id_s,
@@ -588,15 +591,39 @@ pub fn capture_snapshot_png(wv: &Webview, tx: oneshot::Sender<Option<Vec<u8>>>) 
     }
 }
 
-pub fn cancel_download(app: &AppHandle, download_id: &str) {
+pub fn cancel_download(
+    app: &AppHandle,
+    _manager: Arc<SidebarBrowserManager>,
+    download_id: &str,
+) -> Result<DownloadCancelOutcome, String> {
     let dl_id = download_id.to_string();
-    let _ = app.run_on_main_thread(move || {
-        if let Some(dl) = active_downloads().lock().unwrap().remove(&dl_id) {
-            unsafe {
-                let _ = dl.0.Cancel();
+    let (tx, rx) = std::sync::mpsc::channel();
+    app.run_on_main_thread(move || {
+        let outcome = {
+            let mut guard = active_downloads().lock().unwrap();
+            match guard.get(&dl_id) {
+                None => DownloadCancelOutcome::NotActive,
+                Some(dl) => unsafe {
+                    let mut state = Default::default();
+                    let state_ok = dl.0.State(&mut state).is_ok();
+                    if state_ok && state == COREWEBVIEW2_DOWNLOAD_STATE_COMPLETED {
+                        guard.remove(&dl_id);
+                        DownloadCancelOutcome::AlreadyCompleted
+                    } else if !state_ok || state == COREWEBVIEW2_DOWNLOAD_STATE_IN_PROGRESS {
+                        let _ = dl.0.Cancel();
+                        DownloadCancelOutcome::CancelInitiated
+                    } else {
+                        guard.remove(&dl_id);
+                        DownloadCancelOutcome::NotActive
+                    }
+                },
             }
-        }
-    });
+        };
+        let _ = tx.send(outcome);
+    })
+    .map_err(|e| format!("无法在主线程取消下载: {e}"))?;
+    rx.recv_timeout(Duration::from_secs(2))
+        .map_err(|_| "取消下载超时".to_string())
 }
 
 pub fn attach_popup_permission_hooks(

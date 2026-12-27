@@ -282,7 +282,7 @@ export function SidebarBrowserView({
           return {
             ...prev,
             title: nextTitle,
-            isLoading: urlChanged,
+            isLoading: urlChanged || prev.source.runtimeState === "error" || prev.source.runtimeState === "crashed" || prev.source.runtimeState === "lazy_restore",
             source: {
               ...prev.source,
               url: targetUrl,
