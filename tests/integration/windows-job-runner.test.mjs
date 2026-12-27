@@ -119,6 +119,7 @@ test(
     const { wrapWithWindowsJobRunner } = await import('../../packages/cli-runtime/lib/drivers/windows-job-runner.js');
     const dir = mkdtempSync(join(tmpdir(), 'nano-win-job-clean-'));
     let grandPid = 0;
+    let child;
     try {
       const pidFile = join(dir, 'grandchild-clean.pid');
       const wrapped = wrapWithWindowsJobRunner(
@@ -130,21 +131,36 @@ test(
         },
         { platform: 'win32', runnerPath: RUNNER_EXE, parentPid: process.pid },
       );
-      const child = spawn(wrapped.command, wrapped.args, {
+      let stdout = '';
+      let stderr = '';
+      child = spawn(wrapped.command, wrapped.args, {
         env: wrapped.env,
         stdio: ['pipe', 'pipe', 'pipe'],
         shell: false,
         windowsHide: true,
       });
+      child.stdout.on('data', (d) => {
+        stdout += d.toString();
+      });
+      child.stderr.on('data', (d) => {
+        stderr += d.toString();
+      });
       const exitCode = await new Promise((resolveExit, rejectExit) => {
         child.once('error', rejectExit);
-        child.once('close', (code) => resolveExit(code));
+        // Wait for process exit rather than stdio close: the surviving detached grandchild
+        // can hold inherited pipe handles on Windows until terminated in finally.
+        child.once('exit', (code) => resolveExit(code));
       });
-      assert.equal(exitCode, 0);
       grandPid = Number(await waitForFileText(pidFile));
+      assert.equal(stdout, '', 'WindowsJobRunner must never pollute stdout');
+      assert.equal(stderr, '', `Unexpected stderr: ${stderr}`);
+      assert.equal(exitCode, 0);
       await new Promise((r) => setTimeout(r, 400));
       assert.equal(isPidAlive(grandPid), true, 'Clean exit (code 0) must not kill intentionally launched child');
     } finally {
+      child?.stdin?.destroy();
+      child?.stdout?.destroy();
+      child?.stderr?.destroy();
       if (grandPid > 0) {
         try { process.kill(grandPid); } catch {}
       }

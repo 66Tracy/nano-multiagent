@@ -31,7 +31,7 @@
 ### Requirement 1：外部 CLI 子进程零竞态纳入 Windows Job Object
 - **Scenario 1.1（正常启动与 stdio 透传）**：
   - WHEN 在 Windows 上存在已编译的 `packages/cli-runtime/lib/WindowsJobRunner.exe` 且 `CliProcess` 启动外部 CLI（原生 `.exe`、解包后的 `node.exe` 或 `cmd.exe` 批处理回退）
-  - THEN `CliProcess` 通过 `WindowsJobRunner.exe` 启动目标进程，后者以 `CREATE_SUSPENDED` 创建并在 `ResumeThread` 之前调用 `AssignProcessToJobObject` 挂入 `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` Job Object；标准输入/输出/错误句柄直通继承，目标进程环境变量中不包含 `NANO_JOB_RUNNER_SPEC` 内部传递变量。
+  - THEN `CliProcess` 通过 `WindowsJobRunner.exe` 启动目标进程，后者以 `CREATE_SUSPENDED` 创建并在 `ResumeThread` 之前调用 `AssignProcessToJobObject` 挂入 `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_BREAKAWAY_OK` Job Object；标准输入/输出/错误句柄直通继承，目标进程环境变量中不包含 `NANO_JOB_RUNNER_SPEC` 内部传递变量。
 
 ### Requirement 2：主进程退出、主动关闭与宿主崩溃三类场景彻底清扫孤儿孙进程
 - **Scenario 2.1（主 CLI 异常退出清扫孤儿孙；正常退出 0 安全释放不误杀）**：

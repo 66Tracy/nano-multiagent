@@ -20,10 +20,10 @@
 ```mermaid
 flowchart LR
   Node["CliProcess (Node.js)"] -->|"spawn(WindowsJobRunner.exe --spec-env <key>)"| Runner["WindowsJobRunner.exe\n(.NET 4.x, /target:exe)"]
-  Runner -->|"0. OpenProcess(hParent, 0x101000) + GetProcessTimes check\n1. CreateJobObjectW (non-inheritable, KILL_ON_JOB_CLOSE)\n2. CreateProcessW (CREATE_SUSPENDED, bInheritHandles=true)\n3. AssignProcessToJobObject\n4. ResumeThread"| Child["CLI Worker\n(codex / claude / node / cmd)"]
+  Runner -->|"0. OpenProcess(hParent, 0x101000) + GetProcessTimes check\n1. CreateJobObjectW (non-inheritable, KILL_ON_JOB_CLOSE | BREAKAWAY_OK)\n2. CreateProcessW (CREATE_SUSPENDED, bInheritHandles=true)\n3. AssignProcessToJobObject\n4. ResumeThread"| Child["CLI Worker\n(codex / claude / node / cmd)"]
   Child -->|"inherits Job Object automatically"| Grand["Grandchildren\n(MCP / dev servers / tools)"]
   Runner -->|"WaitForMultipleObjects([hChild, hParent])"| Watch{"Exit trigger"}
-  Watch -->|"hChild exited"| Sweep1["GetExitCodeProcess\nTerminateJobObject\npoll ActiveProcesses==0 (<=3s)\nexit(unchecked((int)code))"]
+  Watch -->|"hChild exited"| Sweep1["GetExitCodeProcess\nexit==0 -> ReleaseJob() (clear KILL_ON_JOB_CLOSE)\nexit!=0 -> TerminateJobObject + drain (<=3s)\nexit(unchecked((int)code))"]
   Watch -->|"hParent died"| Sweep2["TerminateJobObject\npoll ActiveProcesses==0 (<=3s)\nexit(1)"]
   Node -->|"CliProcess.close() kills Runner"| Sweep3["OS kernel closes hJob\nKILL_ON_JOB_CLOSE sweeps Job\n+ wait closed.promise"]
 ```
