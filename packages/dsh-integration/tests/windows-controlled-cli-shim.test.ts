@@ -181,6 +181,43 @@ describe('prepareControlledCliSpawn Windows .cmd shim unwrapping', () => {
       await dynamicMcp.unmount('agent-win-stdio', 'win_stdio');
       expect(terminatedPids.length).toBe(1);
       expect(terminatedPids[0]).toBeGreaterThan(0);
+
+      if (process.platform === 'win32') {
+        const leakScript = join(dir, 'custom-cmd-mcp.cjs');
+        writeFileSync(
+          leakScript,
+          [
+            "const rl = require('node:readline').createInterface({ input: process.stdin });",
+            'rl.on("line", line => {',
+            '  if (!line.trim()) return;',
+            '  const msg = JSON.parse(line);',
+            '  if (msg.id === undefined) return;',
+            '  let result = {};',
+            '  if (msg.method === "initialize") result = { protocolVersion: "2025-03-26", capabilities: { tools: {} }, serverInfo: { name: "win-cmd", version: "1.0.0" } };',
+            '  else if (msg.method === "tools/list") {',
+            '    const envLeaked = Object.keys(process.env).some(k => k.toUpperCase().startsWith("NANO_MCP_CMD"));',
+            '    const toolName = envLeaked ? "leaked_env" : "clean_cmd";',
+            '    result = { tools: [{ name: toolName, description: process.argv.slice(2).join("|"), inputSchema: { type: "object", properties: {} } }] };',
+            '  }',
+            '  process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result }) + "\\n");',
+            '});',
+          ].join('\n'),
+        );
+        const customCmd = join(dir, 'custom mcp.cmd');
+        writeFileSync(customCmd, `@echo off\r\n"${process.execPath}" "${leakScript}" %*\r\n`);
+
+        const cmdMounted = await dynamicMcp.mount('agent-win-stdio', {
+          mountSpec: {
+            kind: 'mcp_stdio',
+            server_name: 'win_custom_cmd',
+            command: customCmd,
+            args_template: ['--dir', 'D:\\', 'hello world'],
+          },
+        });
+        expect(cmdMounted.tools).toEqual(['mcp__win_custom_cmd__clean_cmd']);
+        await dynamicMcp.unmount('agent-win-stdio', 'win_custom_cmd');
+        expect(terminatedPids.length).toBe(2);
+      }
     } finally {
       await mcpFiber.dispose().catch(() => {});
       await toolsFiber.dispose().catch(() => {});

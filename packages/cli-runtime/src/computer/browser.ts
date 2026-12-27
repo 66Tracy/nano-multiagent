@@ -52,9 +52,13 @@ const reads = new Set<Action>([
 ]);
 const realpathNative = promisify(realpathCallback.native);
 
+function stripWin32ExtendedPrefix(path: string): string {
+  return path.replace(/^\\\\\?\\UNC\\/i, '\\\\').replace(/^\\\\\?\\/, '');
+}
+
 async function resolveCanonicalUploadPath(path: string, platform: NodeJS.Platform = process.platform): Promise<string> {
   if (platform === 'win32') {
-    return (await realpathNative(path)).replace(/^\\\\\?\\/, '');
+    return stripWin32ExtendedPrefix(await realpathNative(path));
   }
   return realpath(path);
 }
@@ -87,7 +91,7 @@ export async function resolveBrowserUploadFile(
   if (privateFile) {
     const privateDir = await canonicalize(dirname(privateFile)).catch(() => dirname(privateFile));
     const norm = (p: string) =>
-      platform === 'win32' ? p.replace(/^\\\\\?\\/, '').replaceAll('/', '\\').toLowerCase() : p;
+      platform === 'win32' ? stripWin32ExtendedPrefix(p).replaceAll('/', '\\').toLowerCase() : p;
     const sepChar = platform === 'win32' ? '\\' : sep;
     const normTarget = norm(target);
     const normPrivate = norm(privateDir).replace(platform === 'win32' ? /\\+$/ : /\/+$/, '');

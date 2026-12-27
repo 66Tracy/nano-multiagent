@@ -1,10 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import { readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { isAbsolute, join, resolve } from 'node:path';
 import type { Context, Fiber } from '@deepseek-ai/cordis';
 import { Service } from '@deepseek-ai/cordis';
 import {
+  isProcessExited,
   resolveWindowsCmdShim,
   resolveWorkerExecutable,
   terminateRuntimeTree,
@@ -170,25 +171,27 @@ function mountKey(agentId: string, serverName: string): string {
 const WINDOWS_STDIO_BRIDGE_SCRIPT = [
   "const fs=require('node:fs'),cp=require('node:child_process'),path=require('node:path');",
   "const pidFile=process.argv[1],cmd=process.argv[2],args=process.argv.slice(3);",
+  "const rmPid=()=>{try{fs.unlinkSync(pidFile);}catch{}};",
   "fs.writeFileSync(pidFile,String(process.pid),'utf8');",
   "let exe=cmd,argv=args,env=process.env,verbatim=false;",
   "if(/\\.(cmd|bat)$/i.test(cmd)){",
-  "const sr=env.SystemRoot||env.SYSTEMROOT||'C:\\\\Windows';",
+  "const sr=env.SystemRoot||env.SYSTEMROOT||env.WINDIR||'C:\\\\Windows';",
   "let k='NANO_MCP_CMD';",
   "const up=new Set(Object.keys(env).map(x=>x.toUpperCase()));",
   "while(up.has(k))k+='_';",
   "const line=[cmd,...args].map(v=>{",
-  "if(/[\"\\r\\n\\0]/.test(v))throw new Error('Invalid Windows batch MCP argument');",
+  "if(/[\"\\r\\n\\0]/.test(v))throw new Error('Invalid Windows batch MCP argument: custom .cmd/.bat shims cannot safely accept double quotes, newlines, or NUL bytes; configure a native .exe or standard npm/pnpm CLI shim instead.');",
   "return '\"'+v.replace(/(\\\\+)$/,'$1$1')+'\"';",
   "}).join(' ');",
   "env={...env,[k]:line};",
   "exe=path.win32.join(sr,'System32','cmd.exe');",
-  "argv=['/d','/v:off','/s','/c','\"set \"'+k+'\"=&%'+k+'%\"'];",
+  "argv=['/d','/v:off','/s','/c','\"set \"'+k+'=\"&%'+k+'%\"'];",
   "verbatim=true;",
   "}",
   "const c=cp.spawn(exe,argv,{stdio:'inherit',env,shell:false,windowsHide:true,windowsVerbatimArguments:verbatim});",
-  "c.on('error',e=>{process.stderr.write(String(e)+'\\n');process.exit(1);});",
-  "c.on('exit',(code,sig)=>process.exit(code!==null?code:(sig?1:0)));",
+  "if(c.pid)fs.writeFileSync(pidFile,process.pid+'\\n'+c.pid,'utf8');",
+  "c.on('error',e=>{rmPid();process.stderr.write(String(e)+'\\n');process.exit(1);});",
+  "c.on('exit',(code,sig)=>{rmPid();process.exit(code!==null?code:(sig?1:0));});",
 ].join('');
 
 async function terminateStdioPidFile(
@@ -198,14 +201,24 @@ async function terminateStdioPidFile(
   if (!pidFile) return;
   try {
     const raw = (await readFile(pidFile, 'utf8')).trim();
-    const pid = Number(raw);
-    if (Number.isSafeInteger(pid) && pid > 0) {
+    const pids = [
+      ...new Set(
+        raw
+          .split(/\s+/)
+          .map(token => Number(token))
+          .filter(pid => Number.isSafeInteger(pid) && pid > 0),
+      ),
+    ];
+    for (const [index, pid] of pids.entries()) {
+      // Always terminate the root bridge PID; only terminate a recorded child PID if it survived
+      // (for example, when probeServer closed and hard-killed the bridge before finally ran).
+      if (index > 0 && isProcessExited(pid)) continue;
       await terminateTree(pid).catch(() => {});
     }
   } catch {
-    // Process may not have written its PID yet or may already have exited.
+    // Process may not have written its PID yet or may already have exited cleanly.
   } finally {
-    await rm(pidFile, { force: true }).catch(() => {});
+    await rm(pidFile, { force: true, maxRetries: 4, retryDelay: 25 }).catch(() => {});
   }
 }
 
@@ -245,11 +258,18 @@ async function buildDshMcpConfig(
   for (const [k, v] of Object.entries(spec.env_template ?? {})) {
     env[k] = rewriteMcpTemplateString(v, refToFieldKey);
   }
+  const effectiveCwd = spec.cwd || defaultCwd;
   let command = spec.command;
   let effectiveArgs = args;
   let stdioPidFile: string | undefined;
   if (platform === 'win32') {
-    const resolved = (await resolveWorkerExecutable(spec.command, process.env.PATH ?? process.env.Path ?? '', 'win32')) ?? spec.command;
+    const lookupCommand =
+      !isAbsolute(spec.command) && (spec.command.includes('/') || spec.command.includes('\\'))
+        ? resolve(effectiveCwd, spec.command)
+        : spec.command;
+    const resolved =
+      (await resolveWorkerExecutable(lookupCommand, process.env.PATH ?? process.env.Path ?? '', 'win32')) ??
+      spec.command;
     const unwrapped = /\.(cmd|bat)$/i.test(resolved) ? resolveWindowsCmdShim(resolved, process.env) : undefined;
     const targetCmd = unwrapped ? unwrapped.program : resolved;
     const targetArgs = unwrapped ? [...unwrapped.prefixArgs, ...args] : args;
@@ -259,7 +279,7 @@ async function buildDshMcpConfig(
     }
     stdioPidFile = join(tmpdir(), `nano-dmcp-${randomUUID()}.pid`);
     command = process.execPath;
-    effectiveArgs = ['-e', WINDOWS_STDIO_BRIDGE_SCRIPT, stdioPidFile, targetCmd, ...targetArgs];
+    effectiveArgs = ['-e', WINDOWS_STDIO_BRIDGE_SCRIPT, '--', stdioPidFile, targetCmd, ...targetArgs];
   }
   return {
     refToFieldKey,
@@ -270,7 +290,7 @@ async function buildDshMcpConfig(
       command,
       args: effectiveArgs,
       env,
-      cwd: spec.cwd || defaultCwd,
+      cwd: effectiveCwd,
       toolCallTimeoutMs: 30_000,
       startupTimeoutMs: 15_000,
       closeTimeoutMs: 5_000,
@@ -349,6 +369,10 @@ export class DynamicMcpService extends Service {
       await terminateStdioPidFile(entry.stdioPidFile, this.terminateTree);
     }
     await entry.mcpFiber.dispose().catch(() => {});
+    if (this.platform === 'win32') {
+      // Sweep any generation spawned by an auto-reconnect race before mcpFiber.dispose() stopped timers.
+      await terminateStdioPidFile(entry.stdioPidFile, this.terminateTree);
+    }
     await entry.credFiber.dispose().catch(() => {});
   }
 
@@ -530,6 +554,9 @@ export class DynamicMcpService extends Service {
         await terminateStdioPidFile(stdioPidFile, this.terminateTree);
       }
       await mcpFiber.dispose().catch(() => {});
+      if (this.platform === 'win32') {
+        await terminateStdioPidFile(stdioPidFile, this.terminateTree);
+      }
       await credFiber.dispose().catch(() => {});
       throw new Error(this.redaction.redactText(error instanceof Error ? error.message : String(error)));
     }
