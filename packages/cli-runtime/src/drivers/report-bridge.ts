@@ -1,7 +1,8 @@
 import { createServer, createConnection, type Socket } from 'node:net';
+import { realpathSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createInterface } from 'node:readline';
 import { randomUUID } from 'node:crypto';
@@ -363,7 +364,22 @@ async function serveStdio(path: string, mode: 'parent' | 'computer' | 'tools' | 
   }
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url) && ['--mcp', '--computer-mcp', '--tools-mcp', '--thread-mcp'].includes(process.argv[2]!)) {
+function isDirectEntrypoint(argv1: string | undefined, metaUrl: string): boolean {
+  if (!argv1) return false;
+  const canonical = (target: string) => {
+    const resolved = (() => {
+      try {
+        return realpathSync(target);
+      } catch {
+        return resolve(target);
+      }
+    })();
+    return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+  };
+  return canonical(argv1) === canonical(fileURLToPath(metaUrl));
+}
+
+if (isDirectEntrypoint(process.argv[1], import.meta.url) && ['--mcp', '--computer-mcp', '--tools-mcp', '--thread-mcp'].includes(process.argv[2]!)) {
   const mode = process.argv[2] === '--computer-mcp'
     ? 'computer'
     : process.argv[2] === '--tools-mcp'

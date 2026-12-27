@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
@@ -9,6 +9,7 @@ import {
   type CredentialTargetBinding,
 } from '@nano/product-contracts';
 import { mergeCliEnvironment } from '../drivers/cli-environment.js';
+import { terminateRuntimeTree } from '../drivers/process-tree.js';
 import { atomicWrite } from '../knowledge/atomic-write.js';
 import type { HostCredentialVault } from './host-credential-vault.js';
 import type { SecretRedactionCore } from './redaction-core.js';
@@ -53,8 +54,30 @@ interface LiveConnection {
   serverName: string;
   mount: PersistedDynamicMcpMount;
   client: Client;
+  transport: StreamableHTTPClientTransport | StdioClientTransport;
   tools: HostDynamicMcpTool[];
 }
+
+// Keys that `@modelcontextprotocol/client`'s `StdioClientTransport` injects in UPPERCASE via
+// `getDefaultEnvironment()` on Windows. Canonicalizing these keys to UPPERCASE prevents
+// duplicate `PATH`/`Path` entries where the unmodified default shadows our `env_template`.
+const MCP_WINDOWS_DEFAULT_ENV_KEYS = new Set([
+  'APPDATA',
+  'HOMEDRIVE',
+  'HOMEPATH',
+  'LOCALAPPDATA',
+  'PATH',
+  'PROCESSOR_ARCHITECTURE',
+  'SYSTEMDRIVE',
+  'SYSTEMROOT',
+  'TEMP',
+  'USERNAME',
+  'USERPROFILE',
+  'PROGRAMFILES',
+  'COMSPEC',
+  'PATHEXT',
+  'WINDIR',
+]);
 
 export interface HostDynamicMcpProxyOptions {
   vault: HostCredentialVault;
@@ -109,9 +132,24 @@ export function buildDynamicMcpStdioEnv(
   const merged = mergeCliEnvironment(normalizedBase, overrides, platform);
   const env: Record<string, string> = {};
   for (const [k, v] of Object.entries(merged)) {
-    if (typeof v === 'string') env[k] = v;
+    if (typeof v !== 'string') continue;
+    const canonicalKey = platform === 'win32' && MCP_WINDOWS_DEFAULT_ENV_KEYS.has(k.toUpperCase())
+      ? k.toUpperCase()
+      : k;
+    env[canonicalKey] = v;
   }
   return env;
+}
+
+async function closeMcpClientAndTree(
+  client: Client,
+  transport: StreamableHTTPClientTransport | StdioClientTransport,
+): Promise<void> {
+  const pid = transport instanceof StdioClientTransport ? transport.pid : null;
+  await client.close().catch(() => {});
+  if (process.platform === 'win32' && typeof pid === 'number' && pid > 0) {
+    await terminateRuntimeTree(pid).catch(() => {});
+  }
 }
 
 function mountKey(agentId: string, serverName: string): string {
@@ -190,8 +228,23 @@ export class HostDynamicMcpProxy {
     const filePath = this.mountsFilePath(agentId);
     mkdirSync(dirname(filePath), { recursive: true });
     const tmp = `${filePath}.${process.pid}.${Date.now()}.tmp`;
-    writeFileSync(tmp, JSON.stringify({ version: 1, mounts }, null, 2) + '\n', 'utf8');
-    renameSync(tmp, filePath);
+    try {
+      writeFileSync(tmp, JSON.stringify({ version: 1, mounts }, null, 2) + '\n', 'utf8');
+      for (let attempt = 0; ; attempt++) {
+        try {
+          renameSync(tmp, filePath);
+          break;
+        } catch (error) {
+          const code = (error as NodeJS.ErrnoException).code ?? '';
+          if (process.platform !== 'win32' || attempt >= 5 || !['EPERM', 'EBUSY', 'EACCES'].includes(code)) {
+            throw error;
+          }
+          Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25 * 2 ** attempt);
+        }
+      }
+    } finally {
+      try { rmSync(tmp, { force: true }); } catch { /* Best-effort temp cleanup. */ }
+    }
   }
 
   /**
@@ -291,7 +344,7 @@ export class HostDynamicMcpProxy {
     spec: McpMountSpec,
     values: Readonly<Record<string, string>>,
     defaultCwd: string,
-  ): Promise<{ client: Client; tools: HostDynamicMcpTool[] }> {
+  ): Promise<{ client: Client; transport: StreamableHTTPClientTransport | StdioClientTransport; tools: HostDynamicMcpTool[] }> {
     assertValidServerName(spec.server_name);
     this.redaction.registerValues(Object.values(values));
 
@@ -329,9 +382,9 @@ export class HostDynamicMcpProxy {
         description: t.description ?? '',
         inputSchema: (t.inputSchema as Record<string, unknown>) ?? { type: 'object', properties: {} },
       }));
-      return { client, tools };
+      return { client, transport, tools };
     } catch (error) {
-      await client.close().catch(() => {});
+      await closeMcpClientAndTree(client, transport);
       throw new Error(this.redaction.redactText(error instanceof Error ? error.message : String(error)));
     }
   }
@@ -345,8 +398,8 @@ export class HostDynamicMcpProxy {
   ): Promise<{ ok: true; toolNames: string[] } | { ok: false; message: string }> {
     try {
       assertTargetBindingAndMountSpec(targetBinding, mountSpec);
-      const { client, tools } = await this.openClient(mountSpec, values, defaultCwd);
-      await client.close().catch(() => {});
+      const { client, transport, tools } = await this.openClient(mountSpec, values, defaultCwd);
+      await closeMcpClientAndTree(client, transport);
       return { ok: true, toolNames: tools.map(t => t.qualifiedName) };
     } catch (error) {
       return {
@@ -382,11 +435,11 @@ export class HostDynamicMcpProxy {
     const prev = this.live.get(key);
     if (prev) {
       this.live.delete(key);
-      await prev.client.close().catch(() => {});
+      await closeMcpClientAndTree(prev.client, prev.transport);
     }
 
     const defaultCwd = this.options.resolveDefaultCwd?.(agentId) ?? process.cwd();
-    const { client, tools } = await this.openClient(mountSpec, values, defaultCwd);
+    const { client, transport, tools } = await this.openClient(mountSpec, values, defaultCwd);
 
     const record: PersistedDynamicMcpMount = {
       agent_id: agentId,
@@ -409,7 +462,7 @@ export class HostDynamicMcpProxy {
     persisted.push(record);
     await this.writePersistedMounts(agentId, persisted);
 
-    this.live.set(key, { agentId, serverName: mountSpec.server_name, mount: record, client, tools });
+    this.live.set(key, { agentId, serverName: mountSpec.server_name, mount: record, client, transport, tools });
     this.options.onToolsChanged?.(agentId);
     return { server_name: mountSpec.server_name, tools: tools.map(t => t.qualifiedName) };
   }
@@ -428,8 +481,8 @@ export class HostDynamicMcpProxy {
       }
       try {
         const defaultCwd = this.options.resolveDefaultCwd?.(agentId) ?? process.cwd();
-        const { client, tools } = await this.openClient(mount.mount_spec, values, defaultCwd);
-        this.live.set(key, { agentId, serverName: mount.server_name, mount, client, tools });
+        const { client, transport, tools } = await this.openClient(mount.mount_spec, values, defaultCwd);
+        this.live.set(key, { agentId, serverName: mount.server_name, mount, client, transport, tools });
       } catch {
         // Leave disconnected; reported cleanly in status().
       }
@@ -442,7 +495,7 @@ export class HostDynamicMcpProxy {
     const liveEntry = this.live.get(key);
     if (liveEntry) {
       this.live.delete(key);
-      await liveEntry.client.close().catch(() => {});
+      await closeMcpClientAndTree(liveEntry.client, liveEntry.transport);
     }
     const existing = this.readPersistedMounts(agentId);
     const next = existing.filter(m => m.server_name !== serverName);
@@ -570,7 +623,7 @@ export class HostDynamicMcpProxy {
     for (const [key, entry] of [...this.live.entries()]) {
       if (entry.agentId === agentId) {
         this.live.delete(key);
-        await entry.client.close().catch(() => {});
+        await closeMcpClientAndTree(entry.client, entry.transport);
       }
     }
   }
@@ -578,6 +631,6 @@ export class HostDynamicMcpProxy {
   async closeAll(): Promise<void> {
     const entries = [...this.live.values()];
     this.live.clear();
-    await Promise.allSettled(entries.map(e => e.client.close()));
+    await Promise.allSettled(entries.map(e => closeMcpClientAndTree(e.client, e.transport)));
   }
 }

@@ -1,6 +1,8 @@
 import { createConnection, type Socket } from 'node:net';
 import { createInterface } from 'node:readline';
 import { randomUUID } from 'node:crypto';
+import { realpathSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 // Keep zero runtime relative imports in this file: it is spawned directly by raw `node`
@@ -153,8 +155,23 @@ async function serveHostStdio(endpoint: string, mode: 'host' | 'computer'): Prom
   }
 }
 
+function isDirectEntrypoint(argv1: string | undefined, metaUrl: string): boolean {
+  if (!argv1) return false;
+  const canonical = (target: string) => {
+    const resolved = (() => {
+      try {
+        return realpathSync(target);
+      } catch {
+        return resolve(target);
+      }
+    })();
+    return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+  };
+  return canonical(argv1) === canonical(fileURLToPath(metaUrl));
+}
+
 if (
-  process.argv[1] === fileURLToPath(import.meta.url) &&
+  isDirectEntrypoint(process.argv[1], import.meta.url) &&
   (process.argv[2] === '--host-mcp' || process.argv[2] === '--computer-mcp') &&
   process.argv[3]
 ) {

@@ -2,7 +2,7 @@ import { copyFile, link, mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/
 import { homedir, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { ExternalCliMainRuntime, ResolvedAcpWorkerLaunchConfig } from '@nano/product-contracts';
-import { cliSearchPath, mergeCliEnvironment, nativeCliEnvironment } from './cli-environment.js';
+import { cliEnvironmentKey, cliSearchPath, mergeCliEnvironment, nativeCliEnvironment } from './cli-environment.js';
 import { acknowledged, CliProcess } from './cli-process.js';
 import { isWindowsBatch, resolveWorkerExecutable } from './worker-executable.js';
 
@@ -79,7 +79,8 @@ async function codexHome(root: string) {
   const env = nativeCliEnvironment();
   const home = join(root, 'codex');
   await mkdir(home);
-  const auth = resolve(env.CODEX_HOME || join(homedir(), '.codex'), 'auth.json');
+  const configuredCodexHome = env[cliEnvironmentKey(env, 'CODEX_HOME')];
+  const auth = resolve(configuredCodexHome || join(homedir(), '.codex'), 'auth.json');
   const target = join(home, 'auth.json');
   await stageCodexSignatureAuth(auth, target);
   return {CODEX_HOME:home, HOME:root, USERPROFILE:root};
@@ -171,8 +172,16 @@ export async function cliSignature(runtime:ExternalCliMainRuntime, model:string,
     let turn: Promise<string>;
     if (runtime === 'claude') {
       // --bare skips the native subscription login. Safe mode retains it without user customizations.
+      let systemArgs: string[];
+      if (isWindowsBatch(executable)) {
+        const systemFile = join(root, 'system-prompt.txt');
+        await writeFile(systemFile, system, 'utf8');
+        systemArgs = ['--system-prompt-file', systemFile];
+      } else {
+        systemArgs = ['--system-prompt', system];
+      }
       proc = new CliProcess(executable, ['--print','--safe-mode','--tools','','--disable-slash-commands',
-        '--no-session-persistence','--strict-mcp-config','--permission-mode','dontAsk','--system-prompt',system,
+        '--no-session-persistence','--strict-mcp-config','--permission-mode','dontAsk',...systemArgs,
         '--output-format','stream-json','--verbose',...selection], cwd,
         {env:{CLAUDE_CODE_DISABLE_AUTO_MEMORY:'1'}});
       turn = printSignature(proc, data);
@@ -199,6 +208,6 @@ export async function cliSignature(runtime:ExternalCliMainRuntime, model:string,
     throw unavailable();
   } finally {
     try { await proc?.close(); }
-    finally { await rm(root,{recursive:true,force:true}); }
+    finally { await rm(root, { recursive: true, force: true, maxRetries: 6, retryDelay: 50 }).catch(() => {}); }
   }
 }
