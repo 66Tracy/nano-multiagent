@@ -3,6 +3,7 @@ import { DEFAULT_DREAMING_SCHEDULE } from '@nano/product-contracts';
 import { definitionsForRole, effectiveCapabilityFeatures } from '@nano/product-contracts/capabilities';
 import {
   canonicalDreamingTimeZone,
+  combineDreamingHandoffs,
   computeDreamingNightlyStatus,
   cycleSlotKey,
   DREAMING_MAX_INTEGRATED_TASK_IDS,
@@ -343,7 +344,9 @@ export class Dreaming {
     }
     return undefined;
   }
-  private async readColdHandoff(agentHome: string | undefined): Promise<DreamingHandoffSnapshot | null> {
+  private async readColdHandoff(
+    agentHome: string | undefined,
+  ): Promise<{ path: string; snapshot: DreamingHandoffSnapshot | null } | null> {
     if (!agentHome) return null;
     const handoffPath = join(agentHome, 'maintenance/dreaming-handoff.json');
     let parsed: DreamingHandoffSnapshot | undefined;
@@ -353,16 +356,11 @@ export class Dreaming {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
       throw error;
     }
-    await rm(handoffPath, { force: true }).catch(() => {});
-    return parsed && typeof parsed === 'object' ? parsed : null;
+    return { path: handoffPath, snapshot: parsed && typeof parsed === 'object' ? parsed : null };
   }
-  private async consumeColdHandoff(agentHome: string | undefined, owner: DreamingOwner): Promise<boolean> {
-    const parsed = await this.readColdHandoff(agentHome);
-    if (!parsed) return false;
-    const merged = mergeDreamingScheduleHandoff(owner, parsed);
-    Object.assign(owner, merged);
-    if (merged.retryAt === undefined) delete owner.retryAt;
-    return true;
+  private async clearColdHandoff(handoffPath: string | undefined): Promise<void> {
+    if (!handoffPath) return;
+    await rm(handoffPath, { force: true }).catch(() => {});
   }
   private async owner(config: AgentConfiguration, incomingHandoff?: DreamingHandoffSnapshot): Promise<DreamingOwner> {
     const existing = this.owners.get(config.agentId); if (existing) return existing;
@@ -381,8 +379,15 @@ export class Dreaming {
           dirtyOwner = true;
         }
         const agentHome = await this.resolveAgentHome(config);
-        if (await this.consumeColdHandoff(agentHome, saved)) dirtyOwner = true;
+        const cold = await this.readColdHandoff(agentHome);
+        if (cold?.snapshot) {
+          const merged = mergeDreamingScheduleHandoff(saved, cold.snapshot);
+          Object.assign(saved, merged);
+          if (merged.retryAt === undefined) delete saved.retryAt;
+          dirtyOwner = true;
+        }
         if (dirtyOwner) await table.put(key(config.agentId), saved);
+        if (cold) await this.clearColdHandoff(cold.path);
         return saved;
       }
       const agentHome = await this.resolveAgentHome(config);
@@ -391,20 +396,20 @@ export class Dreaming {
         try { imported = JSON.parse(await readFile(join(agentHome, 'maintenance/dreaming-state.json'), 'utf8')) as DreamingOwner; }
         catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
       }
-      const coldHandoff = await this.readColdHandoff(agentHome);
+      const cold = await this.readColdHandoff(agentHome);
       const activationAt = imported?.activationAt ?? this.now();
-      const seedHandoff = imported ? undefined : (coldHandoff ?? incomingHandoff);
+      const combinedHandoff = imported ? undefined : combineDreamingHandoffs(cold?.snapshot, incomingHandoff);
       const { lastCompletedCycle, lastConsolidatedCycle } = imported
         ? {
-            lastCompletedCycle: imported.lastCompletedCycle ?? cycleSlotKey(imported.lastSuccessAutomatic ?? activationAt, tz, anchorHour),
-            lastConsolidatedCycle: imported.lastConsolidatedCycle ?? (imported.lastCompletedCycle ?? cycleSlotKey(imported.lastSuccessAutomatic ?? activationAt, tz, anchorHour)),
+            lastCompletedCycle: imported.lastCompletedCycle?.trim() || cycleSlotKey(imported.lastSuccessAutomatic ?? activationAt, tz, anchorHour),
+            lastConsolidatedCycle: imported.lastConsolidatedCycle?.trim() || (imported.lastCompletedCycle?.trim() || cycleSlotKey(imported.lastSuccessAutomatic ?? activationAt, tz, anchorHour)),
           }
-        : resolveInitialDreamingCycles({ nowMs: activationAt, timeZone: tz, anchorHour, handoff: seedHandoff });
-      const initialLastSuccess = imported?.lastSuccessAutomatic ?? seedHandoff?.lastSuccessAutomatic;
+        : resolveInitialDreamingCycles({ nowMs: activationAt, timeZone: tz, anchorHour, handoff: combinedHandoff });
+      const initialLastSuccess = imported?.lastSuccessAutomatic ?? combinedHandoff?.lastSuccessAutomatic;
       const initialTaskIds = imported
         ? (Array.isArray(imported.integratedTaskContextIds) ? imported.integratedTaskContextIds : undefined)
-        : (seedHandoff?.integratedTaskContextIds?.length
-            ? [...new Set(seedHandoff.integratedTaskContextIds)].slice(-DREAMING_MAX_INTEGRATED_TASK_IDS)
+        : (combinedHandoff?.integratedTaskContextIds?.length
+            ? [...new Set(combinedHandoff.integratedTaskContextIds)].slice(-DREAMING_MAX_INTEGRATED_TASK_IDS)
             : undefined);
       const owner: DreamingOwner = {
         protocol: 2,
@@ -418,16 +423,14 @@ export class Dreaming {
         rotation: 0,
         failures: 0,
       };
-      if (imported && coldHandoff) {
-        const merged = mergeDreamingScheduleHandoff(owner, coldHandoff);
-        Object.assign(owner, merged);
-        if (merged.retryAt === undefined) delete owner.retryAt;
-      } else if (!imported && coldHandoff && incomingHandoff) {
-        const merged = mergeDreamingScheduleHandoff(owner, incomingHandoff);
+      if (imported && cold?.snapshot) {
+        const merged = mergeDreamingScheduleHandoff(owner, cold.snapshot);
         Object.assign(owner, merged);
         if (merged.retryAt === undefined) delete owner.retryAt;
       }
-      await table.put(key(config.agentId), owner); return owner;
+      await table.put(key(config.agentId), owner);
+      if (cold) await this.clearColdHandoff(cold.path);
+      return owner;
     })();
     this.owners.set(config.agentId, promise);
     try { return await promise; } catch (error) { this.owners.delete(config.agentId); throw error; }

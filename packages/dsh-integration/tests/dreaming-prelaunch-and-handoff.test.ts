@@ -10,7 +10,7 @@ import {
   qualifiedEvents,
   safeBoundary,
 } from '../src/knowledge/memory-source-view.js';
-import { mergeDreamingScheduleHandoff } from '@nano/cli-runtime';
+import { mergeDreamingScheduleHandoff, resolveInitialDreamingCycles } from '@nano/cli-runtime';
 import { makeDreamingWatchdogFixture, makeFakeAgentHandle } from './dreaming-timeout-watchdog-fixture.js';
 
 const tempDirs: string[] = [];
@@ -241,6 +241,35 @@ describe('DSH Dreaming pre-launch Work failure and handoff continuity (feat-1176
       lastCompletedCycle: '2026-12-27',
       lastConsolidatedCycle: '2026-12-26',
       integratedTaskContextIds: ['tc-cold-1'],
+    });
+
+    // Case 3: Empty `{}` cold dreaming-handoff.json alongside live CLI -> DSH importHandoff
+    // MUST NOT seed wall-clock "today" and clobber live importHandoff's earlier cycles.
+    const both = await makeDreamingWatchdogFixture(cleanups, { nowMs: () => laterNow });
+    mkdirSync(join(both.workspace, 'maintenance'), { recursive: true });
+    writeFileSync(join(both.workspace, 'maintenance', 'dreaming-handoff.json'), '{}', 'utf8');
+    await both.dreaming.importHandoff('a', {
+      lastCompletedCycle: '2026-12-27',
+      lastConsolidatedCycle: '2026-12-26',
+      integratedTaskContextIds: ['tc-both-1'],
+    });
+    const afterBoth = await both.dreaming.exportHandoff('a');
+    expect(afterBoth).toMatchObject({
+      lastCompletedCycle: '2026-12-27',
+      lastConsolidatedCycle: '2026-12-26',
+      integratedTaskContextIds: ['tc-both-1'],
+    });
+
+    // Case 4: Empty-string cycles in handoff fall back cleanly instead of persisting ""
+    const emptyCycles = resolveInitialDreamingCycles({
+      nowMs: laterNow,
+      timeZone: 'UTC',
+      anchorHour: 3,
+      handoff: { lastCompletedCycle: '', lastConsolidatedCycle: '  ' },
+    });
+    expect(emptyCycles).toEqual({
+      lastCompletedCycle: '2027-01-05',
+      lastConsolidatedCycle: '2027-01-05',
     });
   });
 
