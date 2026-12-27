@@ -145,7 +145,7 @@ enum UserStreamCloseCode: Int, CaseIterable {
 extension IMHTTPRoute {
     static let queries: [String: QueryFields] = [
         "GET /im/v1/usage/summary": .init(required: [], optional: ["days", "channel", "version", "platform"]),
-        "GET /im/v1/auth/invite-preview": .init(required: ["code"], optional: []),
+        "GET /im/v1/auth/invite-preview": .init(required: ["code"], optional: ["agent"]),
         "GET /im/v1/company/members": .init(required: [], optional: ["cursor", "status"]),
         "GET /im/v1/people": .init(required: [], optional: ["q", "cursor"]),
         "GET /im/v1/contacts": .init(required: [], optional: ["q", "kind", "cursor"]),
@@ -443,8 +443,8 @@ struct IMQuery: Sendable {
     static func chatRelayThread(agent_id: String? = nil, limit: String? = nil, before: String? = nil, from_cursor: String? = nil) -> Self {
         Self([("agent_id", agent_id), ("limit", limit), ("before", before), ("from_cursor", from_cursor)])
     }
-    static func identityInvitePreview(code: String) -> Self {
-        Self([("code", code)])
+    static func identityInvitePreview(code: String, agent: String? = nil) -> Self {
+        Self([("code", code), ("agent", agent)])
     }
     static func identityMembers(cursor: String? = nil, status: String? = nil) -> Self {
         Self([("cursor", cursor), ("status", status)])
