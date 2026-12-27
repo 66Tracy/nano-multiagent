@@ -190,6 +190,12 @@ Mini 从受信版本手动安装 `scripts/mini_ios/` 到主账号控制的 `/Use
 - 从各根用主账号执行 bash install.sh ios、desktop 或 archive。已有服务须先备份、从 launchd 卸载旧 CI 定义再按新版本安装，核对账户和实际路径。主账号安装并加载 io.nano.ios-dispatch.plist，启用双槽前再在 iOS 根安装 budget.py 及加载 io.nano.ci-budget.plist。检查新鲜 out/ready 和无残留任务。controller 按 nonce 每 5 秒续租，超过 15 秒未续租由执行端独立撤出。draining 标志须等旧进程组退出且有更新的 ready 才解除。勿手动伪造 ready 或删除运行中锁。
 - 主账号在 iOS 控制根设置 maintenance 文件进入维护。新任务停止接入，运行中任务退出。撤掉前确认机器资源充足。desktop-enabled 和 archive-enabled 分别与仓库变量 MINI_DESKTOP_ENABLED 和 MINI_ARCHIVE_ENABLED 配套；先启本机后启云端，回滚反向。iOS 沿用 MINI_IOS_ENABLED。路由 job 无应答约 50 秒转云，旧版桌面 busy:N 截止从 job started_at 计算，到期发转云回执，另留最多 20 秒接收余量。认领后失败或失联阻断。恢复云端时只重跑适用的缺项，保留原始结论。
 
+#### Mini 源码缓存
+
+在 NanoCI 的主账号私有目录 `pilot-946/sources`（0700）准备裸仓库 `repo.git`，可用已有仓库的 origin/develop 初始化。控制根及各任务工具目录安装 `source_cache.py`，使用已获外盘权限的 Python.app 加载调度器。启用前先部署各执行器与 run.sh，最后在 iOS 控制根创建 `source-cache-enabled`。移除这个标记后，新任务恢复直接下载。
+
+调度器只取核实过的合并 SHA，复用 Git 对象并保留最近 8 份源码归档。任务通过各自控制根的一次性本机套接字接收归档，核对 SHA-256 后在原沙箱独立解包并核对提交。构建账户无需访问裸仓库。各控制根的 `source.log` 记录时间、提交、export 或 hit、耗时和字节数。传输失败回云，实际测试失败仍阻断。云端 iOS 备用作业在单独的步骤创建模拟器，后续步骤读取 GITHUB_ENV 传递的设备 ID。
+
 #### 双槽观察与回退
 
 只有可信主账号可原子更新下列输入，构建代码无权写。启用双槽时加载 io.nano.ci-budget 并在 iOS 控制根创建 dual-enabled。原有 io.nano.ci-observe 内存峰值采集可停用。

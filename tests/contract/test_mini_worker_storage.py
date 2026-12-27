@@ -190,7 +190,7 @@ def test_real_entrypoints_with_local_toolchain_doubles(tmp_path, task, flag, cod
         "sw_vers": "echo 26.5.2",
         "xcodebuild": "echo Xcode 26.4.1",
         "xcrun": "echo 26.4",
-        "curl": 'tar czf - -C "$NANO_SLOT" fixture',
+        "curl": 'tar czf ../source.tar -C "$NANO_SLOT" fixture',
         "rustc": "echo 'rustc 1.95.0 (stub)'",
         "cargo": 'if [[ $1 == test ]]; then echo "$CREWDEN_NODE_BIN $SHELL $CARGO_BUILD_JOBS $RUST_TEST_THREADS" >> "$TRACE"; exit "$CODE"; fi',
         "npm": "true",
