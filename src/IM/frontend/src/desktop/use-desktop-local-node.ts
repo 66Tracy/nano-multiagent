@@ -108,10 +108,10 @@ export function formatLocalNodeError(
 }
 
 const WORKER_LABELS: Record<string, { zh: string; en: string }> = {
-  dsh: { zh: "内置默认引擎（开箱即用）", en: "Built-in default engine (Ready out of the box)" },
-  codex: { zh: "Codex CLI", en: "Codex CLI" },
+  dsh: { zh: "Crewden 内置引擎", en: "Crewden Built-in" },
+  codex: { zh: "Codex", en: "Codex" },
   claude: { zh: "Claude Code", en: "Claude Code" },
-  antigravity: { zh: "Antigravity CLI", en: "Antigravity CLI" },
+  antigravity: { zh: "Antigravity", en: "Antigravity" },
 };
 
 /** Resolve localized display label for a Desktop local-node worker runtime. */
@@ -206,6 +206,8 @@ export function useDesktopLocalNode(nodes: NodeSettingsProfile[]) {
 
   const [saveError, setSaveError] = useState<string | null>(null);
   const [saveNotice, setSaveNotice] = useState<string | null>(null);
+  const [instantRuntimeError, setInstantRuntimeError] = useState<string | null>(null);
+  const [instantRuntimeNotice, setInstantRuntimeNotice] = useState<string | null>(null);
   const [confirmBusyCount, setConfirmBusyCount] = useState<number | null>(null);
   const [liveWorkers, setLiveWorkers] = useState<DesktopWorkerProbeItem[] | null>(null);
   const [refreshError, setRefreshError] = useState<string | null>(null);
@@ -429,6 +431,71 @@ export function useDesktopLocalNode(nodes: NodeSettingsProfile[]) {
     },
   });
 
+  const instantRuntimeMutation = useMutation({
+    mutationFn: (vars: {
+      worker_runtimes: WorkerRuntime[];
+      tool_approval_model: string | null;
+      prevRuntimes: WorkerRuntime[];
+      prevApprovalSelect: string;
+      prevCustomApproval: string;
+    }) =>
+      saveDesktopLocalNodeConfig({
+        worker_runtimes: vars.worker_runtimes,
+        worker_runtime: vars.worker_runtimes[0],
+        tool_approval_model: vars.tool_approval_model,
+        environment: (inspect?.environment ?? []).filter(
+          (r) => r.key.trim() !== "" || r.value.trim() !== "",
+        ),
+      }),
+    onSuccess: (next) => {
+      setInstantRuntimeError(null);
+      setInstantRuntimeNotice(text("已免重启热更新生效", "Synced live without restart"));
+      client.setQueryData(["desktop", "local-node", userId], next);
+      syncDraftFromInspect(next);
+      void client.invalidateQueries({ queryKey: ["settings", "nodes"] });
+      void client.invalidateQueries({ queryKey: ["settings", "node-capabilities"] });
+      void client.invalidateQueries({ queryKey: ["settings", "agents"] });
+      void client.invalidateQueries({ queryKey: ["onboarding"] });
+    },
+    onError: (err, vars) => {
+      setInstantRuntimeNotice(null);
+      setSelectedWorkerRuntimes(vars.prevRuntimes);
+      setApprovalSelect(vars.prevApprovalSelect);
+      setCustomApprovalModel(vars.prevCustomApproval);
+      setInstantRuntimeError(localizeConfigSaveError(err, zh));
+    },
+  });
+
+  function applyInstantRuntimePatch(patch: {
+    worker_runtimes?: WorkerRuntime[];
+    tool_approval_model?: string | null;
+  }) {
+    const prevRuntimes = selectedWorkerRuntimes;
+    const prevApprovalSelect = approvalSelect;
+    const prevCustomApproval = customApprovalModel;
+    const nextRuntimes = patch.worker_runtimes ?? selectedWorkerRuntimes;
+    const currentEffectiveApproval =
+      approvalSelect === "__custom__" ? customApprovalModel.trim() || null : approvalSelect || null;
+    const nextApproval =
+      patch.tool_approval_model !== undefined ? patch.tool_approval_model : currentEffectiveApproval;
+
+    setInstantRuntimeError(null);
+    if (patch.worker_runtimes !== undefined) {
+      setSelectedWorkerRuntimes(nextRuntimes);
+    }
+    if (patch.tool_approval_model !== undefined) {
+      setApprovalSelect(nextApproval ?? "");
+      setCustomApprovalModel("");
+    }
+    instantRuntimeMutation.mutate({
+      worker_runtimes: nextRuntimes,
+      tool_approval_model: nextApproval,
+      prevRuntimes,
+      prevApprovalSelect,
+      prevCustomApproval,
+    });
+  }
+
   const running = Boolean(inspect?.running);
   const envChanged = (() => {
     const savedEnv = (inspect?.environment ?? [])
@@ -590,6 +657,12 @@ export function useDesktopLocalNode(nodes: NodeSettingsProfile[]) {
     setSaveError,
     saveNotice,
     setSaveNotice,
+    instantRuntimePending: instantRuntimeMutation.isPending,
+    instantRuntimeError,
+    setInstantRuntimeError,
+    instantRuntimeNotice,
+    setInstantRuntimeNotice,
+    applyInstantRuntimePatch,
     confirmBusyCount,
     setConfirmBusyCount,
     refreshError,

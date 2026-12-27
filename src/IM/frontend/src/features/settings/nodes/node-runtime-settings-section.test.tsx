@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { setLanguage } from "../../../i18n";
 import { NodeRuntimeSettingsSection } from "./node-runtime-settings-section";
@@ -10,7 +11,8 @@ const sampleCaps: Awaited<ReturnType<typeof agentApi.getNodeCapabilities>> = {
   node_id: "node-1",
   node_name: "Studio Mac",
   node_status: "online",
-  fixed_tools:[], inherited_approval_rules:null,
+  fixed_tools: [],
+  inherited_approval_rules: null,
   models: [
     { name: "deepseek:chat", display_name: "DeepSeek Chat", provider: "deepseek" },
     { name: "deepseek:reasoner", display_name: "DeepSeek Reasoner", provider: "deepseek" },
@@ -72,11 +74,13 @@ function renderSection(props: { nodeId?: string; canManage?: boolean; offline?: 
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={qc}>
-      <NodeRuntimeSettingsSection
-        nodeId={props.nodeId ?? "node-1"}
-        canManage={props.canManage ?? true}
-        offline={props.offline ?? false}
-      />
+      <MemoryRouter>
+        <NodeRuntimeSettingsSection
+          nodeId={props.nodeId ?? "node-1"}
+          canManage={props.canManage ?? true}
+          offline={props.offline ?? false}
+        />
+      </MemoryRouter>
     </QueryClientProvider>,
   );
 }
@@ -86,7 +90,7 @@ describe("NodeRuntimeSettingsSection", () => {
     setLanguage("zh");
   });
 
-  it("loads capabilities, guards zero runtimes, refreshes models, and hot-applies worker_runtimes + tool_approval_model", async () => {
+  it("loads brand engine rows, locks sole enabled switch, refreshes models, and hot-applies switches + guardrail model instantly", async () => {
     const user = userEvent.setup();
     const getCaps = vi.spyOn(agentApi, "getNodeCapabilities").mockResolvedValue(sampleCaps);
     const refreshSpy = vi.spyOn(agentApi, "refreshNodeWorkers").mockResolvedValue({
@@ -97,50 +101,60 @@ describe("NodeRuntimeSettingsSection", () => {
           : item,
       ),
     });
-    const updateSpy = vi.spyOn(agentApi, "updateNodeRuntimeSettings").mockResolvedValue({
-      node_id: "node-1",
-      tool_approval_model: null,
-      worker_runtimes: sampleCaps.worker_runtimes!.map((item) => ({
-        ...item,
-        enabled: item.runtime === "dsh" || item.runtime === "codex",
-      })),
-    });
+    const updateSpy = vi
+      .spyOn(agentApi, "updateNodeRuntimeSettings")
+      .mockImplementation(async (_nodeId, payload) => ({
+        node_id: "node-1",
+        tool_approval_model: payload.tool_approval_model ?? null,
+        worker_runtimes: sampleCaps.worker_runtimes!.map((item) => ({
+          ...item,
+          enabled: (payload.worker_runtimes ?? []).includes(item.runtime),
+        })),
+      }));
 
     renderSection();
     const section = await screen.findByTestId("node-runtime-settings");
     await waitFor(() => expect(getCaps).toHaveBeenCalledWith("node-1"));
 
-    expect(await within(section).findByText(/已发现 2 个模型 · 默认 gpt-5\.4/)).toBeInTheDocument();
-    expect(within(section).getByText(/本机尚未检测到该引擎 CLI/)).toBeInTheDocument();
+    expect(await within(section).findByText(/已发现 2 个模型 · 默认 GPT-5\.4/i)).toBeInTheDocument();
+    expect(within(section).getByText(/本机尚未安装/)).toBeInTheDocument();
+    expect(within(section).queryByRole("button", { name: "保存设置" })).toBeNull();
+
+    // Sole enabled engine (dsh) is locked so user cannot turn off the last engine
+    const dshSwitch = within(section).getByRole("switch", { name: "Crewden 内置引擎" });
+    const codexSwitch = within(section).getByRole("switch", { name: "Codex" });
+    expect(dshSwitch).toHaveAttribute("aria-checked", "true");
+    expect(dshSwitch).toBeDisabled();
+    expect(within(section).getByTestId("last-enabled-lock-dsh")).toHaveTextContent("至少保留 1 项");
 
     // Refresh models updates catalog count
     await user.click(within(section).getByRole("button", { name: "刷新模型" }));
     await waitFor(() => expect(refreshSpy).toHaveBeenCalledWith("node-1"));
     expect(await within(section).findByText(/已发现 3 个模型/)).toBeInTheDocument();
 
-    // Unchecking all runtimes triggers alert and disables save
-    const dsh = within(section).getByRole("checkbox", { name: /内置默认引擎/ });
-    const codex = within(section).getByRole("checkbox", { name: /Codex CLI/ });
-    await user.click(dsh);
-    expect(within(section).getByRole("alert")).toHaveTextContent(/至少需要保留 1 个/);
-    expect(within(section).getByRole("button", { name: "保存设置" })).toBeDisabled();
+    // Toggling Codex ON immediately hot-saves and unlocks Crewden 内置引擎
+    await user.click(codexSwitch);
+    await waitFor(() =>
+      expect(updateSpy).toHaveBeenCalledWith("node-1", {
+        worker_runtimes: ["dsh", "codex"],
+        tool_approval_model: "deepseek:reasoner",
+      }),
+    );
+    expect(codexSwitch).toHaveAttribute("aria-checked", "true");
+    expect(dshSwitch).toBeEnabled();
+    expect(await within(section).findByRole("status")).toHaveTextContent(/已免重启热更新生效/);
 
-    // Re-check dsh + check codex + clear approval model back to default ("跟随各助手自身模型（默认）")
-    await user.click(dsh);
-    await user.click(codex);
+    // Changing AI safety guardrail dropdown immediately hot-saves without manual save button
     const select = within(section).getByLabelText("安全审核模型");
     expect(select).toHaveValue("deepseek:reasoner");
     await user.selectOptions(select, "");
-    expect(select).toHaveValue("");
-
-    await user.click(within(section).getByRole("button", { name: "保存设置" }));
     await waitFor(() =>
       expect(updateSpy).toHaveBeenCalledWith("node-1", {
         worker_runtimes: ["dsh", "codex"],
         tool_approval_model: null,
       }),
     );
-    expect(await within(section).findByRole("status")).toHaveTextContent(/已免重启热更新生效/);
+    expect(select).toHaveValue("");
 
     getCaps.mockRestore();
     refreshSpy.mockRestore();
@@ -150,39 +164,64 @@ describe("NodeRuntimeSettingsSection", () => {
   it("shows disabled explanation when node is offline or switching during update", () => {
     const { rerender } = renderSection({ canManage: false, offline: true });
     expect(screen.getByText(/节点当前离线/)).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "保存设置" })).toBeNull();
 
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     rerender(
       <QueryClientProvider client={qc}>
-        <NodeRuntimeSettingsSection nodeId="node-1" canManage={false} offline={false} />
+        <MemoryRouter>
+          <NodeRuntimeSettingsSection nodeId="node-1" canManage={false} offline={false} />
+        </MemoryRouter>
       </QueryClientProvider>,
     );
     expect(screen.getByText(/节点正在升级切换或恢复中/)).toBeInTheDocument();
   });
 
-  it("preserves unsaved runtime selections when a background capabilities refetch fails", async () => {
+  it("rolls back optimistic switch toggle on save failure and preserves state on transient capabilities refetch failure", async () => {
     const user = userEvent.setup();
     const getCaps = vi.spyOn(agentApi, "getNodeCapabilities").mockResolvedValue(sampleCaps);
+    const updateSpy = vi
+      .spyOn(agentApi, "updateNodeRuntimeSettings")
+      .mockRejectedValueOnce(new Error("network down"))
+      .mockResolvedValueOnce({
+        node_id: "node-1",
+        tool_approval_model: "deepseek:reasoner",
+        worker_runtimes: sampleCaps.worker_runtimes!.map((item) => ({
+          ...item,
+          enabled: item.runtime === "dsh" || item.runtime === "codex",
+        })),
+      });
+
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(
       <QueryClientProvider client={qc}>
-        <NodeRuntimeSettingsSection nodeId="node-1" canManage={true} offline={false} />
+        <MemoryRouter>
+          <NodeRuntimeSettingsSection nodeId="node-1" canManage={true} offline={false} />
+        </MemoryRouter>
       </QueryClientProvider>,
     );
 
     const section = await screen.findByTestId("node-runtime-settings");
-    const codex = await within(section).findByRole("checkbox", { name: /Codex CLI/ });
-    expect(codex).not.toBeChecked();
+    const codex = await within(section).findByRole("switch", { name: "Codex" });
+    expect(codex).toHaveAttribute("aria-checked", "false");
+
+    // 1. Failed instant toggle rolls back to unchecked and surfaces alert
     await user.click(codex);
-    expect(codex).toBeChecked();
+    expect(await within(section).findByRole("alert")).toHaveTextContent(/同步节点运行设置失败/);
+    expect(within(section).getByRole("switch", { name: "Codex" })).toHaveAttribute("aria-checked", "false");
+
+    // 2. Successful toggle persists even if a subsequent background capabilities refetch fails
+    await user.click(within(section).getByRole("switch", { name: "Codex" }));
+    await waitFor(() =>
+      expect(within(section).getByRole("switch", { name: "Codex" })).toHaveAttribute("aria-checked", "true"),
+    );
 
     getCaps.mockRejectedValueOnce(new Error("transient timeout"));
     await qc.invalidateQueries({ queryKey: ["settings", "node-capabilities", "node-1"] });
 
-    expect(await within(section).findByRole("status")).toHaveTextContent(/刷新节点能力目录失败/);
-    expect(within(section).getByRole("checkbox", { name: /Codex CLI/ })).toBeChecked();
-    expect(within(section).getByRole("button", { name: "保存设置" })).toBeEnabled();
+    expect(await within(section).findByText(/刷新节点能力目录失败/)).toBeInTheDocument();
+    expect(within(section).getByRole("switch", { name: "Codex" })).toHaveAttribute("aria-checked", "true");
+
     getCaps.mockRestore();
+    updateSpy.mockRestore();
   });
 });

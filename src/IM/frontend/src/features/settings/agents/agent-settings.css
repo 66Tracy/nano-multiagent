@@ -1178,3 +1178,97 @@
     max-width: none;
   }
 }
+
+/* Main Runtime 2x2 Visual Brand Choice Cards */
+.im-sr-only-select {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.im-runtime-card-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 9px;
+  margin-top: 6px;
+}
+
+.im-runtime-choice-card {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding: 11px 13px;
+  border-radius: 13px;
+  border: 1.5px solid var(--im-border);
+  background: var(--im-surface);
+  color: var(--im-text);
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+  min-width: 0;
+  transition: border-color 0.14s ease, background 0.14s ease, box-shadow 0.14s ease;
+}
+
+.im-runtime-choice-card:hover:not(:disabled) {
+  background: var(--im-tint);
+}
+
+.im-runtime-choice-card.is-selected {
+  border-color: var(--im-action);
+  background: var(--im-tint);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--im-action) 12%, transparent);
+}
+
+.im-runtime-choice-card:disabled {
+  opacity: 0.54;
+  cursor: not-allowed;
+}
+
+.im-runtime-choice-copy {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+}
+
+.im-runtime-choice-title {
+  font-size: 13.5px;
+  font-weight: 650;
+  color: var(--im-text);
+  line-height: 1.3;
+}
+
+.im-runtime-choice-sub {
+  margin-top: 2px;
+  font-size: 11.8px;
+  color: var(--im-text-muted);
+  line-height: 1.35;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.im-runtime-choice-check {
+  width: 18px;
+  height: 18px;
+  border-radius: 999px;
+  background: var(--im-action);
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+@media (max-width: 640px) {
+  .im-runtime-card-grid {
+    grid-template-columns: 1fr;
+  }
+}

@@ -69,6 +69,9 @@
 .model-services button.model-select-trigger { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 6px; width: 100%; min-width: 0; box-sizing: border-box; height: 38px; min-height: 38px; padding: 8px 10px; border: 1px solid var(--im-border-strong); border-radius: 6px; background: var(--im-surface); color: var(--im-text); font: inherit; font-size: 13px; font-weight: 400; line-height: 1.5; text-align: left; }
 .model-services button.model-select-trigger:hover:not(:disabled) { border-color: var(--im-action); background: var(--im-surface); }
 .model-services button.model-select-trigger[data-state='open'] { border-color: var(--im-action); box-shadow: 0 0 0 2px var(--im-tint); }
+.model-select-trigger-icon, .model-select-item-icon { display: inline-flex; align-items: center; flex-shrink: 0; }
+.model-select-trigger-icon { margin-right: 7px; }
+.model-select-item-icon { margin-right: 8px; }
 .model-select-value { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .model-select-chevron { display: inline-flex; align-items: center; flex-shrink: 0; color: var(--im-text-muted); transition: transform .15s ease; }
 .model-select-trigger[data-state='open'] .model-select-chevron { transform: rotate(180deg); color: var(--im-action); }

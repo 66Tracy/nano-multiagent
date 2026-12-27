@@ -142,7 +142,7 @@ describe("WorkerPolicyField progressive disclosure & validation", () => {
     expect(onRefresh).toHaveBeenCalledTimes(1);
 
     // Uncheck antigravity and set codex as default
-    await user.click(within(editor).getByRole("checkbox", { name: "Antigravity CLI" }));
+    await user.click(within(editor).getByRole("checkbox", { name: "Antigravity" }));
     const codexRow = within(editor).getByTestId("worker-row-codex");
     await user.click(within(codexRow).getByRole("button", { name: "设为默认" }));
 
@@ -233,7 +233,7 @@ describe("WorkerPolicyField progressive disclosure & validation", () => {
     expect(screen.getByText(/当前节点离线/)).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "自定义引擎与模型" }));
     expect(screen.getByRole("button", { name: "刷新节点引擎与模型" })).toBeDisabled();
-    expect(screen.getByRole("checkbox", { name: "内置默认引擎" })).toBeDisabled();
+    expect(screen.getByRole("checkbox", { name: "Crewden 内置引擎" })).toBeDisabled();
   });
 
   it("surfaces stale saved models for cleanup in both catalog-ready and catalog-empty states without manual inputs, and validates DSH against agent base model", async () => {

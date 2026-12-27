@@ -1,10 +1,11 @@
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import * as Select from '@radix-ui/react-select';
 import { Check, ChevronDown } from 'lucide-react';
 
 export interface ModelSelectOption {
   value: string;
   label: string;
+  icon?: ReactNode;
 }
 
 export interface ModelComboboxOption {
@@ -33,7 +34,8 @@ export function ModelSelect({
   triggerClassName?: string;
 }) {
   const safeOptions = options.filter(option => option.value.length > 0);
-  const currentValue = safeOptions.some(option => option.value === value) ? value : undefined;
+  const selectedOption = safeOptions.find(option => option.value === value);
+  const currentValue = selectedOption ? value : undefined;
 
   return (
     <Select.Root value={currentValue} onValueChange={onValueChange} disabled={disabled}>
@@ -42,6 +44,11 @@ export function ModelSelect({
         aria-label={ariaLabel}
         className={`model-select-trigger${triggerClassName ? ` ${triggerClassName}` : ''}`}
       >
+        {selectedOption?.icon && (
+          <span className="model-select-trigger-icon" aria-hidden="true">
+            {selectedOption.icon}
+          </span>
+        )}
         <span className="model-select-value">
           <Select.Value placeholder={placeholder} />
         </span>
@@ -59,6 +66,11 @@ export function ModelSelect({
           <Select.Viewport className="model-select-viewport">
             {safeOptions.map(option => (
               <Select.Item key={option.value} value={option.value} className="model-select-item">
+                {option.icon && (
+                  <span className="model-select-item-icon" aria-hidden="true">
+                    {option.icon}
+                  </span>
+                )}
                 <Select.ItemText>{option.label}</Select.ItemText>
                 <Select.ItemIndicator className="model-select-check" aria-hidden="true">
                   <Check size={14} strokeWidth={2.2} />

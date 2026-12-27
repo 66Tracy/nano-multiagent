@@ -2,6 +2,7 @@ import { ChevronRight, RefreshCw } from 'lucide-react';
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { CatalogProvider, DiscoveredModel, ModelProtocol, ModelService, ServiceModel } from '../../onboarding/onboarding-api';
 import { isImeComposing } from '../../chat/ime-guard';
+import { ProviderBrandTile } from '../shared/brand-logo';
 import { CompactModelRow } from './compact-model-row';
 import { ModelSelect } from './model-select';
 
@@ -471,8 +472,19 @@ export function ModelServiceEditor({
           value={draft.source}
           disabled={disabled}
           options={[
-            ...catalog.map(p => ({ value: p.provider, label: formatCatalogProviderName(p.provider, p.display_name) })),
-            { value: 'custom', label: text('自定义 API', 'Custom API') },
+            ...catalog.map(p => {
+              const label = formatCatalogProviderName(p.provider, p.display_name);
+              return {
+                value: p.provider,
+                label,
+                icon: <ProviderBrandTile provider={p.provider} displayName={label} size="xs" />,
+              };
+            }),
+            {
+              value: 'custom',
+              label: text('自定义 API', 'Custom API'),
+              icon: <ProviderBrandTile provider="custom" displayName="API" size="xs" />,
+            },
           ]}
           onValueChange={val => onChange(newServiceDraft(draft.revision, catalog.find(p => p.provider === val)))}
         />
@@ -491,8 +503,21 @@ export function ModelServiceEditor({
           value={draft.source}
           disabled={disabled || !!draft.provider}
           options={[
-            ...(!provider ? [{ value: draft.source, label: formatCatalogProviderName(draft.source) }] : []),
-            ...catalog.map(p => ({ value: p.provider, label: formatCatalogProviderName(p.provider, p.display_name) })),
+            ...(!provider
+              ? [{
+                  value: draft.source,
+                  label: formatCatalogProviderName(draft.source),
+                  icon: <ProviderBrandTile provider={draft.source} displayName={formatCatalogProviderName(draft.source)} size="xs" />,
+                }]
+              : []),
+            ...catalog.map(p => {
+              const label = formatCatalogProviderName(p.provider, p.display_name);
+              return {
+                value: p.provider,
+                label,
+                icon: <ProviderBrandTile provider={p.provider} displayName={label} size="xs" />,
+              };
+            }),
           ]}
           onValueChange={val => onChange(newServiceDraft(draft.revision, catalog.find(p => p.provider === val)))}
         />

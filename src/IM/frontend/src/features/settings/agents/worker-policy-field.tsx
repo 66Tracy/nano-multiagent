@@ -10,13 +10,14 @@ import {
 } from "@nano/product-contracts/worker-runtimes";
 import { useEffect, useId, useMemo, useState } from "react";
 import { useTranslation } from "../../../i18n";
+import { RuntimeBrandTile } from "../shared/brand-logo";
 import type { ModelOption } from "./im-agent-config-api";
 
 const RUNTIME_LABELS: Record<string, { zh: string; en: string }> = {
-  dsh: { zh: "内置默认引擎", en: "Built-in default engine" },
-  codex: { zh: "Codex CLI", en: "Codex CLI" },
+  dsh: { zh: "Crewden 内置引擎", en: "Crewden Built-in" },
+  codex: { zh: "Codex", en: "Codex" },
   claude: { zh: "Claude Code", en: "Claude Code" },
-  antigravity: { zh: "Antigravity CLI", en: "Antigravity CLI" },
+  antigravity: { zh: "Antigravity", en: "Antigravity" },
 };
 
 export function runtimeDisplayName(
@@ -666,19 +667,11 @@ export function WorkerPolicyField({
                 >
                   <div className="im-worker-row-top">
                     <label className="im-worker-row-left">
-                      <input
-                        type="checkbox"
-                        checked={isChecked}
-                        disabled={disabled}
-                        aria-label={runtimeDisplayName(rt, zh, nodeCatalog)}
-                        onChange={() => handleToggleRuntime(rt)}
-                      />
+                      <input type="checkbox" checked={isChecked} disabled={disabled} aria-label={runtimeDisplayName(rt, zh, nodeCatalog)} onChange={() => handleToggleRuntime(rt)} />
+                      <RuntimeBrandTile runtime={rt} displayName={catalogEntry?.display_name} command={catalogEntry?.acp?.command} size="xs" muted={!isChecked || !isAvailable} />
                       <div className="im-worker-row-meta">
                         <div className="im-worker-row-title-line">
                           <span className="im-worker-row-title">{runtimeDisplayName(rt, zh, nodeCatalog)}</span>
-                          {isCustomAcpWorkerRuntime(rt) && (
-                            <span className="im-worker-chip muted">{rt}</span>
-                          )}
                           <span className={`im-worker-chip ${isRevoked ? "err" : isOfflineStale ? "muted" : isAvailable ? "ok" : "warn"}`}>
                             {isRevoked
                               ? text("节点已停用", "Disabled on node")

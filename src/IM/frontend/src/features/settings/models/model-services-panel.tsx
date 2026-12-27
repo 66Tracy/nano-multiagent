@@ -1,14 +1,15 @@
 import { randomUuid } from "../../../random-uuid";
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import { Check, ChevronDown, Copy, KeyRound, ShieldCheck, Sparkles } from 'lucide-react';
+import { Check, ChevronDown, Copy, KeyRound, ShieldCheck } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { getCurrentLanguage, useTranslation } from '../../../i18n';
 import { copyText } from '../../../clipboard';
 import { useDesktopUnsavedForm } from '../../../desktop/use-desktop-unsaved-form';
 import { useAuthStore } from '../../auth/auth-store';
 import { setupNode, type DiscoveredModel, type ModelService, type OnboardingNode, type SetupError, type SetupInput, type SetupStatus } from '../../onboarding/onboarding-api';
-import { humanizeModelLabel, serviceMonogram } from './humanize-model-label';
+import { ProviderBrandTile } from '../shared/brand-logo';
+import { humanizeModelLabel } from './humanize-model-label';
 import {
   formatCatalogProviderName,
   ModelDiscoveryModal,
@@ -412,7 +413,7 @@ export function ModelServicesPanel({ node, initialAdd = false, proxyContainer, f
     {!running && <div className={`model-subscription-card${compactDrawer ? ' is-drawer' : ''}`}>
       {!compactDrawer && (
         <div className="model-subscription-hero">
-          <span className="model-subscription-badge" aria-hidden="true"><Sparkles size={16} /></span>
+          <ProviderBrandTile provider="openai-codex" displayName="ChatGPT" size="sm" />
           <div>
             <strong>{text('直接用你的 ChatGPT 账号开聊', 'Use your existing ChatGPT account')}</strong>
             <p className="model-subscription-lead">{text('在浏览器一键登录授权，无需找 API Key；连接后可在对话里随时切换可用模型。', 'Authorize once in your browser with zero API keys, and switch available models anytime in chat.')}</p>
@@ -447,7 +448,7 @@ export function ModelServicesPanel({ node, initialAdd = false, proxyContainer, f
     />}
     {heading && <header className="model-settings-heading"><div><h1>{heading}</h1><p>{t('settings.models.subtitle')}</p></div>{!draft && addButton}</header>}
     {children}
-    {firstConnection && codex && !codexConnected && <div className="model-access-options" role="group" aria-label={text('模型接入方式', 'Model access method')}><button disabled={busy} aria-pressed={accessMethod === 'api'} onClick={() => { setAccessMethod('api'); setSubscriptionFeedback(false); setError(null); setNotice(''); }}><KeyRound size={14} aria-hidden="true" /><span>{text('使用 API 服务', 'Use an API service')}</span></button><button disabled={busy} aria-pressed={accessMethod === 'subscription'} onClick={() => setAccessMethod('subscription')}><Sparkles size={14} aria-hidden="true" /><span>{text('使用 ChatGPT 订阅', 'Use ChatGPT subscription')}</span></button></div>}
+    {firstConnection && codex && !codexConnected && <div className="model-access-options" role="group" aria-label={text('模型接入方式', 'Model access method')}><button disabled={busy} aria-pressed={accessMethod === 'api'} onClick={() => { setAccessMethod('api'); setSubscriptionFeedback(false); setError(null); setNotice(''); }}><KeyRound size={14} aria-hidden="true" /><span>{text('使用 API 服务', 'Use an API service')}</span></button><button disabled={busy} aria-pressed={accessMethod === 'subscription'} onClick={() => setAccessMethod('subscription')}><ProviderBrandTile provider="codexOAuth" size="xs" /><span>{text('使用 ChatGPT 订阅', 'Use ChatGPT subscription')}</span></button></div>}
     {firstConnection && accessMethod === 'subscription' && codex ? <div className="model-first-subscription">{renderSubscriptionFields(false)}</div> : draft ? <form id={liftPrimaryAction ? formId : undefined} className="model-card model-editor" onSubmit={e => { e.preventDefault(); save(); }}>
       {!(initialAdd && !data?.services.length) && <><button type="button" className="model-link model-back" disabled={busy} onClick={() => { setDraft(null); resetFeedback(); }}>{t('settings.models.backToModels')}</button>
       <h2>{draft.provider ? text('编辑模型服务', 'Edit model service') : text('添加模型服务', 'Add model service')}</h2>
@@ -569,7 +570,11 @@ export function ModelServicesPanel({ node, initialAdd = false, proxyContainer, f
               : catalog.find(p => p.provider === service.source)?.display_name || formatCatalogProviderName(service.source);
           return <div className="model-service-row" key={service.provider}>
           <div className="model-service-brand">
-            <span className="model-service-monogram" aria-hidden="true">{serviceMonogram(serviceTitle, service.provider)}</span>
+            <ProviderBrandTile
+              provider={service.source === 'custom' ? service.provider : service.source}
+              displayName={serviceTitle}
+              baseUrl={service.base_url}
+            />
             <div className="model-service-info"><h3>{serviceTitle}{serviceHasGuardrail && <span className="pa-guardrail-pill enabled" style={{ marginLeft: 8 }} data-testid="model-service-guardrail-badge">{text('✓ 安全审核', '✓ Safety review')}</span>}</h3>
               <small>{serviceSubtitle}</small>
             </div>
@@ -642,7 +647,7 @@ export function ModelServicesPanel({ node, initialAdd = false, proxyContainer, f
             onClick={() => setSubscriptionOpen(v => !v)}
           >
             <span className="model-subscription-toggle-main">
-              <span className="model-subscription-badge" aria-hidden="true"><Sparkles size={16} /></span>
+              <ProviderBrandTile provider="openai-codex" displayName="ChatGPT" size="sm" />
               <span className="model-subscription-toggle-copy">
                 <strong>{text('登录 ChatGPT 订阅', 'Sign in with ChatGPT subscription')}</strong>
                 <small>{text('浏览器一键授权，免填 API Key，直接使用订阅内可用模型', 'One-click browser sign-in without API keys')}</small>
