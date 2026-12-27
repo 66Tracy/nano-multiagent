@@ -124,6 +124,7 @@ def main():
             "connection-name.cjs": ROOT / "packaging/windows/connection-name.cjs",
             "Crewden.exe": BUILD / "Crewden.exe",
             "Crewden.exe.config": BUILD / "Crewden.exe.config",
+            "apps/node/lib/GatewayHost.exe.config": BUILD / "GatewayHost.exe.config",
         }
     )
     attach_windows_helpers(app, BUILD)

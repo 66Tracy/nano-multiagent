@@ -88,6 +88,20 @@ final class ChatTimelineReader {
         }
     }
 
+    func updateThreadTitle(in chat: String, root rootID: String, title: String, source: String) {
+        if var items = timelines[chat] {
+            var patched = false
+            for i in items.indices where items[i].message?.id == rootID {
+                if items[i].message?.thread != nil {
+                    items[i].message?.thread?.title = title
+                    items[i].message?.thread?.title_source = source
+                    patched = true
+                }
+            }
+            if patched { timelines[chat] = items }
+        }
+    }
+
     func refreshMessage(_ value: ChatMessage, in id: String, replacing target: String? = nil) -> Bool {
         guard let index = timelines[id]?.firstIndex(where: { $0.message?.id == (target ?? value.id) }) else { return false }
         timelines[id]?[index].message = value

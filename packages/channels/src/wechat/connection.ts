@@ -90,10 +90,11 @@ function safeStateStem(channelId: string): string {
  */
 export async function purgeWeChatChannelState(stateRoot: string, channelId: string): Promise<void> {
   const base = join(stateRoot, `${safeStateStem(channelId)}.sqlite3`);
+  const rmOpts = { force: true, maxRetries: 6, retryDelay: 50 } as const;
   await Promise.all([
-    rm(base, { force: true }),
-    rm(`${base}-wal`, { force: true }),
-    rm(`${base}-shm`, { force: true }),
+    rm(base, rmOpts),
+    rm(`${base}-wal`, rmOpts),
+    rm(`${base}-shm`, rmOpts),
   ]);
 }
 
@@ -107,6 +108,7 @@ export function isWeChatChannelRevokedOnDisk(
   let db: DatabaseSync | undefined;
   try {
     db = new DatabaseSync(path, { readOnly: true });
+    db.exec('PRAGMA busy_timeout=5000;');
     const revRow = db.prepare("SELECT value FROM kv WHERE key='credential_revision'").get() as { value: string } | undefined;
     if (credentialRevision !== undefined && revRow && Number(revRow.value) !== credentialRevision) {
       return false;
@@ -169,6 +171,7 @@ export class WeChatConnection {
     const db = new DatabaseSync(dbPath);
     try {
       db.exec(`
+        PRAGMA busy_timeout=5000;
         PRAGMA journal_mode=WAL;
         PRAGMA synchronous=NORMAL;
         CREATE TABLE IF NOT EXISTS kv(key TEXT PRIMARY KEY, value TEXT NOT NULL);

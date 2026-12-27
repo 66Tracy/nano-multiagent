@@ -1,4 +1,4 @@
-"""Serial, unprivileged worker. Only the controller can write requests."""
+"""One serial, unprivileged worker per slot. Only the controller can write requests."""
 
 import ctypes
 import fcntl
@@ -18,14 +18,24 @@ from contextlib import contextmanager, suppress
 from uuid import UUID
 
 ROOT = Path(__file__).resolve().parent
-OUT = ROOT / "out"
+TOOLS = ROOT
 USERS = {"ios": "nanoci", "desktop": "nanodesktop", "archive": "nanoarchive"}
 TASK = next((t for t in USERS if ROOT.name == f"nano-{t}-live"), "ios")
+SECOND = TASK == "desktop" and sys.argv[1:2] == ["--second"]
+if SECOND:
+    ROOT = TOOLS.with_name("nano-desktop2-live")
+OUT = ROOT / "out"
 HOME = Path("/Users") / USERS[TASK]
-STATE = HOME / ("mini-" + TASK)
+STATE = HOME / ("mini-desktop2" if SECOND else "mini-" + TASK)
 MOUNT = Path("/Volumes/NanoCI")
 BASE = STATE / "build"
 REQUEST = ROOT / "request.json"
+
+
+def external_slot(task):
+    if task == "desktop":
+        return MOUNT / task / ("b" if SECOND else "a")
+    return MOUNT / task
 
 
 def request():
@@ -75,7 +85,7 @@ def volume_reason(root, task, active=False, slot_fd=None):
         if not config.exists():
             return ""
         uuid = config.read_text().strip()
-        slot = MOUNT / task
+        slot = external_slot(task)
         if not re.fullmatch(
             r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}", uuid
         ):
@@ -129,7 +139,7 @@ def volume_reason(root, task, active=False, slot_fd=None):
 
 
 def storage_reason(active=False, slot_fd=None):
-    external = BASE == MOUNT / TASK
+    external = BASE == external_slot(TASK)
     if external != (ROOT / "volume-uuid").exists():
         return "volume"
     reason = volume_reason(ROOT, TASK, active, slot_fd)
@@ -280,7 +290,7 @@ def monitor(proc, job):
 
 
 def observe(proc, job):
-    if BASE != MOUNT / TASK:
+    if BASE != external_slot(TASK):
         return _observe(proc, job, pressure_reason)
     # Pin this slot for the whole build, including across a forced unmount.
     try:
@@ -416,7 +426,7 @@ def execute(job):
     work.mkdir()
     (work / "tmp").mkdir()
     try:
-        path = OUT / "last.log"
+        path = TOOLS / "out/second.log" if SECOND else OUT / "last.log"
         path.unlink(missing_ok=True)
         with path.open("xb") as log:
             subprocess.run(
@@ -428,6 +438,10 @@ def execute(job):
                 NANO_SLOT=str(BASE),
                 NANO_TASK=TASK,
             )
+            if TASK == "desktop":
+                home = work / "home"
+                home.mkdir()
+                env["HOME"] = str(home)
             if TASK == "ios":
                 env["NANO_TEMPLATE"] = (STATE / "template-26.4").read_text().strip()
             if (ROOT / ("stop-" + job["nonce"])).exists():
@@ -437,7 +451,7 @@ def execute(job):
             # Foundation stages atomic replacements on the destination volume.
             temp_user = (
                 MOUNT / ".TemporaryItems" / f"folders.{os.getuid()}"
-                if BASE == MOUNT / TASK
+                if TASK != "desktop" and BASE == external_slot(TASK)
                 else BASE
             )
             proc = subprocess.Popen(
@@ -448,18 +462,18 @@ def execute(job):
                     "-D",
                     "SLOT=" + str(BASE),
                     "-D",
-                    "TOOLS=" + str(ROOT),
+                    "TOOLS=" + str(TOOLS),
                     "-D",
                     "STATE=" + str(STATE),
                     "-D",
-                    "HOME=" + str(HOME),
+                    "HOME=" + env["HOME"],
                     "-f",
-                    str(ROOT / "worker.sb"),
+                    str(TOOLS / "worker.sb"),
                     "/bin/bash",
                     "-c",
                     'read -r go && exec /bin/bash "$@"',
                     "worker",
-                    str(ROOT / "run.sh"),
+                    str(TOOLS / "run.sh"),
                     job["sha"],
                     str(job["journey"]).lower(),
                 ],
@@ -499,6 +513,33 @@ def trim_cache():
             shutil.rmtree(cache)
 
 
+def prepare_desktop_slot():
+    # Never create a mount point. Only the worker owns the private SSD tree.
+    parent = MOUNT / "desktop"
+    if (
+        not MOUNT.is_mount()
+        or parent.resolve() != parent
+        or parent.stat().st_uid != os.getuid()
+        or parent.stat().st_mode & 0o077
+    ):
+        raise RuntimeError("invalid Desktop storage")
+    fd = os.open(parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        flags, uuid = mount_attributes(fd)
+        if uuid != (ROOT / "volume-uuid").read_text().strip().upper() or flags & (
+            os.ST_RDONLY | 0x00200000
+        ):
+            raise RuntimeError("invalid Desktop volume")
+    finally:
+        os.close(fd)
+    BASE.mkdir(exist_ok=True, mode=0o700)
+    if not SECOND and not storage_reason():
+        for name in ("cargo", "target", "npm", "pnpm", "cache"):
+            old = parent / name
+            if old.is_dir() and not old.is_symlink() and not (BASE / name).exists():
+                old.rename(BASE / name)
+
+
 def main():
     global BASE
     if (
@@ -513,7 +554,11 @@ def main():
     os.environ["DEVELOPER_DIR"] = "/Applications/Xcode_26.4.1.app/Contents/Developer"
     STATE.mkdir(exist_ok=True)
     if (ROOT / "volume-uuid").exists():
-        BASE = MOUNT / TASK
+        BASE = external_slot(TASK)
+        if TASK == "desktop":
+            prepare_desktop_slot()
+    elif SECOND:
+        sys.exit("Second Desktop requires NanoCI")
     else:
         BASE.mkdir(exist_ok=True)
     os.chdir(STATE)
@@ -529,10 +574,22 @@ def main():
                 sys.exit("Previous process group still active")
             clean_devices()
             marker.unlink()
+        second_worker = None
         while True:
             if Path(__file__).stat().st_mtime_ns != version:
+                if SECOND:
+                    return
                 os.execv(
-                    sys.executable, [sys.executable, "-IB", str(ROOT / "worker.py")]
+                    sys.executable, [sys.executable, "-IB", __file__, *sys.argv[1:]]
+                )
+            if (
+                TASK == "desktop"
+                and not SECOND
+                and (TOOLS.with_name("nano-desktop2-live") / "volume-uuid").is_file()
+                and (second_worker is None or second_worker.poll() is not None)
+            ):
+                second_worker = subprocess.Popen(
+                    [sys.executable, "-IB", __file__, "--second"]
                 )
             # Sample continuously while idle. A request arriving during the
             # window uses the fresh result, not the previous heartbeat.

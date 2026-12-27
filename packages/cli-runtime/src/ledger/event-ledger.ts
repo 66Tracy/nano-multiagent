@@ -1012,9 +1012,11 @@ export class HostEventLedger {
     return buf.subarray(buf.byteLength - maxBytes).toString('utf8');
   }
 
-  /** Export a human-readable session transcript to `<agentHome>/exports/<sessionId>.txt`. */
+  /** Export a human-readable session transcript to `<agentHome>/exports/<safeSessionId>.txt`. */
   exportTranscript(sessionId: string): string {
-    const outPath = join(this.agentHome, 'exports', `${sessionId}.txt`);
+    const safeStem = sessionId.replace(/[\x00-\x1f\x7f<>:"/\\|?*]+/g, '_').replace(/[. ]+$/, '') || 'session';
+    const fileStem = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i.test(safeStem.split('.')[0] ?? safeStem) ? `_${safeStem}` : safeStem;
+    const outPath = join(this.agentHome, 'exports', `${fileStem}.txt`);
     mkdirSync(dirname(outPath), { recursive: true });
     const rows = this.db
       .prepare('SELECT seq, turn, time, type, payload_json FROM events WHERE session_id = ? ORDER BY seq ASC')

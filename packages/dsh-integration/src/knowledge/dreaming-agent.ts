@@ -32,6 +32,7 @@ import {
 import type { MemorySources } from './memory-sources.js';
 import * as NativeBash from '@deepseek-ai/dsh-tool-bash';
 import { resolveMemoryConsolidationRole } from './document-memory.js';
+import { sameCanonicalPath } from './role-document.js';
 import { extractionPromptForRole, consolidationPrompt } from './dreaming-prompts.js';
 import { assertDreamingSources, registerDreamingHistory, sourceDirectory } from './dreaming-history.js';
 import type {} from '../trajectory-runs.js';
@@ -170,10 +171,10 @@ export async function runDreamingAgent(host: Context, options: Options): Promise
         const path=resolve(directory,args.file_path??args.path??'.');
         const canonical=host.fs.processPath(await host.fs.resolve(path));
         const indexCanonical=host.fs.processPath(await host.fs.resolve(join(directory,MEMORY_INDEX_FILENAME)));
-        if(['write','edit'].includes(exec.name)&&canonical===indexCanonical)return {kind:'deny',reason:'_index.md is host-managed and auto-generated after validation; do not write or edit it directly.'};
+        if(['write','edit'].includes(exec.name)&&sameCanonicalPath(canonical,indexCanonical))return {kind:'deny',reason:'_index.md is host-managed and auto-generated after validation; do not write or edit it directly.'};
         const roots=['write','edit'].includes(exec.name) ? [directory] : [directory,run.directory];
-        if(!roots.some(root=>inside(root,canonical))&&!(exec.name==='read'&&guide&&canonical===await realpath(guide)))return {kind:'deny',reason:'Path is outside this maintenance job.'};
-        if(exec.name==='glob'&&(isAbsolute(args.pattern??'')||(args.pattern??'').split('/').includes('..')))return {kind:'deny',reason:'Glob must stay inside its selected root.'};
+        if(!roots.some(root=>inside(root,canonical))&&!(exec.name==='read'&&guide&&sameCanonicalPath(canonical,await realpath(guide))))return {kind:'deny',reason:'Path is outside this maintenance job.'};
+        if(exec.name==='glob'&&(isAbsolute(args.pattern??'')||(args.pattern??'').split(/[\\/]/).includes('..')))return {kind:'deny',reason:'Glob must stay inside its selected root.'};
         return decision;
       });
       if(!extraction)registerDreamingHistory(ctx,host,parent,run,owner,library,sources,conversations);

@@ -449,7 +449,7 @@ fn spawn_managed_node_supervisor(
                 waiting_session_logged.retain(|k| targets.iter().any(|(tk, _)| tk == k));
 
                 let now = std::time::Instant::now();
-                for (storage_key, is_foreground) in targets {
+                for (storage_key, _snapshot_fg) in targets {
                     if storage_key == crate::config::SOLO_STORAGE_KEY {
                         if !state.is_solo_ready()
                             || !state.is_solo_process_running()
@@ -516,22 +516,19 @@ fn spawn_managed_node_supervisor(
 
                     let lock = state.node_lifecycle_lock(&storage_key);
                     let _guard = lock.lock().unwrap();
-                    let runtime_origin = if storage_key == crate::config::SOLO_STORAGE_KEY {
-                        state.active_solo_runtime_origin()
-                    } else {
-                        state.host_config.read().unwrap().origin_for_key(&storage_key)
+                    if state.shutdown_tx.lock().unwrap().is_none() { return; }
+                    let Some((runtime_origin, is_foreground, live_owner)) =
+                        crate::host_server::should_supervise_workspace_now(&state, &storage_key, Some(&owner), true)
+                    else {
+                        continue;
                     };
-                    if state.shutdown_tx.lock().unwrap().is_none() {
-                        return;
-                    }
-
                     let login = slot.login_pending && slot.first_check;
                     match supervise_node(
                         &state,
                         &runtime,
                         &storage_key,
                         &runtime_origin,
-                        &owner,
+                        &live_owner,
                         slot.first_check,
                         is_foreground,
                         login,

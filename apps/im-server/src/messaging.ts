@@ -27,6 +27,7 @@ import {
 } from './collaboration.js';
 import { matchesExternalChannel } from './channels.js';
 import { captureDynamicGroupTitles, conversationName } from './conversation-name.js';
+import { resolveThreadTitle, setManualThreadTitle } from './thread-titles.js';
 import { sortedJsonAscii } from '@nano/product-contracts/serialization';
 import {
   MAX_ANNOTATION_COMMENT_LENGTH,
@@ -1226,6 +1227,7 @@ export class Messaging {
     });
     this.publishMessages([m], { deferDelivery: true });
     this.publishCommitted(completedFrame);
+    if (threadRoot) this.ctx.threadTitles?.onThreadReply(m.id);
     this.deliverRelays(this.records.queuedRelays(m.id));
     const recipientHint = resolveRecipientDeliveryStatus(this.db, id, agentId, {
       mentionedAgentIds: this.mentionedAgents(id, m.content),
@@ -1320,7 +1322,7 @@ export class Messaging {
     const origin = p.kind==='gateway' && (c.external_source==='feishu' || c.external_source==='wechat') && c.config_agent_id===agentId && type==='user' && b.sender_source_id
       ? providerFacts(b.provider_facts) : undefined;
     // Freeze private background with its message; publish only after both are durable.
-    const {m} = transaction(this.db, () => {
+    const {m, relays} = transaction(this.db, () => {
       const m = this.insertMessage(id,sender,type,b.content ?? "",attachments,key,
         agents.length ? "pending" : "completed",{ ...(p.kind === "gateway" ? messageMetadata(b) : {}), ...(sticker ? { sticker } : {}), ...(taskCards ? { task_cards: taskCards } : {}), ...(e2eLogicalNow ? { created_at: e2eLogicalNow } : {}), provider_facts:origin,pendingRelayAgents:agents.map(a=>a.agent_id), timezone, reply_to:replyTo, attachment_annotation:attachmentAnnotation, attachment_annotations:attachmentAnnotations, thread_root_id:threadRoot, publish:false, trackReceipts:type==='user' && (p.kind!=='gateway' || Boolean(origin)) });
       this.records.saveAttempt(m.id,messageAttemptPayload(b));
@@ -1329,6 +1331,12 @@ export class Messaging {
       return {m,relays};
     });
     this.publishMessages([m]);
+    if (threadRoot) {
+      const relayedAgentIds = relays
+        .map((relay) => { try { return String(JSON.parse(relay.payload_json).agent_id ?? ''); } catch { return ''; } })
+        .filter(Boolean);
+      this.ctx.threadTitles?.onThreadReply(m.id, { relayedAgentIds });
+    }
     if (!b.suppress_relay) {
       const wait = this.ctx.updates?.messageWait(m.id);
       if (wait) this.event(m.conversation_id, m.id, 'node.update_wait_changed', {update_wait: wait}, 'pending');
@@ -1352,14 +1360,20 @@ export class Messaging {
     // Preserve handwritten text exactly, including reference syntax and whitespace.
     const content = this.validateReferences(p, id, prepared.content);
     const timezone = b.timezone === undefined ? one(this.db, 'SELECT timezone FROM users WHERE id=?', p.id)?.timezone ?? null : this.updateUserTimezone(p.id, b.timezone);
-    const message = transaction(this.db, () => {
+    const { message, relays } = transaction(this.db, () => {
       const agents=this.relayAgents(id);
       const m = this.insertMessage(id, p.id, 'user', content, [], key, 'pending', { pendingRelayAgents:agents.map(a=>a.agent_id), timezone, thread_root_id:root, interaction_reply: prepared.snapshot, publish: false, trackReceipts: true });
       this.interactions.submit(p.id, m.id, prepared);
-      this.enqueueRelays(m, key,agents);
-      return m;
+      const relays = this.enqueueRelays(m, key,agents);
+      return { message: m, relays };
     });
     this.publishMessages([message]);
+    if (root) {
+      const relayedAgentIds = relays
+        .map((relay) => { try { return String(JSON.parse(relay.payload_json).agent_id ?? ''); } catch { return ''; } })
+        .filter(Boolean);
+      this.ctx.threadTitles?.onThreadReply(message.id, { relayedAgentIds });
+    }
     return this.message(message.id);
   }
   /** Save a foreground client's timezone and notify this user's connected Gateways.
@@ -2493,13 +2507,26 @@ export function registerMessagingRoutes(app: FastifyInstance, ctx: ImContext) {
     const threadUnreadAnchor = !q.before && !q.from_cursor && p.kind !== 'gateway'
       ? resolveThreadUnreadAnchor(db, id, root, reader)
       : undefined;
+    const resolvedTitle = resolveThreadTitle(db, id, root, reader);
     const res = {
       ...(limit !== undefined && {next_before:hasOlder ? root + ":" + rows[0]!.rowid : null}),
+      ...(resolvedTitle.title ? { title: resolvedTitle.title } : {}),
+      title_source: resolvedTitle.title_source,
       ...(threadUnreadAnchor ?? {}),
       root:s.records.senderView(s.message(root),reader), following:follow?.following===1,
       items:replies.map(message => ({type:'message',message})),
     };
     return chatRelayHttp.thread.response.parse(p.kind === 'gateway' ? res : attachHumanAvatars(db,res));
+  } });
+  app.route({ ...chatRelayHttp.updateThreadTitle.route, handler: (req) => {
+    const p = s.principal(req), id = params(req).conversation_id, root = params(req).root_id;
+    if (p.kind === 'gateway') fail(403, 'Human viewer required');
+    s.access(p, id, undefined, 'write');
+    const payload = chatRelayHttp.updateThreadTitle.bodySchema.safeParse(req.body);
+    if (!payload.success) fail(400, 'invalid thread title');
+    return chatRelayHttp.updateThreadTitle.response.parse(
+      setManualThreadTitle(ctx, id, root, payload.data.title),
+    );
   } });
   app.route({ ...chatRelayHttp.follow.route, handler: (req) => {
     const p = s.principal(req), id = params(req).conversation_id, root = params(req).root_id;

@@ -152,6 +152,7 @@ const routes = {
   '/im/v1/conversations/:conversation_id/unread-threads': read,
   '/im/v1/conversations/:conversation_id/threads/:root_id': read,
   '/im/v1/conversations/:conversation_id/threads/:root_id/follow': route({ POST: 'json' }),
+  '/im/v1/conversations/:conversation_id/threads/:root_id/title': route({ PATCH: 'json' }),
   '/im/v1/conversations/distill-prompt': route({ POST: 'json' }),
   '/im/v1/conversations/external/find-or-create': route({ POST: 'json' }),
   '/im/v1/device-binding/accept': route({ POST: 'json' }),

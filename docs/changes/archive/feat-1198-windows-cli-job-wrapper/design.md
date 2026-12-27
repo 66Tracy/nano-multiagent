@@ -52,12 +52,12 @@ flowchart LR
      任一校验失败立即 fail-closed 退出 `1`，不创建子进程。
    - **不可继承 Job Object + 零竞态挂载**：
      - `CreateJobObjectW(IntPtr.Zero, null)`（默认安全属性，`bInheritHandle = false`，确保子进程绝不继承 Job 句柄）；
-     - 仅设置 `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`（`0x2000`），**绝不设置 `JOB_OBJECT_LIMIT_BREAKAWAY_OK`**；
+     - 设置 `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_BREAKAWAY_OK`（`0x2000 | 0x0800`，对齐 Orca / Codex：普通子工具与 MCP 留在 Job 内，显式传 `CREATE_BREAKAWAY_FROM_JOB` 的桌面程序/安装器允许脱离）；
      - 读取自身 `STD_INPUT_HANDLE` / `STD_OUTPUT_HANDLE` / `STD_ERROR_HANDLE` 写入 `STARTUPINFO`（`STARTF_USESTDHANDLES`），以 `bInheritHandles = true`、`dwCreationFlags = CREATE_SUSPENDED | CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT` 调用 `CreateProcessW`；
      - 在 `ResumeThread(pi.hThread)` 之前调用 `AssignProcessToJobObject(hJob, pi.hProcess)`；失败则立即 `TerminateProcess(pi.hProcess, 1)` 并返回非零错误码（fail-closed）。
    - **三路回收与有界 drain**：
      - 辅助方法 `TerminateAndDrainJob(hJob, exitCode, maxWaitMs = 3000)`：调用 `TerminateJobObject(hJob, exitCode)`，随后循环调用 `QueryInformationJobObject(hJob, 1 /* JobObjectBasicAccountingInformation */, out accounting)` 直到 `accounting.ActiveProcesses == 0` 或达到 `3000ms` 上限（匹配 `CliProcess.close()` 的 `5_500ms` 预算）。
-     - **Sweep 1（主 CLI 先退出）**：`WaitForMultipleObjects([pi.hProcess, hParent], false, INFINITE)` 返回 `0` → `GetExitCodeProcess(pi.hProcess, out exitCode)` → `TerminateAndDrainJob(hJob, exitCode, 3000)` → 关闭句柄 → 返回 `unchecked((int)exitCode)` 原样透传 32 位退出码。
+     - **Sweep 1（主 CLI 先退出）**：`WaitForMultipleObjects([pi.hProcess, hParent], false, INFINITE)` 返回 `0` → `GetExitCodeProcess(pi.hProcess, out exitCode)` → 若 `exitCode == 0` 则调用 `ReleaseJob(hJob)`（清除 `KILL_ON_JOB_CLOSE` 对齐 Orca `release()` 与 macOS/Linux，不误杀用户主动打开的应用/服务）并返回 `0`；若 `exitCode != 0` 则 `TerminateAndDrainJob(hJob, exitCode, 3000)` 并原样透传 32 位退出码。
      - **Sweep 2（宿主 Node 崩溃）**：返回 `1`（`hParent` 信号）→ `TerminateAndDrainJob(hJob, 1, 3000)` → 关闭句柄 → 返回 `1`。
      - **Sweep 3（`CliProcess.close()` 主动关闭）**：Node 终止 `WindowsJobRunner.exe`（触发 OS 内核关闭 `hJob` 并通过 `KILL_ON_JOB_CLOSE` 异步清扫整棵 Job 内所有子孙进程），并等待 `this.closed.promise`（确认管道关闭与 wrapper 退出）；不夸大为绝对同步，与 Win32 内核语义一致。
 

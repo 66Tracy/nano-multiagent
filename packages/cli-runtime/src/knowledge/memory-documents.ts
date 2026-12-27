@@ -91,10 +91,25 @@ function memoryEntryPreview(text: string): string {
   return text.slice(0, end);
 }
 
+/** Pin repo-local Git line-ending settings so Windows global/env core.autocrlf=true never mutates bytes. */
+async function pinExactLineEndings(root: string, gitDir: string): Promise<void> {
+  await command(root, ['config', 'core.autocrlf', 'false']);
+  const infoDir = join(gitDir, 'info');
+  const attributesPath = join(infoDir, 'attributes');
+  const existing = await readFile(attributesPath, 'utf8').catch(() => '');
+  if (!/^\*\s+-text\b/m.test(existing)) {
+    await mkdir(infoDir, { recursive: true });
+    const next = existing && !existing.endsWith('\n') ? `${existing}\n* -text\n` : `${existing}* -text\n`;
+    await writeFile(attributesPath, next, 'utf8');
+  }
+}
+
 function command(cwd: string, args: string[], input?: string, extraEnv?: Record<string, string>,
   {raw = false, signal}: {raw?: boolean; signal?: AbortSignal} = {}): Promise<string> {
   return new Promise((accept, reject) => {
-    const child = spawn('git', args, { cwd, env: { ...process.env, ...extraEnv }, stdio: 'pipe', windowsHide: true, signal });
+    // Force core.autocrlf=false on every git invocation so Windows global autocrlf=true
+    // never rewrites CRLF <-> LF behind hash-object, status, show, or checkout-index.
+    const child = spawn('git', ['-c', 'core.autocrlf=false', ...args], { cwd, env: { ...process.env, ...extraEnv }, stdio: 'pipe', windowsHide: true, signal });
     let stdout = ''; let stderr = '';
     child.stdout.setEncoding('utf8').on('data', data => { stdout += data; });
     child.stderr.setEncoding('utf8').on('data', data => { stderr += data; });
@@ -153,12 +168,19 @@ export class MemoryDocuments {
     }
     const git = join(owner.root, '.git');
     let gitReady = true;
-    try { await readFile(join(git, 'HEAD')); }
+    try {
+      await readFile(join(git, 'HEAD'));
+      // Migrate existing repos so agent-issued `git add`/`git commit` also preserve exact line endings.
+      if (fs.sandboxMode !== 'read-only') {
+        await pinExactLineEndings(owner.root, git).catch(() => {});
+      }
+    }
     catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
       const content = await readFile(join(owner.root, 'MEMORY.md'), 'utf8');
       try {
         await command(owner.root, ['init', '--quiet']);
+        await pinExactLineEndings(owner.root, git);
         await owner.recordVersion('MEMORY.md', content);
       } catch (error) {
         gitReady = false;
@@ -249,7 +271,10 @@ export class MemoryDocuments {
         if (!(await lstat(absolute)).isFile()) { delete this.hashes[path]; continue; }
         await this.path(path); this.hashes[path] = digest(await readFile(absolute, 'utf8'));
       }
-      catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') delete this.hashes[path]; else throw error; }
+      catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') delete this.hashes[path];
+        else { this.dirty.add(path); throw error; }
+      }
     }
     return Object.fromEntries(Object.entries(this.hashes).sort(([a], [b]) => a.localeCompare(b)));
   }

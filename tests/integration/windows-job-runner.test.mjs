@@ -63,7 +63,7 @@ setInterval(() => {}, 60000);
 `;
 
 test(
-  'WindowsJobRunner sweeps orphaned grandchildren when child exits, strips spec env, and preserves exit code (Sweep 1)',
+  'WindowsJobRunner sweeps orphaned grandchildren when child exits non-zero, strips spec env, and preserves exit code (Sweep 1)',
   { skip: process.platform !== 'win32' },
   async () => {
     assert.equal(existsSync(RUNNER_EXE), true, `Expected compiled ${RUNNER_EXE}`);
@@ -106,6 +106,48 @@ test(
       const grandPid = Number(await waitForFileText(pidFile));
       await waitForPidGone(grandPid, 4_000);
     } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  },
+);
+
+test(
+  'WindowsJobRunner releases job on clean exit (code 0) so intentionally opened apps/services survive',
+  { skip: process.platform !== 'win32' },
+  async () => {
+    assert.equal(existsSync(RUNNER_EXE), true, `Expected compiled ${RUNNER_EXE}`);
+    const { wrapWithWindowsJobRunner } = await import('../../packages/cli-runtime/lib/drivers/windows-job-runner.js');
+    const dir = mkdtempSync(join(tmpdir(), 'nano-win-job-clean-'));
+    let grandPid = 0;
+    try {
+      const pidFile = join(dir, 'grandchild-clean.pid');
+      const wrapped = wrapWithWindowsJobRunner(
+        {
+          command: process.execPath,
+          args: ['-e', CHILD_WITH_GRANDCHILD_SCRIPT, pidFile, 'exit-now', '0'],
+          env: { ...process.env },
+          windowsVerbatimArguments: false,
+        },
+        { platform: 'win32', runnerPath: RUNNER_EXE, parentPid: process.pid },
+      );
+      const child = spawn(wrapped.command, wrapped.args, {
+        env: wrapped.env,
+        stdio: ['pipe', 'pipe', 'pipe'],
+        shell: false,
+        windowsHide: true,
+      });
+      const exitCode = await new Promise((resolveExit, rejectExit) => {
+        child.once('error', rejectExit);
+        child.once('close', (code) => resolveExit(code));
+      });
+      assert.equal(exitCode, 0);
+      grandPid = Number(await waitForFileText(pidFile));
+      await new Promise((r) => setTimeout(r, 400));
+      assert.equal(isPidAlive(grandPid), true, 'Clean exit (code 0) must not kill intentionally launched child');
+    } finally {
+      if (grandPid > 0) {
+        try { process.kill(grandPid); } catch {}
+      }
       rmSync(dir, { recursive: true, force: true });
     }
   },

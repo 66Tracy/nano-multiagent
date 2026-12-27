@@ -22,6 +22,7 @@ import {
 } from '@nano/personal-assistant';
 import { type AgentConfiguration, type GmailEventSourceConfig } from '@nano/product-contracts';
 import { LocalEventPluginRuntime } from './event-plugin-host.js';
+import { mergeCliEnvironment } from '@nano/cli-runtime';
 import { type NodeConfigurationFile } from './configuration.js';
 import { type RelaySession } from './relay-session.js';
 
@@ -97,7 +98,7 @@ export function createChannelHost(options: ChannelOptions) {
             baseUrl: channel.config.base_url,
             stateRoot: wechatStateRoot,
             credentialRevision: channel.credential_revision,
-            env: { ...process.env, ...env },
+            env: mergeCliEnvironment(process.env, env),
           },
           {
             receive: (message) => external.receive(channel.agent_id, message, 'wechat'),
@@ -169,7 +170,7 @@ export function createChannelHost(options: ChannelOptions) {
           source,
           secret,
           stateDir,
-          baseEnv: { ...process.env, ...env },
+          baseEnv: mergeCliEnvironment(process.env, env),
           onEmit: callbacks.emit,
           onStatus: callbacks.status,
           onError: (error) => reportError(error),
@@ -191,7 +192,7 @@ export function createChannelHost(options: ChannelOptions) {
     },
   });
   const wechatLogin = new WeChatLoginCoordinator({
-    env: { ...process.env, ...env },
+    env: mergeCliEnvironment(process.env, env),
     resolveLocalCredentials: (channelId, agentId) => {
       const opened = managed.openCachedChannel(channelId, agentId, 'wechat');
       if (!opened || !opened.secret.bot_token) return undefined;

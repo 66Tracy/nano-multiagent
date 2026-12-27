@@ -1,4 +1,4 @@
-use super::classification::{is_viewing_conversation_route, non_empty_str};
+use super::classification::{is_viewing_notification_target, non_empty_str};
 use super::{DesktopUiBridge, WindowAttentionState};
 use crate::generated_contracts::UserStreamNotificationHint;
 use serde_json::{json, Value};
@@ -51,8 +51,14 @@ pub(crate) fn apply_hint_conversation_unread(
     if cid.is_empty() {
         return;
     }
-    let focused_here =
-        attention.visible_and_focused && is_viewing_conversation_route(&attention.current_route, cid);
+    let thread_root = hint
+        .thread_root_message_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .or_else(|| non_empty_str(&payload["thread_root_message_id"]));
+    let focused_here = attention.visible_and_focused
+        && is_viewing_notification_target(&attention.current_route, cid, thread_root);
     if !focused_here {
         if let Some(unread) = hint.conversation_unread {
             center.upsert_conversation(

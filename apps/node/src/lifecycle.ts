@@ -7,7 +7,6 @@ import {
   readFile,
   rmdir,
   writeFile,
-  rename,
   mkdir,
   rm,
   realpath,
@@ -21,7 +20,7 @@ import { createHash, randomUUID } from "node:crypto";
 import {applyLanRoute} from './lan-identity.js';
 import { setGlobalProxyFromEnv } from "node:http";
 import lockfile from "proper-lockfile";
-import { windowsHost } from "./windows-platform.js";
+import { windowsHost, windowsStopTimeoutMs } from "./windows-platform.js";
 import { renameWithRetry, syncDirectoryIfSupported, syncFileIfPermitted } from "./platform-io.js";
 import { loadNodeRelease } from "./release.js";
 import { cliEnvironmentKey, cliSearchPath } from "@nano/cli-runtime";
@@ -153,7 +152,7 @@ export async function inspectGatewayStateConflict(
     typeof state.config_path === "string" && state.config_path.length > 0
       ? await realpath(state.config_path).catch(() => resolve(state.config_path))
       : "";
-  if (resolvedStateConfig === resolvedConfig) return { kind: "same_config", state };
+  if (process.platform === "win32" ? resolvedStateConfig.toLowerCase() === resolvedConfig.toLowerCase() : resolvedStateConfig === resolvedConfig) return { kind: "same_config", state };
   if (await isBeforeCurrentWindowsBoot(state.process_start)) {
     return { kind: "dead_mismatch", state };
   }
@@ -361,6 +360,22 @@ async function withLockTransitionGuard<T>(
   }
 }
 
+async function evictStaleLockDir(lockDir: string, ownerPath: string): Promise<boolean> {
+  const staleDir = `${lockDir}.stale-${randomUUID()}`;
+  try {
+    await renameWithRetry(lockDir, staleDir);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+      await rm(ownerPath, { force: true, maxRetries: 4, retryDelay: 25 }).catch(() => {});
+      return true;
+    }
+    return false;
+  }
+  await rm(ownerPath, { force: true, maxRetries: 4, retryDelay: 25 }).catch(() => {});
+  await rm(staleDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }).catch(() => {});
+  return true;
+}
+
 async function reapDeadProcessLockUnlocked(
   lockDir: string,
   probeAlive: (pid: unknown, processStart: unknown) => Promise<boolean> = isProcessIdentityAlive,
@@ -371,7 +386,7 @@ async function reapDeadProcessLockUnlocked(
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") {
       // Clean up any leftover sidecar left behind when `signal-exit` removed `lockDir` on SIGINT/SIGTERM.
-      await rm(ownerPath, { force: true }).catch(() => {});
+      await rm(ownerPath, { force: true, maxRetries: 4, retryDelay: 25 }).catch(() => {});
       return false;
     }
     throw error;
@@ -387,11 +402,7 @@ async function reapDeadProcessLockUnlocked(
     } else {
       const freshStat = await stat(lockDir).catch(() => undefined);
       if (freshStat && Date.now() - freshStat.mtimeMs > ORPHAN_LOCK_WITHOUT_OWNER_MS) {
-        await rm(ownerPath, { force: true }).catch(() => {});
-        const staleDir = `${lockDir}.stale-${randomUUID()}`;
-        await rename(lockDir, staleDir).catch(() => {});
-        await rm(staleDir, { recursive: true, force: true }).catch(() => {});
-        return true;
+        return evictStaleLockDir(lockDir, ownerPath);
       }
       return false;
     }
@@ -400,19 +411,11 @@ async function reapDeadProcessLockUnlocked(
     // Treat transient liveness probe failures conservatively as alive so we never steal an active lock.
     const alive = await probeAlive(parsed.pid, parsed.process_start).catch(() => true);
     if (alive) return false;
-    await rm(ownerPath, { force: true }).catch(() => {});
-    const staleDir = `${lockDir}.stale-${randomUUID()}`;
-    await rename(lockDir, staleDir).catch(() => {});
-    await rm(staleDir, { recursive: true, force: true }).catch(() => {});
-    return true;
+    return evictStaleLockDir(lockDir, ownerPath);
   }
   const freshStat = await stat(lockDir).catch(() => undefined);
   if (!freshStat || Date.now() - freshStat.mtimeMs <= ORPHAN_LOCK_WITHOUT_OWNER_MS) return false;
-  await rm(ownerPath, { force: true }).catch(() => {});
-  const staleDir = `${lockDir}.stale-${randomUUID()}`;
-  await rename(lockDir, staleDir).catch(() => {});
-  await rm(staleDir, { recursive: true, force: true }).catch(() => {});
-  return true;
+  return evictStaleLockDir(lockDir, ownerPath);
 }
 
 /** Reap a proper-lockfile directory immediately under a transition guard when its owner PID/birth is dead,
@@ -760,7 +763,7 @@ export async function stopForDesktopExit(configPath: string, deadline: number) {
   while (existsSync(join(dir, ".gateway-lifecycle.lock")) && Date.now() < waitUntil)
     await delay(20);
   const observed = await gatewayState(path);
-  if (observed && (observed.config_path !== path || observed.desktop_managed === false ||
+  if (observed && ((process.platform === "win32" ? observed.config_path.toLowerCase() !== path.toLowerCase() : observed.config_path !== path) || observed.desktop_managed === false ||
       !Number.isSafeInteger(observed.pid) || observed.pid <= 1 || !observed.process_start))
     throw new Error("Refusing to stop a foreign gateway");
   if (process.platform === "win32") {
@@ -874,7 +877,7 @@ export async function manageGateway(
       await unload(path);
       const state = await ownedState(path, undefined, { cleanupStaleMismatch: true });
       if (process.platform === "win32") {
-        await windowsHost("stop", {config:path, pid:String(state?.pid ?? 0), birth:state?.process_start ?? ""});
+        await windowsHost("stop", {config:path, pid:String(state?.pid ?? 0), birth:state?.process_start ?? ""}, {timeoutMs: windowsStopTimeoutMs(grace)});
         await rm(statePath(path), { force: true });
         return;
       }

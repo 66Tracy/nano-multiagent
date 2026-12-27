@@ -910,15 +910,33 @@ private struct RootTabs: View {
                         if let cid = banner.conversationID,
                            let conversation = chat.inbox.conversations.first(where: { $0.id == cid }) {
                             AvatarView(id: .conversation(conversation, selfID: user.id), size: 32)
-                            Text(conversation.title)
-                                .font(.callout.weight(.semibold))
-                                .foregroundStyle(NanoTheme.ink)
-                                .lineLimit(1)
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(conversation.title)
+                                    .font(.callout.weight(.semibold))
+                                    .foregroundStyle(NanoTheme.ink)
+                                    .lineLimit(1)
+                                if let threadTitle = banner.threadTitle, !threadTitle.isEmpty {
+                                    Text(threadTitle)
+                                        .font(.caption.weight(.medium))
+                                        .foregroundStyle(NanoTheme.ink.opacity(0.82))
+                                        .lineLimit(1)
+                                        .accessibilityIdentifier("chat.banner.threadTitle")
+                                }
+                            }
                         } else if let title = banner.fallbackTitle, !title.isEmpty {
-                            Text(title)
-                                .font(.callout.weight(.semibold))
-                                .foregroundStyle(NanoTheme.ink)
-                                .lineLimit(1)
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(title)
+                                    .font(.callout.weight(.semibold))
+                                    .foregroundStyle(NanoTheme.ink)
+                                    .lineLimit(1)
+                                if let threadTitle = banner.threadTitle, !threadTitle.isEmpty {
+                                    Text(threadTitle)
+                                        .font(.caption.weight(.medium))
+                                        .foregroundStyle(NanoTheme.ink.opacity(0.82))
+                                        .lineLimit(1)
+                                        .accessibilityIdentifier("chat.banner.threadTitle")
+                                }
+                            }
                         }
                         Text(banner.summaryLabel)
                             .font(.caption)

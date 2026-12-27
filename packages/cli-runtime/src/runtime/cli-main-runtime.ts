@@ -29,7 +29,7 @@ import {
 } from '../knowledge/dreaming-schedule.js';
 import { initializeRoleDocument, roleDocument } from '../knowledge/role-document.js';
 import { acknowledged, type CliProcess } from '../drivers/cli-process.js';
-import { cliSignature } from '../drivers/signature.js';
+import { cliOneshotText, cliSignature } from '../drivers/signature.js';
 import { openCliWorker, type CliEndState } from '../drivers/drivers.js';
 import { classifyCliError, isCliSessionLostError } from '../drivers/error-classification.js';
 import { isNativeSubagentToolName } from '../drivers/auth-probe.js';
@@ -1232,6 +1232,17 @@ export class CliMainRuntime {
           String(params.data), this.resolveAcpLaunch(cfg.mainRuntime), this.options.executableOverrides?.[cfg.mainRuntime]);
       }
 
+      case 'runtime.oneshot_text': {
+        const cfg = this.agents.get(String(params.agentId));
+        if (!cfg || cfg.revision !== params.revision ||
+            this.disabledAgents.has(cfg.agentId) || !isExternalCliMainRuntime(cfg.mainRuntime)) throw new Error('Oneshot text unavailable');
+        const rawTimeout = typeof params.timeoutMs === 'number' && Number.isFinite(params.timeoutMs)
+          ? Math.min(55_000, Math.max(5_000, Math.trunc(params.timeoutMs)))
+          : 45_000;
+        return cliOneshotText(cfg.mainRuntime, cfg.model === cfg.mainRuntime ? '' : cfg.model, String(params.system),
+          String(params.data), this.resolveAcpLaunch(cfg.mainRuntime), this.options.executableOverrides?.[cfg.mainRuntime], rawTimeout);
+      }
+
       case 'configuration.role': {
         const agentId = String(params.agentId);
         const agentHome = typeof params.agentHome === 'string' && params.agentHome
@@ -1478,7 +1489,7 @@ export class CliMainRuntime {
             join('downloads', 'inbox'),
             'proactive',
           ]) {
-            rmSync(join(agentHome, rel), { recursive: true, force: true });
+            rmSync(join(agentHome, rel), { recursive: true, force: true, maxRetries: 6, retryDelay: 50 });
           }
         }
         return { purged: true, sessionIds: [...known] };

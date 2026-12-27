@@ -13,6 +13,7 @@ using System.Threading;
 using System.Web.Script.Serialization;
 
 internal static class WindowsJobRunner {
+    private const uint JOB_OBJECT_LIMIT_BREAKAWAY_OK = 0x0800;
     private const uint JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x2000;
     private const uint STARTF_USESTDHANDLES = 0x00000100;
     private const uint CREATE_SUSPENDED = 0x00000004;
@@ -75,12 +76,13 @@ internal static class WindowsJobRunner {
                 }
             }
 
-            // Create a non-inheritable Job Object with KILL_ON_JOB_CLOSE and NO breakaway allowance.
+            // Create a non-inheritable Job Object with KILL_ON_JOB_CLOSE | BREAKAWAY_OK
+            // (matching Orca/Codex: normal tools/MCPs stay contained, while explicit detached GUI/installers may break away).
             hJob = CreateJobObject(IntPtr.Zero, null);
             Check(hJob != IntPtr.Zero, "CreateJobObject");
 
             var limits = new ExtendedLimits();
-            limits.Basic.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+            limits.Basic.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_BREAKAWAY_OK;
             Check(SetInformationJobObject(hJob, 9, ref limits, Marshal.SizeOf(limits)), "SetInformationJobObject");
 
             var startup = new Startup();
@@ -139,6 +141,12 @@ internal static class WindowsJobRunner {
                     if (!GetExitCodeProcess(hChildProcess, out exitCode)) {
                         exitCode = 1;
                     }
+                    if (exitCode == 0) {
+                        // Mirror Orca releaseJob() & macOS/Linux normal exit: do not kill apps/services
+                        // intentionally launched by a cleanly-finishing CLI.
+                        ReleaseJob(hJob);
+                        return 0;
+                    }
                     TerminateAndDrainJob(hJob, exitCode, JOB_DRAIN_TIMEOUT_MS);
                     return unchecked((int)exitCode);
                 }
@@ -148,6 +156,10 @@ internal static class WindowsJobRunner {
             } else {
                 uint waited = WaitForSingleObject(hChildProcess, INFINITE);
                 if (waited == WAIT_OBJECT_0 && GetExitCodeProcess(hChildProcess, out exitCode)) {
+                    if (exitCode == 0) {
+                        ReleaseJob(hJob);
+                        return 0;
+                    }
                     TerminateAndDrainJob(hJob, exitCode, JOB_DRAIN_TIMEOUT_MS);
                     return unchecked((int)exitCode);
                 }
@@ -207,6 +219,16 @@ internal static class WindowsJobRunner {
         }
         creationTime = unchecked((ulong)created);
         return true;
+    }
+
+    private static void ReleaseJob(IntPtr hJob) {
+        try {
+            var limits = new ExtendedLimits();
+            limits.Basic.LimitFlags = JOB_OBJECT_LIMIT_BREAKAWAY_OK;
+            SetInformationJobObject(hJob, 9, ref limits, Marshal.SizeOf(limits));
+        } catch {
+            // Best-effort release on clean exit; avoids killing intentionally opened apps/services.
+        }
     }
 
     private static void TerminateAndDrainJob(IntPtr hJob, uint exitCode, int maxWaitMs) {

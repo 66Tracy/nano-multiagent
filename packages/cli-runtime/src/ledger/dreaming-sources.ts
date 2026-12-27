@@ -54,7 +54,7 @@ function textOf(content: unknown): string {
   return content.filter(part => part?.type === 'text' && typeof part.text === 'string').map(part => part.text).join('\n');
 }
 
-function summarizeAttachments(args: Row): string {
+export function summarizeAttachments(args: Row): string {
   const candidates: unknown[] = [];
   for (const field of ['attachments', 'files', 'images'] as const) {
     const value = args[field];
@@ -62,14 +62,14 @@ function summarizeAttachments(args: Row): string {
   }
   if (!candidates.length) return '';
   const labels = candidates.slice(0, 12).map((item, idx) => {
-    if (typeof item === 'string') return item.split('/').pop() || `attachment-${idx + 1}`;
+    if (typeof item === 'string') return item.split(/[/\\]/).pop() || `attachment-${idx + 1}`;
     const rec = record(item);
     const name = typeof rec.name === 'string' && rec.name.trim()
       ? rec.name.trim()
       : typeof rec.filename === 'string' && rec.filename.trim()
         ? rec.filename.trim()
         : typeof rec.path === 'string' && rec.path.trim()
-          ? rec.path.trim().split('/').pop() || `attachment-${idx + 1}`
+          ? rec.path.trim().split(/[/\\]/).pop() || `attachment-${idx + 1}`
           : `attachment-${idx + 1}`;
     const mime = typeof rec.mime_type === 'string'
       ? rec.mime_type

@@ -95,8 +95,8 @@ pub use host_control::handle_deep_link_url;
 pub(crate) use identity::verify_capability_guard;
 pub(crate) use local_bridge::{ping_local_bridge_with_timeout, ping_local_bridge};
 pub(crate) use node_lifecycle::{
-    stop_managed_node_for_storage_key_async, stop_solo_node_only, register_login,
-    set_managed_login,
+    register_login, set_managed_login, should_supervise_workspace_now,
+    stop_managed_node_for_storage_key_async, stop_solo_node_only,
 };
 pub use server_switch::apply_server_switch;
 pub use sessions::refresh_stored_session_serialized;

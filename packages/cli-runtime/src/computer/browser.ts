@@ -98,8 +98,24 @@ exports.default=async ({page})=>{
       const known=byPage.get(p);
       return known ? {...known,url:p.url()} : null;
     });
-    fs.writeFileSync(file+'.tmp',JSON.stringify(tabs),{mode:0o600});
-    fs.renameSync(file+'.tmp',file);
+    const tmp=file+'.'+process.pid+'.'+randomUUID()+'.tmp';
+    try{
+      fs.writeFileSync(tmp,JSON.stringify(tabs),{mode:0o600});
+      for(let attempt=0;;attempt++){
+        try{
+          fs.renameSync(tmp,file);
+          break;
+        }catch(err){
+          const code=err&&err.code;
+          if(process.platform!=='win32'||attempt>=5||(code!=='EPERM'&&code!=='EBUSY'&&code!=='EACCES')) throw err;
+          Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,15*(attempt+1));
+        }
+      }
+    }catch{
+      // Never crash Playwright's MCP server on transient concurrent tabs.json reads on Windows.
+    }finally{
+      try{fs.rmSync(tmp,{force:true});}catch{}
+    }
   };
   page.on('framenavigated',frame=>{if(frame===page.mainFrame()){++state.revision;publish();}});
   page.on('close',publish);
@@ -258,7 +274,8 @@ export class BrowserBackend implements ComputerBackend {
     const privateFile = process.env.NANO_BROWSER_PAIRING_FILE;
     if (privateFile) {
       const privateDir = await realpath(dirname(privateFile)).catch(() => dirname(privateFile));
-      if (target === privateDir || target.startsWith(privateDir + sep))
+      const norm = (p: string) => (process.platform === 'win32' ? p.toLowerCase() : p);
+      if (norm(target) === norm(privateDir) || norm(target).startsWith(norm(privateDir) + sep))
         throw new Error('Node-private browser data cannot be uploaded.');
     }
     const rel = relative(root, target);

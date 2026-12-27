@@ -13,9 +13,10 @@
 
 ### 目标（In Scope）
 1. 在 `packaging/windows-host/WindowsJobRunner.cs` 提供零第三方依赖的极简 Windows Job Object 包装器（使用 Windows 内置 `.NET Framework 4.x csc.exe` 编译为 `WindowsJobRunner.exe`）。
-2. 在 `packages/cli-runtime` 中封装 `WindowsJobRunner.exe` 解析与启动契约，使 Windows 上经 `CliProcess` 启动的外部 CLI Worker 默认在 `CREATE_SUSPENDED` 阶段即被挂入独立 `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` Job Object（禁止 breakaway）。
-3. 覆盖全部 3 类终止路径：
-   - 外部 CLI 主进程正常/异常退出 → `WindowsJobRunner.exe` 立即调用 `TerminateJobObject` 清空所有存活孤儿孙进程，并以主进程真实退出码退出；
+2. 在 `packages/cli-runtime` 中封装 `WindowsJobRunner.exe` 解析与启动契约，使 Windows 上经 `CliProcess` 启动的外部 CLI Worker 默认在 `CREATE_SUSPENDED` 阶段即被挂入独立 `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_BREAKAWAY_OK` Job Object（对齐 Orca / Codex：普通子进程与 MCP 留在 Job 内，显式以 `CREATE_BREAKAWAY_FROM_JOB` 启动的独立桌面应用/安装器可正常脱离）。
+3. 区分正常退出与异常/强制终止路径（对齐 Orca `release()` 与 macOS/Linux 语义）：
+   - 外部 CLI **正常退出（`exitCode == 0`）** → `WindowsJobRunner.exe` 清除 `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` 后安全释放 Job，不误杀用户让 CLI 打开的应用或后台预览服务；
+   - 外部 CLI **异常退出（`exitCode != 0`）** → `WindowsJobRunner.exe` 立即调用 `TerminateJobObject` 清空所有存活孤儿孙进程，并以主进程真实退出码退出；
    - `CliProcess.close()` / 超时 / 取消终止 → 终止 `WindowsJobRunner.exe`（及 `taskkill /t /f`），内核通过 `KILL_ON_JOB_CLOSE` 立即清空整棵进程树；
    - 宿主 Node 进程崩溃/被强杀 → `WindowsJobRunner.exe` 监听父进程句柄信号并立即调用 `TerminateJobObject` 清空整棵进程树后自退。
 4. 将 `WindowsJobRunner.exe` 纳入 Windows CI、独立 Windows 安装包（`build-windows-installer.ps1` / `build-windows-archives.py`）和 Windows 桌面端安装包（`build-desktop-windows.ps1` / `build-desktop-archives.py`）编译与归档流水线。
@@ -33,9 +34,11 @@
   - THEN `CliProcess` 通过 `WindowsJobRunner.exe` 启动目标进程，后者以 `CREATE_SUSPENDED` 创建并在 `ResumeThread` 之前调用 `AssignProcessToJobObject` 挂入 `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` Job Object；标准输入/输出/错误句柄直通继承，目标进程环境变量中不包含 `NANO_JOB_RUNNER_SPEC` 内部传递变量。
 
 ### Requirement 2：主进程退出、主动关闭与宿主崩溃三类场景彻底清扫孤儿孙进程
-- **Scenario 2.1（主 CLI 先退出但孙进程仍存活）**：
-  - WHEN 被包裹的外部 CLI 启动了一个独立后台孙进程随后主 CLI 退出
-  - THEN `WindowsJobRunner.exe` 捕获主 CLI 退出码后立即调用 `TerminateJobObject` 终止所有存活孙进程，并以主 CLI 的真实退出码退出，不留下任何孤儿孙进程或挂起 stdio 管道。
+- **Scenario 2.1（主 CLI 异常退出清扫孤儿孙；正常退出 0 安全释放不误杀）**：
+  - WHEN 被包裹的外部 CLI 启动了一个后台孙进程随后主 CLI 以非零退出码异常退出
+  - THEN `WindowsJobRunner.exe` 捕获主 CLI 退出码后立即调用 `TerminateJobObject` 终止所有存活孙进程，并以主 CLI 的真实退出码退出，不留下任何孤儿孙进程或挂起 stdio 管道；
+  - WHEN 主 CLI 以退出码 `0` 正常完成退出
+  - THEN `WindowsJobRunner.exe` 清除 `KILL_ON_JOB_CLOSE` 后释放 Job 并返回 `0`，不误杀用户主动让 CLI 打开的应用或服务（与 Orca `release()` 及 macOS/Linux 语义一致）。
 - **Scenario 2.2（`CliProcess.close()` 主动关闭或超时）**：
   - WHEN `CliProcess.close()` 在外部 CLI 仍在运行（或刚退出瞬间）触发终止
   - THEN `WindowsJobRunner.exe` 被终止并触发 `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`，整个 Job 内所有子孙进程被 OS 内核清空。

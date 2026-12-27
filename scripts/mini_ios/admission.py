@@ -81,6 +81,15 @@ def resources():
     return internal, external, pressure.strip() == b"1"
 
 
+def can_pair(active, lane):
+    """Two independent slots, at least one Desktop. Archive always runs alone."""
+    return (
+        len(active) == 1
+        and lane not in active
+        and set(active) | {lane} <= {"ios", "desktop", "desktop2"}
+    )
+
+
 class Guard:
     """Serialize admissions and renew leases independently from network polling."""
 
@@ -107,10 +116,10 @@ class Guard:
         # advertising ready. Neither half of a pair may build on internal storage.
         try:
             uuid = (self.root / "volume-uuid").read_text().strip().upper()
-            if (
-                not uuid
-                or (self.roots["desktop"] / "volume-uuid").read_text().strip().upper()
-                != uuid
+            if not uuid or any(
+                (root / "volume-uuid").read_text().strip().upper() != uuid
+                for lane, root in self.roots.items()
+                if lane in ("desktop", "desktop2")
             ):
                 return False
         except OSError:
@@ -138,12 +147,11 @@ class Guard:
 
     def begin(self, task, nonce):
         with self.lock:
-            if self.paused():
+            if self.paused() or task not in self.roots:
                 return False
             if self.live:
                 if (
-                    set(self.live) | {task} != {"ios", "desktop"}
-                    or len(self.live) != 1
+                    not can_pair(self.live, task)
                     or self.stopped(next(iter(self.live)))
                     or not self.dual_ok()
                 ):
