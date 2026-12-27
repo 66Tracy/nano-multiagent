@@ -75,6 +75,9 @@
     - 显式收窄既有末条不可用态子句的适用范围：原「若找不到命令、握手失败、超时或未登录，则标记不可用（`ready_for_main = false`）并在常规快照中保留分类原因与终端登录引导」仅适用于 `skip_probe: true` 草稿暂存以及后续刷新/运行时探测，不适用于非草稿保存期探测失败（后者直接拒写返 422）。
     - 保留既有 `env_keys`、三态密文、`available_modes`/`default_mode`、只读 `probe`、草稿 `skip_probe: true` 与 PA 禁 `skip_probe` 规则不变。
 
+- `docs/specs/im/personal-agent.md`（锚点：`#### Scenario: 按主人原始指令执行节点日常运维修改`）：同步将 PA `upsert_acp_worker` 的“始终执行实时探活”更新为沿用节点先探后写（失败返 `422 acp_worker_probe_failed` 不写盘、工具错误码 `acp_worker_probe_failed`）与仅改名/仅禁用免探，保留禁止 `skip_probe` 规则。
+- `docs/specs/im/agents-nodes.md`（锚点：`#### Scenario: Web 节点详情抽屉与首次引导在线新增、编辑与删除本地自定义 ACP 引擎`）：同步更新弹窗在 422 探活失败时的无损留页保表单、错误横幅清除、Step 2 草稿兜底与仅改名（含离线/草稿态）顺滑关闭契约。
+
 ## 本次审查安排
 
 | 审查编组 | 必须回答的问题 / 对应目标 | 能力与使用阶段 | 证据方法、范围与共享定位 |
