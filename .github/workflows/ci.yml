@@ -226,7 +226,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 2
+          fetch-depth: 0
 
       - uses: actions/setup-python@v5
         with:
@@ -261,6 +261,9 @@ jobs:
       - name: Check generated native and desktop client contracts
         run: pnpm check:client-contracts
       - name: Check same-revision cross-boundary contracts
+        env:
+          NANO_CONTRACT_BASE_REF: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.merge_group.base_sha || '' }}
+          NANO_CONTRACT_HEAD_REF: HEAD
         run: pnpm inventory:contracts
       - name: Exercise the critical Python client against the built IM service
         run: node tests/integration/critical-im-client.mjs
@@ -725,9 +728,6 @@ jobs:
         run: |
           $env:CREWDEN_TEST_UNC_PARENT = '\\127.0.0.1\' + $env:RUNNER_TEMP.Replace(':', '$')
           pnpm exec vitest run apps/node/tests/desktop-local-admin.test.ts -t 'resolves workspace file URLs'
-      - name: Exercise desktop-discovered CLI workers
-        if: runner.os == 'Windows' && needs.changes.outputs.package_node != 'true'
-        run: node --test tests/integration/windows-worker-launch.test.mjs
       - name: Exercise Windows update publication, workspace recovery and plugin paths
         if: runner.os == 'Windows' && needs.changes.outputs.package_node != 'true'
         run: >-
@@ -754,15 +754,27 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           Copy-Item packaging/windows-host/GatewayHost.exe.config apps/node/lib/GatewayHost.exe.config -Force
           Copy-Item packaging/desktop/windows/DesktopGatewayHost.exe.config apps/node/lib/DesktopGatewayHost.exe.config -Force
-      - name: Exercise the two compiled Windows helpers
+          $jobRefs = @('/nologo', '/platform:x64', '/optimize+', '/codepage:65001', '/target:exe', '/r:System.Web.Extensions.dll')
+          New-Item -ItemType Directory -Force packages\cli-runtime\lib | Out-Null
+          & $csc @jobRefs /out:packages\cli-runtime\lib\WindowsJobRunner.exe packaging\windows-host\WindowsJobRunner.cs
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Exercise the compiled Windows helpers and Job Object orphan cleanup
         if: runner.os == 'Windows'
-        run: node --test apps/node/tests/windows-host-wire.test.mjs
+        run: |
+          node --test apps/node/tests/windows-host-wire.test.mjs
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node --test tests/integration/windows-job-runner.test.mjs
+      - name: Exercise desktop-discovered CLI workers
+        if: runner.os == 'Windows' && needs.changes.outputs.package_node != 'true'
+        run: node --test tests/integration/windows-worker-launch.test.mjs
       - name: Exercise native Windows host lifecycle outside installer jobs
         if: runner.os == 'Windows' && (needs.changes.outputs.package_node != 'true' || needs.changes.outputs.package_win != 'true')
         run: |
           New-Item -ItemType Directory -Force dist/windows-build,dist/desktop-windows-build | Out-Null
           Copy-Item apps/node/lib/GatewayHost.exe,apps/node/lib/GatewayHost.exe.config dist/windows-build/
           Copy-Item apps/node/lib/DesktopGatewayHost.exe,apps/node/lib/DesktopGatewayHost.exe.config dist/desktop-windows-build/
+          Copy-Item packages/cli-runtime/lib/WindowsJobRunner.exe dist/windows-build/
+          Copy-Item packages/cli-runtime/lib/WindowsJobRunner.exe dist/desktop-windows-build/
           if ('${{ needs.changes.outputs.package_node }}' -ne 'true') {
             node --test apps/node/tests/windows-host.test.mjs
             if ($LASTEXITCODE) { exit $LASTEXITCODE }

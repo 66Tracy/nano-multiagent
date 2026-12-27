@@ -19,7 +19,12 @@ Checked $csc ($ref + @('/target:winexe',"/out:$build\Crewden.exe") + $launcher)
 Copy-Item packaging/windows/Crewden.exe.config $build -Force
 Checked $csc ($ref + @('/target:winexe',"/out:$build\GatewayHost.exe",'packaging\windows-host\GatewayHost.cs', 'packaging\windows-host\WindowsHostContract.generated.cs'))
 Copy-Item packaging/windows-host/GatewayHost.exe.config $build -Force
+$jobRunnerRef = @('/nologo','/platform:x64','/optimize+','/codepage:65001','/target:exe','/r:System.Web.Extensions.dll')
+New-Item -ItemType Directory -Force 'packages\cli-runtime\lib' | Out-Null
+Checked $csc ($jobRunnerRef + @("/out:$build\WindowsJobRunner.exe",'packaging\windows-host\WindowsJobRunner.cs'))
+Copy-Item "$build\WindowsJobRunner.exe" 'packages\cli-runtime\lib\WindowsJobRunner.exe' -Force
 Checked 'node' @('--test','apps/node/tests/windows-host.test.mjs')
+Checked 'node' @('--test','tests/integration/windows-job-runner.test.mjs')
 $iscc = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6/ISCC.exe'
 if (!(Test-Path $iscc)) {
     $iscc = Join-Path $env:LOCALAPPDATA 'Programs/Inno Setup 6/ISCC.exe'

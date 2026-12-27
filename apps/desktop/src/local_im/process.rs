@@ -5,6 +5,7 @@ use crate::local_node::{configure_hidden_command, resolve_windows_system_binary}
 use std::fs;
 #[cfg(any(windows, test))]
 use std::path::Path;
+#[cfg(not(target_os = "macos"))]
 use std::process::Command;
 use std::time::{Duration, Instant};
 
@@ -146,7 +147,65 @@ pub(super) fn matches_windows_solo_im_identity(
     false
 }
 
-pub(super) fn verify_solo_im_process_identity(info: &PersistedSoloImPid, paths: &DesktopPaths) -> bool {
+// macOS sandboxed workers cannot execute setuid /bin/ps. Read only the
+// target's argv, never matching the environment that can follow it.
+#[cfg(target_os = "macos")]
+fn mac_process_args(pid: u32) -> Option<Vec<u8>> {
+    let mut mib = [
+        libc::CTL_KERN,
+        libc::KERN_PROCARGS2,
+        i32::try_from(pid).ok()?,
+    ];
+    // SAFETY: sysconf takes a constant. sysctl receives the exact writable
+    // buffer lengths and a null new-value pointer for a read-only query.
+    let mut size = usize::try_from(unsafe { libc::sysconf(libc::_SC_ARG_MAX) }).ok()?;
+    let mut data = vec![0u8; size];
+    let status = unsafe {
+        libc::sysctl(
+            mib.as_mut_ptr(),
+            mib.len() as u32,
+            data.as_mut_ptr().cast(),
+            &mut size,
+            std::ptr::null_mut(),
+            0,
+        )
+    };
+    if status != 0 {
+        return None;
+    }
+    parse_mac_args(data.get(..size)?)
+}
+
+#[cfg(target_os = "macos")]
+fn parse_mac_args(data: &[u8]) -> Option<Vec<u8>> {
+    // KERN_PROCARGS2 returns argc, the executable path, padding, then argv.
+    let argc = i32::from_ne_bytes(data.get(..4)?.try_into().ok()?);
+    let path = data.get(4..)?;
+    let padding = &path[path.iter().position(|&b| b == 0)?..];
+    let args = &padding[padding.iter().position(|&b| b != 0)?..];
+    let end = args
+        .iter()
+        .enumerate()
+        .filter(|(_, b)| **b == 0)
+        .nth(usize::try_from(argc).ok()?.checked_sub(1)?)?
+        .0;
+    Some(args[..end].to_vec())
+}
+
+#[cfg(all(test, target_os = "macos"))]
+#[test]
+fn mac_args_exclude_executable_and_environment_and_reject_truncation() {
+    let mut data = 3i32.to_ne_bytes().to_vec();
+    data.extend_from_slice(b"/im-server/node\0\0node\0\0script.js\0KEY=im-server\0");
+    assert_eq!(parse_mac_args(&data).unwrap(), b"node\0\0script.js");
+    assert!(parse_mac_args(b"").is_none());
+    assert!(parse_mac_args(&data[..data.len() - b"\0KEY=im-server\0".len()]).is_none());
+}
+
+pub(super) fn verify_solo_im_process_identity(
+    info: &PersistedSoloImPid,
+    paths: &DesktopPaths,
+) -> bool {
     let pid = info.pid;
     if pid == 0 || pid == std::process::id() {
         return false;
@@ -155,16 +214,24 @@ pub(super) fn verify_solo_im_process_identity(info: &PersistedSoloImPid, paths: 
     {
         let _ = paths;
         let entry_path = info.entry_path.as_str();
-        let Ok(out) = Command::new("/bin/ps")
-            .args(["-p", &pid.to_string(), "-o", "command="])
-            .output()
-        else {
+        #[cfg(target_os = "macos")]
+        let Some(args) = mac_process_args(pid) else {
             return false;
         };
-        if !out.status.success() {
-            return false;
-        }
-        let cmdline = String::from_utf8_lossy(&out.stdout);
+        #[cfg(not(target_os = "macos"))]
+        let args = {
+            let Ok(out) = Command::new("/bin/ps")
+                .args(["-p", &pid.to_string(), "-o", "command="])
+                .output()
+            else {
+                return false;
+            };
+            if !out.status.success() {
+                return false;
+            }
+            out.stdout
+        };
+        let cmdline = String::from_utf8_lossy(&args);
         cmdline.contains("im-server") || (!entry_path.is_empty() && cmdline.contains(entry_path))
     }
     #[cfg(windows)]

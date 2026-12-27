@@ -1,6 +1,8 @@
+import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync } from 'node:fs';
-import { dirname, resolve } from 'node:path';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import ts from 'typescript';
 import { z } from 'zod';
 import {
@@ -31,6 +33,29 @@ export interface DesktopShellProtocolSpec {
   platforms: Record<DesktopShellPlatform, { shell_protocol: number }>;
   optional_capabilities: Record<string, DesktopOptionalCapabilitySpec>;
   contract_fingerprint: string;
+}
+
+export interface DesktopShellContractSurface {
+  desktopHttp: Record<string, unknown>;
+  desktopHttpBodies: {
+    bodies: Record<string, string>;
+    referencedTypes: Record<string, string>;
+  };
+  desktopQueries: Record<string, unknown>;
+  desktopHistorySocket: Record<string, unknown>;
+  desktopBoot: Record<string, unknown>;
+  desktopWindowBridge: Record<string, unknown>;
+}
+
+/** Normalize a declaration path inside `contractsSrcDir` to an OS-independent POSIX contract key. */
+export function toContractRelativeKey(contractsSrcDir: string, declFile: string, declName: string): string {
+  const normRoot = contractsSrcDir.replaceAll('\\', '/').replace(/\/+$/, '');
+  const normFile = declFile.replaceAll('\\', '/');
+  const prefix = `${normRoot}/`;
+  const rel = normFile.startsWith(prefix)
+    ? normFile.slice(prefix.length)
+    : relative(contractsSrcDir, declFile).replaceAll('\\', '/');
+  return `${rel}#${declName}`;
 }
 
 /** Read the single-source Desktop shell protocol specification via fs (without requiring resolveJsonModule). */
@@ -69,14 +94,18 @@ function serializeZodSchema(schema: z.ZodType, customMarker?: string): unknown {
  * edits never trigger false positives while any request field addition, removal, rename,
  * or schema change deterministically alters the fingerprint.
  */
-export function extractDesktopHttpBodiesContract(root: string): Record<string, unknown> {
+export function extractDesktopHttpBodiesContract(root: string): {
+  bodies: Record<string, string>;
+  referencedTypes: Record<string, string>;
+} {
   const contractsSrcDir = resolve(root, 'packages/product-contracts/src');
   const entryPath = resolve(contractsSrcDir, 'desktop-http.ts');
   const printer = ts.createPrinter({ removeComments: true, newLine: ts.NewLineKind.LineFeed });
   const parsedFiles = new Map<string, ts.SourceFile>();
 
   const loadFile = (absPath: string): ts.SourceFile | null => {
-    if (!absPath.startsWith(contractsSrcDir) || !existsSync(absPath)) return null;
+    const rel = relative(contractsSrcDir, absPath);
+    if (!rel || rel.startsWith('..') || isAbsolute(rel) || !existsSync(absPath)) return null;
     const cached = parsedFiles.get(absPath);
     if (cached) return cached;
     const sf = ts.createSourceFile(absPath, readFileSync(absPath, 'utf8'), ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
@@ -202,7 +231,7 @@ export function extractDesktopHttpBodiesContract(root: string): Record<string, u
   const visited = new Set<string>();
 
   const recordDecl = (decl: DeclInfo, sf: ts.SourceFile) => {
-    const key = `${decl.file.slice(contractsSrcDir.length + 1)}#${decl.name}`;
+    const key = toContractRelativeKey(contractsSrcDir, decl.file, decl.name);
     if (visited.has(key)) return;
     visited.add(key);
     referencedTypes[key] = normalizeText(decl.node, sf);
@@ -255,16 +284,31 @@ export function extractDesktopHttpBodiesContract(root: string): Record<string, u
     }
   }
 
-  return canonicalizeJson({ bodies, referencedTypes }) as Record<string, unknown>;
+  return canonicalizeJson({ bodies, referencedTypes }) as {
+    bodies: Record<string, string>;
+    referencedTypes: Record<string, string>;
+  };
 }
 
-/** Compute the canonical Desktop Shell ↔ UI contract surface and its SHA-256 fingerprint. */
-export function computeDesktopShellContractFingerprint(root: string): {
-  fingerprint: string;
-  surface: Record<string, unknown>;
-} {
+interface DesktopContractModules {
+  desktopHttp: Record<string, unknown>;
+  desktopQueries: Record<string, { required: readonly string[]; optional: readonly string[] }>;
+  desktopHistorySocketRequest: z.ZodType;
+  desktopHistorySocketReply: z.ZodType;
+  desktopBootGlobal: unknown;
+  desktopBootPayload: z.ZodType;
+  desktopShellReady: unknown;
+  desktopWindowEvents: unknown;
+  desktopNavigation: z.ZodType;
+}
+
+/** Build the canonical Desktop Shell ↔ UI contract surface and SHA-256 fingerprint from contract modules. */
+export function buildDesktopShellContractSurface(
+  modules: DesktopContractModules,
+  bodiesContract: { bodies: Record<string, string>; referencedTypes: Record<string, string> },
+): { fingerprint: string; surface: DesktopShellContractSurface } {
   const httpRoutes: Record<string, unknown> = {};
-  for (const [op, route] of Object.entries(desktopHttp)) {
+  for (const [op, route] of Object.entries(modules.desktopHttp)) {
     const r = route as {
       method: string;
       path: string;
@@ -286,7 +330,7 @@ export function computeDesktopShellContractFingerprint(root: string): {
   }
 
   const queries: Record<string, unknown> = {};
-  for (const [op, q] of Object.entries(desktopQueries)) {
+  for (const [op, q] of Object.entries(modules.desktopQueries)) {
     queries[op] = {
       required: [...q.required].sort(),
       optional: [...q.optional].sort(),
@@ -295,25 +339,46 @@ export function computeDesktopShellContractFingerprint(root: string): {
 
   const surface = canonicalizeJson({
     desktopHttp: httpRoutes,
-    desktopHttpBodies: extractDesktopHttpBodiesContract(root),
+    desktopHttpBodies: bodiesContract,
     desktopQueries: queries,
     desktopHistorySocket: {
-      request: serializeZodSchema(desktopHistorySocketRequest),
-      reply: serializeZodSchema(desktopHistorySocketReply),
+      request: serializeZodSchema(modules.desktopHistorySocketRequest),
+      reply: serializeZodSchema(modules.desktopHistorySocketReply),
     },
     desktopBoot: {
-      global: desktopBootGlobal,
-      payload: serializeZodSchema(desktopBootPayload),
+      global: modules.desktopBootGlobal,
+      payload: serializeZodSchema(modules.desktopBootPayload),
     },
     desktopWindowBridge: {
-      shellReady: desktopShellReady,
-      events: desktopWindowEvents,
-      navigation: serializeZodSchema(desktopNavigation),
+      shellReady: modules.desktopShellReady,
+      events: modules.desktopWindowEvents,
+      navigation: serializeZodSchema(modules.desktopNavigation),
     },
-  }) as Record<string, unknown>;
+  }) as DesktopShellContractSurface;
 
   const fingerprint = createHash('sha256').update(JSON.stringify(surface)).digest('hex');
   return { fingerprint, surface };
+}
+
+/** Compute the canonical Desktop Shell ↔ UI contract surface and its SHA-256 fingerprint. */
+export function computeDesktopShellContractFingerprint(root: string): {
+  fingerprint: string;
+  surface: DesktopShellContractSurface;
+} {
+  return buildDesktopShellContractSurface(
+    {
+      desktopHttp,
+      desktopQueries,
+      desktopHistorySocketRequest,
+      desktopHistorySocketReply,
+      desktopBootGlobal,
+      desktopBootPayload,
+      desktopShellReady,
+      desktopWindowEvents,
+      desktopNavigation,
+    },
+    extractDesktopHttpBodiesContract(root),
+  );
 }
 
 function isPositiveInt(value: unknown): value is number {
@@ -415,4 +480,371 @@ export function compareDesktopShellProtocol(
   }
 
   return errors;
+}
+
+/**
+ * Enforce backward-compatibility between a base Desktop shell contract and a candidate head.
+ *
+ * Prevents `--ack-shell-protocol` (or manual fingerprint edits) from silently masking breaking
+ * Desktop Shell ↔ UI changes without incrementing `platforms.<platform>.shell_protocol`.
+ */
+export function compareDesktopShellProtocolTransition(
+  baseSpec: DesktopShellProtocolSpec,
+  baseSurface: DesktopShellContractSurface,
+  headSpec: DesktopShellProtocolSpec,
+  headSurface: DesktopShellContractSurface,
+): string[] {
+  const errors: string[] = [];
+  const unbumpedPlatforms: DesktopShellPlatform[] = [];
+
+  for (const platform of DESKTOP_PLATFORMS) {
+    const baseVer = baseSpec.platforms?.[platform]?.shell_protocol;
+    const headVer = headSpec.platforms?.[platform]?.shell_protocol;
+    if (!isPositiveInt(baseVer)) {
+      errors.push(
+        `Base ${DESKTOP_SHELL_PROTOCOL_REL_PATH}: platforms.${platform}.shell_protocol must be a positive integer`,
+      );
+      continue;
+    }
+    if (!isPositiveInt(headVer)) {
+      errors.push(
+        `${DESKTOP_SHELL_PROTOCOL_REL_PATH}: platforms.${platform}.shell_protocol must be a positive integer`,
+      );
+      continue;
+    }
+    if (headVer < baseVer) {
+      errors.push(
+        `${DESKTOP_SHELL_PROTOCOL_REL_PATH}: platforms.${platform}.shell_protocol decreased from ${baseVer} to ${headVer}; shell_protocol must be monotonically non-decreasing`,
+      );
+    } else if (headVer === baseVer) {
+      unbumpedPlatforms.push(platform);
+    }
+  }
+
+  if (unbumpedPlatforms.length === 0) return errors;
+  if (JSON.stringify(baseSurface) === JSON.stringify(headSurface)) return errors;
+
+  const optionalOps = new Set<string>();
+  for (const cap of Object.values(headSpec.optional_capabilities ?? {})) {
+    if (!Array.isArray(cap.operations) || typeof cap.fallback !== 'string' || !cap.fallback.trim()) continue;
+    const validMins = DESKTOP_PLATFORMS.every((p) => {
+      const minVer = cap.min_shell_protocol?.[p];
+      const curVer = headSpec.platforms?.[p]?.shell_protocol;
+      return isPositiveInt(minVer) && isPositiveInt(curVer) && minVer <= curVer;
+    });
+    if (!validMins) continue;
+    for (const op of cap.operations) optionalOps.add(op);
+  }
+
+  const breakingReasons: string[] = [];
+
+  for (const section of ['desktopHistorySocket', 'desktopBoot', 'desktopWindowBridge'] as const) {
+    if (JSON.stringify(baseSurface[section]) !== JSON.stringify(headSurface[section])) {
+      breakingReasons.push(`${section} changed`);
+    }
+  }
+
+  const baseHttp = baseSurface.desktopHttp ?? {};
+  const headHttp = headSurface.desktopHttp ?? {};
+  for (const [op, baseRoute] of Object.entries(baseHttp)) {
+    if (!(op in headHttp)) {
+      breakingReasons.push(`removed desktopHttp operation "${op}"`);
+    } else if (JSON.stringify(baseRoute) !== JSON.stringify(headHttp[op])) {
+      breakingReasons.push(`modified desktopHttp operation "${op}"`);
+    }
+  }
+  const newlyAddedOptionalOps = new Set<string>();
+  for (const op of Object.keys(headHttp)) {
+    if (op in baseHttp) continue;
+    if (optionalOps.has(op)) {
+      newlyAddedOptionalOps.add(op);
+    } else {
+      breakingReasons.push(
+        `added non-optional desktopHttp operation "${op}" (register in optional_capabilities with fallback or bump shell_protocol)`,
+      );
+    }
+  }
+
+  const baseQueries = baseSurface.desktopQueries ?? {};
+  const headQueries = headSurface.desktopQueries ?? {};
+  for (const [op, baseQuery] of Object.entries(baseQueries)) {
+    if (!(op in headQueries) || JSON.stringify(baseQuery) !== JSON.stringify(headQueries[op])) {
+      breakingReasons.push(`modified or removed desktopQueries for "${op}"`);
+    }
+  }
+  for (const op of Object.keys(headQueries)) {
+    if (op in baseQueries) continue;
+    if (!newlyAddedOptionalOps.has(op)) {
+      breakingReasons.push(`added desktopQueries for existing or non-optional operation "${op}"`);
+    }
+  }
+
+  const baseBodies = baseSurface.desktopHttpBodies?.bodies ?? {};
+  const headBodies = headSurface.desktopHttpBodies?.bodies ?? {};
+  for (const [op, baseBody] of Object.entries(baseBodies)) {
+    if (!(op in headBodies) || baseBody !== headBodies[op]) {
+      breakingReasons.push(`modified or removed desktopHttp request body for "${op}"`);
+    }
+  }
+  for (const op of Object.keys(headBodies)) {
+    if (op in baseBodies) continue;
+    if (!newlyAddedOptionalOps.has(op)) {
+      breakingReasons.push(`added desktopHttp request body for existing or non-optional operation "${op}"`);
+    }
+  }
+
+  const baseRefs = baseSurface.desktopHttpBodies?.referencedTypes ?? {};
+  const headRefs = headSurface.desktopHttpBodies?.referencedTypes ?? {};
+  for (const [typeKey, baseDef] of Object.entries(baseRefs)) {
+    if (!(typeKey in headRefs) || baseDef !== headRefs[typeKey]) {
+      breakingReasons.push(`modified or removed referenced body contract type "${typeKey}"`);
+    }
+  }
+
+  if (breakingReasons.length > 0) {
+    errors.push(
+      `Desktop shell contract changed incompatibly without bumping shell_protocol for [${unbumpedPlatforms.join(', ')}]: ${breakingReasons.join('; ')}. ` +
+        `Bump platforms.<platform>.shell_protocol in ${DESKTOP_SHELL_PROTOCOL_REL_PATH} (or limit changes to additive optional_capabilities with fallback).`,
+    );
+  }
+
+  return errors;
+}
+
+const SHA40_RE = /^[0-9a-fA-F]{40}$/;
+
+/** Resolve the git base ref for PR/local Desktop shell protocol transition checks. */
+export function resolveContractBaseRef(
+  root: string,
+  argv: readonly string[] = process.argv,
+  env: NodeJS.ProcessEnv = process.env,
+  options?: { defaultToOriginDevelop?: boolean },
+): { baseRef: string | null; error?: string } {
+  let cliBaseRef: string | null = null;
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i]!;
+    if (arg === '--base-ref' && argv[i + 1]) {
+      cliBaseRef = argv[i + 1]!;
+      break;
+    }
+    if (arg.startsWith('--base-ref=')) {
+      cliBaseRef = arg.slice('--base-ref='.length);
+      break;
+    }
+  }
+  if (cliBaseRef) {
+    return { baseRef: cliBaseRef };
+  }
+
+  const manifestPath = (env.CHANGE_MANIFEST || env.NANO_CHANGE_MANIFEST || '').trim();
+  if (manifestPath) {
+    try {
+      const parsed = JSON.parse(readFileSync(manifestPath, 'utf8')) as {
+        base_sha?: unknown;
+        merge_base?: unknown;
+      };
+      if (typeof parsed.merge_base !== 'string' || !SHA40_RE.test(parsed.merge_base)) {
+        return { baseRef: null, error: `Invalid merge_base in change manifest ${manifestPath}` };
+      }
+      // On synthetic PR merge checkouts (HEAD = merge(base_sha, head_sha)), compare the checked-out
+      // working tree against merge-base(base_sha, HEAD) == base_sha so commits already on develop
+      // cannot mask an unbumped breaking change in the PR.
+      if (typeof parsed.base_sha === 'string' && SHA40_RE.test(parsed.base_sha)) {
+        try {
+          const checkedOutBase = execFileSync('git', ['merge-base', parsed.base_sha, 'HEAD'], {
+            cwd: root,
+            encoding: 'utf8',
+            stdio: ['ignore', 'pipe', 'pipe'],
+          }).trim();
+          if (checkedOutBase) return { baseRef: checkedOutBase };
+        } catch {
+          // Fall back to manifest merge_base if base_sha is unavailable in a shallow/isolated repo.
+        }
+      }
+      return { baseRef: parsed.merge_base };
+    } catch (error) {
+      return {
+        baseRef: null,
+        error: `Failed to read change manifest ${manifestPath}: ${error instanceof Error ? error.message : String(error)}`,
+      };
+    }
+  }
+
+  const envBaseRef = (env.NANO_CONTRACT_BASE_REF || '').trim();
+  if (envBaseRef) {
+    const headRef = (env.NANO_CONTRACT_HEAD_REF || 'HEAD').trim() || 'HEAD';
+    try {
+      const mergeBase = execFileSync('git', ['merge-base', envBaseRef, headRef], {
+        cwd: root,
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'pipe'],
+      }).trim();
+      if (mergeBase) return { baseRef: mergeBase };
+    } catch {
+      // Fall through to direct commit verification below.
+    }
+    return { baseRef: envBaseRef };
+  }
+
+  if (options?.defaultToOriginDevelop) {
+    try {
+      const mergeBase = execFileSync('git', ['merge-base', 'origin/develop', 'HEAD'], {
+        cwd: root,
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'pipe'],
+      }).trim();
+      if (mergeBase) return { baseRef: mergeBase };
+    } catch {
+      return { baseRef: null };
+    }
+  }
+
+  return { baseRef: null };
+}
+
+function extractGitTreeFiles(root: string, ref: string, paths: readonly string[], destDir: string): void {
+  const raw = execFileSync('git', ['ls-tree', '-r', '-z', ref, '--', ...paths], {
+    cwd: root,
+    encoding: 'utf8',
+    maxBuffer: 16 * 1024 * 1024,
+  });
+  for (const entry of raw.split('\0')) {
+    if (!entry) continue;
+    const tab = entry.indexOf('\t');
+    if (tab < 0) continue;
+    const meta = entry.slice(0, tab).split(' ');
+    const filePath = entry.slice(tab + 1);
+    const kind = meta[1];
+    const oid = meta[2];
+    if (kind !== 'blob' || !oid) continue;
+    const blob = execFileSync('git', ['cat-file', 'blob', oid], {
+      cwd: root,
+      maxBuffer: 16 * 1024 * 1024,
+    });
+    const outPath = resolve(destDir, filePath);
+    mkdirSync(dirname(outPath), { recursive: true });
+    writeFileSync(outPath, blob);
+  }
+}
+
+/**
+ * Compare the current Desktop shell protocol surface against a base git commit.
+ *
+ * Fast-paths when the contract fingerprint did not change and no platform decreased
+ * `shell_protocol`; otherwise materializes the base `packages/product-contracts/src`
+ * into an isolated temporary cache directory and enforces `compareDesktopShellProtocolTransition`.
+ */
+export async function compareDesktopShellProtocolBaseCompatibility(
+  root: string,
+  baseRef: string,
+  options?: {
+    specOverride?: DesktopShellProtocolSpec;
+  },
+): Promise<string[]> {
+  let resolvedCommit: string;
+  try {
+    resolvedCommit = execFileSync('git', ['rev-parse', '--verify', `${baseRef}^{commit}`], {
+      cwd: root,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+    }).trim();
+  } catch (error) {
+    return [
+      `Failed to resolve Desktop shell protocol base ref "${baseRef}": ${error instanceof Error ? error.message : String(error)}`,
+    ];
+  }
+
+  let baseSpecRaw: string;
+  try {
+    baseSpecRaw = execFileSync('git', ['show', `${resolvedCommit}:${DESKTOP_SHELL_PROTOCOL_REL_PATH}`], {
+      cwd: root,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+  } catch {
+    // Base commit predates desktop-shell-protocol.json; no historical contract baseline exists.
+    return [];
+  }
+
+  let baseSpec: DesktopShellProtocolSpec;
+  try {
+    baseSpec = JSON.parse(baseSpecRaw) as DesktopShellProtocolSpec;
+  } catch (error) {
+    return [
+      `Failed to parse base ${DESKTOP_SHELL_PROTOCOL_REL_PATH} at ${resolvedCommit}: ${error instanceof Error ? error.message : String(error)}`,
+    ];
+  }
+
+  const headSpec = options?.specOverride ?? loadDesktopShellProtocolSpec(root);
+  const { fingerprint: headFingerprint, surface: headSurface } = computeDesktopShellContractFingerprint(root);
+
+  const versionErrors: string[] = [];
+  const unbumped: DesktopShellPlatform[] = [];
+  for (const platform of DESKTOP_PLATFORMS) {
+    const baseVer = baseSpec.platforms?.[platform]?.shell_protocol;
+    const headVer = headSpec.platforms?.[platform]?.shell_protocol;
+    if (!isPositiveInt(baseVer)) {
+      versionErrors.push(
+        `Base ${DESKTOP_SHELL_PROTOCOL_REL_PATH}: platforms.${platform}.shell_protocol must be a positive integer`,
+      );
+      continue;
+    }
+    if (!isPositiveInt(headVer)) {
+      versionErrors.push(
+        `${DESKTOP_SHELL_PROTOCOL_REL_PATH}: platforms.${platform}.shell_protocol must be a positive integer`,
+      );
+      continue;
+    }
+    if (headVer < baseVer) {
+      versionErrors.push(
+        `${DESKTOP_SHELL_PROTOCOL_REL_PATH}: platforms.${platform}.shell_protocol decreased from ${baseVer} to ${headVer}; shell_protocol must be monotonically non-decreasing`,
+      );
+    } else if (headVer === baseVer) {
+      unbumped.push(platform);
+    }
+  }
+  if (versionErrors.length > 0) return versionErrors;
+  if (unbumped.length === 0) return [];
+  if (baseSpec.contract_fingerprint === headFingerprint) return [];
+
+  // Materialize base product-contracts inside a node_modules/.cache directory so ESM resolves workspace deps (zod).
+  const repoNodeModules = existsSync(resolve(root, 'node_modules'))
+    ? resolve(root, 'node_modules/.cache')
+    : resolve(dirname(fileURLToPath(import.meta.url)), '../../node_modules/.cache');
+  mkdirSync(repoNodeModules, { recursive: true });
+  const tmpDir = mkdtempSync(join(repoNodeModules, 'desktop-shell-base-'));
+  try {
+    extractGitTreeFiles(
+      root,
+      resolvedCommit,
+      ['packages/product-contracts/src', 'packages/product-contracts/package.json'],
+      tmpDir,
+    );
+    const baseHttpMod = await import(
+      pathToFileURL(resolve(tmpDir, 'packages/product-contracts/src/desktop-http.ts')).href
+    );
+    const baseLocalMod = await import(
+      pathToFileURL(resolve(tmpDir, 'packages/product-contracts/src/desktop-local-wire.ts')).href
+    );
+    const baseBridgeMod = await import(
+      pathToFileURL(resolve(tmpDir, 'packages/product-contracts/src/window-bridge.ts')).href
+    );
+    const { surface: baseSurface } = buildDesktopShellContractSurface(
+      {
+        desktopHttp: baseHttpMod.desktopHttp,
+        desktopQueries: baseHttpMod.desktopQueries,
+        desktopHistorySocketRequest: baseHttpMod.desktopHistorySocketRequest,
+        desktopHistorySocketReply: baseHttpMod.desktopHistorySocketReply,
+        desktopBootGlobal: baseLocalMod.desktopBootGlobal,
+        desktopBootPayload: baseLocalMod.desktopBootPayload,
+        desktopShellReady: baseBridgeMod.desktopShellReady,
+        desktopWindowEvents: baseBridgeMod.desktopWindowEvents,
+        desktopNavigation: baseBridgeMod.desktopNavigation,
+      },
+      extractDesktopHttpBodiesContract(tmpDir),
+    );
+    return compareDesktopShellProtocolTransition(baseSpec, baseSurface, headSpec, headSurface);
+  } finally {
+    rmSync(tmpDir, { recursive: true, force: true });
+  }
 }

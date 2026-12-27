@@ -9,6 +9,11 @@ if ($LASTEXITCODE) { exit $LASTEXITCODE }
 if ($LASTEXITCODE) { exit $LASTEXITCODE }
 Copy-Item packaging/windows-host/GatewayHost.exe.config apps/node/lib/GatewayHost.exe.config -Force
 Copy-Item packaging/desktop/windows/DesktopGatewayHost.exe.config apps/node/lib/DesktopGatewayHost.exe.config -Force
+$jobRefs = @('/nologo', '/platform:x64', '/optimize+', '/codepage:65001', '/target:exe', '/r:System.Web.Extensions.dll')
+New-Item -ItemType Directory -Force packages\cli-runtime\lib | Out-Null
+& $csc @jobRefs /out:packages\cli-runtime\lib\WindowsJobRunner.exe packaging\windows-host\WindowsJobRunner.cs
+if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
 # Vitest resolves paths beside the TypeScript source; spawned CLIs use compiled JS.
 Copy-Item apps/node/lib/GatewayHost.exe,apps/node/lib/GatewayHost.exe.config,apps/node/lib/DesktopGatewayHost.exe,apps/node/lib/DesktopGatewayHost.exe.config apps/node/src/
+Copy-Item packages/cli-runtime/lib/WindowsJobRunner.exe packages/cli-runtime/src/

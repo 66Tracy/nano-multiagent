@@ -4,7 +4,7 @@ import type { SourceFinding } from './source.js';
 // Wrappers using an established transport inherit its operation checks.
 const owners = {
   websocket: [
-    'apps/desktop/src/host_server/im_websocket.rs', 'apps/desktop/src/network_proxy/mod.rs', 'apps/desktop/src/notifications.rs',
+    'apps/desktop/src/host_server/im_websocket.rs', 'apps/desktop/src/network_proxy/ws_tunnel.rs', 'apps/desktop/src/notifications.rs',
     'apps/im-server/src/gateway.ts', 'apps/im-server/src/trajectory.ts',
     'apps/node/src/worker-catalog-service.ts',
     'apps/node/src/node-command-handlers.ts',

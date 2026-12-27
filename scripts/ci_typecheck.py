@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 
 REPO = "Mrchen116/nano-multiagent"
@@ -12,7 +13,8 @@ WORKFLOW_ID = 286794183
 
 
 def _run(*args: str) -> bytes:
-    return subprocess.check_output(args, timeout=10)
+    executable = shutil.which(args[0]) or args[0]
+    return subprocess.check_output((executable, *args[1:]), timeout=10)
 
 
 def _swift(path: bytes) -> bool:
@@ -101,12 +103,14 @@ def _proof() -> str:
     event = os.environ["GITHUB_EVENT_NAME"]
     if event == "push" and os.environ["GITHUB_REF"] == "refs/heads/develop":
         key = _key()
-        Path(os.environ["RUNNER_TEMP"], "typecheck-proof").write_text(key)
+        Path(os.environ["RUNNER_TEMP"], "typecheck-proof").write_text(
+            key, encoding="utf-8"
+        )
         return f"key={key}"
     if event == "pull_request":
-        pr = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())[
-            "pull_request"
-        ]
+        pr = json.loads(
+            Path(os.environ["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8")
+        )["pull_request"]
         if (
             pr["base"]["ref"] == "develop"
             and pr["head"]["repo"]["id"] == REPO_ID
@@ -117,7 +121,9 @@ def _proof() -> str:
             if source:
                 message = f"Reusing {key} from https://github.com/{REPO}/actions/runs/{source}"
                 print(message)
-                with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
+                with open(
+                    os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8"
+                ) as summary:
                     print(message, file=summary)
                 return "reuse=true"
     return ""
@@ -139,5 +145,5 @@ def proof() -> str:
 
 
 if __name__ == "__main__":
-    with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+    with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
         print(proof(), file=output)

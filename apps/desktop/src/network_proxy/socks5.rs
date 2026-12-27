@@ -1,8 +1,12 @@
 //! Minimal RFC 1928 / RFC 1929 async SOCKS5 client with remote DNS (`ATYP=0x03`).
 
 use std::net::IpAddr;
+use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
+
+/// Maximum duration for establishing a SOCKS5 tunnel (TCP connect + auth + CONNECT reply).
+pub const SOCKS5_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(15);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Socks5Error {
@@ -20,6 +24,40 @@ impl std::fmt::Display for Socks5Error {
 
 /// Dial `target_host:target_port` through a SOCKS5 proxy, always resolving domain names remotely (`ATYP=0x03`).
 pub async fn connect_socks5(
+    proxy_host: &str,
+    proxy_port: u16,
+    target_host: &str,
+    target_port: u16,
+    credentials: Option<(&str, &str)>,
+) -> Result<TcpStream, Socks5Error> {
+    connect_socks5_with_timeout(
+        proxy_host,
+        proxy_port,
+        target_host,
+        target_port,
+        credentials,
+        SOCKS5_HANDSHAKE_TIMEOUT,
+    )
+    .await
+}
+
+pub async fn connect_socks5_with_timeout(
+    proxy_host: &str,
+    proxy_port: u16,
+    target_host: &str,
+    target_port: u16,
+    credentials: Option<(&str, &str)>,
+    timeout: Duration,
+) -> Result<TcpStream, Socks5Error> {
+    tokio::time::timeout(
+        timeout,
+        connect_socks5_inner(proxy_host, proxy_port, target_host, target_port, credentials),
+    )
+    .await
+    .map_err(|_| Socks5Error::ConnectFailed("SOCKS5 handshake timed out".into()))?
+}
+
+async fn connect_socks5_inner(
     proxy_host: &str,
     proxy_port: u16,
     target_host: &str,

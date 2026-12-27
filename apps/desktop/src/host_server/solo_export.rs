@@ -119,7 +119,7 @@ pub(super) async fn handle_solo_docker_export(
                         .get("data")
                         .filter(|v| v.is_object())
                         .unwrap_or(&parsed);
-                    let reply = json!({
+                    let mut reply = json!({
                         "ok": true,
                         "archive_path": data["archive_path"],
                         "file_name": data["file_name"],
@@ -127,6 +127,13 @@ pub(super) async fn handle_solo_docker_export(
                         "admin_username": data["admin_username"].as_str().unwrap_or(&admin_username),
                         "public_url": data["public_url"].as_str().unwrap_or(&public_url),
                     });
+                    if let Some(notice) = data["security_notice"]
+                        .as_str()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                    {
+                        reply["security_notice"] = json!(notice);
+                    }
                     if desktop_http::valid_solo_docker_export_reply(&reply) {
                         return Ok(Json(reply).into_response());
                     }

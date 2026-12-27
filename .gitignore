@@ -13,6 +13,7 @@ CLAUDE.local.md
 # Local worktrees and disposable verification output; source/docs stay visible
 /.worktrees/
 /output/
+/packages/cli-runtime/src/WindowsJobRunner.exe
 
 # The repository root uses pnpm; keep the frontend's npm lockfile tracked
 /package-lock.json
