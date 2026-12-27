@@ -1,14 +1,16 @@
 import { randomUuid } from "../../../random-uuid";
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import { Check, Copy, KeyRound, Sparkles } from 'lucide-react';
+import { Check, ChevronDown, Copy, KeyRound, ShieldCheck, Sparkles } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { getCurrentLanguage, useTranslation } from '../../../i18n';
 import { copyText } from '../../../clipboard';
 import { useDesktopUnsavedForm } from '../../../desktop/use-desktop-unsaved-form';
 import { useAuthStore } from '../../auth/auth-store';
 import { setupNode, type DiscoveredModel, type ModelService, type OnboardingNode, type SetupError, type SetupInput, type SetupStatus } from '../../onboarding/onboarding-api';
+import { humanizeModelLabel, serviceMonogram } from './humanize-model-label';
 import {
+  formatCatalogProviderName,
   ModelDiscoveryModal,
   ModelServiceEditor,
   newServiceDraft,
@@ -18,7 +20,10 @@ import {
   type ServiceDraft,
 } from './model-service-editor';
 import { ModelProxyDialog } from './model-proxy-dialog';
+import { formatSetupError, isProxyRecoverableError } from './setup-error-format';
 import './models.css';
+
+export { formatSetupError } from './setup-error-format';
 
 const PREFERRED_CHATGPT_MODEL_IDS = ['gpt-6.2-sol', 'gpt-6.2-astra', 'gpt-6.1-sol', 'gpt-6-sol'] as const;
 
@@ -26,161 +31,6 @@ export interface LiftedModelPrimaryAction {
   formId: string;
   label: string;
   disabled: boolean;
-}
-
-function isProxyRecoverableError(error: SetupError | null | undefined): boolean {
-  if (!error) return false;
-  if (error.code === 'network_unreachable' || error.code === 'proxy_auth_required') return true;
-  if (error.http_status === 407) return true;
-  if (error.http_status === 502 && /proxy|407|auth/i.test(error.message ?? '')) return true;
-  return false;
-}
-
-/** Map redacted setup and discovery error codes into actionable localized text. */
-export function formatSetupError(error: SetupError | null | undefined, text: (zh: string, en: string) => string): string | undefined {
-  if (!error) return undefined;
-  const message = setupErrorMessage(error, text);
-  return error.failed_model
-    ? text(`模型「${error.failed_model}」：${message}`, `Model "${error.failed_model}": ${message}`)
-    : message;
-}
-
-function localizeInvalidSetupMessage(message: string, text: (zh: string, en: string) => string): string {
-  switch (message) {
-    case 'Enter a valid API base URL':
-      return text('请输入有效的 API 地址。', message);
-    case 'Use an HTTP or HTTPS base URL without embedded credentials':
-      return text('请使用不含内嵌凭据的 HTTP 或 HTTPS 地址。', message);
-    case 'Enter an API base URL':
-      return text('请输入 API 地址。', message);
-    case 'Choose an API protocol':
-      return text('请选择 API 协议。', message);
-    case 'Enter an API key for Gemini API':
-      return text('Gemini API 协议必须填写 API Key。', message);
-    case 'Enter an API key for this service':
-      return text('请为此服务填写 API Key。', message);
-    case 'Enter an API key for the new address. The previous key cannot be sent to a different origin.':
-      return text('服务地址已更换，请输入新地址的 API Key。', message);
-    case 'Add at least one model':
-      return text('请至少添加一个模型。', message);
-    case 'Model IDs must be nonempty and unique within this service':
-      return text('模型 ID 不能为空，且同一服务内不能重复。', message);
-    case 'Token limits must be positive whole numbers':
-      return text('上下文窗口和最大输出 token 必须为正整数。', message);
-    case 'Choose text or image model input':
-      return text('模型输入能力仅支持文本或图片。', message);
-    case 'This service is already configured. Edit its connection or add a custom service.':
-      return text('此服务商已配置，请编辑现有连接或添加自定义服务。', message);
-    case 'Choose an installed API service':
-      return text('请选择可用的内置 API 服务商。', message);
-    case 'Choose an available ChatGPT model':
-      return text('请选择可用的 ChatGPT 模型。', message);
-    case 'Choose an unconfigured subscription service':
-      return text('请选择尚未配置的订阅服务。', message);
-    case 'Subscription services use the login flow':
-      return text('订阅服务请使用登录授权流程。', message);
-    case 'This service uses subscription authorization':
-      return text('此服务使用订阅授权，不能直接替换为 API Key。', message);
-    case 'This model service no longer exists':
-      return text('该模型服务已不存在，请刷新后重试。', message);
-    case 'Choose a model service to remove':
-      return text('请选择要移除的模型服务。', message);
-    case 'Unsupported model setup action':
-      return text('不支持的模型配置操作，请刷新后重试。', message);
-    case 'Gemini API supports only minimal, low, medium, and high reasoning levels with fixed level values':
-      return text('Gemini API 仅支持 minimal、low、medium、high 四个固定推理档位。', message);
-    case 'Add at least one reasoning level besides off, or turn reasoning levels off':
-      return text('请至少保留一个除 off 以外的推理档位，或关闭推理等级配置。', message);
-    default: {
-      const unsupportedLevel = /^Unsupported reasoning level: (.+)$/.exec(message);
-      if (unsupportedLevel) return text(`不支持的推理档位：${unsupportedLevel[1]}。`, message);
-      const emptyLevel = /^Reasoning level "(.+)" requires a non-empty API value$/.exec(message);
-      if (emptyLevel) return text(`推理档位「${emptyLevel[1]}」需要填写非空的 API 参数值。`, message);
-      return message;
-    }
-  }
-}
-
-function setupErrorMessage(error: SetupError, text: (zh: string, en: string) => string): string {
-  const statusTag = error.http_status ? ` (HTTP ${error.http_status})` : '';
-  switch (error.code) {
-    case 'anthropic_base_url_v1':
-      return text(
-        `Anthropic Messages 协议会自动拼接 /v1/messages${statusTag}，当前 API 地址末尾包含 /v1。请去掉末尾 /v1 后重试，未保存修改。`,
-        `Anthropic Messages appends /v1/messages automatically${statusTag}. Remove the trailing /v1 from the API URL and retry.`,
-      );
-    case 'access_denied':
-      return text(
-        `服务拒绝了请求${statusTag}。请检查模型权限和服务访问策略。草稿已保留，原配置未更改。`,
-        `The service denied access${statusTag}. Check model permissions and service access policies. Your draft and settings are preserved.`,
-      );
-    case 'auth_failed':
-      return text(
-        `API 密钥鉴权失败${statusTag}。请检查 API Key 或权限后重试，未保存修改。`,
-        `Authentication failed${statusTag}. Check the API key and permissions, then retry.`,
-      );
-    case 'endpoint_not_found':
-      return text(
-        `接口地址路径不可用${statusTag}。请检查 API 地址和协议是否匹配后重试，未保存修改。`,
-        `The API endpoint path was not found${statusTag}. Check the API URL and protocol, then retry.`,
-      );
-    case 'model_not_found':
-      return text(
-        `上游服务不支持模型或无权访问${statusTag}。请检查模型 ID 后重试，未保存修改。`,
-        `Model was not found or is not accessible${statusTag}. Check the model ID and retry.`,
-      );
-    case 'quota_or_rate_limited':
-      return text(
-        `上游服务触发限流或额度不足${statusTag}。请检查额度或稍后重试，未保存修改。`,
-        `The service rate-limited or rejected the request due to quota${statusTag}. Check quota or retry shortly.`,
-      );
-    case 'invalid_request':
-      return text(
-        `上游服务拒绝了测试请求${statusTag}。请检查协议、模型 ID 与推理等级配置是否匹配后重试，未保存修改。`,
-        `The upstream service rejected the request${statusTag}. Check the protocol, model ID, and reasoning levels, then retry.`,
-      );
-    case 'upstream_server_error':
-      return text(
-        `上游模型服务暂时异常${statusTag}。请稍后重试，未保存修改。`,
-        `The upstream model service returned a server error${statusTag}. Retry shortly.`,
-      );
-    case 'network_unreachable':
-      return text(
-        '该节点无法连接到模型服务地址。请检查域名、网络或代理设置后重试，未保存修改。',
-        'Could not reach the model service from this computer. Check the URL, network, or proxy settings and retry.',
-      );
-    case 'empty_response':
-      return text(
-        `模型未返回有效文本回复。请确认该模型支持文本对话后重试，未保存修改。`,
-        `Model returned no text response. Check that it supports text replies and retry.`,
-      );
-    case 'discovery_unsupported':
-      return text(
-        '当前协议或接口不支持自动获取模型列表，请手动填写模型 ID。',
-        'Automatic model listing is not supported for this protocol. Enter model IDs manually.',
-      );
-    case 'connection_failed':
-      return text(
-        `连接验证失败${statusTag}。请检查 API 地址、模型和密钥后重试，未保存修改。`,
-        `Connection verification failed${statusTag}. Check the API URL, models and credentials and retry.`,
-      );
-    case 'verifier_unavailable':
-      return text('本机模型验证器未能启动或已退出。请重试或检查本机节点的运行环境。', error.message);
-    case 'verifier_prepare_timeout':
-      return text('准备模型服务超时。请检查该节点的运行环境后重试。', error.message);
-    case 'verification_timeout':
-      return text(`模型验证超时${statusTag}。请确认该节点可以访问模型服务后重试。`, `Verification timed out${statusTag}. Check that this node can reach the service and retry.`);
-    case 'in_use':
-      return text('此模型仍被助手或安全审核模型使用，请先更换对应模型，再移除。', error.message);
-    case 'busy':
-      return text('该节点正在处理另一项模型修改，请等待完成。', error.message);
-    case 'conflict':
-      return text('模型配置已在另一页面更新，请核对最新配置后再保存。', error.message);
-    case 'invalid':
-      return localizeInvalidSetupMessage(error.message, text);
-    default:
-      return error.message;
-  }
 }
 
 /** Manage one computer's services while keeping editable drafts independent of polling. */
@@ -211,6 +61,8 @@ export function ModelServicesPanel({ node, initialAdd = false, proxyContainer, f
   const [reviewReason, setReviewReason] = useState<'none' | 'unconfirmed' | 'offline'>('none');
   const [comparison, setComparison] = useState<SetupStatus | null>(null);
   const [subscriptionFeedback, setSubscriptionFeedback] = useState(false);
+  const [subscriptionOpen, setSubscriptionOpen] = useState(false);
+  const [openInventories, setOpenInventories] = useState<Record<string, boolean>>({});
   const [accessMethod, setAccessMethod] = useState<'api' | 'subscription'>('api');
   const [codeCopied, setCodeCopied] = useState(false);
   // Independent read-only discovery state so fetching models never touches write mutation or tracked operation.
@@ -426,7 +278,7 @@ export function ModelServicesPanel({ node, initialAdd = false, proxyContainer, f
       action: 'verify_save', operation_id:pendingSave.current, revision: draft.revision, provider: draft.provider, source: draft.source,
       display_name: resolvedDisplayName, protocol: draft.protocol, base_url: draft.base_url.trim() || undefined,
       ...(draft.api_key.trim() ? { api_key: draft.api_key.trim() } : {}),
-      models: draft.models.map(({ reasoning_rows: _rows, reasoning_touched: _touched, ...m }, idx) => {
+      models: draft.models.map(({ row_key: _rowKey, reasoning_rows: _rows, reasoning_touched: _touched, ...m }, idx) => {
         const serializedReasoning = serializeReasoningEfforts(draft.models[idx]!, custom);
         return {
           ...m,
@@ -468,7 +320,7 @@ export function ModelServicesPanel({ node, initialAdd = false, proxyContainer, f
     onPrimaryActionChange({ formId, label: primaryLabel, disabled: primaryDisabled });
   }, [onPrimaryActionChange, liftPrimaryAction, formId, primaryLabel, primaryDisabled]);
   useEffect(() => () => { onPrimaryActionChange?.(null); }, [onPrimaryActionChange]);
-  const proxyAction = <button type="button" aria-haspopup="dialog" className="model-link model-proxy-link" disabled={busy || discovering}
+  const proxyAction = <button type="button" aria-haspopup="dialog" className="model-btn-sm model-btn-tint model-proxy-btn" disabled={busy || discovering}
     onClick={event => { proxyTrigger.current = event.currentTarget; setProxyOpen(true); }}>
     {text('配置网络代理', 'Configure network proxy')}
   </button>;
@@ -674,14 +526,17 @@ export function ModelServicesPanel({ node, initialAdd = false, proxyContainer, f
         )}
         {data && removing.revision !== data.revision && <p>{text('配置已更新。请保留并重新选择最新列表中的服务。', 'Configuration changed. Keep this service and select it again from the latest list.')}</p>}
         <div className="model-actions"><button disabled={!canWrite || removing.revision !== data?.revision} onClick={() => mutation.mutate({ action: 'remove', provider: removing.service.provider, revision: removing.revision })}>{text('确认移除', 'Confirm removal')}</button><button disabled={busy} onClick={() => { setRemoving(null); resetFeedback(); }}>{text('保留', 'Keep service')}</button></div></div>}
-      {heading && !!data?.services.length && !offline && <p className="model-list-hint">
+      {heading && !!data?.services.length && !offline && <div className="model-list-hint">
         {data.guardrail?.enabled
           ? <>
-              <span>
-                {text(
-                  `AI 安全把关已开启（当前审核模型：${data.guardrail.model_display_name || data.guardrail.model || ''}）`,
-                  `AI safety review is on (${data.guardrail.model_display_name || data.guardrail.model || ''})`,
-                )}
+              <span className="model-guardrail-copy">
+                <ShieldCheck size={15} className="model-guardrail-icon" aria-hidden="true" />
+                <span>
+                  {text('AI 安全把关已开启 · 当前审核模型', 'AI safety review is on · Review model')}{' '}
+                  <strong className="model-guardrail-tag">
+                    {humanizeModelLabel(data.guardrail.model_display_name || data.guardrail.model || '')}
+                  </strong>
+                </span>
               </span>
               <Link
                 to={`/settings/nodes?node=${encodeURIComponent(node.node_id)}`}
@@ -690,29 +545,62 @@ export function ModelServicesPanel({ node, initialAdd = false, proxyContainer, f
                 {text('去节点详情调整 →', 'Adjust in Node settings →')}
               </Link>
             </>
-          : text('在「助手设置」里选择该节点上已配置的模型。', 'Choose a model configured on this node in assistant settings.')}
-      </p>}
+          : <span>{text('在「助手设置」里选择该节点上已配置的模型。', 'Choose a model configured on this node in assistant settings.')}</span>}
+      </div>}
       <div className="model-card">
         {!data ? <p>{offline ? text('连接后即可读取模型服务。', 'Reconnect to load model services.') : text('正在读取模型服务…', 'Loading model services…')}</p> : data.services.length ? data.services.map(service => {
           const serviceTitle = service.provider === 'openai-codex' && (!service.display_name || service.display_name === 'openai-codex' || /codex/i.test(service.display_name))
             ? 'ChatGPT'
-            : service.display_name;
+            : service.display_name === service.provider
+              ? formatCatalogProviderName(service.provider, service.display_name)
+              : service.display_name;
           const activeGuardrailModel = data.guardrail?.enabled ? data.guardrail.model : null;
           const serviceHasGuardrail = Boolean(
             activeGuardrailModel &&
               service.models.some(m => m.name === activeGuardrailModel || m.id === activeGuardrailModel || `${service.provider}:${m.id}` === activeGuardrailModel),
           );
+          const invOpen = Boolean(openInventories[service.provider]);
+          const serviceSubtitle = service.provider === 'openai-codex'
+            ? text('ChatGPT 订阅', 'ChatGPT subscription')
+            : service.source === 'custom'
+              ? text('自定义 API', 'Custom API')
+              : catalog.find(p => p.provider === service.source)?.display_name || formatCatalogProviderName(service.source);
           return <div className="model-service-row" key={service.provider}>
-          <div className="model-service-info"><h3>{serviceTitle}{serviceHasGuardrail && <span className="pa-guardrail-pill enabled" style={{ marginLeft: 8 }} data-testid="model-service-guardrail-badge">{text('✓ 安全审核', '✓ Safety review')}</span>}</h3>
-            <small>{service.provider === 'openai-codex' ? text('ChatGPT 订阅', 'ChatGPT subscription') : service.source === 'custom' ? text('自定义 API', 'Custom API') : catalog.find(p => p.provider === service.source)?.display_name || service.source}</small>
+          <div className="model-service-brand">
+            <span className="model-service-monogram" aria-hidden="true">{serviceMonogram(serviceTitle, service.provider)}</span>
+            <div className="model-service-info"><h3>{serviceTitle}{serviceHasGuardrail && <span className="pa-guardrail-pill enabled" style={{ marginLeft: 8 }} data-testid="model-service-guardrail-badge">{text('✓ 安全审核', '✓ Safety review')}</span>}</h3>
+              <small>{serviceSubtitle}</small>
+            </div>
           </div>
           <div className="model-row-actions">
             {service.provider !== 'openai-codex' && <button aria-label={`${text('编辑', 'Edit')} ${serviceTitle}`} disabled={!canWrite || !!removing} onClick={() => edit(service)}>{text('编辑', 'Edit')}</button>}
             <button aria-label={`${text('移除', 'Remove')} ${serviceTitle}`} className="model-remove-service" disabled={!canWrite || !!removing} onClick={() => { resetFeedback(); setRemoving({ service: { ...service, display_name: serviceTitle }, revision: data.revision }); }}>{text('移除', 'Remove')}</button>
           </div>
-          <details className="model-inventory">
-            <summary>{text(`已配置 ${service.models.length} 个模型`, `${service.models.length} model${service.models.length === 1 ? '' : 's'} configured`)}</summary>
-            <ul>
+          <div className="model-inventory">
+            <div className="model-inventory-bar">
+              {!invOpen && (
+                <div className="model-preview-chips" data-testid="model-service-preview-chips">
+                  {service.models.slice(0, 3).map(m => (
+                    <span key={m.id} className="model-preview-chip">
+                      {humanizeModelLabel(m.display_name || m.id)}
+                    </span>
+                  ))}
+                  {service.models.length > 3 && (
+                    <span className="model-preview-chip is-more">+{service.models.length - 3}</span>
+                  )}
+                </div>
+              )}
+              <button
+                type="button"
+                className="model-inventory-toggle"
+                aria-expanded={invOpen}
+                onClick={() => setOpenInventories(prev => ({ ...prev, [service.provider]: !invOpen }))}
+              >
+                <span>{text(`已配置 ${service.models.length} 个模型`, `${service.models.length} model${service.models.length === 1 ? '' : 's'} configured`)}</span>
+                <ChevronDown size={14} className={invOpen ? 'is-open' : ''} aria-hidden="true" />
+              </button>
+            </div>
+            <ul hidden={!invOpen}>
               {service.models.map(model => {
                 const isGuardrailModel = Boolean(
                   activeGuardrailModel &&
@@ -727,7 +615,7 @@ export function ModelServicesPanel({ node, initialAdd = false, proxyContainer, f
                 );
               })}
             </ul>
-          </details>
+          </div>
         </div>;
         }) : !offline && <div className="model-empty" data-testid="models-empty-dual-purpose">
           <h3>{text('还没有配置模型 API 服务', 'No model API services yet')}</h3>
@@ -741,9 +629,33 @@ export function ModelServicesPanel({ node, initialAdd = false, proxyContainer, f
         </div>}
       </div>
     </>}
-    {!firstConnection && codex && !codexConnected && <details className="model-subscription" open={authorization || undefined}>
-      <summary>{text('登录 ChatGPT 订阅', 'Sign in with ChatGPT subscription')}</summary>
-      {subscriptionFields}
-    </details>}
+    {!firstConnection && codex && !codexConnected && (() => {
+      const effectiveSubOpen = subscriptionOpen || authorization;
+      return (
+        <div className="model-subscription" data-expanded={String(effectiveSubOpen)}>
+          <button
+            type="button"
+            className="model-subscription-toggle"
+            aria-expanded={effectiveSubOpen}
+            onClick={() => setSubscriptionOpen(v => !v)}
+          >
+            <span className="model-subscription-toggle-main">
+              <span className="model-subscription-badge" aria-hidden="true"><Sparkles size={16} /></span>
+              <span className="model-subscription-toggle-copy">
+                <strong>{text('登录 ChatGPT 订阅', 'Sign in with ChatGPT subscription')}</strong>
+                <small>{text('浏览器一键授权，免填 API Key，直接使用订阅内可用模型', 'One-click browser sign-in without API keys')}</small>
+              </span>
+            </span>
+            <span className="model-subscription-cta">
+              <span>{effectiveSubOpen ? text('收起', 'Hide') : text('立即连接', 'Connect')}</span>
+              <ChevronDown size={14} className={effectiveSubOpen ? 'is-open' : ''} aria-hidden="true" />
+            </span>
+          </button>
+          <div className="model-subscription-drawer" hidden={!effectiveSubOpen}>
+            {subscriptionFields}
+          </div>
+        </div>
+      );
+    })()}
   </div>;
 }

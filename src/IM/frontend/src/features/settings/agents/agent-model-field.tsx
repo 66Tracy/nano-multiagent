@@ -7,6 +7,7 @@ import * as Label from "@radix-ui/react-label";
 import { useMemo, useState, type ComponentProps, type ReactNode } from "react";
 
 import { i18n, useTranslation } from "../../../i18n";
+import { humanizeModelLabel } from "../models/humanize-model-label";
 import type { MainAgentRuntime, ModelOption, NodeAgentCreateRequest, WorkerRuntimeCatalogItem } from "./im-agent-config-api";
 import { ModelReasoningField, effectiveReasoningModel, reasoningEffortAfterModelChange } from "./model-reasoning-field";
 
@@ -24,10 +25,11 @@ function modelLabel(model: ModelOption): string {
 
 /** Use the same fallback wording in the saved overview and in the model picker. */
 export function defaultModelLabel(external: boolean, model: string | null) {
-  if (external) return model
-    ? i18n.t("agents.form.access.mainRuntimeFollowEngineDefault", { model })
+  const display = humanizeModelLabel(model) || model;
+  if (external) return display
+    ? i18n.t("agents.form.access.mainRuntimeFollowEngineDefault", { model: display })
     : i18n.t("agents.form.access.mainRuntimeFollowEngineDefaultPlain");
-  return model || "—";
+  return display || "—";
 }
 
 export function cliRuntimeLabel(runtime: Exclude<MainAgentRuntime, "dsh">, entry?: WorkerRuntimeCatalogItem): string {

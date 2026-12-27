@@ -31,29 +31,48 @@ export function TeamSettingsCard({ embedded = false }: { embedded?: boolean } = 
     },
   });
   if (!isTeamAdmin(user)) return null;
+  const currentName = nameDraft ?? query.data?.name ?? "";
+  const trimmedName = currentName.trim();
+  const nameDirty = Boolean(query.data && trimmedName && trimmedName !== query.data.name);
+
   function submit(event: FormEvent) {
     event.preventDefault();
-    const name = (nameDraft ?? query.data?.name ?? "").trim();
-    if (!name || !query.data || save.isPending) return;
-    save.mutate({ ...query.data, name });
+    if (!nameDirty || !query.data || save.isPending) return;
+    save.mutate({ ...query.data, name: trimmedName });
   }
   return <section className="settings-card settings-section team-settings-card">
     <header><h2>{t("teamSettings.title")}</h2></header>
     {query.isLoading && <p role="status">{t("common.loading")}</p>}
     {query.isError && <p role="alert">{t("company.loadFailed")} <button className="im-btn im-btn-muted" onClick={() => void query.refetch()}>{t("common.retry")}</button></p>}
     {query.data && <div className="settings-section-content">
-      <form onSubmit={submit} className="settings-row">
-        <label className="min-w-0 flex-1" htmlFor="team-name">{t("teamSettings.name")}
-          <input id="team-name" className="im-input mt-2 w-full" maxLength={128} required value={nameDraft ?? query.data.name} disabled={save.isPending} onChange={event => {setNameDraft(event.target.value);setSaved(false);}} />
+      <form onSubmit={submit} className="settings-row !items-end !border-b-0 !pb-2">
+        <label className="min-w-0 flex-1 font-medium text-[13px]" htmlFor="team-name">{t("teamSettings.name")}
+          <input id="team-name" className="im-input mt-2 w-full" maxLength={128} required value={currentName} disabled={save.isPending} onChange={event => {setNameDraft(event.target.value);setSaved(false);}} />
         </label>
-        <button className={embedded ? "im-btn im-btn-muted" : "im-btn im-btn-primary"} type="submit" disabled={save.isPending || !(nameDraft ?? query.data.name).trim()}>{t("common.save")}</button>
+        <button className={nameDirty && !embedded ? "im-btn im-btn-primary" : "im-btn im-btn-muted"} type="submit" disabled={save.isPending || !nameDirty}>{t("common.save")}</button>
       </form>
-      <details className="team-settings-join"><summary>{t("teamSettings.joinOptions")}</summary>
-        <label className="mt-3 flex items-center gap-2"><input type="checkbox" checked={query.data.public_application_enabled} disabled={save.isPending} onChange={event => {setSaved(false);save.mutate({name: query.data!.name, public_application_enabled: event.target.checked});}} />{t("teamSettings.allowApplications")}</label>
-        <p>{t("teamSettings.applicationsHint")}</p>
-      </details>
-      {save.isError && <p role="alert">{t("company.updateFailed")}</p>}
-      {saved && <p role="status">{t("teamSettings.saved")}</p>}
+      <div className="team-settings-switch-row">
+        <div className="team-settings-switch-copy">
+          <span className="team-settings-switch-eyebrow">{t("teamSettings.joinOptions")}</span>
+          <span className="team-settings-switch-title">{t("teamSettings.allowApplications")}</span>
+          <p className="team-settings-switch-hint">{t("teamSettings.applicationsHint")}</p>
+        </div>
+        <label className="im-pill-switch">
+          <input
+            type="checkbox"
+            aria-label={t("teamSettings.allowApplications")}
+            checked={query.data.public_application_enabled}
+            disabled={save.isPending}
+            onChange={event => {
+              setSaved(false);
+              save.mutate({ name: query.data!.name, public_application_enabled: event.target.checked });
+            }}
+          />
+          <span className="im-pill-switch-track" aria-hidden="true" />
+        </label>
+      </div>
+      {save.isError && <p role="alert" className="mt-2 text-[13px] text-im-danger">{t("company.updateFailed")}</p>}
+      {saved && <p role="status" className="mt-2 text-[13px] text-[var(--im-success-text)]">{t("teamSettings.saved")}</p>}
     </div>}
   </section>;
 }

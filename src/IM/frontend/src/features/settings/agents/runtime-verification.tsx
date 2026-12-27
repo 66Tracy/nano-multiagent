@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { getCurrentLanguage, useTranslation } from "../../../i18n";
 import { randomUuid } from "../../../random-uuid";
+import { humanizeModelLabel } from "../models/humanize-model-label";
 import { cliRuntimeLabel } from "./agent-model-field";
 import { AgentConfigRequestError, verifyRuntime, type MainAgentRuntime, type RuntimeVerification, type WorkerRuntimeCatalogItem } from "./im-agent-config-api";
 
@@ -19,13 +20,58 @@ type Status =
 
 const text = (zh: string, en: string) => getCurrentLanguage() === "zh" ? zh : en;
 
-export function runtimeLabel(candidate: Candidate, entries: readonly WorkerRuntimeCatalogItem[] = [], platformDefault?: string | null) {
+export function runtimeSummaryParts(candidate: Candidate, entries: readonly WorkerRuntimeCatalogItem[] = [], platformDefault?: string | null) {
   const runtime = candidate.main_runtime ?? "dsh";
   const entry = entries.find(item => item.runtime === runtime);
   const engine = runtime === "dsh" ? text("内置 API", "Built-in API") : cliRuntimeLabel(runtime, entry);
   const model = candidate.default_model || (runtime === "dsh" ? platformDefault : entry?.default_model);
-  const modelName = entry?.models?.find(item => item.id === model)?.display_name || model;
-  return engine + " · " + (modelName || text("默认模型", "Default model"));
+  const explicitDisplay = entry?.models?.find(item => item.id === model)?.display_name;
+  const modelName = explicitDisplay || humanizeModelLabel(model) || text("默认模型", "Default model");
+  return { engine, modelName };
+}
+
+export function runtimeLabel(candidate: Candidate, entries: readonly WorkerRuntimeCatalogItem[] = [], platformDefault?: string | null) {
+  const { engine, modelName } = runtimeSummaryParts(candidate, entries, platformDefault);
+  return engine + " · " + modelName;
+}
+
+export function AgentRuntimeSummaryBar({
+  candidate,
+  entries,
+  platformDefault,
+  showTestButton,
+  testDisabled,
+  onStartTest,
+  zh,
+}: {
+  candidate: Candidate;
+  entries?: readonly WorkerRuntimeCatalogItem[];
+  platformDefault?: string | null;
+  showTestButton: boolean;
+  testDisabled: boolean;
+  onStartTest: () => void;
+  zh: boolean;
+}) {
+  const { engine, modelName } = runtimeSummaryParts(candidate, entries, platformDefault);
+  return (
+    <div className="im-agent-runtime-bar" data-testid="agent-runtime-summary-bar">
+      <div className="im-agent-runtime-meta">
+        <span>{zh ? "当前配置" : "Current"}</span>
+        <span className="im-agent-runtime-engine-pill">{engine}</span>
+        <span className="im-agent-runtime-model-pill">{modelName}</span>
+      </div>
+      {showTestButton && (
+        <button
+          type="button"
+          className="im-agent-share-btn"
+          disabled={testDisabled}
+          onClick={onStartTest}
+        >
+          {zh ? "测试模型" : "Test model"}
+        </button>
+      )}
+    </div>
+  );
 }
 
 /** Explain only known rejection codes without exposing runtime diagnostics. */

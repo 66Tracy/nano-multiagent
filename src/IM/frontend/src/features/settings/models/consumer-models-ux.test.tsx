@@ -1,0 +1,128 @@
+import { createTestQueryClient, withDataRouter } from '../../../test/query-providers';
+import { render, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { createMemoryRouter } from 'react-router-dom';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { setLanguage } from '../../../i18n';
+import { TEST_AUTH_USER } from '../../../test/render-router';
+import { useAuthStore } from '../../auth/auth-store';
+import { getOnboarding, setupNode, type SetupStatus } from '../../onboarding/onboarding-api';
+import { humanizeModelLabel } from './humanize-model-label';
+import { ModelsPage } from './models-page';
+
+vi.mock('../../onboarding/onboarding-api');
+
+const node = { node_id: 'mac-1', node_name: 'MacBook Pro', alias: null, status: 'online' };
+const install = { available: true, origin: 'https://nano.test', command: '', script_url: '' };
+
+const multiModelStatus: SetupStatus = {
+  revision: 'rev-1',
+  default_model: 'anthropic:claude-sonnet-4-5',
+  workspace_base: '/workspaces',
+  models: [
+    { provider: 'anthropic', model: 'anthropic:claude-sonnet-4-5' },
+    { provider: 'anthropic', model: 'anthropic:claude-opus-4-5' },
+    { provider: 'anthropic', model: 'anthropic:claude-haiku-4-5' },
+  ],
+  guardrail: {
+    enabled: true,
+    source: 'default_model',
+    model: 'codexOAuth:gpt-6-luna',
+    model_display_name: null,
+  },
+  services: [
+    {
+      provider: 'anthropic',
+      display_name: 'Anthropic',
+      native: false,
+      source: 'custom',
+      protocol: 'anthropic-messages',
+      base_url: 'https://api.anthropic.com',
+      credential_stored: true,
+      models: [
+        { id: 'claude-sonnet-4-5', display_name: 'Claude Sonnet 4.5', input: ['text', 'image'] },
+        { id: 'claude-opus-4-5', display_name: 'Claude Opus 4.5', input: ['text', 'image'] },
+        { id: 'claude-haiku-4-5', display_name: 'Claude Haiku 4.5', input: ['text'] },
+      ],
+    },
+  ],
+  catalog: [
+    { provider: 'openai', display_name: 'OpenAI', models: [{ id: 'gpt-5', name: 'GPT-5' }] },
+    { provider: 'openai-codex', display_name: 'ChatGPT', models: [{ id: 'gpt-6.2-sol', name: 'GPT-6.2 Sol' }] },
+  ],
+};
+
+function mountModelsPage() {
+  const cache = createTestQueryClient({ queries: { gcTime: 0 } });
+  const router = createMemoryRouter([{ path: '/settings/models', element: <ModelsPage /> }], {
+    initialEntries: ['/settings/models'],
+  });
+  return render(withDataRouter(cache, router));
+}
+
+describe('consumer models UX (feat-1202)', () => {
+  beforeEach(() => {
+    vi.resetAllMocks();
+    localStorage.clear();
+    setLanguage('zh');
+    useAuthStore.getState().setSession({ access_token: 'tok', user: TEST_AUTH_USER });
+    vi.mocked(getOnboarding).mockResolvedValue({ nodes: [node], agents: [], install });
+    vi.mocked(setupNode).mockResolvedValue(multiModelStatus);
+  });
+
+  it('humanizes internal routing prefixes while preserving Ollama/OpenRouter model tags', () => {
+    expect(humanizeModelLabel('codexOAuth:gpt-6-luna')).toBe('gpt-6-luna');
+    expect(humanizeModelLabel('nano-e0d3ee43-9b16-4600-baa4-41b7e096da9b/deepseek:deepseek-v4-flash')).toBe(
+      'deepseek-v4-flash',
+    );
+    expect(humanizeModelLabel('anthropic:claude-sonnet-4-5')).toBe('claude-sonnet-4-5');
+    expect(humanizeModelLabel('qwen2.5:7b')).toBe('qwen2.5:7b');
+    expect(humanizeModelLabel('llama3:8b')).toBe('llama3:8b');
+    expect(humanizeModelLabel('mistral:latest')).toBe('mistral:latest');
+    expect(humanizeModelLabel('deepseek-r1:free')).toBe('deepseek-r1:free');
+  });
+
+  it('renders humanized guardrail model, model preview chips, and zero native <details> on the list view', async () => {
+    const { container } = mountModelsPage();
+    expect(await screen.findByRole('heading', { name: 'Anthropic' })).toBeInTheDocument();
+
+    expect(screen.getByText(/gpt-6-luna/)).toBeVisible();
+    expect(container.textContent).not.toContain('codexOAuth:gpt-6-luna');
+    expect(container.querySelectorAll('details')).toHaveLength(0);
+
+    // Preview chips are visible before expanding the full inventory.
+    expect(screen.getByTestId('model-service-preview-chips')).toHaveTextContent('Claude Sonnet 4.5');
+  });
+
+  it('collapses saved multi-model rows by default, expands single row with stable row keys, and auto-expands newly added rows', async () => {
+    const user = userEvent.setup();
+    const { container } = mountModelsPage();
+    await user.click(await screen.findByRole('button', { name: '编辑 Anthropic' }));
+
+    expect(container.querySelectorAll('details')).toHaveLength(0);
+    const rows = screen.getAllByTestId('model-compact-row');
+    expect(rows).toHaveLength(3);
+    expect(rows.map((r) => r.getAttribute('data-expanded'))).toEqual(['false', 'false', 'false']);
+
+    // Expand the 2nd row (Claude Opus 4.5): all tuning fields are immediately visible in 1 click.
+    await user.click(within(rows[1]!).getByTestId('model-compact-toggle'));
+    expect(rows[1]).toHaveAttribute('data-expanded', 'true');
+    expect(within(rows[1]!).getByLabelText('模型 ID')).toBeVisible();
+    expect(within(rows[1]!).getByLabelText('上下文窗口')).toBeVisible();
+
+    // Removing the 1st row keeps Claude Opus 4.5 expanded via stable row key instead of shifting index.
+    await user.click(within(rows[0]!).getByRole('button', { name: /移除模型/ }));
+    const afterRemove = screen.getAllByTestId('model-compact-row');
+    expect(afterRemove).toHaveLength(2);
+    expect(afterRemove[0]).toHaveAttribute('data-expanded', 'true');
+    expect(within(afterRemove[0]!).getByLabelText('模型 ID')).toHaveValue('claude-opus-4-5');
+    expect(afterRemove[1]).toHaveAttribute('data-expanded', 'false');
+
+    // Clicking "+ 添加模型" appends a blank row that auto-expands immediately.
+    await user.click(screen.getByRole('button', { name: '＋ 添加模型' }));
+    const afterAdd = screen.getAllByTestId('model-compact-row');
+    expect(afterAdd).toHaveLength(3);
+    expect(afterAdd[2]).toHaveAttribute('data-expanded', 'true');
+    expect(within(afterAdd[2]!).getByLabelText('模型 ID')).toBeVisible();
+  });
+});
