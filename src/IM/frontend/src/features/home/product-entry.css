@@ -7,10 +7,6 @@
   --im-text: var(--home-ink);
   --im-text-muted: var(--home-muted);
   --im-topbar-fg: var(--home-ink);
-  /* Public site keeps its brand-purple actions (spec non-goal); scope the role tokens. */
-  --im-action: var(--home-green);
-  --im-action-hover: #5732bf;
-  --im-tint: #e6ddf8;
   --im-border: var(--home-line);
   --im-border-strong: #c7b9dc;
   --im-surface-2: #f4f0fa;
@@ -19,6 +15,14 @@
   font-family: 'Helvetica Neue', 'PingFang SC', sans-serif;
   color: var(--home-ink);
   background: var(--im-bg);
+}
+
+/* Public site keeps its brand-purple actions (spec non-goal). In-app pages that share
+   .product-entry (auth, onboarding, bind confirm) keep the app's ink/tint roles. */
+.public-home.product-entry {
+  --im-action: var(--home-green);
+  --im-action-hover: #5732bf;
+  --im-tint: #e6ddf8;
 }
 
 .product-header {

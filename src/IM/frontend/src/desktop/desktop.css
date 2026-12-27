@@ -294,7 +294,7 @@
 
 .desktop-entry-card[aria-pressed="true"] {
   border-color: var(--im-action);
-  background: #faf8ff;
+  background: var(--im-butter-soft);
   box-shadow: 0 0 0 1px var(--im-action);
 }
 

@@ -60,7 +60,7 @@
   border: 1px solid var(--im-border-strong);
   border-radius: 18px;
   padding: 20px;
-  box-shadow: 0 4px 0 rgba(30, 27, 46, 0.08);
+  box-shadow: var(--im-shadow);
   display: flex;
   flex-direction: column;
   gap: 16px;
