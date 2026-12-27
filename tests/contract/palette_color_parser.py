@@ -26,14 +26,18 @@ class Color:
 HEX_RE = re.compile(r"#([0-9a-fA-F]{3,8})(?![0-9a-zA-Z_-])")
 FUNC_RE = re.compile(r"\b(rgba?|hsla?|oklch)\(([^()]*)\)", re.IGNORECASE)
 LENGTH_RE = re.compile(r"^(-?\d*\.?\d+)(px|rem|em)?$")
-BOX_SHADOW_VALUE_RE = re.compile(r"(?:box-shadow|boxShadow)\s*:\s*([^;{}]*)", re.IGNORECASE)
+BOX_SHADOW_VALUE_RE = re.compile(
+    r"(?:box-shadow|boxShadow)\s*:\s*([^;{}]*)", re.IGNORECASE
+)
 TW_BOX_SHADOW_RE = re.compile(r"\bshadow-\[([^\]]*)\]")
 SHADOW_DECL_RE = re.compile(
     r"(?:box-shadow|text-shadow|boxShadow|textShadow)\s*:[^;{}]*", re.IGNORECASE
 )
 DROP_SHADOW_RE = re.compile(r"drop-shadow\([^()]*(?:\([^()]*\)[^()]*)*\)")
 TW_SHADOW_RE = re.compile(r"\b(?:drop-)?shadow-\[[^\]]*\]")
-SHADOW_OVERLAY_VAR_RE = re.compile(r"--[\w-]*(?:shadow|overlay)[\w-]*\s*:[^;{}]*", re.IGNORECASE)
+SHADOW_OVERLAY_VAR_RE = re.compile(
+    r"--[\w-]*(?:shadow|overlay)[\w-]*\s*:[^;{}]*", re.IGNORECASE
+)
 TW_PURPLE_UTIL_RE = re.compile(
     r"\b(?:bg|text|border|ring|accent|from|to|via)-(?:purple|violet)-\d{2,3}(?:/\d{1,3})?\b"
 )
@@ -50,7 +54,9 @@ def _parse_hex(digits: str) -> Color | None:
     if len(digits) not in (6, 8):
         return None
     values = [int(digits[i : i + 2], 16) / 255.0 for i in range(0, len(digits), 2)]
-    return Color(*values) if len(values) == 4 else Color(values[0], values[1], values[2])
+    return (
+        Color(*values) if len(values) == 4 else Color(values[0], values[1], values[2])
+    )
 
 
 def _split_args(body: str) -> tuple[list[str], str | None] | None:
@@ -89,7 +95,9 @@ def _hue(token: str) -> float:
     return float(token)
 
 
-def _oklch_to_rgb(lightness: float, chroma: float, hue: float) -> tuple[float, float, float]:
+def _oklch_to_rgb(
+    lightness: float, chroma: float, hue: float
+) -> tuple[float, float, float]:
     a = chroma * math.cos(math.radians(hue))
     b = chroma * math.sin(math.radians(hue))
     l_ = lightness + 0.3963377774 * a + 0.2158037573 * b
@@ -125,7 +133,9 @@ def _parse_func(name: str, body: str) -> Color | None:
         if name.startswith("hsl"):
             h = _hue(parts[0]) % 360.0
             s = _num(parts[1]) if parts[1].endswith("%") else float(parts[1]) / 100.0
-            lightness = _num(parts[2]) if parts[2].endswith("%") else float(parts[2]) / 100.0
+            lightness = (
+                _num(parts[2]) if parts[2].endswith("%") else float(parts[2]) / 100.0
+            )
             r, g, b = colorsys.hls_to_rgb(h / 360.0, lightness, s)
             return Color(r, g, b, alpha)
         lightness = _num(parts[0])
@@ -205,7 +215,11 @@ def _strip_soft_shadow_decl(match: re.Match[str]) -> str:
     decl = match.group(0)
     if re.match(r"(?:box-shadow|boxShadow)\s*:", decl, re.IGNORECASE):
         _, _, val = decl.partition(":")
-        kept = [layer for layer in _split_top_level(val) if _is_zero_blur_offset_shadow_layer(layer)]
+        kept = [
+            layer
+            for layer in _split_top_level(val)
+            if _is_zero_blur_offset_shadow_layer(layer)
+        ]
         if kept:
             return "box-shadow: " + ", ".join(kept)
     return re.sub(r"[^\n]", " ", decl)
@@ -270,7 +284,8 @@ def dot_grids_in(text: str) -> list[str]:
     hits = []
     for block in re.split(r"}", text):
         if DOT_GRID_RE.search(block) and (
-            re.search(r"background-size\s*:", block) or re.search(r"\)\s*[^;,]*/\s*\d", block)
+            re.search(r"background-size\s*:", block)
+            or re.search(r"\)\s*[^;,]*/\s*\d", block)
         ):
             hits.append(block.strip().splitlines()[0] if block.strip() else block)
     return hits

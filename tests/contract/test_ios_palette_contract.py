@@ -31,7 +31,9 @@ PURPLE_FREE_DIRS = ("UI", "Features/Me", "Features/Agents", "App")
 # categorical colours, not brand or interaction colours.
 #   Features/Chat/InteractiveCharts.swift  - chart series palette
 #   Features/Chat/InteractiveNodeView.swift - code syntax keyword colour
-BRAND_TOKEN_ALLOWED = {"UI/CommonViews.swift"}  # definition only; brand marks use the CrewdenMark image
+BRAND_TOKEN_ALLOWED = {
+    "UI/CommonViews.swift"
+}  # definition only; brand marks use the CrewdenMark image
 TOGGLE_TINT = ".tint(NanoTheme.toggleOn)"
 
 
@@ -57,7 +59,12 @@ def is_deep_purple(rgba: tuple[float, float, float, float]) -> bool:
     """Hue 245–300°, saturation ≥ 30 %, lightness ≤ 62 %, opacity ≥ 0.35."""
     r, g, b, a = rgba
     hue, lightness, saturation = colorsys.rgb_to_hls(r, g, b)
-    return 245 <= hue * 360 <= 300 and saturation >= 0.30 and lightness <= 0.62 and a >= 0.35
+    return (
+        245 <= hue * 360 <= 300
+        and saturation >= 0.30
+        and lightness <= 0.62
+        and a >= 0.35
+    )
 
 
 def saturation(rgba: tuple[float, float, float, float]) -> float:
@@ -72,12 +79,16 @@ def _component(raw: str) -> float:
     return number / 255 if number > 1 else number
 
 
-def colorset_appearances(contents: dict) -> list[tuple[str, tuple[float, float, float, float]]]:
+def colorset_appearances(
+    contents: dict,
+) -> list[tuple[str, tuple[float, float, float, float]]]:
     """Return (appearance label, RGBA) for every colour entry of a colorset Contents.json."""
     result = []
     for entry in contents.get("colors", []):
         comps = entry["color"]["components"]
-        rgba = tuple(_component(comps[key]) for key in ("red", "green", "blue", "alpha"))
+        rgba = tuple(
+            _component(comps[key]) for key in ("red", "green", "blue", "alpha")
+        )
         label = ",".join(a["value"] for a in entry.get("appearances", [])) or "any"
         result.append((label, rgba))
     return result
@@ -110,7 +121,9 @@ def strip_swift_noise(source: str) -> str:
         elif source.startswith('"""', i):
             j = source.find('"""', i + 3)
             j = n if j == -1 else j + 3
-            out[i + 3 : j - 3] = [c if c == "\n" else " " for c in source[i + 3 : j - 3]]
+            out[i + 3 : j - 3] = [
+                c if c == "\n" else " " for c in source[i + 3 : j - 3]
+            ]
             i = j
         elif source[i] == '"':
             j = i + 1
@@ -172,7 +185,10 @@ def untinted_toggles(source: str) -> list[int]:
 
 def raw_purple_uses(source: str) -> list[int]:
     text = strip_swift_noise(source)
-    return [text.count("\n", 0, m.start()) + 1 for m in re.finditer(r"(?<![\w])(?:Color)?\.purple\b", text)]
+    return [
+        text.count("\n", 0, m.start()) + 1
+        for m in re.finditer(r"(?<![\w])(?:Color)?\.purple\b", text)
+    ]
 
 
 def swift_files(*dirs: str) -> list[Path]:
@@ -193,15 +209,21 @@ def rel(path: Path) -> str:
 def test_role_colorsets_are_never_deep_purple(name: str) -> None:
     contents = json.loads((ASSETS / f"{name}.colorset/Contents.json").read_text())
     appearances = colorset_appearances(contents)
-    assert {label for label, _ in appearances} >= {"any", "dark"}, f"{name} needs light and dark values"
+    assert {label for label, _ in appearances} >= {"any", "dark"}, (
+        f"{name} needs light and dark values"
+    )
     for label, rgba in appearances:
-        assert not is_deep_purple(rgba), f"{name}.colorset ({label}) is deep purple; see {PRINCIPLES}"
+        assert not is_deep_purple(rgba), (
+            f"{name}.colorset ({label}) is deep purple; see {PRINCIPLES}"
+        )
 
 
 def test_toggle_on_is_low_saturation_in_every_appearance() -> None:
     contents = json.loads((ASSETS / "ToggleOn.colorset/Contents.json").read_text())
     for label, rgba in colorset_appearances(contents):
-        assert saturation(rgba) <= TOGGLE_MAX_SATURATION, f"ToggleOn ({label}) saturation {saturation(rgba):.2f}"
+        assert saturation(rgba) <= TOGGLE_MAX_SATURATION, (
+            f"ToggleOn ({label}) saturation {saturation(rgba):.2f}"
+        )
 
 
 def test_selected_tab_icons_use_ink_not_deep_purple() -> None:
@@ -209,21 +231,39 @@ def test_selected_tab_icons_use_ink_not_deep_purple() -> None:
     assert svgs, "selected tab icons missing"
     for svg in svgs:
         for color in svg_colors(svg.read_text()):
-            assert not is_deep_purple(parse_hex(color)), f"{svg.name} uses deep purple {color}; see {PRINCIPLES}"
+            assert not is_deep_purple(parse_hex(color)), (
+                f"{svg.name} uses deep purple {color}; see {PRINCIPLES}"
+            )
 
 
 def test_no_raw_purple_in_settings_agents_and_shared_ui() -> None:
-    offenders = [f"{rel(p)}:{line}" for p in swift_files(*PURPLE_FREE_DIRS) for line in raw_purple_uses(p.read_text())]
-    assert not offenders, f"use NanoTheme semantic colours instead of .purple ({PRINCIPLES}): {offenders}"
+    offenders = [
+        f"{rel(p)}:{line}"
+        for p in swift_files(*PURPLE_FREE_DIRS)
+        for line in raw_purple_uses(p.read_text())
+    ]
+    assert not offenders, (
+        f"use NanoTheme semantic colours instead of .purple ({PRINCIPLES}): {offenders}"
+    )
 
 
 def test_brand_token_is_only_defined_not_used_in_views() -> None:
-    offenders = [rel(p) for p in swift_files() if "NanoTheme.brand" in strip_swift_noise(p.read_text())]
-    assert set(offenders) <= BRAND_TOKEN_ALLOWED, f"NanoTheme.brand is for brand marks only: {offenders}"
+    offenders = [
+        rel(p)
+        for p in swift_files()
+        if "NanoTheme.brand" in strip_swift_noise(p.read_text())
+    ]
+    assert set(offenders) <= BRAND_TOKEN_ALLOWED, (
+        f"NanoTheme.brand is for brand marks only: {offenders}"
+    )
 
 
 def test_every_toggle_uses_toggle_on_tint() -> None:
-    offenders = [f"{rel(p)}:{line}" for p in swift_files() for line in untinted_toggles(p.read_text())]
+    offenders = [
+        f"{rel(p)}:{line}"
+        for p in swift_files()
+        for line in untinted_toggles(p.read_text())
+    ]
     assert not offenders, (
         "every Toggle must use CrewdenToggleRow or its own `.tint(NanoTheme.toggleOn)` so the white "
         f"thumb stays visible in Dark mode: {offenders}"
@@ -235,23 +275,51 @@ def test_every_toggle_uses_toggle_on_tint() -> None:
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("color", ["#6b43d8", "#5D448C", "#5732bf", "#63d", "#6b43d8ff"])
+@pytest.mark.parametrize(
+    "color", ["#6b43d8", "#5D448C", "#5732bf", "#63d", "#6b43d8ff"]
+)
 def test_reverse_deep_purples_are_detected(color: str) -> None:
     assert is_deep_purple(parse_hex(color))
 
 
-@pytest.mark.parametrize("color", ["#6b43d81a", "#f1edfb", "#1f1d24", "#f2f0f5", "#9c93c4", "#ffd862", "#2b2734"])
+@pytest.mark.parametrize(
+    "color",
+    ["#6b43d81a", "#f1edfb", "#1f1d24", "#f2f0f5", "#9c93c4", "#ffd862", "#2b2734"],
+)
 def test_reverse_calm_colors_pass(color: str) -> None:
     assert not is_deep_purple(parse_hex(color))
 
 
 def test_reverse_old_accent_colorset_is_rejected() -> None:
-    old = {"colors": [
-        {"idiom": "universal", "color": {"color-space": "srgb", "components": {
-            "red": "0.4196", "green": "0.2627", "blue": "0.8471", "alpha": "1.0000"}}},
-        {"idiom": "universal", "appearances": [{"appearance": "luminosity", "value": "dark"}],
-         "color": {"color-space": "srgb", "components": {"red": "0x6B", "green": "0x43", "blue": "0xD8", "alpha": "1"}}},
-    ]}
+    old = {
+        "colors": [
+            {
+                "idiom": "universal",
+                "color": {
+                    "color-space": "srgb",
+                    "components": {
+                        "red": "0.4196",
+                        "green": "0.2627",
+                        "blue": "0.8471",
+                        "alpha": "1.0000",
+                    },
+                },
+            },
+            {
+                "idiom": "universal",
+                "appearances": [{"appearance": "luminosity", "value": "dark"}],
+                "color": {
+                    "color-space": "srgb",
+                    "components": {
+                        "red": "0x6B",
+                        "green": "0x43",
+                        "blue": "0xD8",
+                        "alpha": "1",
+                    },
+                },
+            },
+        ]
+    }
     assert all(is_deep_purple(rgba) for _, rgba in colorset_appearances(old))
 
 

@@ -59,7 +59,11 @@ BRAND_MARK_FILES = {
 # 深紫豁免清单：(相对路径, 该行必须包含的片段 或 None 表示整个文件, 理由)。
 DEEP_PURPLE_EXEMPTIONS: tuple[tuple[str, str | None, str], ...] = (
     ("styles/global.css", "--im-brand:", "品牌色 token 定义本身，仅被品牌标识清单引用"),
-    ("features/settings/agents/agent-cover.tsx", None, "Agent 插画属角色形象，spec 非目标"),
+    (
+        "features/settings/agents/agent-cover.tsx",
+        None,
+        "Agent 插画属角色形象，spec 非目标",
+    ),
     (
         "features/chat/interactive/open-intelligent-ui/components/theme.css",
         "--iui-purple",
@@ -128,9 +132,17 @@ def _line_exempt(rel: str, line: str) -> bool:
 def test_rule1_no_legacy_accent_token_names() -> None:
     offenders = []
     for path in FRONTEND_SRC.rglob("*"):
-        if not path.is_file() or path.suffix not in {".css", ".ts", ".tsx", ".html", ".md"}:
+        if not path.is_file() or path.suffix not in {
+            ".css",
+            ".ts",
+            ".tsx",
+            ".html",
+            ".md",
+        }:
             continue
-        for lineno, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
+        for lineno, line in enumerate(
+            path.read_text(encoding="utf-8").splitlines(), start=1
+        ):
             if "im-accent" in line:
                 offenders.append(f"{_rel(path)}:{lineno}: {line.strip()[:120]}")
     assert not offenders, (
@@ -158,8 +170,10 @@ def test_rule2_no_deep_purple_outside_exemptions() -> None:
                 continue
             for m in TW_PURPLE_UTIL_RE.finditer(line):
                 offenders.append(f"{rel}:{lineno}: tailwind utility `{m.group(0)}`")
-    assert not offenders, "Deep purple literal outside the brand-mark list.\n" + PRINCIPLES_HINT + (
-        "\n" + "\n".join(offenders)
+    assert not offenders, (
+        "Deep purple literal outside the brand-mark list.\n"
+        + PRINCIPLES_HINT
+        + ("\n" + "\n".join(offenders))
     )
 
 
@@ -169,7 +183,9 @@ def test_rule3_brand_token_only_in_brand_mark_files() -> None:
         rel = _rel(path)
         if not _in_app(rel) or rel in BRAND_MARK_FILES:
             continue
-        for lineno, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
+        for lineno, line in enumerate(
+            path.read_text(encoding="utf-8").splitlines(), start=1
+        ):
             if re.search(r"var\(\s*--im-brand\s*\)", line):
                 offenders.append(f"{rel}:{lineno}")
     assert not offenders, "var(--im-brand) is reserved for the brand-mark list.\n" + (
@@ -198,7 +214,10 @@ def _root_tokens() -> dict[str, str]:
     text = GLOBAL_CSS.read_text(encoding="utf-8")
     root = re.search(r":root\s*{([^}]*)}", text)
     assert root, "global.css must define :root tokens"
-    return {m.group(1): m.group(2).strip() for m in re.finditer(r"(--[\w-]+)\s*:\s*([^;]+);", root.group(1))}
+    return {
+        m.group(1): m.group(2).strip()
+        for m in re.finditer(r"(--[\w-]+)\s*:\s*([^;]+);", root.group(1))
+    }
 
 
 def _resolve(tokens: dict[str, str], value: str, depth: int = 0) -> str:
@@ -221,11 +240,15 @@ def test_rule4_role_tokens_are_not_deep_purple() -> None:
         assert colors, f"{name} must resolve to a literal color, got {value!r}"
         if any(is_deep_purple(color) for _, color in colors):
             offenders.append(f"{name}: {resolved}")
-    assert not offenders, "Role tokens must not be deep purple.\n" + "\n".join(offenders)
+    assert not offenders, "Role tokens must not be deep purple.\n" + "\n".join(
+        offenders
+    )
 
 
 def _decoration_exempt(rel: str, block: str) -> bool:
-    return any(rel == path and fragment in block for path, fragment, _ in DECORATION_EXEMPTIONS)
+    return any(
+        rel == path and fragment in block for path, fragment, _ in DECORATION_EXEMPTIONS
+    )
 
 
 def test_rule5_no_hard_offset_shadow_or_dot_grid_in_app() -> None:
@@ -239,7 +262,9 @@ def test_rule5_no_hard_offset_shadow_or_dot_grid_in_app() -> None:
             offenders.append(f"{rel}: hard offset shadow `{layer}`")
         for block in re.split(r"}", text):
             if dot_grids_in(block + "}") and not _decoration_exempt(rel, block):
-                offenders.append(f"{rel}: dot grid near `{block.strip().splitlines()[0][:80]}`")
+                offenders.append(
+                    f"{rel}: dot grid near `{block.strip().splitlines()[0][:80]}`"
+                )
     assert not offenders, (
         "Site-style decoration (hard offset shadow / dot grid) must stay on the public site.\n"
         + PRINCIPLES_HINT
