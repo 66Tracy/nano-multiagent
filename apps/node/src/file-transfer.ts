@@ -1,12 +1,13 @@
 import { mediaHttp, setMediaDownloadAgent } from '@nano/product-contracts/im-media-http';
 import { fetchImHttp } from '@nano/product-contracts/im-http-wire';
 import { createHash, randomUUID } from 'node:crypto';
-import { constants, createWriteStream, existsSync, unlinkSync } from 'node:fs';
-import { mkdir, open, rename } from 'node:fs/promises';
+import { constants, createWriteStream } from 'node:fs';
+import { mkdir, open, rm } from 'node:fs/promises';
 import { once } from 'node:events';
 import { basename, extname, isAbsolute, join, resolve } from 'node:path';
 import { isRasterImageMime, nativeAttachmentMimeType, type ChatAttachment } from '@nano/product-contracts';
 import type { ImRequestOptions } from './im-http.js';
+import { renameWithRetry } from './platform-io.js';
 
 const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
 const MAX_FILE_BYTES = 25 * 1024 * 1024;
@@ -31,14 +32,18 @@ function screenshotMimeType(name: string): string {
   return 'image/png';
 }
 
+const WINDOWS_RESERVED_STEM_RE = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
+
 function sanitizeDownloadFilename(rawName: string): string {
   const leaf = basename(rawName.replace(/\\/g, '/').trim())
     .replace(/[\x00-\x1F\x7F<>:"/\\|?*]+/g, '_')
     .replace(/^\.+/, '')
+    .replace(/[. ]+$/, '')
     .trim();
   if (!leaf) return 'attachment';
-  const ext = extname(leaf).slice(0, 16);
-  const stem = leaf.slice(0, leaf.length - ext.length).slice(0, 80) || 'attachment';
+  const ext = extname(leaf).slice(0, 16).replace(/[. ]+$/, '');
+  const rawStem = leaf.slice(0, leaf.length - ext.length).slice(0, 80).replace(/[. ]+$/, '') || 'attachment';
+  const stem = WINDOWS_RESERVED_STEM_RE.test(rawStem) ? `_${rawStem}` : rawStem;
   return `${stem}${ext}`;
 }
 
@@ -344,7 +349,7 @@ export async function downloadAttachment(config: {
       try {
         await handle.writeFile(resolved.data);
         await handle.close();
-        await rename(temporary, destination);
+        await renameWithRetry(temporary, destination);
         committed = true;
         return {
           attachment_id: input.attachmentId,
@@ -357,9 +362,7 @@ export async function downloadAttachment(config: {
       } finally {
         if (!committed) {
           await handle.close().catch(() => {});
-          if (existsSync(temporary)) {
-            try { unlinkSync(temporary); } catch { /* Best-effort temp cleanup. */ }
-          }
+          await rm(temporary, { force: true, maxRetries: 4, retryDelay: 25 }).catch(() => {});
         }
       }
     }
@@ -380,6 +383,18 @@ export async function downloadAttachment(config: {
   const { safeName, safeId, destDir, destination } = await downloadDestination(rawName, contentType);
   const temporary = join(destDir, `.${safeId}-${randomUUID()}.tmp`);
   const output = createWriteStream(temporary, { flags: 'wx', mode: 0o600 });
+  // Attach a persistent error handler immediately so async disk failures never crash Node.
+  let writeError: Error | null = null;
+  let rejectWrite!: (error: Error) => void;
+  const writeFailed = new Promise<never>((_resolve, reject) => { rejectWrite = reject; });
+  writeFailed.catch(() => {});
+  output.on('error', (error: Error) => {
+    if (!writeError) {
+      writeError = error;
+      rejectWrite(error);
+    }
+  });
+  const closedPromise = once(output, 'close').catch(() => {});
   const hash = createHash('sha256');
   let size = 0;
   let committed = false;
@@ -387,8 +402,10 @@ export async function downloadAttachment(config: {
     const reader = response.body.getReader();
     try {
       while (true) {
-        const { done, value } = await reader.read();
+        if (writeError) throw writeError;
+        const { done, value } = await Promise.race([reader.read(), writeFailed]);
         if (done) break;
+        if (writeError) throw writeError;
         const bytes = Buffer.from(value.buffer, value.byteOffset, value.byteLength);
         size += bytes.length;
         if (size > MAX_FILE_BYTES) {
@@ -396,14 +413,24 @@ export async function downloadAttachment(config: {
           throw new Error('Attachment exceeds maximum downloadable size (25 MiB)');
         }
         hash.update(bytes);
-        if (!output.write(bytes)) await once(output, 'drain');
+        if (!output.write(bytes)) {
+          await Promise.race([once(output, 'drain'), writeFailed]);
+        }
       }
+    } catch (error) {
+      await reader.cancel().catch(() => {});
+      throw error;
     } finally {
       reader.releaseLock();
     }
+    if (writeError) throw writeError;
+    const finished = once(output, 'finish');
     output.end();
-    await once(output, 'finish');
-    await rename(temporary, destination);
+    await Promise.race([finished, writeFailed]);
+    // Wait for the OS file descriptor to close before renaming (required on Windows).
+    await closedPromise;
+    if (writeError) throw writeError;
+    await renameWithRetry(temporary, destination);
     committed = true;
     return {
       attachment_id: input.attachmentId,
@@ -416,13 +443,10 @@ export async function downloadAttachment(config: {
   } finally {
     if (!committed) {
       if (!output.closed) {
-        const closed = once(output, 'close');
         output.destroy();
-        await closed.catch(() => {});
       }
-      if (existsSync(temporary)) {
-        try { unlinkSync(temporary); } catch { /* Best-effort temp cleanup. */ }
-      }
+      await closedPromise;
+      await rm(temporary, { force: true, maxRetries: 4, retryDelay: 25 }).catch(() => {});
     }
   }
 }

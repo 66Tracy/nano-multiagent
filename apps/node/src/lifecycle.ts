@@ -361,6 +361,22 @@ async function withLockTransitionGuard<T>(
   }
 }
 
+async function evictStaleLockDir(lockDir: string, ownerPath: string): Promise<boolean> {
+  const staleDir = `${lockDir}.stale-${randomUUID()}`;
+  try {
+    await renameWithRetry(lockDir, staleDir);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+      await rm(ownerPath, { force: true, maxRetries: 4, retryDelay: 25 }).catch(() => {});
+      return true;
+    }
+    return false;
+  }
+  await rm(ownerPath, { force: true, maxRetries: 4, retryDelay: 25 }).catch(() => {});
+  await rm(staleDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }).catch(() => {});
+  return true;
+}
+
 async function reapDeadProcessLockUnlocked(
   lockDir: string,
   probeAlive: (pid: unknown, processStart: unknown) => Promise<boolean> = isProcessIdentityAlive,
@@ -371,7 +387,7 @@ async function reapDeadProcessLockUnlocked(
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") {
       // Clean up any leftover sidecar left behind when `signal-exit` removed `lockDir` on SIGINT/SIGTERM.
-      await rm(ownerPath, { force: true }).catch(() => {});
+      await rm(ownerPath, { force: true, maxRetries: 4, retryDelay: 25 }).catch(() => {});
       return false;
     }
     throw error;
@@ -387,11 +403,7 @@ async function reapDeadProcessLockUnlocked(
     } else {
       const freshStat = await stat(lockDir).catch(() => undefined);
       if (freshStat && Date.now() - freshStat.mtimeMs > ORPHAN_LOCK_WITHOUT_OWNER_MS) {
-        await rm(ownerPath, { force: true }).catch(() => {});
-        const staleDir = `${lockDir}.stale-${randomUUID()}`;
-        await rename(lockDir, staleDir).catch(() => {});
-        await rm(staleDir, { recursive: true, force: true }).catch(() => {});
-        return true;
+        return evictStaleLockDir(lockDir, ownerPath);
       }
       return false;
     }
@@ -400,19 +412,11 @@ async function reapDeadProcessLockUnlocked(
     // Treat transient liveness probe failures conservatively as alive so we never steal an active lock.
     const alive = await probeAlive(parsed.pid, parsed.process_start).catch(() => true);
     if (alive) return false;
-    await rm(ownerPath, { force: true }).catch(() => {});
-    const staleDir = `${lockDir}.stale-${randomUUID()}`;
-    await rename(lockDir, staleDir).catch(() => {});
-    await rm(staleDir, { recursive: true, force: true }).catch(() => {});
-    return true;
+    return evictStaleLockDir(lockDir, ownerPath);
   }
   const freshStat = await stat(lockDir).catch(() => undefined);
   if (!freshStat || Date.now() - freshStat.mtimeMs <= ORPHAN_LOCK_WITHOUT_OWNER_MS) return false;
-  await rm(ownerPath, { force: true }).catch(() => {});
-  const staleDir = `${lockDir}.stale-${randomUUID()}`;
-  await rename(lockDir, staleDir).catch(() => {});
-  await rm(staleDir, { recursive: true, force: true }).catch(() => {});
-  return true;
+  return evictStaleLockDir(lockDir, ownerPath);
 }
 
 /** Reap a proper-lockfile directory immediately under a transition guard when its owner PID/birth is dead,

@@ -1,5 +1,7 @@
 import { spawnSync } from 'node:child_process';
+import { rename, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 
 // Windows PowerShell 5.1 exposes the .NET Framework CreateNew overload with a
 // security descriptor. Restricting the file after creation would leave inherited handles open.
@@ -55,9 +57,62 @@ try {
 }
 `;
 
+const WINDOWS_TRANSIENT_LOCK_CODES = new Set(['EPERM', 'EBUSY', 'EACCES']);
+
+/** Resolve the Windows system root directory with safe fallbacks for stripped environments. */
+export function resolveWindowsSystemRoot(env: NodeJS.ProcessEnv = process.env): string {
+  return env.SystemRoot || env.WINDIR || 'C:\\Windows';
+}
+
+/** Rename a file with bounded backoff on transient Windows antivirus/indexer locks. */
+export async function renameWithRetry(
+  source: string,
+  destination: string,
+  options: { platform?: NodeJS.Platform; renameFn?: typeof rename; maxAttempts?: number; baseDelayMs?: number } = {},
+): Promise<void> {
+  const platform = options.platform ?? process.platform;
+  const renameFn = options.renameFn ?? rename;
+  const maxAttempts = options.maxAttempts ?? 6;
+  const baseDelayMs = options.baseDelayMs ?? 25;
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await renameFn(source, destination);
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code ?? '';
+      if (platform !== 'win32' || attempt >= maxAttempts || !WINDOWS_TRANSIENT_LOCK_CODES.has(code)) {
+        throw error;
+      }
+      await delay(baseDelayMs * 2 ** attempt);
+    }
+  }
+}
+
+/** Unlink a file tolerating ENOENT and transient Windows file locks. */
+export async function unlinkWithRetry(
+  target: string,
+  options: { platform?: NodeJS.Platform; unlinkFn?: typeof unlink; maxAttempts?: number; baseDelayMs?: number } = {},
+): Promise<void> {
+  const platform = options.platform ?? process.platform;
+  const unlinkFn = options.unlinkFn ?? unlink;
+  const maxAttempts = options.maxAttempts ?? 5;
+  const baseDelayMs = options.baseDelayMs ?? 25;
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await unlinkFn(target);
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code ?? '';
+      if (code === 'ENOENT') return;
+      if (platform !== 'win32' || attempt >= maxAttempts || !WINDOWS_TRANSIENT_LOCK_CODES.has(code)) {
+        throw error;
+      }
+      await delay(baseDelayMs * 2 ** attempt);
+    }
+  }
+}
+
 /** Create a signing key or prepare a private export directory and empty archive. */
 export function createWindowsPrivate(path: string, kind: 'secret' | 'export'): void {
-  const powershell = join(process.env.SystemRoot!, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+  const powershell = join(resolveWindowsSystemRoot(), 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
   const result = spawnSync(powershell, ['-NoProfile', '-NonInteractive', '-Command', privateAcl], {
     env: { ...process.env, IM_PRIVATE_PATH: path, IM_PRIVATE_KIND: kind },
     stdio: 'ignore', windowsHide: true,

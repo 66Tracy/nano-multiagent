@@ -318,7 +318,7 @@ export function registerInstallRoutes(app: FastifyInstance, ctx: ImContext, dire
     const security = classifyOriginSecurity(originUrl.origin);
     const allowPrivateHttpDownload =
       security.kind === 'loopback_http' || Boolean(activeOpts.allowPrivateHttp);
-    const template = readFileSync(new URL('../assets/install.sh', import.meta.url), 'utf8');
+    const template = readFileSync(new URL('../assets/install.sh', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
     const rendered = template
       .replace('__NANO_ORIGIN__', quote(originUrl.origin))
       .replace('__NANO_RELEASE_MODE__', quote(releaseMode))
