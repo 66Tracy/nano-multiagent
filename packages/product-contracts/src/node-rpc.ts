@@ -312,6 +312,18 @@ export const nodeCommands = {
   'node.heartbeat.md.request':command('node.heartbeat.md',workspaceTarget,z.object({content:text})),
   'node.agent.signature.request':command('node.agent.signature',agent.extend({display_name:id,role_hash:text.regex(/^[0-9a-f]{64}$/)}),
     z.union([z.object({signature:id.max(160)}),z.object({error:z.enum(['unavailable','stale','unsafe'])})]),{error:'unavailable'}),
+  'node.thread.title.request':command('node.thread.title',agent.extend({
+    conversation_title:text.max(120).optional(),
+    conversation_type:z.enum(['direct','group']).optional(),
+    root_sender:text.max(120),
+    root_role:z.enum(['user','agent']).optional(),
+    root_text:text.max(1600),
+    reply_sender:text.max(120),
+    reply_role:z.enum(['user','agent']).optional(),
+    reply_text:text.max(1600),
+    earlier_replies:z.array(z.object({sender:text.max(120),role:z.enum(['user','agent']).optional(),text:text.max(600)})).max(4).optional(),
+    previous_title:text.max(120).optional(),
+  }),z.union([z.object({title:id.max(120),needs_refinement:z.boolean().optional()}),z.object({error:z.enum(['unavailable','stale','unsafe'])})]),{error:'unavailable'}),
   'node.agent.role.request':command('node.agent.role',agent.extend({update:role.optional()}),z.union([
     z.object({role,error:z.never().optional()}),z.object({error:z.enum(['role_conflict','role_unavailable','role_too_long']),role:z.never().optional()}),
   ]),{error:'role_unavailable'}),

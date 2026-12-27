@@ -361,6 +361,16 @@ def test_attach_platform_runtime_and_host_requires_compiled_windows_gateway_host
     )
     assert win_runtime["node.exe"] == node_root / "node.exe"
     assert win_app["apps/node/lib/DesktopGatewayHost.exe"] == host_exe
+    assert (
+        Path(str(win_app["apps/node/lib/DesktopGatewayHost.exe.config"])).name
+        == "DesktopGatewayHost.exe.config"
+    )
+    assert "DesktopGatewayHost.exe.config" in (
+        ROOT / "packaging/desktop/windows/CrewdenDesktop.iss"
+    ).read_text(encoding="utf-8")
+    assert "QuoteWindowsHostArg(" in (
+        ROOT / "packaging/desktop/windows/WindowsHostArgs.generated.iss"
+    ).read_text(encoding="utf-8")
 
 
 def test_dev_host_probe_command_windows_python_fallback_and_exit_code_validation(

@@ -251,10 +251,17 @@ pub async fn finish(state: &HostSharedState, history: impl std::future::Future<O
     .await;
     stage(
         paths,
-        if network.is_ok() {
-            "tailscale"
-        } else {
-            "tailscale timeout"
+        match network {
+            Ok(Ok(())) => "tailscale",
+            Ok(Err(ref err)) => {
+                append_host_log(
+                    Some(paths),
+                    "WARN",
+                    &format!("quit disable_tailscale_serve_for_solo failed: {err}"),
+                );
+                "tailscale error"
+            }
+            Err(_) => "tailscale timeout",
         },
         start,
     );

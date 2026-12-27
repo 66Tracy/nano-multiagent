@@ -608,3 +608,94 @@ fn seed_and_cleanup_reject_linked_version_directories() {
     assert!(outside.join("sentinel").is_dir());
     assert!(!paths.seed_marker_path().exists());
 }
+
+#[test]
+fn seed_withholds_ready_when_layout_verify_fails_and_recovers_damaged_ready_slot() {
+    let tmp = tempfile::tempdir().unwrap();
+    let seed = tmp.path();
+    let runtime = seed.join("runtime");
+    let app = seed.join("app");
+    let node = runtime.join(standalone_node_rel_path());
+    fs::create_dir_all(node.parent().unwrap()).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::write(&node, "#!/bin/sh\nexec node \"$@\"\n").unwrap();
+        fs::set_permissions(&node, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    #[cfg(windows)]
+    copy_test_node(&node);
+    // Custom layout.mjs that links runtime/app and verifies `sentinel.ok` exists during `verify`.
+    fs::write(
+        runtime.join("layout.mjs"),
+        r#"
+import { cpSync, existsSync, symlinkSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+const [action, stage, _final, rtDir, appDir] = process.argv.slice(2);
+if (action === 'version') {
+  cpSync(appDir, stage, { recursive: true });
+  symlinkSync(resolve(rtDir), join(stage, 'runtime'), process.platform === 'win32' ? 'junction' : 'dir');
+} else if (action === 'verify') {
+  if (!existsSync(join(stage, 'sentinel.ok'))) process.exit(3);
+}
+"#,
+    )
+    .unwrap();
+    fs::write(runtime.join("dependencies.json"), "{}").unwrap();
+    fs::create_dir_all(app.join("ui/frontend")).unwrap();
+    fs::create_dir_all(app.join("apps/node/lib")).unwrap();
+    fs::write(app.join("ui/frontend/index.html"), "<html>ok</html>").unwrap();
+    fs::write(app.join("apps/node/lib/cli.js"), "export {};").unwrap();
+    fs::write(app.join("workspaces.json"), "{}").unwrap();
+
+    // 1. Archive missing `sentinel.ok` -> layout.mjs verify fails -> seed MUST NOT write `.ready`.
+    let bad_desc = json!({
+        "runtime": archive(seed, "runtime", &runtime),
+        "app": archive(seed, "app-bad", &app),
+    });
+    let bad_raw = serde_json::to_vec(&bad_desc).unwrap();
+    let bad_sha = sha256_hex(&bad_raw);
+    fs::write(seed.join("bad-desc.json"), &bad_raw).unwrap();
+    fs::write(
+        seed.join(seed_manifest_filename()),
+        json!({"package": "bad-desc.json", "sha256": bad_sha, "version": "1.0.0"}).to_string(),
+    )
+    .unwrap();
+    let paths = isolated_paths(&seed.join("iso-verify"));
+    let err = ensure_seed_bundle_installed(&paths, Some(seed))
+        .expect_err("Expected layout.mjs verify failure to fail seed install");
+    assert!(err.contains("layout.mjs verify failed"), "{err}");
+    let bad_version = paths.desktop_home.join("versions").join(&bad_sha);
+    assert!(!bad_version.join(".ready").exists());
+
+    // 2. Healthy archive installs cleanly; then delete `sentinel.ok` while leaving `.ready` intact ->
+    // `ensure_seed_bundle_installed` must detect the damaged `.ready` slot and repair it cleanly!
+    fs::write(app.join("sentinel.ok"), "ok").unwrap();
+    let good_desc = json!({
+        "runtime": archive(seed, "runtime-good", &runtime),
+        "app": archive(seed, "app-good", &app),
+    });
+    let good_raw = serde_json::to_vec(&good_desc).unwrap();
+    let good_sha = sha256_hex(&good_raw);
+    fs::write(seed.join("good-desc.json"), &good_raw).unwrap();
+    fs::write(
+        seed.join(seed_manifest_filename()),
+        json!({"package": "good-desc.json", "sha256": good_sha, "version": "1.0.1"}).to_string(),
+    )
+    .unwrap();
+    let installed = ensure_seed_bundle_installed(&paths, Some(seed))
+        .unwrap()
+        .unwrap();
+    assert!(installed.join(".ready").is_file());
+    assert!(installed.join("sentinel.ok").is_file());
+
+    // Damage the ready slot without removing `.ready`, then re-run seed install -> must self-heal!
+    fs::remove_file(installed.join("sentinel.ok")).unwrap();
+    assert!(!verify_ready_version_bundle_deep(&installed));
+    let repaired = ensure_seed_bundle_installed(&paths, Some(seed))
+        .unwrap()
+        .unwrap();
+    assert_eq!(repaired, installed);
+    assert!(installed.join("sentinel.ok").is_file());
+    assert!(verify_ready_version_bundle_deep(&installed));
+}

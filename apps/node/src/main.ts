@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { createChangeGate } from './change-gate.js';
 import { AgentSignatures } from './agent-signatures.js';
+import { ThreadTitleHandler } from './thread-titles.js';
 import { parseEnv } from 'node:util';
 import { createInterface } from 'node:readline';
 import { AgentDeletionLedger } from './agent-deletion.js';
@@ -242,6 +243,11 @@ const signatures = new AgentSignatures(
   (agentId) => agentLifecycle.allowed(agentId) && runtime.availableFor(agentId),
   (agentId) => configuration.roleHome(agentId),
   (prompt) => runtime.request('configuration.signature', prompt) as Promise<{ text: string }>,
+);
+const threadTitles = new ThreadTitleHandler(
+  agents,
+  (agentId) => agentLifecycle.allowed(agentId) && runtime.availableFor(agentId),
+  (prompt) => runtime.request('runtime.oneshot_text', prompt) as Promise<{ text: string }>,
 );
 const connection: RelaySession = createRelaySession({
   configPath,
@@ -603,6 +609,7 @@ const dispatch = createNodeCommands({
   runtime,
   relay,
   signatures,
+  threadTitles,
   verification,
   operations,
   workers,

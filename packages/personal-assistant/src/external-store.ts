@@ -81,7 +81,7 @@ export class ExternalStore {
   private readonly db: DatabaseSync;
   constructor(path: string) {
     this.db = new DatabaseSync(path);
-    this.db.exec(`PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;
+    this.db.exec(`PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;
       CREATE TABLE IF NOT EXISTS chats(id TEXT PRIMARY KEY,agent_id TEXT NOT NULL,body TEXT NOT NULL);
       CREATE INDEX IF NOT EXISTS chats_shadow ON chats(json_extract(body,'$.shadowId'));
       CREATE INDEX IF NOT EXISTS chats_source ON chats(agent_id,json_extract(body,'$.sourceId'));

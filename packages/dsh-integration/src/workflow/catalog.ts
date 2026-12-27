@@ -3,7 +3,7 @@ import {
   mkdir,
   readFile,
   readdir,
-  rename,
+  rm,
   writeFile,
 } from "node:fs/promises";
 import { dirname, isAbsolute, join, resolve } from "node:path";
@@ -11,6 +11,7 @@ import { homedir } from "node:os";
 import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import type { WorkflowMeta } from "@deepseek-ai/dsh-workflow";
+import { renameWithRetry } from "../fs-retry.js";
 
 export interface WorkflowDefinition {
   name: string;
@@ -132,12 +133,16 @@ export class WorkflowCatalog {
       throw new Error("Workflow target must not be a symlink");
     await mkdir(root, { recursive: true });
     const temporary = `${path}.${randomUUID()}.tmp`;
-    await writeFile(
-      temporary,
-      marker + JSON.stringify(meta) + "\n" + script + "\n",
-      { flag: "wx" },
-    );
-    await rename(temporary, path);
+    try {
+      await writeFile(
+        temporary,
+        marker + JSON.stringify(meta) + "\n" + script + "\n",
+        { flag: "wx" },
+      );
+      await renameWithRetry(temporary, path);
+    } finally {
+      await rm(temporary, { force: true, maxRetries: 6, retryDelay: 50 }).catch(() => {});
+    }
     return this.read(path, scope);
   }
 }

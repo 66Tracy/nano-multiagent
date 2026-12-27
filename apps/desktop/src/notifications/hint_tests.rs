@@ -115,3 +115,76 @@ fn consumes_notification_hint_for_external_shadow_work_short_circuit_and_mute_ov
     center.on_message_created("bob-pa", false, Some(1), &ui);
     assert_eq!(center.unread(), 2);
 }
+
+#[test]
+fn thread_title_in_notification_and_thread_scoped_focus_suppression_for_alerts_and_unread() {
+    let muted = HashMap::new();
+    let titles = HashMap::new();
+    let hint = parse_frame_notification_hint(&json!({
+        "notification_hint": {
+            "eligible": true,
+            "kind": "message_completed",
+            "dedupe_key": "message:m-t2",
+            "is_muted": false,
+            "mentions_viewer": false,
+            "conversation_id": "conv-a",
+            "conversation_title": "项目群",
+            "conversation_unread": 3,
+            "thread_root_message_id": "root-2",
+            "thread_title": "排查登录 502 超时",
+            "sender_name": "Coder",
+            "preview_text": "已定位原因",
+            "target_route": "/chat/conv-a?thread=root-2"
+        }
+    }))
+    .unwrap();
+
+    // Viewing main chat of conv-a (no ?thread=) MUST NOT suppress root-2 notification or unread update.
+    let viewing_main = WindowAttentionState {
+        visible_and_focused: true,
+        current_route: "/chat/conv-a".to_string(),
+        ..Default::default()
+    };
+    let notif_main = classify_from_notification_hint(&hint, &muted, &titles, &viewing_main, "zh").unwrap();
+    assert_eq!(notif_main.title, "Coder · 排查登录 502 超时");
+    assert_eq!(notif_main.target_route, "/chat/conv-a?thread=root-2");
+
+    // Viewing another thread (?thread=root-1) MUST NOT suppress root-2 notification OR unread badge update.
+    let viewing_other_thread = WindowAttentionState {
+        visible_and_focused: true,
+        current_route: "/chat/conv-a?thread=root-1".to_string(),
+        ..Default::default()
+    };
+    let notif_other =
+        classify_from_notification_hint(&hint, &muted, &titles, &viewing_other_thread, "zh").unwrap();
+    assert_eq!(notif_other.title, "Coder · 排查登录 502 超时");
+
+    let center = NotificationCenterState::default();
+    let ui = NoopUiBridge::default();
+    apply_hint_conversation_unread(
+        &center,
+        &ui,
+        &viewing_other_thread,
+        &json!({ "conversation_id": "conv-a", "thread_root_message_id": "root-2" }),
+        &hint,
+    );
+    assert_eq!(center.unread(), 3);
+
+    // Viewing the exact same thread (?thread=root-2&panel=work) MUST suppress notification and unread bump.
+    let viewing_same_thread = WindowAttentionState {
+        visible_and_focused: true,
+        current_route: "/chat/conv-a?panel=work&thread=root-2".to_string(),
+        ..Default::default()
+    };
+    assert!(classify_from_notification_hint(&hint, &muted, &titles, &viewing_same_thread, "zh").is_none());
+
+    let center_same = NotificationCenterState::default();
+    apply_hint_conversation_unread(
+        &center_same,
+        &ui,
+        &viewing_same_thread,
+        &json!({ "conversation_id": "conv-a", "thread_root_message_id": "root-2" }),
+        &hint,
+    );
+    assert_eq!(center_same.unread(), 0);
+}

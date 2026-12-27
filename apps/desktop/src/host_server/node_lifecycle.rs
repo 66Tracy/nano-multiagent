@@ -39,6 +39,69 @@ pub(crate) async fn stop_solo_node_only(state: &HostSharedState) {
     stop_managed_node_for_storage_key_async(state, SOLO_STORAGE_KEY).await;
 }
 
+/// Re-verify under `node_lifecycle_lock` whether `storage_key` is still eligible for supervision/startup.
+/// Returns `Some((runtime_origin, is_foreground, current_owner))` only when Desktop is not shutting down,
+/// `storage_key` is still the active foreground workspace or has `keep_alive_in_background == true`,
+/// Solo readiness gates pass (for Solo), and the session/config owner still matches `expected_owner`.
+pub(crate) fn should_supervise_workspace_now(
+    state: &HostSharedState,
+    storage_key: &str,
+    expected_owner: Option<&str>,
+    require_session_owner: bool,
+) -> Option<(String, bool, String)> {
+    if state.shutdown_tx.lock().unwrap().is_none() || !state.is_seed_ready() {
+        return None;
+    }
+    let cfg = state.host_config.read().unwrap().clone();
+    let active_key = cfg.storage_key();
+    let is_foreground = active_key == storage_key;
+    let keep_alive = cfg
+        .saved_workspaces
+        .iter()
+        .find(|ws| ws.storage_key == storage_key)
+        .is_some_and(|ws| ws.keep_alive_in_background);
+    if !is_foreground && !keep_alive {
+        return None;
+    }
+    if storage_key == SOLO_STORAGE_KEY
+        && (!state.is_solo_ready()
+            || !state.is_solo_process_running()
+            || state.is_solo_update_paused())
+    {
+        return None;
+    }
+    let session_owner = state
+        .sessions
+        .read()
+        .unwrap()
+        .by_origin
+        .get(storage_key)
+        .map(|s| s.owner_id.clone());
+    let resolved_owner = if require_session_owner {
+        session_owner?
+    } else {
+        session_owner.or_else(|| {
+            state
+                .paths
+                .connection_config_path(storage_key)
+                .ok()
+                .and_then(|p| fs::read_to_string(p).ok())
+                .and_then(|raw| crate::updater::parse_node_owner_id_from_config(&raw))
+        })?
+    };
+    if let Some(expected) = expected_owner {
+        if resolved_owner != expected {
+            return None;
+        }
+    }
+    let runtime_origin = if storage_key == SOLO_STORAGE_KEY {
+        state.active_solo_runtime_origin()
+    } else {
+        cfg.origin_for_key(storage_key)
+    };
+    Some((runtime_origin, is_foreground, resolved_owner))
+}
+
 pub(super) fn start_background_remote_node_if_managed(state: Arc<HostSharedState>, storage_key: String) {
     if !state.is_seed_ready() || storage_key == SOLO_STORAGE_KEY {
         return;
@@ -67,6 +130,13 @@ pub(super) fn start_background_remote_node_if_managed(state: Arc<HostSharedState
         };
         let lock = state.node_lifecycle_lock(&storage_key);
         let _guard = lock.lock().unwrap();
+        // Re-check live keep_alive/foreground/owner/shutdown state under the lifecycle lock
+        // so disabling background keep-alive or removing the workspace can never be undone.
+        let Some((origin, _, live_owner)) =
+            should_supervise_workspace_now(&state, &storage_key, Some(&owner_id), false)
+        else {
+            return;
+        };
         let Ok(active_raw) = fs::read_to_string(&active_path) else {
             return;
         };
@@ -82,13 +152,12 @@ pub(super) fn start_background_remote_node_if_managed(state: Arc<HostSharedState
         else {
             return;
         };
-        let origin = state.host_config.read().unwrap().origin_for_key(&storage_key);
         let _ = run_local_admin_sync(
             &state.paths,
             &bundle,
             &origin,
             LocalAdminCommand::Lifecycle,
-            Some(&owner_id),
+            Some(&live_owner),
             None,
             Some(&json!({ "action": "start" })),
             Some(&storage_key),

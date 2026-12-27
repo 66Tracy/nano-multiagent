@@ -25,9 +25,9 @@ import {
   existsSync,
   readdirSync,
   unlinkSync,
-  renameSync,
 } from "node:fs";
 import { readFile, rename, unlink, writeFile } from "node:fs/promises";
+import { renameWithRetry, unlinkWithRetry } from "./windows-private.js";
 import { decodePersonalImages } from "./personal-images.js";
 import { basename, dirname, extname, join } from "node:path";
 import { once } from "node:events";
@@ -116,8 +116,11 @@ export async function registerMediaRoutes(app: FastifyInstance, ctx: ImContext) 
       join(directory, r.storage_name),
       join(directory, `.${r.storage_name}.tmp`),
       thumbnailStoragePath(directory, r.storage_name),
-    ])
-      if (existsSync(path)) unlinkSync(path);
+    ]) {
+      if (existsSync(path)) {
+        try { unlinkSync(path); } catch { /* Best-effort startup cleanup under transient Windows locks. */ }
+      }
+    }
   }
   db.prepare("DELETE FROM attachment_storage WHERE state='reserved'").run();
   for (const entry of readdirSync(directory)) {
@@ -508,12 +511,28 @@ export async function registerMediaRoutes(app: FastifyInstance, ctx: ImContext) 
         "INSERT INTO attachment_storage(storage_name,owner_id,byte_size,state) VALUES(?,?,0,'reserved')",
       ).run(storage, owner);
       const output = createWriteStream(temporary, { flags: "wx", mode: 0o600 });
+      let writeError: Error | null = null;
+      let rejectWrite!: (error: Error) => void;
+      const writeFailed = new Promise<never>((_resolve, reject) => { rejectWrite = reject; });
+      writeFailed.catch(() => {});
+      output.on("error", (error: Error) => {
+        if (!writeError) {
+          writeError = error;
+          rejectWrite(error);
+          (req.body as Readable).destroy(error);
+        }
+      });
+      const closedPromise = new Promise<void>((resolveClose) => {
+        if (output.closed) resolveClose();
+        else output.once("close", () => resolveClose());
+      });
       try {
         const timeout = setTimeout(() => {
           (req.body as Readable).destroy(new Error("upload timed out"));
         }, 60000);
         try {
           for await (const chunk of req.body as Readable) {
+            if (writeError) throw writeError;
             const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
             size += bytes.length;
             if (size > maxBytes) fail(413, "attachment too large");
@@ -528,13 +547,19 @@ export async function registerMediaRoutes(app: FastifyInstance, ctx: ImContext) 
             reservedBytes += bytes.length;
             if (head.length < 12) head = Buffer.concat([head, bytes]).subarray(0, 12);
             hash.update(bytes);
-            if (!output.write(bytes)) await once(output, "drain");
+            if (!output.write(bytes)) {
+              await Promise.race([once(output, "drain"), writeFailed]);
+            }
           }
         } finally {
           clearTimeout(timeout);
         }
+        if (writeError) throw writeError;
+        const finished = once(output, "finish");
         output.end();
-        await once(output, "finish");
+        await Promise.race([finished, writeFailed]);
+        await closedPromise;
+        if (writeError) throw writeError;
         if (!size) fail(400, "empty attachment");
         if (IMAGES.has(mime)) {
           const detected = imageType(head);
@@ -572,7 +597,7 @@ export async function registerMediaRoutes(app: FastifyInstance, ctx: ImContext) 
           };
         }
         const id = randomUUID().replaceAll("-", "");
-        renameSync(temporary, destination);
+        await renameWithRetry(temporary, destination);
         db.prepare("INSERT INTO message_images VALUES(?,?,?,?,?,?,?,?)").run(
           id,
           cId,
@@ -596,13 +621,22 @@ export async function registerMediaRoutes(app: FastifyInstance, ctx: ImContext) 
       } finally {
         slots.set(owner, (slots.get(owner) ?? 1) - 1);
         if (!committed) {
-          // Wait for asynchronous open/close before removing an unfinished file.
-          if (!output.closed) { const closed = once(output, "close"); output.destroy(); await closed; }
-          for (const path of [temporary, destination, thumbnailStoragePath(directory, storage)])
-            if (existsSync(path)) unlinkSync(path);
-          db.prepare("DELETE FROM attachment_storage WHERE storage_name=?").run(storage);
-          usedBytes! -= reservedBytes;
-          ownerBytes.set(owner, (ownerBytes.get(owner) ?? 0) - reservedBytes);
+          try {
+            // Wait for asynchronous open/close before removing an unfinished file.
+            if (!output.closed) {
+              output.destroy();
+            }
+            await closedPromise;
+            for (const path of [temporary, destination, thumbnailStoragePath(directory, storage)]) {
+              if (existsSync(path)) {
+                await unlinkWithRetry(path).catch(() => { /* Best-effort cleanup so quota rollback always runs. */ });
+              }
+            }
+          } finally {
+            db.prepare("DELETE FROM attachment_storage WHERE storage_name=?").run(storage);
+            usedBytes! -= reservedBytes;
+            ownerBytes.set(owner, (ownerBytes.get(owner) ?? 0) - reservedBytes);
+          }
         }
       }
     };

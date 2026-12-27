@@ -126,6 +126,7 @@ def main():
             "Crewden.exe": BUILD / "Crewden.exe",
             "Crewden.exe.config": BUILD / "Crewden.exe.config",
             "apps/node/lib/GatewayHost.exe": BUILD / "GatewayHost.exe",
+            "apps/node/lib/GatewayHost.exe.config": BUILD / "GatewayHost.exe.config",
         }
     )
     if "apps/node/lib/cli.js" not in app:

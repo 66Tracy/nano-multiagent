@@ -14,19 +14,24 @@ use crate::config::{append_host_log, sha256_hex, DesktopPaths, StoredSessionsFil
 use crate::generated_desktop_local::LocalAdminCommand;
 #[cfg(windows)]
 pub(crate) use archive::publish_seed_runtime;
-pub(crate) use archive::{extract_tar_gz, run_bundle_layout, RuntimeArchive};
+pub(crate) use archive::{
+    extract_tar_gz, is_runtime_slot_healthy, run_bundle_layout, RuntimeArchive,
+};
 pub(crate) use assets::file_sha256;
 pub use assets::{default_seed_archives_dir, has_pending_seed_bundle, sync_seed_desktop_defaults};
 use bundle::resolve_bundle_for_connection_dir;
 pub use bundle::{resolve_active_bundle, resolve_active_ui_bundle, ActiveBundlePaths};
 pub(crate) use installer::{launch_platform_installer, verify_downloaded_installer};
+#[cfg(windows)]
+pub(crate) use platform::resolve_windows_system_binary;
 pub(crate) use platform::{
     configure_hidden_command, node_rel_path, normalize_windows_verbatim_path,
     standalone_node_rel_path, strip_windows_verbatim_prefix,
 };
-pub use publication::verify_ready_ui_version_root;
+pub use publication::{verify_ready_ui_version_root, verify_ready_version_bundle_deep};
 pub(crate) use publication::{
-    clear_stale_pending_update_state, lock_versions, publication_expired, publish_seed_directory, publish_version, PublicationLock,
+    clear_stale_pending_update_state, lock_versions, publication_expired, publish_seed_directory,
+    publish_version, PublicationLock,
 };
 pub(crate) use seed::prepare_installer_seed;
 pub use desktop_driver::{
@@ -35,6 +40,8 @@ pub use desktop_driver::{
 };
 pub use seed::{ensure_seed_bundle_installed, reconcile_ready_seed_bundle};
 use serde_json::{json, Value};
+#[cfg(target_os = "windows")]
+pub(crate) use shell::open_or_reveal_windows_path;
 pub use shell::{open_external_scheme_url, open_external_url, open_or_reveal_workspace_path};
 use std::fs;
 use std::path::Path;

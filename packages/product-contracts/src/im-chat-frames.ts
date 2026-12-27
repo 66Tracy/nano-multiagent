@@ -237,7 +237,7 @@ const hint = z.looseObject({
   eligible:z.boolean(),dedupe_key:text,is_muted:z.boolean(),mentions_viewer:z.boolean(),target_route:text,
   replayed:z.literal(true).optional(),kind:z.enum(USER_NOTIFICATION_KINDS).optional(),
   conversation_id:text.optional(),conversation_type:z.enum(['direct','group']).optional(),conversation_title:text.optional(),
-  conversation_unread:z.number().optional(),thread_root_message_id:text.optional(),agent_id:text.optional(),sender_name:text.optional(),
+  conversation_unread:z.number().optional(),thread_root_message_id:text.optional(),thread_title:text.optional(),agent_id:text.optional(),sender_name:text.optional(),
   preview_text:text.optional(),has_interactive_card:z.boolean().optional(),attachment_name:text.optional(),tool_name:text.optional(),
 }) satisfies z.ZodType<UserStreamNotificationHint>;
 

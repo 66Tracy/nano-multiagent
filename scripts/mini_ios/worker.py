@@ -426,6 +426,17 @@ def execute(job):
     work.mkdir()
     (work / "tmp").mkdir()
     try:
+        if "archive_sha256" in job:
+            if __package__:
+                from . import source_cache
+            else:
+                if str(TOOLS) not in sys.path:
+                    sys.path.insert(0, str(TOOLS))
+                import source_cache
+            try:
+                source_cache.receive(ROOT, job, work)
+            except (OSError, ValueError):
+                return fallback(job, "download")
         path = TOOLS / "out/second.log" if SECOND else OUT / "last.log"
         path.unlink(missing_ok=True)
         with path.open("xb") as log:
