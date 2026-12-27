@@ -728,11 +728,12 @@ export default class NanoRuntime {
         if (!rootConfig) throw new Error('Missing root configuration for pinned DSH worker model');
         await history.pinSubagentModel(workerId, rootConfig, route);
       };
-      workers.onModelsObserved = (runtime, observedModels, defaultModel) => {
+      workers.onModelsObserved = (runtime, observedModels, defaultModel, configFingerprint) => {
         this.peer.notify('runtime.workers.models.observed', {
           runtime,
           models: observedModels,
           defaultModel,
+          ...(configFingerprint ? { configFingerprint } : {}),
         });
       };
       if (config.ownerTimezone) this.ownerTimezone = config.ownerTimezone;

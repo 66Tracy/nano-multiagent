@@ -95,20 +95,7 @@ export async function writeAcpWorkerSecrets(ownerRoot: string, secrets: AcpWorke
 }
 
 /** Compute a deterministic SHA-256 fingerprint for a resolved ACP worker launch configuration. */
-export function acpWorkerConfigFingerprint(launch: ResolvedAcpWorkerLaunchConfig): string {
-  const sortedEnv = Object.entries(launch.env).sort(([a], [b]) => a.localeCompare(b));
-  return createHash('sha256')
-    .update(
-      JSON.stringify({
-        id: launch.id,
-        command: launch.command,
-        args: launch.args,
-        mode: launch.mode ?? null,
-        env: sortedEnv,
-      }),
-    )
-    .digest('hex');
-}
+export { acpWorkerConfigFingerprint } from '@nano/cli-runtime';
 
 export interface LocalAgent extends Record<string, unknown> {
   agent_id: string; workspace_root: string; work_mode?: 'single_thread' | 'global';

@@ -31,7 +31,7 @@ export const runtimeNotifications = {
   'product.cancel': z.object({operationId:id}),
   'runtime.health.started': z.object({probe_id:id}),
   'runtime.workers.models.observed': z.object({runtime:externalCliWorkerRuntimeSchema,models:z.array(workerModelOptionSchema),
-    defaultModel:text.nullable(),resolvedPath:text.nullish()}),
+    defaultModel:text.nullable(),resolvedPath:text.nullish(),configFingerprint:text.optional()}),
   'heartbeat.subscription': z.object({...agent, enabled:bool}),
   'approval.request': z.object({...session,requestId:id,toolName:id,callId:id.optional(),reason:text.optional(),toolInput:z.unknown().optional(),
     worker:z.object({workerId:id,label:text,runtime:id,runtimeDisplayName:text.optional(),isMainAgent:bool.optional()}).optional(),expiresAt:z.number().optional(), lifecycle_revision:count.optional()}),

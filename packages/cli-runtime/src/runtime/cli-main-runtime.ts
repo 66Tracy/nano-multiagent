@@ -1489,7 +1489,7 @@ export class CliMainRuntime {
             join('downloads', 'inbox'),
             'proactive',
           ]) {
-            rmSync(join(agentHome, rel), { recursive: true, force: true });
+            rmSync(join(agentHome, rel), { recursive: true, force: true, maxRetries: 6, retryDelay: 50 });
           }
         }
         return { purged: true, sessionIds: [...known] };
