@@ -613,9 +613,8 @@ internal static class DesktopGatewayHost {
             dynamic service = Activator.CreateInstance(Type.GetTypeFromProgID("Schedule.Service"));
             service.Connect();
             dynamic folder = service.GetFolder("\\");
-            string taskKey = TaskKey(config);
-            DeleteTaskIfPresent(folder, UpdateTaskName(taskKey, opId));
-            DeleteLegacyUpdateTaskIfMatches(folder, taskKey, opId);
+            DeleteTaskIfPresent(folder, UpdateTaskName(TaskKey(config), opId));
+            DeleteLegacyUpdateTaskIfMatches(folder, TaskKey(config), opId);
             return code;
         }
     }
