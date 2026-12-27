@@ -112,4 +112,39 @@ impl StreamRetry {
         let token = self.token.take()?;
         Some((token, user))
     }
+
+    pub(super) fn finalize_stream_disconnect(
+        &mut self,
+        access_token: String,
+        user: Value,
+        ws_cooldown: bool,
+        ws_replaced: bool,
+        membership_changed: bool,
+        policy_close: bool,
+        saw_healthy_frame: bool,
+        liveness_failed: bool,
+        connected_elapsed: Duration,
+        healthy_uptime: Duration,
+    ) {
+        if ws_cooldown || ws_replaced {
+            let cooldown = if ws_replaced {
+                WS_4009_REPLACED_COOLDOWN
+            } else {
+                WS_1013_COOLDOWN
+            };
+            self.token = Some(access_token);
+            self.verified_user = Some(user);
+            self.ticket_after = Some(tokio::time::Instant::now() + cooldown);
+            self.reset_failures();
+            return;
+        }
+        if !membership_changed && !policy_close {
+            self.token = Some(access_token);
+        }
+        if saw_healthy_frame || (!liveness_failed && connected_elapsed >= healthy_uptime) {
+            self.reset_failures();
+        } else {
+            self.record_failure();
+        }
+    }
 }

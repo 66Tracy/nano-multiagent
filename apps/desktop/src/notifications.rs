@@ -47,8 +47,7 @@ pub(crate) use reads::stream_credentials as stream_credentials_for_test;
 #[cfg(test)]
 use retry::backoff_base_delay;
 use retry::{
-    send_ws_text_bounded, StreamRetry, WsLivenessConfig, DEFAULT_429_COOLDOWN,
-    WS_1013_COOLDOWN, WS_4009_REPLACED_COOLDOWN,
+    send_ws_text_bounded, StreamRetry, WsLivenessConfig, DEFAULT_429_COOLDOWN, WS_1013_COOLDOWN,
 };
 
 use crate::host_server::desktop_http;
@@ -742,26 +741,18 @@ async fn run_single_session_stream_with_config(
             }
         }
     }
-    if ws_cooldown || ws_replaced {
-        let cooldown = if ws_replaced {
-            WS_4009_REPLACED_COOLDOWN
-        } else {
-            WS_1013_COOLDOWN
-        };
-        retry.token = Some(access_token);
-        retry.verified_user = Some(user);
-        retry.ticket_after = Some(tokio::time::Instant::now() + cooldown);
-        retry.reset_failures();
-        return;
-    }
-    if !membership_changed && !policy_close {
-        retry.token = Some(access_token);
-    }
-    if saw_healthy_frame || (!liveness_failed && connected_at.elapsed() >= liveness.healthy_uptime) {
-        retry.reset_failures();
-    } else {
-        retry.record_failure();
-    }
+    retry.finalize_stream_disconnect(
+        access_token,
+        user,
+        ws_cooldown,
+        ws_replaced,
+        membership_changed,
+        policy_close,
+        saw_healthy_frame,
+        liveness_failed,
+        connected_at.elapsed(),
+        liveness.healthy_uptime,
+    );
 }
 
 /// Respect an explicit client-side language choice persisted on this machine so
