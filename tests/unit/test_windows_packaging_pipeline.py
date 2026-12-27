@@ -244,4 +244,3 @@ def test_windows_host_long_path_configs_async_pipe_and_package_integrity() -> No
     # Ensure pure C# 5.0 compatibility for Windows inbox v4.0.30319 csc.exe (no C# 6 catch-when).
     assert "} catch (" in package_cs
     assert ") when (" not in package_cs
-

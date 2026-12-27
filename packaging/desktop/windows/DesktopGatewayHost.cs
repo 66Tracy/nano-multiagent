@@ -472,6 +472,28 @@ internal static class DesktopGatewayHost {
             if (ex.HResult != unchecked((int)0x80070002)) throw;
         }
     }
+    static void DeleteLegacyUpdateTaskIfMatches(dynamic folder, string key, Guid opId) {
+        string legacyName = key + "-Update";
+        dynamic task = FindTask(folder, legacyName);
+        if (task == null) return;
+        try {
+            string opD = opId.ToString("D");
+            string opN = opId.ToString("N");
+            bool matches = false;
+            foreach (dynamic action in task.Definition.Actions) {
+                try {
+                    string args = Convert.ToString(action.Arguments);
+                    if (!String.IsNullOrEmpty(args) &&
+                        (args.IndexOf(opD, StringComparison.OrdinalIgnoreCase) >= 0 ||
+                         args.IndexOf(opN, StringComparison.OrdinalIgnoreCase) >= 0)) {
+                        matches = true;
+                        break;
+                    }
+                } catch { }
+            }
+            if (matches) DeleteTaskIfPresent(folder, legacyName);
+        } catch { }
+    }
     static void CleanupFinishedUpdateTasks(dynamic folder, string taskKey, string keepName) {
         try {
             foreach (dynamic existing in folder.GetTasks(0)) {
@@ -591,7 +613,9 @@ internal static class DesktopGatewayHost {
             dynamic service = Activator.CreateInstance(Type.GetTypeFromProgID("Schedule.Service"));
             service.Connect();
             dynamic folder = service.GetFolder("\\");
-            DeleteTaskIfPresent(folder, UpdateTaskName(TaskKey(config), opId));
+            string taskKey = TaskKey(config);
+            DeleteTaskIfPresent(folder, UpdateTaskName(taskKey, opId));
+            DeleteLegacyUpdateTaskIfMatches(folder, taskKey, opId);
             return code;
         }
     }

@@ -175,6 +175,28 @@ internal static class GatewayHost {
             if (ex.HResult != unchecked((int)0x80070002)) throw;
         }
     }
+    static void DeleteLegacyUpdateTaskIfMatches(dynamic folder, string key, Guid opId) {
+        string legacyName = key + "-Update";
+        dynamic task = FindTask(folder, legacyName);
+        if (task == null) return;
+        try {
+            string opD = opId.ToString("D");
+            string opN = opId.ToString("N");
+            bool matches = false;
+            foreach (dynamic action in task.Definition.Actions) {
+                try {
+                    string args = Convert.ToString(action.Arguments);
+                    if (!String.IsNullOrEmpty(args) &&
+                        (args.IndexOf(opD, StringComparison.OrdinalIgnoreCase) >= 0 ||
+                         args.IndexOf(opN, StringComparison.OrdinalIgnoreCase) >= 0)) {
+                        matches = true;
+                        break;
+                    }
+                } catch { }
+            }
+            if (matches) DeleteTaskIfPresent(folder, legacyName);
+        } catch { }
+    }
     static void CleanupFinishedUpdateTasks(dynamic folder, string key, string keepName) {
         try {
             foreach (dynamic existing in folder.GetTasks(0)) {
@@ -216,10 +238,14 @@ internal static class GatewayHost {
             worker.ErrorDataReceived += (s, e) => { if (e.Data != null) { log.WriteLine(e.Data); log.Flush(); } };
             worker.Start(); worker.BeginOutputReadLine(); worker.BeginErrorReadLine(); worker.WaitForExit();
             int code = worker.ExitCode;
-            // The coordinator is already gone. Retire only this operation's one-shot task.
+            // The coordinator is already gone. Retire only this operation's one-shot task
+            // (and any legacy `<key>-Update` task that launched this exact operationId).
             dynamic service = Activator.CreateInstance(Type.GetTypeFromProgID("Schedule.Service"));
             service.Connect();
-            DeleteTaskIfPresent(service.GetFolder("\\"), UpdateTaskName(Key(config), opId));
+            dynamic folder = service.GetFolder("\\");
+            string taskKey = Key(config);
+            DeleteTaskIfPresent(folder, UpdateTaskName(taskKey, opId));
+            DeleteLegacyUpdateTaskIfMatches(folder, taskKey, opId);
             return code;
         }
     }
