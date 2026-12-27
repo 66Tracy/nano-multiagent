@@ -1,12 +1,15 @@
 use super::clear_stale_pending_update_state;
-use super::archive::{create_seed_directory, extract_tar_members, mark_seed_ready};
-use super::archive::{extract_tar_gz, run_bundle_layout, RuntimeArchive};
+use super::archive::{
+    create_seed_directory, extract_tar_gz, extract_tar_members, is_runtime_slot_healthy,
+    mark_seed_ready, run_bundle_layout, RuntimeArchive,
+};
 use super::assets::default_seed_archives_dir;
 use super::assets::{cache_seed_asset, seed_manifest_filename};
 use super::platform::standalone_node_rel_path;
-use super::publication::seed_version_root;
-use super::publication::verify_ready_ui_version_root;
-use super::publication::{lock_versions, publish_version};
+use super::publication::{
+    lock_versions, publish_version, seed_version_root, verify_ready_ui_version_root,
+    verify_ready_version_bundle_deep, verify_ready_version_bundle_deep_with_tools,
+};
 use super::storage::query_available_disk_bytes;
 use super::storage::{
     annotate_seed_error, estimate_seed_required_bytes, format_insufficient_disk_space_error,
@@ -211,7 +214,14 @@ pub(super) fn ensure_seed_bundle_installed_inner(
     let version = manifest["version"].as_str().unwrap_or("0.1.0").to_string();
 
     let final_version_root = seed_version_root(paths, target_sha)?;
-    if verify_ready_ui_version_root(&final_version_root) {
+    let ready_fast_path = if preparing_installer {
+        verify_ready_ui_version_root(&final_version_root)
+            && !(final_version_root.join("apps/node/lib/cli.js").is_file()
+                && final_version_root.join("workspaces.json").is_file())
+    } else {
+        verify_ready_version_bundle_deep(&final_version_root)
+    };
+    if ready_fast_path {
         reconcile_ready_seed_locked(paths, Some(&seed_dir))?;
         return Ok(Some(final_version_root));
     }
@@ -232,12 +242,7 @@ pub(super) fn ensure_seed_bundle_installed_inner(
                 .unwrap_or(0)
                 .max(fs::metadata(seed_dir.join(app_name)).map(|m| m.len()).unwrap_or(0));
             let runtime_ready = !rt_sha.is_empty()
-                && paths
-                    .desktop_home
-                    .join("runtimes")
-                    .join(rt_sha)
-                    .join(".ready")
-                    .is_file();
+                && is_runtime_slot_healthy(&paths.desktop_home.join("runtimes").join(rt_sha));
             let cache_dir_probe = paths.desktop_home.join("cache");
             let rt_cached = !rt_sha.is_empty()
                 && fs::metadata(cache_dir_probe.join(format!("{rt_sha}-{rt_name}")))
@@ -313,6 +318,15 @@ pub(super) fn ensure_seed_bundle_installed_inner(
         .map_or(final_runtime_root.as_path(), |dir| dir.path());
     let node_bin = tools.join(standalone_node_rel_path());
     let layout = tools.join("layout.mjs");
+    if preparing_installer
+        && verify_ready_version_bundle_deep_with_tools(
+            &final_version_root,
+            Some((&node_bin, &layout)),
+        )
+    {
+        reconcile_ready_seed_locked(paths, Some(&seed_dir))?;
+        return Ok(Some(final_version_root));
+    }
     let temp = tempfile::Builder::new().prefix(".seed-").tempdir_in(&versions_dir)
         .map_err(|e| e.to_string())?;
     let app_extract = temp.path().join("app");
@@ -335,8 +349,21 @@ pub(super) fn ensure_seed_bundle_installed_inner(
     }
 
     write_private_json(&version_stage.join(".release-manifest.json"), &manifest)?;
-    mark_seed_ready(&version_stage, format!("{target_sha}\n").as_bytes())?;
     let _publication = publish_version(&version_stage, &final_version_root, paths)?;
+    if final_version_root.join("apps/node/lib/cli.js").is_file()
+        && final_version_root.join("workspaces.json").is_file()
+        && layout.is_file()
+    {
+        let verify_out = run_bundle_layout(&node_bin, &layout, "verify", &[&final_version_root])
+            .map_err(|e| format!("Run {} verify with {}: {e}", layout.display(), node_bin.display()))?;
+        if !verify_out.status.success() {
+            return Err(format!(
+                "version layout.mjs verify failed: {}",
+                String::from_utf8_lossy(&verify_out.stderr)
+            ));
+        }
+    }
+    mark_seed_ready(&final_version_root, format!("{target_sha}\n").as_bytes())?;
     if !verify_ready_ui_version_root(&final_version_root) {
         return Err("Installed version failed readiness check".into());
     }

@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 pub(crate) fn configure_hidden_command(cmd: &mut Command) {
@@ -25,6 +25,44 @@ pub(crate) fn standalone_node_rel_path() -> &'static str {
     } else {
         "bin/node"
     }
+}
+
+/// Resolve an inbox Windows `System32` utility via `%SystemRoot%` / `%WINDIR%` instead of hardcoded `C:\Windows`.
+pub(crate) fn resolve_windows_system_binary_with_env(
+    name: &str,
+    system_root: Option<&str>,
+    windir: Option<&str>,
+    exists: impl Fn(&Path) -> bool,
+) -> PathBuf {
+    let exe_name = if name.to_ascii_lowercase().ends_with(".exe") {
+        name.to_string()
+    } else {
+        format!("{name}.exe")
+    };
+    let root = system_root
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .or_else(|| windir.map(str::trim).filter(|s| !s.is_empty()))
+        .unwrap_or(r"C:\Windows");
+    let trimmed = root.trim_end_matches(['\\', '/']);
+    let candidate = PathBuf::from(format!(r"{trimmed}\System32\{exe_name}"));
+    if exists(&candidate) {
+        candidate
+    } else {
+        PathBuf::from(exe_name)
+    }
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn resolve_windows_system_binary(name: &str) -> PathBuf {
+    let system_root = std::env::var("SystemRoot").ok();
+    let windir = std::env::var("WINDIR").ok();
+    resolve_windows_system_binary_with_env(
+        name,
+        system_root.as_deref(),
+        windir.as_deref(),
+        |p| p.is_file(),
+    )
 }
 
 /// Strip Win32 verbatim prefixes (`\\?\C:\...` -> `C:\...`, `\\?\UNC\server\share` -> `\\server\share`)
