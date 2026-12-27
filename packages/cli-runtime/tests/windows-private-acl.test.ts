@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { promisify } from 'node:util';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   protectWindowsPrivateDirectory,
@@ -69,6 +70,34 @@ describe('windows-private-acl', () => {
     await expect(resolveCurrentWindowsUserSid({ env: { SystemRoot: 'C:\\Windows' }, execFileFn })).rejects.toThrow(
       /Failed to resolve current Windows user SID/,
     );
+  });
+
+  it('clears the in-process SID cache on transient whoami failures and caches subsequent successes', async () => {
+    let attempts = 0;
+    const customExecFile = vi.fn(async () => {
+      attempts += 1;
+      if (attempts === 1) {
+        throw new Error('transient whoami timeout');
+      }
+      return { stdout: '"DESKTOP\\alice","S-1-5-21-10-20-30-1001"\r\n', stderr: '' };
+    });
+    const execFileStub = Object.assign(() => {
+      throw new Error('unexpected callback call');
+    }, { [promisify.custom]: customExecFile });
+
+    vi.resetModules();
+    vi.doMock('node:child_process', () => ({ execFile: execFileStub }));
+    try {
+      const mod = await import('../src/drivers/windows-private-acl.js');
+      mod.resetWindowsUserSidCacheForTests();
+      await expect(mod.resolveCurrentWindowsUserSid()).rejects.toThrow(/transient whoami timeout/);
+      await expect(mod.resolveCurrentWindowsUserSid()).resolves.toBe('S-1-5-21-10-20-30-1001');
+      await expect(mod.resolveCurrentWindowsUserSid()).resolves.toBe('S-1-5-21-10-20-30-1001');
+      expect(customExecFile).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.doUnmock('node:child_process');
+      vi.resetModules();
+    }
   });
 
   it.runIf(process.platform === 'win32')(

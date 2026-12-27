@@ -4,7 +4,7 @@ import { promisify } from 'node:util';
 import { resolveWindowsSystemRoot } from './process-tree.js';
 
 const execFileAsync = promisify(execFile);
-const WINDOWS_SID_LINE_RE = /(S-\d-(?:\d+-){1,14}\d+)"?\s*$/;
+const WINDOWS_SID_LINE_RE = /(?:^|[,"\s])(S-\d-(?:\d+-){1,15}\d+)"?\s*$/;
 const WINDOWS_ACL_TIMEOUT_MS = 10_000;
 
 export type WindowsAclExecFile = (
@@ -62,15 +62,15 @@ export async function resolveCurrentWindowsUserSid(
     }
     return match[1];
   };
-  const promise = run();
   if (useCache) {
-    cachedUserSidPromise = promise.catch((error) => {
-      if (cachedUserSidPromise === promise) cachedUserSidPromise = undefined;
+    const cached = run().catch((error) => {
+      if (cachedUserSidPromise === cached) cachedUserSidPromise = undefined;
       throw error;
     });
-    return cachedUserSidPromise;
+    cachedUserSidPromise = cached;
+    return cached;
   }
-  return promise;
+  return run();
 }
 
 async function applyIcaclsPrivateGrant(
