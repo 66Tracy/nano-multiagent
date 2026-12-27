@@ -1,7 +1,9 @@
 //! Reconnect backoff, jitter, and ticket cooldown policy for the resident user stream.
 
+use futures_util::{Sink, SinkExt};
 use serde_json::Value;
 use std::time::Duration;
+use tokio_tungstenite::tungstenite::Message as TungsteniteMsg;
 
 pub(super) const STREAM_RETRY_BASE_SECS: u64 = 2;
 pub(super) const STREAM_RETRY_MAX_SECS: u64 = 30;
@@ -10,6 +12,39 @@ pub(super) const DEFAULT_429_COOLDOWN: Duration = Duration::from_secs(10);
 pub(super) const WS_1013_COOLDOWN: Duration = Duration::from_secs(30);
 pub(super) const WS_4009_REPLACED_COOLDOWN: Duration = Duration::from_secs(60);
 pub(super) const HEALTHY_STREAM_UPTIME: Duration = Duration::from_secs(5);
+pub(super) const WS_PING_INTERVAL: Duration = Duration::from_secs(25);
+pub(super) const WS_PONG_TIMEOUT: Duration = Duration::from_secs(10);
+pub(super) const WS_WRITE_TIMEOUT: Duration = Duration::from_secs(10);
+pub(super) const WS_LEGACY_READY_PROBE: Duration = Duration::from_millis(1500);
+
+#[derive(Debug, Clone, Copy)]
+pub(super) struct WsLivenessConfig {
+    pub(super) ping_interval: Duration,
+    pub(super) pong_timeout: Duration,
+    pub(super) write_timeout: Duration,
+    pub(super) legacy_ready_probe: Duration,
+}
+
+impl Default for WsLivenessConfig {
+    fn default() -> Self {
+        Self {
+            ping_interval: WS_PING_INTERVAL,
+            pong_timeout: WS_PONG_TIMEOUT,
+            write_timeout: WS_WRITE_TIMEOUT,
+            legacy_ready_probe: WS_LEGACY_READY_PROBE,
+        }
+    }
+}
+
+pub(super) async fn send_ws_text_bounded<S, E>(ws: &mut S, text: String, timeout: Duration) -> bool
+where
+    S: Sink<TungsteniteMsg, Error = E> + Unpin,
+{
+    matches!(
+        tokio::time::timeout(timeout, ws.send(TungsteniteMsg::Text(text))).await,
+        Ok(Ok(()))
+    )
+}
 
 pub(super) fn backoff_base_delay(consecutive_failures: u32) -> Duration {
     if consecutive_failures == 0 {

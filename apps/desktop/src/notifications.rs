@@ -47,12 +47,12 @@ pub(crate) use reads::stream_credentials as stream_credentials_for_test;
 #[cfg(test)]
 use retry::backoff_base_delay;
 use retry::{
-    StreamRetry, DEFAULT_429_COOLDOWN, HEALTHY_STREAM_UPTIME, TICKET_COOLDOWN_POLL,
-    WS_1013_COOLDOWN, WS_4009_REPLACED_COOLDOWN,
+    send_ws_text_bounded, StreamRetry, WsLivenessConfig, DEFAULT_429_COOLDOWN,
+    HEALTHY_STREAM_UPTIME, WS_1013_COOLDOWN, WS_4009_REPLACED_COOLDOWN,
 };
 
 use crate::host_server::desktop_http;
-use futures_util::{SinkExt, StreamExt};
+use futures_util::StreamExt;
 use serde_json::{json, Value};
 use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
@@ -230,7 +230,7 @@ async fn run_single_session_stream(
     tracker: &mut SessionCursorTracker,
     retry: &mut StreamRetry,
 ) {
-    run_single_session_stream_with_receipts(host_state, active, tracker, retry, None).await
+    run_single_session_stream_with_config(host_state, active, tracker, retry, None, WsLivenessConfig::default()).await
 }
 
 async fn run_single_session_stream_with_receipts(
@@ -239,6 +239,17 @@ async fn run_single_session_stream_with_receipts(
     tracker: &mut SessionCursorTracker,
     retry: &mut StreamRetry,
     delivery_queue: Option<&delivery_receipts::DeliveryReceiptQueue>,
+) {
+    run_single_session_stream_with_config(host_state, active, tracker, retry, delivery_queue, WsLivenessConfig::default()).await
+}
+
+async fn run_single_session_stream_with_config(
+    host_state: &Arc<crate::host_server::HostSharedState>,
+    active: &ActiveDaemonSession,
+    tracker: &mut SessionCursorTracker,
+    retry: &mut StreamRetry,
+    delivery_queue: Option<&delivery_receipts::DeliveryReceiptQueue>,
+    liveness: WsLivenessConfig,
 ) {
     let http_client = host_state.im_api_client(&active.storage_key);
     let center = &host_state.notification_center;
@@ -395,11 +406,7 @@ async fn run_single_session_stream_with_receipts(
         "after_event_id": resume_cursor,
     })
     .to_string();
-    if ws_stream
-        .send(TungsteniteMsg::Text(resume_frame))
-        .await
-        .is_err()
-    {
+    if !send_ws_text_bounded(&mut ws_stream, resume_frame, liveness.write_timeout).await {
         retry.record_failure();
         return;
     }
@@ -418,49 +425,41 @@ async fn run_single_session_stream_with_receipts(
 
     let mut pending_agent_senders: HashMap<String, String> = HashMap::new();
     let mut pending_agent_cards: std::collections::HashSet<String> = std::collections::HashSet::new();
-    let mut ping_interval = tokio::time::interval(Duration::from_secs(25));
+    let mut ping_interval = tokio::time::interval(liveness.ping_interval);
     ping_interval.tick().await;
-    let legacy_ready_probe = tokio::time::sleep(Duration::from_millis(1500));
+    let legacy_ready_probe = tokio::time::sleep(liveness.legacy_ready_probe);
     tokio::pin!(legacy_ready_probe);
     let mut legacy_probe_sent = false;
+    let mut pong_deadline: Option<tokio::time::Instant> = None;
 
     loop {
         tokio::select! {
+            _ = async {
+                if let Some(deadline) = pong_deadline { tokio::time::sleep_until(deadline).await; }
+            }, if pong_deadline.is_some() => {
+                let _ = tokio::time::timeout(Duration::from_millis(500), ws_stream.close(None)).await;
+                break;
+            }
             _ = &mut legacy_ready_probe, if !saw_healthy_frame && !legacy_probe_sent => {
                 legacy_probe_sent = true;
-                if ws_stream
-                    .send(TungsteniteMsg::Text("{\"op\":\"ping\"}".to_string()))
-                    .await
-                    .is_err()
-                {
-                    break;
-                }
+                if !send_ws_text_bounded(&mut ws_stream, "{\"op\":\"ping\"}".to_string(), liveness.write_timeout).await { break; }
+                pong_deadline.get_or_insert_with(|| tokio::time::Instant::now() + liveness.pong_timeout);
             }
             _ = ping_interval.tick() => {
-                if ws_stream
-                    .send(TungsteniteMsg::Text("{\"op\":\"ping\"}".to_string()))
-                    .await
-                    .is_err()
-                {
-                    break;
-                }
+                if !send_ws_text_bounded(&mut ws_stream, "{\"op\":\"ping\"}".to_string(), liveness.write_timeout).await { break; }
+                pong_deadline.get_or_insert_with(|| tokio::time::Instant::now() + liveness.pong_timeout);
             }
             next_msg = ws_stream.next() => {
-                let Some(Ok(msg)) = next_msg else {
-                    break;
-                };
+                let Some(Ok(msg)) = next_msg else { break; };
                 if let TungsteniteMsg::Close(frame) = msg {
                     if let Some(code) = frame.as_ref().map(|f| u16::from(f.code)) {
-                        if code == 1013 {
-                            ws_cooldown = true;
-                        } else if code == 4009 {
-                            ws_replaced = true;
-                        } else if code == 1008 {
-                            policy_close = true;
-                        }
+                        if code == 1013 { ws_cooldown = true; }
+                        else if code == 4009 { ws_replaced = true; }
+                        else if code == 1008 { policy_close = true; }
                     }
                     break;
                 }
+                pong_deadline = None;
                 let Ok(text) = msg.into_text() else {
                     continue;
                 };

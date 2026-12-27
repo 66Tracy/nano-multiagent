@@ -1,4 +1,5 @@
 use super::*;
+use super::retry::TICKET_COOLDOWN_POLL;
 use std::sync::atomic::Ordering;
 
 #[tokio::test]
@@ -294,6 +295,80 @@ async fn ws_pre_upgrade_503_enters_cooldown_and_stream_ready_marks_connected() {
     assert!(host.state.notification_center.is_ws_connected());
     assert_eq!(retry.consecutive_failures, 0);
     assert_eq!(retry.token.as_deref(), Some("tok-ready"));
+
+    server.abort();
+}
+
+#[tokio::test]
+async fn stalled_open_ws_disconnects_when_ping_gets_no_pong() {
+    use axum::extract::ws::{Message as AxumMsg, WebSocketUpgrade};
+    use axum::response::IntoResponse;
+    use axum::{routing::{get, post}, Json, Router};
+    use std::sync::atomic::AtomicUsize;
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let origin = format!("http://{}", listener.local_addr().unwrap());
+    let pings_seen = Arc::new(AtomicUsize::new(0));
+    let pings_ws = pings_seen.clone();
+
+    let app = Router::new()
+        .route("/im/v1/auth/me", get(|| async {
+            (axum::http::StatusCode::OK, Json(json!({"id": "owner", "team_role": "member"})))
+        }))
+        .route("/im/v1/sync", get(|| async {
+            (axum::http::StatusCode::OK, Json(json!({"items": [], "max_event_id": 1})))
+        }))
+        .route("/im/v1/auth/ws-ticket", post(|| async {
+            (axum::http::StatusCode::OK, Json(json!({"ticket": "t-stall"})))
+        }))
+        .route("/im/ws/user", get(move |ws: WebSocketUpgrade| {
+            let pings_ws = pings_ws.clone();
+            async move {
+                ws.on_upgrade(move |mut socket| async move {
+                    // Admit stream, then swallow all subsequent pings without replying pong.
+                    let _ = socket
+                        .send(AxumMsg::Text(
+                            "{\"op\":\"event\",\"event_type\":\"stream.ready\",\"data\":{}}".into(),
+                        ))
+                        .await;
+                    while let Some(Ok(msg)) = socket.recv().await {
+                        if let AxumMsg::Text(txt) = msg {
+                            if txt.contains("\"ping\"") {
+                                pings_ws.fetch_add(1, Ordering::SeqCst);
+                            }
+                        }
+                    }
+                })
+                .into_response()
+            }
+        }));
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let (_tmp, host, active) = isolated_session(origin).await;
+    let mut tracker = SessionCursorTracker::new(active.storage_key.clone(), "owner".into());
+    let mut retry = StreamRetry {
+        token: Some("tok-stall".to_string()),
+        ..Default::default()
+    };
+
+    tokio::time::timeout(
+        Duration::from_secs(3),
+        run_single_session_stream_with_config(
+            &host.state,
+            &active,
+            &mut tracker,
+            &mut retry,
+            None,
+            WsLivenessConfig {
+                ping_interval: Duration::from_millis(60),
+                pong_timeout: Duration::from_millis(120),
+                write_timeout: Duration::from_millis(500),
+                legacy_ready_probe: Duration::from_millis(60),
+            },
+        ),
+    )
+    .await
+    .expect("half-open WS must break out after pong timeout instead of hanging");
+    assert!(pings_seen.load(Ordering::SeqCst) >= 1, "expected at least one ping before timeout");
 
     server.abort();
 }
