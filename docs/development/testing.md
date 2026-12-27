@@ -199,7 +199,11 @@ Mini 从受信版本手动安装 `scripts/mini_ios/` 到主账号控制的 `/Use
 | prediction.json | 使用同类作业最近实测 ios_seconds、desktop_seconds 和 GitHub 26 的 cloud_wait_seconds。定期更新，样本过期移除。无预测按 60 秒候补，有收益时按预计剩余加 15 秒，默认上限 180，验证后可用 max_seconds 提至 220 |
 | budget.json | budget.py 自动生成，每 5 秒采样 iostat 和 vm_stat，统计最近一分钟 CPU 空闲率及换出增量。拒绝陈旧数据，不手工填写 |
 
-双槽仅允许一个 iOS 测试和一个 Desktop 测试并行，Archive 始终独占。先到的任务下载期间也能接另一类任务。第二个任务启动前要求内盘剩余大于 34 GiB、外盘大于 100 GiB、系统内存压力正常、最近 5 秒 CPU 空闲至少 25%、近一分钟平均空闲至少 55% 且无新增换出。预算缺失或过期时只接单任务。
+双槽允许两个 Desktop 或一个 iOS 加一个 Desktop。最多同时运行两项，Archive 和 Release 独占。Release 排队时不再给新 PR 分配空位，已在跑的任务继续完成。
+
+第二个 Desktop 复用 nanodesktop 的工具链和服务。主账号创建 /Users/Shared/nano-desktop2-live，按原 Desktop 控制根配置 out 写入权限与同卷 volume-uuid，重新加载控制器。两个工作进程分别使用 NanoCI/desktop/a 和 b，独立 HOME、工作区、缓存和租约。日志在原 Desktop 的 out/last.log 和 out/second.log。移除 dual-enabled 后不再启动第二项。
+
+第二个任务启动前要求内盘剩余大于 34 GiB、外盘大于 100 GiB、系统内存压力正常、最近 5 秒 CPU 空闲至少 25%、近一分钟平均空闲至少 55% 且无新增换出。预算缺失或过期时只接单任务。
 
 双槽运行期间，新增换出、系统盘剩余不超过 32 GiB、外盘不超过 50 GiB 或 CPU 空闲连续 15 秒低于 15% 时，撤回后启动的任务，原任务继续受单任务保护。冷却 60 秒后按实时资源重新判断。内存压力异常、双槽关键采样丢失或维护时全退。移除 dual-enabled 停止新双槽，紧急退出使用 maintenance。
 
