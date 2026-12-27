@@ -4,7 +4,7 @@
 
 - 本次问题与需求/设计位置：[fix.md](fix.md)
 - 实际 `executed_base` / `validated_at`：`f368bc99db4ea147c3e26ecfc2be865a2b52bb8e` / `d97b4c9e7184b0e7f990d94f0c0ec679ad928d3d`
-- 最终 `effective_base` / `effective_through` 与保留依据：`f368bc99db4ea147c3e26ecfc2be865a2b52bb8e` / `d97b4c9e7184b0e7f990d94f0c0ec679ad928d3d`（归档提交仅迁移 unit 目录、清理 `fix.md` 文末空行并落盘本报告，未改动任何产品或测试代码，原审结论完全有效）
+- 最终 `effective_base` / `effective_through` 与保留依据：`f22ca868f56a0e68d307200d327e083b5d5e19f7` / `a06dda3227f1fa46c492d4dbda8ed47640da252f`（归档提交仅迁移 unit 目录、清理 `fix.md` 文末空行并落盘本报告；同步 `origin/develop` 仅合入无关的 Windows CLI `.cmd` shim 修复 `bugfix-1197`，本单前端源码与测试零改动，原审结论完全有效）
 - 整体结论：`Approved`
 
 ## 审查结果
