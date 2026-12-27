@@ -171,3 +171,20 @@ def test_only_typecheck_can_be_reused():
             "Evaluation TypeScript unit tests",
         }:
             assert "if" not in s
+
+
+def test_run_resolves_executable_via_shutil_which(monkeypatch):
+    captured = {}
+
+    def fake_which(name):
+        return f"/resolved/{name}.cmd" if name == "pnpm" else None
+
+    def fake_check_output(cmd, timeout=10):
+        captured["cmd"] = cmd
+        captured["timeout"] = timeout
+        return b"11.7.0\n"
+
+    monkeypatch.setattr(ci.shutil, "which", fake_which)
+    monkeypatch.setattr(ci.subprocess, "check_output", fake_check_output)
+    assert ci._run("pnpm", "--version") == b"11.7.0\n"
+    assert captured["cmd"] == ("/resolved/pnpm.cmd", "--version")

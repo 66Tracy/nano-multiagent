@@ -147,8 +147,18 @@ def _measure(path: str, source: bytes) -> tuple[int, int]:
     return len(source.splitlines()), hash(source)
 
 
+def _has_repo_symlink(rel_path: Path) -> bool:
+    current = Path(".")
+    for part in rel_path.parts:
+        current = current / part
+        if current.is_symlink():
+            return True
+    return False
+
+
 def _working_tree() -> dict[str, tuple[int, int]]:
     sizes = {}
+    root_resolved = Path.cwd().resolve()
     for path in (
         _git("ls-files", "-z", "--cached", "--others", "--exclude-standard")
         .decode()
@@ -161,7 +171,12 @@ def _working_tree() -> dict[str, tuple[int, int]]:
             mode = file.lstat().st_mode
         except FileNotFoundError:
             continue
-        if not stat.S_ISREG(mode) or file.resolve() != file.absolute():
+        expected = root_resolved / file
+        if (
+            not stat.S_ISREG(mode)
+            or _has_repo_symlink(file)
+            or os.path.normcase(str(file.resolve())) != os.path.normcase(str(expected))
+        ):
             raise ValueError(f"需要普通文件 {path!r}")
         sizes[path] = _measure(path, file.read_bytes())
     return sizes

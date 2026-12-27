@@ -226,7 +226,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 2
+          fetch-depth: 0
 
       - uses: actions/setup-python@v5
         with:
@@ -261,6 +261,9 @@ jobs:
       - name: Check generated native and desktop client contracts
         run: pnpm check:client-contracts
       - name: Check same-revision cross-boundary contracts
+        env:
+          NANO_CONTRACT_BASE_REF: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.merge_group.base_sha || '' }}
+          NANO_CONTRACT_HEAD_REF: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || 'HEAD' }}
         run: pnpm inventory:contracts
       - name: Exercise the critical Python client against the built IM service
         run: node tests/integration/critical-im-client.mjs

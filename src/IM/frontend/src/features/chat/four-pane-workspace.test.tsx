@@ -315,4 +315,44 @@ describe("WorkspaceLayoutProvider & splitters integration (feat-1134)", () => {
     const persisted = JSON.parse(window.localStorage.getItem(WORKSPACE_LAYOUT_STORAGE_KEY) ?? "{}");
     expect(persisted.list).toBe(310);
   });
+
+  it("shows platform-appropriate shortcut tooltips for Windows and macOS", () => {
+    const originalPlatform = Object.getOwnPropertyDescriptor(window.navigator, "platform");
+    const originalUA = Object.getOwnPropertyDescriptor(window.navigator, "userAgent");
+    try {
+      Object.defineProperty(window.navigator, "platform", { value: "Win32", configurable: true });
+      Object.defineProperty(window.navigator, "userAgent", {
+        value: "Mozilla/5.0 (Windows NT 10.0; Win64; x64)",
+        configurable: true,
+      });
+      const winRender = render(<FourPaneHarness initialConversationId="conv-1" initialThreadOpen={true} />);
+      const winCollapse = screen.getByTestId("workspace-collapse-list-bell");
+      expect(winCollapse.getAttribute("title")).toContain("Ctrl+Shift+S");
+      expect(winCollapse.getAttribute("title")).not.toContain("⌘");
+      fireEvent.click(winCollapse);
+      const winExpand = screen.getByTestId("workspace-expand-list-bell");
+      expect(winExpand.getAttribute("title")).toContain("Ctrl+Shift+S");
+      expect(winExpand.getAttribute("title")).not.toContain("⌘");
+      winRender.unmount();
+
+      Object.defineProperty(window.navigator, "platform", { value: "MacIntel", configurable: true });
+      Object.defineProperty(window.navigator, "userAgent", {
+        value: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)",
+        configurable: true,
+      });
+      render(<FourPaneHarness initialConversationId="conv-1" initialThreadOpen={true} />);
+      expect(screen.getByTestId("workspace-collapse-list-bell").getAttribute("title")).toContain("⌘⇧S");
+    } finally {
+      if (originalPlatform) {
+        Object.defineProperty(window.navigator, "platform", originalPlatform);
+      } else {
+        delete (window.navigator as { platform?: string }).platform;
+      }
+      if (originalUA) {
+        Object.defineProperty(window.navigator, "userAgent", originalUA);
+      } else {
+        delete (window.navigator as { userAgent?: string }).userAgent;
+      }
+    }
+  });
 });

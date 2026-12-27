@@ -462,3 +462,10 @@ export function saveWorkspaceLayoutPrefs(prefs: WorkspacePreferredWidths): void 
     // Ignore restricted storage environments.
   }
 }
+
+/** Return the platform-appropriate primary+Shift shortcut display label (`⌘⇧S` on macOS, `Ctrl+Shift+S` elsewhere). */
+export function formatWorkspaceShiftShortcut(key: string): string {
+  const isMac =
+    typeof navigator !== "undefined" && /mac/i.test(navigator.platform || navigator.userAgent);
+  return isMac ? `⌘⇧${key}` : `Ctrl+Shift+${key}`;
+}

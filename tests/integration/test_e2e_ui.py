@@ -273,3 +273,19 @@ def test_fingerprints_component_inputs_before_build_and_reuse(
             in prepare(repository).stdout
         )
     assert ui_builds(repo) == [FRONTEND, VIEWER, output]
+
+
+def test_resolve_command_and_exclusive_file_lock(tmp_path: Path, monkeypatch):
+    import scripts.e2e_ui as e2e_ui
+
+    monkeypatch.setattr(
+        e2e_ui.shutil,
+        "which",
+        lambda name: f"C:/tools/{name}.cmd" if name == "npm" else None,
+    )
+    assert e2e_ui._resolve_command("npm") == "C:/tools/npm.cmd"
+    assert e2e_ui._resolve_command("missing-tool") == "missing-tool"
+
+    lock_file = tmp_path / "build.lock"
+    with e2e_ui._exclusive_file_lock(lock_file):
+        assert lock_file.exists()
