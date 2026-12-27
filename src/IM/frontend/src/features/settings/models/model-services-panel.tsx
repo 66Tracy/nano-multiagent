@@ -406,17 +406,19 @@ export function ModelServicesPanel({ node, initialAdd = false, proxyContainer, f
     {data?.catalog_error && <div className="model-notice" role="status"><p>{text('服务商目录暂不可用。可继续使用自定义 API，或重试读取目录。', 'The provider catalog is unavailable. Use a custom API or retry loading the catalog.')}</p><button type="button" onClick={() => void status.refetch()}>{text('重新读取目录', 'Retry catalog')}</button></div>}
   </>;
   const addButton = <button className="model-primary" disabled={!canWrite || !!removing} onClick={add}>{text('＋ 添加服务', '+ Add service')}</button>;
-  const subscriptionFields = <>
+  const renderSubscriptionFields = (compactDrawer: boolean) => <>
     {authorization && operationFeedback}
     {offline && <p className="model-notice model-error" role="alert">{text('节点暂时无法连接，请恢复连接后重试。', 'Your node is unavailable. Reconnect and retry.')}</p>}
-    {!running && <div className="model-subscription-card">
-      <div className="model-subscription-hero">
-        <span className="model-subscription-badge" aria-hidden="true"><Sparkles size={16} /></span>
-        <div>
-          <strong>{text('直接用你的 ChatGPT 账号开聊', 'Use your existing ChatGPT account')}</strong>
-          <p className="model-subscription-lead">{text('在浏览器一键登录授权，无需找 API Key；连接后可在对话里随时切换可用模型。', 'Authorize once in your browser with zero API keys, and switch available models anytime in chat.')}</p>
+    {!running && <div className={`model-subscription-card${compactDrawer ? ' is-drawer' : ''}`}>
+      {!compactDrawer && (
+        <div className="model-subscription-hero">
+          <span className="model-subscription-badge" aria-hidden="true"><Sparkles size={16} /></span>
+          <div>
+            <strong>{text('直接用你的 ChatGPT 账号开聊', 'Use your existing ChatGPT account')}</strong>
+            <p className="model-subscription-lead">{text('在浏览器一键登录授权，无需找 API Key；连接后可在对话里随时切换可用模型。', 'Authorize once in your browser with zero API keys, and switch available models anytime in chat.')}</p>
+          </div>
         </div>
-      </div>
+      )}
       <div className="model-subscription-pills" aria-hidden="true">
         <span>{text('✦ 免填 API Key', '✦ No API key needed')}</span>
         <span>{text('✦ 自动挂载全部可用模型', '✦ All models unlocked')}</span>
@@ -446,7 +448,7 @@ export function ModelServicesPanel({ node, initialAdd = false, proxyContainer, f
     {heading && <header className="model-settings-heading"><div><h1>{heading}</h1><p>{t('settings.models.subtitle')}</p></div>{!draft && addButton}</header>}
     {children}
     {firstConnection && codex && !codexConnected && <div className="model-access-options" role="group" aria-label={text('模型接入方式', 'Model access method')}><button disabled={busy} aria-pressed={accessMethod === 'api'} onClick={() => { setAccessMethod('api'); setSubscriptionFeedback(false); setError(null); setNotice(''); }}><KeyRound size={14} aria-hidden="true" /><span>{text('使用 API 服务', 'Use an API service')}</span></button><button disabled={busy} aria-pressed={accessMethod === 'subscription'} onClick={() => setAccessMethod('subscription')}><Sparkles size={14} aria-hidden="true" /><span>{text('使用 ChatGPT 订阅', 'Use ChatGPT subscription')}</span></button></div>}
-    {firstConnection && accessMethod === 'subscription' && codex ? <div className="model-first-subscription">{subscriptionFields}</div> : draft ? <form id={liftPrimaryAction ? formId : undefined} className="model-card model-editor" onSubmit={e => { e.preventDefault(); save(); }}>
+    {firstConnection && accessMethod === 'subscription' && codex ? <div className="model-first-subscription">{renderSubscriptionFields(false)}</div> : draft ? <form id={liftPrimaryAction ? formId : undefined} className="model-card model-editor" onSubmit={e => { e.preventDefault(); save(); }}>
       {!(initialAdd && !data?.services.length) && <><button type="button" className="model-link model-back" disabled={busy} onClick={() => { setDraft(null); resetFeedback(); }}>{t('settings.models.backToModels')}</button>
       <h2>{draft.provider ? text('编辑模型服务', 'Edit model service') : text('添加模型服务', 'Add model service')}</h2>
       </>}
@@ -629,7 +631,7 @@ export function ModelServicesPanel({ node, initialAdd = false, proxyContainer, f
         </div>}
       </div>
     </>}
-    {!firstConnection && codex && !codexConnected && (() => {
+    {!firstConnection && !draft?.provider && codex && !codexConnected && (() => {
       const effectiveSubOpen = subscriptionOpen || authorization;
       return (
         <div className="model-subscription" data-expanded={String(effectiveSubOpen)}>
@@ -652,7 +654,7 @@ export function ModelServicesPanel({ node, initialAdd = false, proxyContainer, f
             </span>
           </button>
           <div className="model-subscription-drawer" hidden={!effectiveSubOpen}>
-            {subscriptionFields}
+            {renderSubscriptionFields(true)}
           </div>
         </div>
       );

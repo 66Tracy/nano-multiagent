@@ -48,6 +48,7 @@ function ModelCapabilitiesDisclosure({
 }
 
 export function CompactModelRow({
+  rowKey,
   model,
   index,
   totalCount,
@@ -72,6 +73,7 @@ export function CompactModelRow({
   onUpdateReasoningRows,
   defaultReasoningRowsForProtocol,
 }: {
+  rowKey: string;
   model: EditableServiceModel;
   index: number;
   totalCount: number;
@@ -115,6 +117,7 @@ export function CompactModelRow({
         isExpanded ? ' is-expanded' : ''
       }`}
       data-testid="model-compact-row"
+      data-row-key={rowKey}
       data-expanded={String(isExpanded)}
     >
       {showCompactHeader && (

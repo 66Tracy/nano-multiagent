@@ -218,6 +218,16 @@
   padding: 22px 22px 22px;
   box-shadow: 0 10px 26px -20px rgb(20 18 26 / 0.17);
 }
+.model-subscription-card.is-drawer {
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  padding: 2px 0 0;
+  box-shadow: none;
+}
+.model-subscription-card.is-drawer .model-subscription-pills {
+  margin-bottom: 12px;
+}
 .model-subscription-hero {
   display: flex;
   align-items: flex-start;
@@ -286,6 +296,18 @@
 .model-services summary { cursor: pointer; color: var(--im-text-muted); font-size: 12px; }
 .model-services summary:hover { color: var(--im-action); }
 .model-footer { display: flex; justify-content: flex-end; align-items: center; gap: 8px; border-top: 1px solid var(--im-border); padding-top: 16px; margin-top: 20px; }
+.model-editor > .model-footer:not(.model-footer-first) {
+  position: sticky;
+  bottom: 12px;
+  z-index: 4;
+  margin-top: 14px;
+  padding: 11px 16px;
+  border: 1px solid var(--im-border);
+  border-radius: 14px;
+  background: rgb(252 251 254 / 0.92);
+  backdrop-filter: blur(8px);
+  box-shadow: 0 8px 24px -14px rgb(36 29 49 / 0.16);
+}
 .model-hint { color: var(--im-text-muted); font-size: 12px; line-height: 1.6; margin: 6px 0 14px; }
 .model-list-hint {
   margin: 0 0 16px;

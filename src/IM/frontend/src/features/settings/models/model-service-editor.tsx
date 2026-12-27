@@ -377,6 +377,8 @@ export function ModelServiceEditor({
   const provider = catalog.find(p => p.provider === draft.source);
   const change = (patch: Partial<ServiceDraft>) => onChange({ ...draft, ...patch });
   const typing = useRef<{ start: EditableServiceModel; latest: EditableServiceModel } | null>(null);
+  const fieldsetRef = useRef<HTMLFieldSetElement>(null);
+  const pendingFocusRowKey = useRef<string | null>(null);
   const fallbackKeys = useRef(new WeakMap<EditableServiceModel, string>());
   const [openRows, setOpenRows] = useState<Record<string, boolean>>({});
   const [openCaps, setOpenCaps] = useState<Record<string, boolean>>({});
@@ -443,9 +445,21 @@ export function ModelServiceEditor({
 
   function handleAddModel() {
     const newKey = allocateModelRowKey();
+    pendingFocusRowKey.current = newKey;
     setOpenRows(prev => ({ ...prev, [newKey]: true }));
     change({ models: [...draft.models, { id: '', input: ['text'], row_key: newKey }] });
   }
+
+  useEffect(() => {
+    const targetKey = pendingFocusRowKey.current;
+    if (!targetKey) return;
+    const rowEl = fieldsetRef.current?.querySelector<HTMLElement>(`[data-row-key="${targetKey}"]`);
+    if (!rowEl) return;
+    pendingFocusRowKey.current = null;
+    rowEl.scrollIntoView?.({ block: 'center', behavior: 'smooth' });
+    const idInput = rowEl.querySelector<HTMLInputElement>('.model-combobox-control input, input');
+    idInput?.focus();
+  }, [draft.models]);
 
   const connectionFields = <>
     {firstRun && (
@@ -581,6 +595,7 @@ export function ModelServiceEditor({
     return (
       <CompactModelRow
         key={rowKey}
+        rowKey={rowKey}
         model={model}
         index={index}
         totalCount={draft.models.length}
@@ -616,7 +631,7 @@ export function ModelServiceEditor({
 
   if (firstRun) {
     return (
-      <fieldset disabled={disabled} className="model-fields">
+      <fieldset ref={fieldsetRef} disabled={disabled} className="model-fields">
         {connectionFields}
         {modelRows}
       </fieldset>
@@ -624,7 +639,7 @@ export function ModelServiceEditor({
   }
 
   return (
-    <fieldset disabled={disabled} className="model-fields model-fields-layered">
+    <fieldset ref={fieldsetRef} disabled={disabled} className="model-fields model-fields-layered">
       <div className="model-editor-section">
         <div className="model-editor-section-head">
           <h3>{text('连接与凭据', 'Connection & credentials')}</h3>

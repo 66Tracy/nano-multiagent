@@ -100,6 +100,8 @@ describe('consumer models UX (feat-1202)', () => {
     await user.click(await screen.findByRole('button', { name: '编辑 Anthropic' }));
 
     expect(container.querySelectorAll('details')).toHaveLength(0);
+    // Editing an existing saved service hides the list-level ChatGPT subscription card.
+    expect(screen.queryByText('登录 ChatGPT 订阅')).not.toBeInTheDocument();
     const rows = screen.getAllByTestId('model-compact-row');
     expect(rows).toHaveLength(3);
     expect(rows.map((r) => r.getAttribute('data-expanded'))).toEqual(['false', 'false', 'false']);
@@ -118,11 +120,13 @@ describe('consumer models UX (feat-1202)', () => {
     expect(within(afterRemove[0]!).getByLabelText('模型 ID')).toHaveValue('claude-opus-4-5');
     expect(afterRemove[1]).toHaveAttribute('data-expanded', 'false');
 
-    // Clicking "+ 添加模型" appends a blank row that auto-expands immediately.
+    // Clicking "+ 添加模型" appends a blank row, auto-expands it, and focuses its Model ID input.
     await user.click(screen.getByRole('button', { name: '＋ 添加模型' }));
     const afterAdd = screen.getAllByTestId('model-compact-row');
     expect(afterAdd).toHaveLength(3);
     expect(afterAdd[2]).toHaveAttribute('data-expanded', 'true');
-    expect(within(afterAdd[2]!).getByLabelText('模型 ID')).toBeVisible();
+    const newIdInput = within(afterAdd[2]!).getByLabelText('模型 ID');
+    expect(newIdInput).toBeVisible();
+    expect(newIdInput).toHaveFocus();
   });
 });
