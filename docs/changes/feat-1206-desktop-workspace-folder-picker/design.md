@@ -5,6 +5,7 @@
 ## Changelog
 
 - 2026-12-28 (M1): 变基至最新 `origin/develop`（`32d57427c`，其中 `feat-1204` 已占用 macOS `9` / Windows `10`），本单 `shell_protocol` 同步调整为 macOS `9 -> 10`、Windows `10 -> 11`，其余设计与接口保持不变。
+- 2026-12-28 (M1): 真机 macOS 端到端实测发现 `packages/personal-assistant` → `apps/node` 的 `ConfigurationOperations` / `NodeConfiguration.resolve` 未消费 `confirm_existing_workspace`，导致手动输入已有目录时无法实际触发 `workspace_confirmation_required`；已在 `packages/personal-assistant/src/configuration.ts`、`apps/node/src/agent-configuration-service.ts` 与 `apps/node/src/configuration.ts` 补齐该既有契约校验，并将五端对齐矩阵 `Node` 行更新为 `native-sync`。
 
 ## 现状分析
 
@@ -247,7 +248,7 @@ sequenceDiagram
 | `Desktop (macOS)` | `native-sync` | 在 `apps/desktop` 落地 `NSOpenPanel`（Sheet 附着主窗口、支持面板内新建文件夹）、`/desktop/v1/workspace/pick-directory` 与 `capabilities.directoryPicker = true`，并在共享前端接入本机节点一键直弹、重选、温和提示一次提交及切换节点重置；由 Rust 单测/集成测 + macOS WKWebView 真机原生验收与窗口短录屏验证。 |
 | `Desktop (Windows)` | `native-sync` | 在 `apps/desktop` 同步落地 COM `IFileOpenDialog`（`FOS_PICKFOLDERS`、独立 STA 线程、主窗口 `HWND` 属主与 verbatim 路径归一化）、同一 loopback 路由与 `capabilities.directoryPicker = true`，并共享前端逻辑；Windows 编译与单测由 CI Windows job 验证，原生交互实测若本机无 Windows 会话则在 `review.md` 明确登记缺口。 |
 | `iOS` | `platform-exempt` | iOS 原生客户端不运行本机节点且无本机项目目录文件系统，用户已明确确认 iOS 维持现有字符串路径输入设计；因改动触及 `JOURNEYS["creation"]` 的 `agent-create-page.tsx`，收尾 `review.md` 按规则补充 `creation/iOS` 的 `retained` 复核行，对应 `src/IM/ios/Tests/AssistantCreationRecoveryTests.swift`。 |
-| `Node (macOS / Windows / Linux)` | `platform-exempt` | `apps/node` 既有 `agent.create` 的 `workspace_root` 校验、`workspace_confirmation_required` 与 `confirm_existing_workspace: true` 行为已完整覆盖本次需求，无需修改节点运行时代码。 |
+| `Node (macOS / Windows / Linux)` | `native-sync` | 补齐 `apps/node/src/configuration.ts` 与 `agent-configuration-service.ts` 对 `confirm_existing_workspace` 的真实校验（未确认已有目录返回 `workspace_confirmation_required`，非目录返回 `workspace_target_not_directory`），使原生选中一次提交与手动改写触发二次确认在真实运行链路闭环生效，由 `apps/node/tests/configuration.test.ts` 与真机端到端验收验证。 |
 
 ## 本次审查安排
 
