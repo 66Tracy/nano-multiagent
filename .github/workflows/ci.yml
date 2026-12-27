@@ -41,13 +41,25 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+      - name: Resolve immutable PR change manifest
+        id: pr_manifest
+        if: github.event_name == 'pull_request'
+        env:
+          GITHUB_EVENT_NAME: ${{ github.event_name }}
+          GITHUB_BASE_REF: ${{ github.base_ref }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          TESTED_SHA: ${{ github.sha }}
+          CHANGE_MANIFEST: ${{ runner.temp }}/pr-change-manifest.json
+        run: python3 scripts/ci_pr_diff.py --event-name "$GITHUB_EVENT_NAME" --base-ref "$GITHUB_BASE_REF" --base-sha "$PR_BASE_SHA" --head-sha "$PR_HEAD_SHA" --tested-sha "$TESTED_SHA" --output "$CHANGE_MANIFEST"
       - name: Check change unit
         if: github.event_name == 'pull_request'
         env:
           GITHUB_BASE_REF: ${{ github.base_ref }}
           GITHUB_HEAD_REF: ${{ github.head_ref }}
           GITHUB_PR_BODY: ${{ github.event.pull_request.body }}
-        run: python3 scripts/check_change_unit_archived.py --base-ref "$GITHUB_BASE_REF" --head-ref "$GITHUB_HEAD_REF"
+          CHANGE_MANIFEST: ${{ runner.temp }}/pr-change-manifest.json
+        run: python3 scripts/check_change_unit_archived.py --change-manifest "$CHANGE_MANIFEST" --base-ref "$GITHUB_BASE_REF" --head-ref "$GITHUB_HEAD_REF"
 
       - name: Find last successful develop push
         id: green
@@ -66,7 +78,8 @@ jobs:
           GITHUB_EVENT_NAME: ${{ github.event_name }}
           GITHUB_BASE_REF: ${{ github.base_ref }}
           DEVELOP_BASE: ${{ steps.green.outputs.base }}
-        run: python3 scripts/ci_change_scope.py --develop-base "$DEVELOP_BASE" --event-name "$GITHUB_EVENT_NAME" --base-ref "$GITHUB_BASE_REF" --github-output "$GITHUB_OUTPUT"
+          CHANGE_MANIFEST: ${{ github.event_name == 'pull_request' && format('{0}/pr-change-manifest.json', runner.temp) || '' }}
+        run: python3 scripts/ci_change_scope.py --develop-base "$DEVELOP_BASE" --event-name "$GITHUB_EVENT_NAME" --base-ref "$GITHUB_BASE_REF" --change-manifest "$CHANGE_MANIFEST" --github-output "$GITHUB_OUTPUT"
       - name: Verify recent full macOS 15 run from trusted base
         id: daily
         if: >-
@@ -85,6 +98,8 @@ jobs:
         id: mac
         env:
           PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          CHANGE_MANIFEST: ${{ github.event_name == 'pull_request' && format('{0}/pr-change-manifest.json', runner.temp) || '' }}
           DESKTOP: ${{ steps.scope.outputs.desktop }}
           PACKAGE_MAC: ${{ steps.scope.outputs.package_mac }}
           GREEN: ${{ steps.daily.outputs.green }}
@@ -150,24 +165,39 @@ jobs:
       - name: Documentation integrity
         run: ./scripts/docs-check
 
+      - name: Resolve immutable PR change manifest
+        if: github.event_name == 'pull_request'
+        env:
+          GITHUB_EVENT_NAME: ${{ github.event_name }}
+          GITHUB_BASE_REF: ${{ github.base_ref }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          TESTED_SHA: ${{ github.sha }}
+          CHANGE_MANIFEST: ${{ runner.temp }}/pr-change-manifest.json
+        run: python3 scripts/ci_pr_diff.py --event-name "$GITHUB_EVENT_NAME" --base-ref "$GITHUB_BASE_REF" --base-sha "$PR_BASE_SHA" --head-sha "$PR_HEAD_SHA" --tested-sha "$TESTED_SHA" --output "$CHANGE_MANIFEST"
+
       - name: Five-platform parity gate
         if: github.event_name == 'pull_request'
         env:
           GITHUB_BASE_REF: ${{ github.base_ref }}
           GITHUB_HEAD_REF: ${{ github.head_ref }}
           GITHUB_PR_BODY: ${{ github.event.pull_request.body }}
-        run: python3 scripts/check_platform_parity.py --base-ref "$GITHUB_BASE_REF" --head-ref "$GITHUB_HEAD_REF"
+          CHANGE_MANIFEST: ${{ runner.temp }}/pr-change-manifest.json
+        run: python3 scripts/check_platform_parity.py --change-manifest "$CHANGE_MANIFEST" --base-ref "$GITHUB_BASE_REF" --head-ref "$GITHUB_HEAD_REF"
 
       - name: Desktop native acceptance records
         if: github.event_name == 'pull_request'
         env:
           GITHUB_PR_BODY: ${{ github.event.pull_request.body }}
           PR_HEAD: ${{ github.event.pull_request.head.sha }}
-        run: python3 scripts/check_desktop_acceptance.py --head-sha "$PR_HEAD"
+          CHANGE_MANIFEST: ${{ runner.temp }}/pr-change-manifest.json
+        run: python3 scripts/check_desktop_acceptance.py --change-manifest "$CHANGE_MANIFEST" --head-sha "$PR_HEAD"
 
       - name: Standalone helper and Python contract tests
         env:
-          NANO_TEST_BASE_REF: ${{ github.event_name == 'pull_request' && format('origin/{0}', github.base_ref) || github.event.merge_group.base_sha || format('origin/{0}', github.ref_name) }}
+          NANO_CHANGE_MANIFEST: ${{ github.event_name == 'pull_request' && format('{0}/pr-change-manifest.json', runner.temp) || '' }}
+          NANO_TEST_BASE_REF: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.merge_group.base_sha || format('origin/{0}', github.ref_name) }}
+          NANO_TEST_HEAD_REF: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || 'HEAD' }}
         run: >
           pytest -m "not e2e"
           --ignore=tests/contract/test_runtime_dependency_contract.py
@@ -381,13 +411,21 @@ jobs:
           esac
           base="repos/$GITHUB_REPOSITORY"
           ticket="$GITHUB_RUN_ID/$GITHUB_RUN_ATTEMPT/$GITHUB_SHA/$lane/$flag"
+          last_contact=$SECONDS
           while (( SECONDS < 3300 )); do
+            if (( SECONDS - last_contact > 240 )); then
+              echo "::error::Lost contact with Mini, no confirmed test result"
+              exit 1
+            fi
             if ! result=$(timeout 12 gh api "$base/commits/$HEAD_SHA/statuses?per_page=100" |
-              jq -r --arg key "$context" 'first(.[] | select(.creator.id==45305047 and .context==$key) | .description) // empty'); then
+              jq -r --arg key "$context" 'first(.[] | select(.creator.id==45305047 and .context==$key) | if .description=="claimed" or .description=="offer" or .description=="standby" then "seen:"+(.created_at|fromdateiso8601|tostring) else .description end) // empty'); then
               sleep 10; continue
             fi
             case "$result" in
-              standby|offer|claimed|'') sleep 10 ;;
+              seen:*)
+                last_contact=$((SECONDS - $(date +%s) + ${result#seen:}))
+                sleep 10 ;;
+              '') sleep 10 ;;
               fail) exit 1 ;;
               pass) echo route=mini >> "$GITHUB_OUTPUT"; exit 0 ;;
               cloud:*) echo route=hosted >> "$GITHUB_OUTPUT"; exit 0 ;;

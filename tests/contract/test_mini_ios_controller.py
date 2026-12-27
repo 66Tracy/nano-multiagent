@@ -553,6 +553,14 @@ def test_standby_exclusive_decision(dispatch, monkeypatch, winner):
         d.compete(key, entry)
         d.pool.submit.assert_not_called()
         parent["steps"] = [dict(name="Resolve Mac standby", status="in_progress")]
+        monkeypatch.setattr(c, "ready", lambda _: False)
+        for _ in range(3):
+            x.now += 95
+            d.compete(key, entry)
+            d.pool.submit.assert_not_called()
+        assert notify.call_count == 4
+        notify.assert_called_with(x.run, x.job, "offer")
+        monkeypatch.setattr(c, "ready", lambda _: True)
         d.compete(key, entry)
         d.pool.submit.assert_called_once()
         return
@@ -590,3 +598,35 @@ def test_standby_exclusive_decision(dispatch, monkeypatch, winner):
         notify.assert_called_once_with(x.run, x.job, "cloud:unavailable")
     else:
         notify.assert_not_called()
+
+
+@pytest.mark.parametrize("errors,verdict", [(1, "pass"), (3, "cloud"), (3, "fail")])
+def test_recheck_timeout_keeps_worker_verdict(dispatch, monkeypatch, errors, verdict):
+    x = dispatch
+    nonce = x.router.slots["ios"].nonce
+    x.job["steps"][0]["name"] = "Wait for authenticated Mini result v3"
+    (x.out / "ready").write_text(str(int(x.now)))
+    api = c.api
+    remaining = errors
+
+    def flaky(path, **kw):
+        nonlocal remaining
+        if path.startswith("pulls/") and remaining:
+            remaining -= 1
+            raise c.subprocess.TimeoutExpired("gh", 10)
+        return api(path, **kw)
+
+    def tick(seconds):
+        x.now += seconds
+        assert (c.ROOT / "request.json").exists()
+        if not remaining:
+            assert (c.ROOT / ("stop-" + nonce)).exists() == (errors == 3)
+            (x.out / nonce).write_text(verdict)
+            (x.out / (nonce + ".reason")).write_text("policy")
+
+    monkeypatch.setattr(c, "api", flaky)
+    monkeypatch.setattr(c.time, "sleep", tick)
+    c.execute(x.run, x.job, nonce, 220, x.router.guard)
+    assert x.receipts == ["claimed", "cloud:policy" if verdict == "cloud" else verdict]
+    assert not x.router.guard.live
+    assert not (c.ROOT / "request.json").exists()

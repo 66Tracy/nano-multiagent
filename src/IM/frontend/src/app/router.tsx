@@ -24,6 +24,7 @@ import { GeneralSettingsPage } from "../features/settings/general/general-settin
 import { AgentCreatePage } from "../features/settings/agents/agent-create-page";
 import { AgentProfilePage } from "../features/settings/agents/agent-profile-page";
 import { AgentsListPage } from "../features/settings/agents/agents-list-page";
+import { NodeDetailPage } from "../features/settings/nodes/node-detail-page";
 import { NodesPage } from "../features/settings/nodes/nodes-page";
 import { PoliciesPage } from "../features/settings/policies/policies-page";
 import { RemoteAccessPage } from "../features/settings/remote-access/remote-access-page";
@@ -151,6 +152,10 @@ export const appRoutes: RouteObject[] = [
               {
                 index: true,
                 element: <NodesPage />
+              },
+              {
+                path: ":nodeId",
+                element: <NodeDetailPage />
               },
               {
                 path: ":nodeId/agents/new",

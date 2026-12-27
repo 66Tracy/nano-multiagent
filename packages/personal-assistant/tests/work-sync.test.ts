@@ -623,7 +623,9 @@ test('quarantines a persistently 403-rejected chunked event after grace retries 
   f.inbox.append({ ...event(1, 'x'.repeat(40 * 1024)), root_agent_id: 'ghost' });
   f.inbox.append({ ...event(2, 'peer-after-chunked'), root_agent_id: 'peer' });
   f.sync.start();
-  await expect.poll(() => delivered.some(ev => ev.event_id === 'event-2'), { timeout: 15000 }).toBe(true);
+  // The server observes the POST before the client commits its acknowledgement.
+  await expect.poll(() => delivered.some(ev => ev.event_id === 'event-2') && f.inbox.throughSeq === f.inbox.journalSeq, { timeout: 15000 }).toBe(true);
+  expect(delivered.some(ev => ev.event_id === 'event-2')).toBe(true);
   expect(putRejects).toBe(4);
   expect(f.inbox.throughSeq).toBe(f.inbox.journalSeq);
   expect(f.inbox.quarantinedJournalEvents()).toEqual([

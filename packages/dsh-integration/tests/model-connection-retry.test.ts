@@ -69,6 +69,7 @@ it.each(['closed', 'stalled'] as const)('keeps parent and nested turns through %
   let child: string | undefined;
   let rootDelegated = false;
   const ordinaryRequests: string[] = [];
+  const cancelledInput = 'Cancel during connection wait';
   const parked = new Set<string>();
   const recovered = new Map<string, any[]>();
   const server = createServer(async (req, res) => {
@@ -76,7 +77,12 @@ it.each(['closed', 'stalled'] as const)('keeps parent and nested turns through %
     for await (const chunk of req) raw += chunk;
     const { messages } = JSON.parse(raw);
     const session = String(req.headers['x-agent-session-id']);
-    if (phase === 'cancel') { res.destroy(); return; }
+    // A late child completion can start a separate root turn after idle.
+    // Only drop the request that actually consumed the cancellation probe.
+    if (phase === 'cancel' && session === 'root' && JSON.stringify(messages).includes(cancelledInput)) {
+      res.destroy();
+      return;
+    }
     if (phase === 'incomplete' || phase === 'server-error') ordinaryRequests.push(session);
     const firstChild = session !== 'root' && child === undefined;
     if (firstChild) child = session;
@@ -210,7 +216,6 @@ export function apply() {
     // Drop the actual request without leaving an OS connect attempt in flight at cancellation.
     phase = 'cancel';
     const previousRetries = retryEvents((await observeRoot(client!)).events).length;
-    const cancelledInput = 'Cancel during connection wait';
     expect(await submit(client, cancelledInput)).toMatchObject({ accepted: true });
     await expect.poll(async () => retryEvents((await observeRoot(client!)).events).slice(previousRetries)
       .map(event => event.data.mode)).toEqual(['always']);

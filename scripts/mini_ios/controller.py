@@ -17,11 +17,11 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 if __package__:
-    from . import admission
+    from . import admission, release, release_worker
 else:
     # launchd uses python -I, so only add the trusted install directory.
     sys.path.insert(0, str(ROOT))
-    import admission
+    import admission, release, release_worker
 
 TASKS = ("ios", "desktop", "archive")
 PROTECTED = (".github/", "scripts/ci_", "scripts/mini_ios/", "src/IM/ios/scripts/")
@@ -241,6 +241,17 @@ def age(job):
 
 
 def notify(run, job, message):
+    # Retrying the same receipt is safe. Never retry a dispatch or change winners.
+    for attempt in range(4):
+        try:
+            return send_receipt(run, job, message)
+        except (OSError, ValueError, subprocess.SubprocessError):
+            if attempt == 3:
+                raise
+            time.sleep(3)
+
+
+def send_receipt(run, job, message):
     # Routing receipts only. The Actions job owns the required test conclusion.
     sha = job["name"].split()[3]
     if message.startswith("cloud:") and not modern(job):
@@ -284,15 +295,36 @@ def execute(run, job, nonce, window, guard):
         temp.replace(request)
         deadline = time.monotonic() + 1140
         recheck = time.monotonic() + 30
+        errors = 0
+        heartbeat = time.monotonic() + 90
         while time.monotonic() < deadline:
             time.sleep(10)
             result = read_signal(nonce, root)
-            if result or time.monotonic() >= recheck:
-                if not current(run, job, sha):
+            try:
+                if result or time.monotonic() >= recheck:
+                    if not current(run, job, sha):
+                        return
+                    recheck = time.monotonic() + 30
+                elif api(f"actions/jobs/{job['id']}")["status"] != "in_progress":
                     return
-                recheck = time.monotonic() + 30
-            elif api(f"actions/jobs/{job['id']}")["status"] != "in_progress":
-                return
+            except (OSError, ValueError, KeyError, subprocess.SubprocessError) as exc:
+                errors += 1
+                print(
+                    ticket(run, job), "recheck", errors, type(exc).__name__, flush=True
+                )
+                recheck = 0
+                # Let the worker arbitrate stop vs a completed test. Never
+                # overwrite an actual failure with a hosted fallback.
+                if errors == 3 and not result:
+                    (root / ("stop-" + nonce)).touch()
+                continue
+            errors = 0
+            if not result and supports_standby(job) and time.monotonic() >= heartbeat:
+                try:
+                    send_receipt(run, job, "claimed")
+                    heartbeat = time.monotonic() + 90
+                except (OSError, ValueError, subprocess.SubprocessError):
+                    pass
             if result in ("pass", "fail", "cloud"):
                 if result == "cloud":
                     reason = read_signal(nonce + ".reason", root)
@@ -396,16 +428,22 @@ class Dispatcher:
         self.complete = set()
         self.safe = set()
         self.waiting = {}
+        self.release_job = None
+        self.release_request = None
+        self.next_release = 0
 
     def remember(self, run, job):
         # Commit before posting. A restart must never extend a reservation
         # or redispatch a claimed attempt whose outcome is unknown.
+        self.save_ticket(ticket(run, job))
+
+    def save_ticket(self, key):
         self.seen = {
             key: stamp
             for key, stamp in self.seen.items()
             if time.time() - stamp < 86400
         }
-        self.seen[ticket(run, job)] = time.time()
+        self.seen[key] = time.time()
         temp = ROOT / "next.tickets"
         temp.write_text(json.dumps(self.seen))
         temp.replace(ROOT / "tickets.json")
@@ -446,6 +484,8 @@ class Dispatcher:
         return active
 
     def available(self, task, active):
+        if self.release_job or self.release_request:
+            return False
         if any(
             (root / "draining").exists() and not ready(root)
             for root in self.guard.roots.values()
@@ -513,8 +553,10 @@ class Dispatcher:
             return
         if entry.offered and not armed:
             return
-        if not entry.offered and elapsed - entry.heartbeat >= 90:
-            notify(run, job, "standby")
+        # The spare can still be queued if the local slot became busy again
+        # between offer and acknowledgement. Neither side has a grant yet.
+        if elapsed - entry.heartbeat >= 90:
+            notify(run, job, "offer" if entry.offered else "standby")
             entry.heartbeat = elapsed
         if not entry.child:
             if not current(run, job, job["name"].split()[3]):
@@ -630,8 +672,38 @@ class Dispatcher:
             slot.pending = ()
             notify(run, job, "cloud:unavailable")
 
+    def poll_release(self, active):
+        if self.release_job:
+            if self.release_job.done():
+                done, self.release_job = self.release_job, None
+                done.result()
+            return
+        if not (ROOT / "release-enabled").exists() or self.guard.paused():
+            self.release_request = None
+            return
+        if not self.release_request and time.monotonic() >= self.next_release:
+            self.next_release = time.monotonic() + 25
+            self.release_request = release.find(api, self.seen)
+        if self.release_request:
+            key, _, job, _ = self.release_request
+            # Reserve the next idle interval. Never interrupt a running PR.
+            if age(job) >= 100:
+                self.release_request = None
+            elif not active and all(ready(r) for r in self.guard.roots.values()):
+                self.save_ticket(key)
+                self.release_job = self.pool.submit(
+                    release_worker.dispatch, api, ROOT, self.release_request
+                )
+                self.release_request = None
+
     def poll(self):
-        self.running()
+        active = self.running()
+        try:
+            self.poll_release(active)
+        except Exception as exc:
+            (ROOT / "release-error").write_text(
+                f"{int(time.time())} {type(exc).__name__}"
+            )
         for key, entry in list(self.waiting.items()):
             try:
                 self.compete(key, entry)

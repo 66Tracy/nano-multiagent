@@ -27,6 +27,10 @@ on:
         options:
           - unnotarized
           - developer-id-notarized
+      promote_latest:
+        description: 同步已通过匿名校验的同版 IM 镜像到 latest
+        type: boolean
+        default: false
       changes:
         description: 相对上一发行版的用户可见变化（Markdown）
         type: string
@@ -116,11 +120,90 @@ jobs:
     with:
       commit: ${{ inputs.commit }}
       version: ${{ inputs.version }}
-  desktop:
+  desktop-windows:
     needs: source
     if: needs.source.outputs.desktop == 'true'
     uses: ./.github/workflows/desktop-candidate.yml
     with:
+      package_mac: false
+      im_image: ${{ needs.source.outputs.im_image }}
+      usage_distribution: ${{ inputs.usage_distribution }}
+      commit: ${{ inputs.commit }}
+      version: ${{ inputs.version }}
+  mini-mac:
+    needs: source
+    if: needs.source.outputs.desktop == 'true'
+    name: MiniMac ${{ inputs.commit }} ${{ inputs.version }} ${{ inputs.usage_distribution }} ${{ needs.source.outputs.im_image }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    # Draft assets require write access. Never checkout or execute candidate code here.
+    permissions:
+      contents: write
+      statuses: read
+    outputs:
+      artifact: ${{ steps.upload.outputs.artifact-id }}
+    env:
+      KEY: Mini release ${{ github.run_id }}/${{ github.run_attempt }}
+    steps:
+      - name: Wait for Mini
+        id: wait
+        if: github.ref == 'refs/heads/develop' && github.sha == inputs.commit && github.actor_id == '45305047'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          until (( SECONDS >= 120 )); do
+            result=$(timeout 15 gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/statuses?per_page=100" |
+              jq -r --arg key "$KEY" 'first(.[]|select(.creator.id==45305047 and .context==$key)|.description) // empty') || { sleep 5; continue; }
+            case "$result" in
+              claimed) echo mini=true >> "$GITHUB_OUTPUT"; exit 0 ;;
+              cloud) exit 0 ;;
+              '') sleep 5 ;;
+              *) exit 1 ;;
+            esac
+          done
+      - name: Receive Mini build
+        id: receive
+        if: steps.wait.outputs.mini == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          base="repos/$GITHUB_REPOSITORY"
+          while (( SECONDS < 2100 )); do
+            result=$(timeout 15 gh api "$base/commits/$GITHUB_SHA/statuses?per_page=100" |
+              jq -r --arg key "$KEY" 'first(.[]|select(.creator.id==45305047 and .context==$key)|.description) // empty') || { sleep 10; continue; }
+            case "$result" in
+              claimed|'') sleep 10 ;;
+              cloud) exit 0 ;;
+              asset:*)
+                [[ "$result" =~ ^asset:([0-9]+):([a-f0-9]{64})$ ]]
+                id=${BASH_REMATCH[1]}
+                digest=${BASH_REMATCH[2]}
+                gh api -H 'Accept: application/octet-stream' "$base/releases/assets/$id" > candidate.tar
+                echo "$digest  candidate.tar" | sha256sum -c -
+                echo received=true >> "$GITHUB_OUTPUT"
+                exit 0 ;;
+              *) exit 1 ;;
+            esac
+          done
+          exit 1
+      - uses: actions/upload-artifact@v4
+        id: upload
+        if: steps.receive.outputs.received == 'true'
+        with:
+          name: mini-mac-${{ github.run_id }}-${{ github.run_attempt }}
+          path: candidate.tar
+          compression-level: 0
+          if-no-files-found: error
+
+  desktop:
+    needs: [source, mini-mac]
+    if: needs.source.outputs.desktop == 'true'
+    uses: ./.github/workflows/desktop-candidate.yml
+    with:
+      package_win: false
+      mini_artifact: ${{ needs.mini-mac.outputs.artifact }}
       im_image: ${{ needs.source.outputs.im_image }}
       usage_distribution: ${{ inputs.usage_distribution }}
       commit: ${{ inputs.commit }}
@@ -305,10 +388,11 @@ jobs:
   publish:
     permissions:
       contents: write
-    needs: [source, node-candidate, windows, desktop, mac-15, verify-macos]
+    needs: [source, node-candidate, windows, desktop, desktop-windows, mac-15, verify-macos]
     if: >-
       always() && needs.source.result == 'success' && needs.node-candidate.result == 'success' &&
       (needs.windows.result == 'success' || needs.windows.result == 'skipped') &&
+      (needs.desktop-windows.result == 'success' || (needs.source.outputs.desktop == 'false' && needs.desktop-windows.result == 'skipped')) &&
       (needs.desktop.result == 'success' || (needs.source.outputs.desktop == 'false' && needs.desktop.result == 'skipped')) &&
       (needs.mac-15.result == 'success' || (needs.source.outputs.desktop == 'false' && needs.mac-15.result == 'skipped')) &&
       ((inputs.macos_distribution == 'unnotarized' && needs.verify-macos.result == 'skipped') ||
@@ -402,3 +486,26 @@ jobs:
             dist/node-release/manifest.desktop-darwin-arm64.json
             dist/node-release/manifest.desktop-win32-x64.json
           if-no-files-found: error
+
+
+  promote-latest:
+    if: always() && !cancelled() && inputs.promote_latest && needs.source.result == 'success' && needs.publish.result == 'success'
+    needs: [source, publish]
+    runs-on: ubuntu-latest
+    permissions:
+      packages: write
+    steps:
+      - name: Promote the verified multi-platform digest without rebuilding
+        env:
+          IMAGE: ${{ needs.source.outputs.im_image }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$IMAGE" =~ ^ghcr.io/mrchen116/crewden-im@sha256:[0-9a-f]{64}$ ]]
+          sudo apt-get update -qq
+          sudo apt-get install -y skopeo
+          echo "$GH_TOKEN" | skopeo login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          target="${IMAGE%@*}:latest"
+          skopeo copy --all --preserve-digests "docker://$IMAGE" "docker://$target"
+          skopeo inspect --no-creds --raw "docker://$target" > index.json
+          echo "${IMAGE##*:}  index.json" | sha256sum -c -

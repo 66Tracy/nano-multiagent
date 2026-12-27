@@ -5,13 +5,17 @@ set -euo pipefail
 [[ "$1" =~ ^[0-9a-f]{40}$ && "$2" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 2
 [[ "$3" =~ ^ghcr\.io/mrchen116/crewden-im@sha256:[a-f0-9]{64}$ ]] || exit 2
 script="$(cd "$(dirname "$0")/../.." && pwd)/packaging/desktop/macos/mac-candidate.sh"
+if [[ "${5:-}" == --build-only && ! -f "$script" ]]; then script=packaging/desktop/macos/mac-candidate.sh; fi
 repo="$(git rev-parse --show-toplevel)"
 output="$(cd "$4" && pwd -P)"
 umask 077
-work="$(mktemp -d "$output/mac-rehearsal.XXXXXXXX")"
+# Leave room for the Unix socket name under macOS SUN_LEN.
+work="$(mktemp -d "$output/m.XXXXXX")"
 trap 'rm -rf "$work"' EXIT
 mkdir "$work/home" "$work/tmp"
 env -i PATH="$PATH" HOME="$work/home" TMPDIR="$work/tmp" RUNNER_TEMP="$work/tmp" \
+  CREWDEN_USAGE_RECEIVER_URL="${CREWDEN_USAGE_RECEIVER_URL:-}" CREWDEN_USAGE_WRITE_TOKEN="${CREWDEN_USAGE_WRITE_TOKEN:-}" \
+  SHELL=/bin/bash HTTPS_PROXY="${HTTPS_PROXY:-}" https_proxy="${HTTPS_PROXY:-}" NO_PROXY=localhost,127.0.0.1 \
   RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}" CARGO_HOME="$work/cargo" \
   npm_config_cache="$work/npm" pnpm_config_store_dir="$work/store" \
   XDG_CACHE_HOME="$work/cache" PIP_CACHE_DIR="$work/pip" CI=true \

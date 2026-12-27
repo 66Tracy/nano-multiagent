@@ -104,7 +104,7 @@ export function DesktopRailWorkspacePill() {
           />
         </svg>
       </button>
-      <DesktopWorkspaceSwitchDialog open={open} onClose={() => setOpen(false)} />
+      <DesktopWorkspaceSwitchDialog open={open} initialMode="switch" onClose={() => setOpen(false)} />
     </>
   );
 }

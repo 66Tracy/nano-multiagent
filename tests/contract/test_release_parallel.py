@@ -19,12 +19,22 @@ def test_node_parallel_and_publish_dependencies():
     assert publish["permissions"] == {"contents": "write"}
     assert all(
         JOBS[key]["needs"] == "source"
-        for key in ("node-candidate", "desktop", "windows", "mac-15")
+        for key in (
+            "node-candidate",
+            "mini-mac",
+            "desktop-windows",
+            "windows",
+            "mac-15",
+        )
     )
+    assert JOBS["desktop"]["needs"] == ["source", "mini-mac"]
+    assert JOBS["desktop-windows"]["with"]["package_mac"] is False
+    assert JOBS["desktop"]["with"]["package_win"] is False
     assert set(publish["needs"]) == {
         "source",
         "windows",
         "desktop",
+        "desktop-windows",
         "mac-15",
         "verify-macos",
         "node-candidate",

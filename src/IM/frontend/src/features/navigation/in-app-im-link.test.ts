@@ -37,10 +37,11 @@ const ZH_DICT: Record<string, string> = {
   "chat.inAppLinks.agentChannels": "外部通道",
   "chat.inAppLinks.agentChannelsWithName": "{{name}} · 外部通道",
   "chat.inAppLinks.nodes": "节点管理",
+  "chat.inAppLinks.nodeDetail": "节点详情",
   "chat.inAppLinks.pairBrowser": "连接日常 Chrome",
   "chat.inAppLinks.usage": "使用统计",
   "chat.inAppLinks.models": "模型服务",
-  "chat.inAppLinks.remoteAccess": "多设备与团队邀请",
+  "chat.inAppLinks.remoteAccess": "多设备与远程连接",
   "chat.inAppLinks.company": "成员管理",
   "chat.inAppLinks.policies": "存储容量",
   "chat.inAppLinks.general": "通用与桌面",
@@ -75,6 +76,7 @@ describe("in-app-im-link", () => {
       ["https://im.nanoim.win/settings/agents/family-health-assistant", "settings_agent_detail", "/settings/agents/family-health-assistant"],
       ["https://im.nanoim.win/settings/agents/family-health-assistant?view=work", "settings_agent_detail", "/settings/agents/family-health-assistant?view=work"],
       ["https://im.nanoim.win/settings/nodes?pair_browser=1", "settings_nodes", "/settings/nodes?pair_browser=1"],
+      ["https://im.nanoim.win/settings/nodes/node-1", "settings_node_detail", "/settings/nodes/node-1"],
       ["https://im.nanoim.win/settings/usage", "settings_usage", "/settings/usage"],
       ["https://im.nanoim.win/settings/models", "settings_models", "/settings/models"],
       ["https://im.nanoim.win/settings/remote-access", "settings_remote_access", "/settings/remote-access"],
@@ -160,6 +162,9 @@ describe("in-app-im-link", () => {
 
     const pairBrowser = resolveInAppImRoute("https://im.nanoim.win/settings/nodes?pair_browser=1", WEB_URL)!;
     expect(formatFriendlyInAppLink(pairBrowser, lookup, t).label).toBe("连接日常 Chrome");
+
+    const nodeDetail = resolveInAppImRoute("https://im.nanoim.win/settings/nodes/n1", WEB_URL)!;
+    expect(formatFriendlyInAppLink(nodeDetail, lookup, t).label).toBe("节点详情");
 
     const nodeNewAgent = resolveInAppImRoute("https://im.nanoim.win/settings/nodes/n1/agents/new", WEB_URL)!;
     expect(formatFriendlyInAppLink(nodeNewAgent, lookup, t).label).toBe("新建助手");

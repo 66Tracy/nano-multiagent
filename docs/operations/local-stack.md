@@ -140,6 +140,8 @@ python3 scripts/publish-private-release.py \
 
 选择已通过 CI 的完整源码 SHA，在 [Publish Node installer](../../.github/workflows/node-release.yml) 工作流中显式填写 `commit` 与 `version`。版本采用 `X.Y.Z`（例如 `0.2.0`，不含 `v` 前缀）；版本未确定时先确认，不用 SHA 代替、不自动递增。工作流构建并测试固定源码，再发布标题 `Nano Node vX.Y.Z`、tag `vX.Y.Z` 及资产 `nano-node.tgz`。支持 Windows 的源码还会构建 `Crewden-Setup-x64.exe`、`windows-x64.json`、`windows-runtime-x64.zip` 和 `windows-app-x64.zip`。源码 SHA 保留在 Release 说明和清单的 `source_commit`，清单 `version` 为版本号。同一版本不能覆盖；现有 `node-<SHA>` Release 不改名、不删除，仍可由旧清单安装。
 
+从 develop 手动发布同一 SHA 时，开启 `/Users/Shared/nano-ios-live/release-enabled` 的 Mini 会优先等待正在执行的 PR 结束。发布构建进程在 Mini 的操作员 SSH 会话里启动，重启后运行 `ssh mini 'cd /Users/Shared/nano-ios-live && nohup /usr/bin/python3 -IB release_worker.py </dev/null >release-session.log 2>&1 &'`。调度器通过本机用户专用套接字只传任务编号。进程离线、两分钟内未接单或机器资源不足则使用云端。接单后在 NanoCI 独立临时目录编译和打包，用未发布的草稿 `release-<run>-<attempt>-staging` 传输，按资产 ID 和 SHA-256 校验。macOS 15 对同一 DMG 做启动与生命周期验证。编译、测试或校验失败均阻止发布。确认工件已上传后可删除该次传输草稿。签名、公证和发布权限留在原工作流。单独获准同步 latest 时，选择安装包工作流的 `promote_latest`，在匿名校验后复制同一镜像摘要。
+
 桌面发行须显式选择 `usage_distribution`。选择 `disabled` 不携带统计配置。选择 `enabled` 前，在 GitHub Actions 仓库变量配置 `CREWDEN_USAGE_RECEIVER_URL`（规范化 HTTPS 地址、小写主机、无默认端口、路径为 `/im/v1/usage/ingest`）与 `CREWDEN_USAGE_WRITE_TOKEN`（与接收 IM 一致的 1–512 位可打印非空白 ASCII）。该写入值随包公开，严禁复用业务凭据。Mac 与 Windows 官方渠道均为 `official`。PR 构建只用测试域名与测试值，单独手动候选默认关闭。
 
 内网定制包可在两端打包命令前设置相同的两个环境变量，另设 `CREWDEN_USAGE_CHANNEL=internal`。若使用私网 HTTP，Mac 加 `--usage-allow-private-http`，Windows 加 `-UsageAllowPrivateHttp`。统计地址与默认团队和更新源分开配置。

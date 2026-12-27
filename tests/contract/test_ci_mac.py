@@ -367,3 +367,22 @@ def test_mini_desktop_independent_of_nightly(
         f"{key}={value}"
         for key, value in zip(("mac15", "mac26", "mini_safe"), expected, strict=True)
     ]
+
+
+def test_proof_runs_via_stdin_in_isolated_mode(tmp_path):
+    """ci.yml pipes $PR_BASE:scripts/ci_mac.py into `python3 -I - --proof`."""
+    import sys
+
+    script = (ROOT / "scripts/ci_mac.py").read_text(encoding="utf-8")
+    proc = subprocess.run(
+        [sys.executable, "-I", "-", "--proof"],
+        input=script,
+        cwd=tmp_path,
+        env={"PATH": str(tmp_path)},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, proc.stderr
+    assert "ModuleNotFoundError" not in proc.stderr
+    assert "No fresh macOS 15 evidence" in proc.stderr
