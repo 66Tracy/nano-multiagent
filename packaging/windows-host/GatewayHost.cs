@@ -162,34 +162,64 @@ internal static class GatewayHost {
         action.WorkingDirectory = Package;
         return folder.RegisterTaskDefinition(name, def, 6, User.Value, null, 3); // create or update
     }
+    static string UpdateTaskName(string key, Guid operationId) {
+        return key + "-Update-" + operationId.ToString("N");
+    }
+    static bool IsUpdateTaskForBase(string taskName, string expectedBase) {
+        return String.Equals(taskName, expectedBase + "-Update", StringComparison.OrdinalIgnoreCase) ||
+            Regex.IsMatch(taskName, "^" + Regex.Escape(expectedBase) + @"-Update-[0-9a-f]{32}$", RegexOptions.IgnoreCase);
+    }
+    static void DeleteTaskIfPresent(dynamic folder, string name) {
+        try { folder.DeleteTask(name, 0); }
+        catch (Exception ex) {
+            if (ex.HResult != unchecked((int)0x80070002)) throw;
+        }
+    }
+    static void CleanupFinishedUpdateTasks(dynamic folder, string key, string keepName) {
+        try {
+            foreach (dynamic existing in folder.GetTasks(0)) {
+                string existingName = existing.Name;
+                if (String.Equals(existingName, keepName, StringComparison.OrdinalIgnoreCase)) continue;
+                if (!IsUpdateTaskForBase(existingName, key)) continue;
+                try {
+                    if (existing.GetInstances(0).Count == 0) DeleteTaskIfPresent(folder, existingName);
+                } catch { }
+            }
+        } catch { }
+    }
     static void ScheduleWorker(string config, string key, string operation, string package) {
+        Guid opId = Guid.Parse(operation);
         dynamic service = Activator.CreateInstance(Type.GetTypeFromProgID("Schedule.Service"));
         service.Connect();
         dynamic folder = service.GetFolder("\\");
-        // A separate on-demand task survives both the Gateway job and the gateway's scheduler instance.
-        string name = key + "-Update";
+        // Scope update tasks per operationId so a finishing task can never drop or delete a newer operation.
+        string name = UpdateTaskName(key, opId);
+        CleanupFinishedUpdateTasks(folder, key, name);
         dynamic task = FindTask(folder, name);
         if (task != null && task.GetInstances(0).Count > 0) return;
-        task = Register(service, folder, name, false, WindowsHostCall.WorkerArguments(config: Quote(config), operation: Guid.Parse(operation).ToString(), package: Quote(package)), "Crewden update coordinator");
+        task = Register(service, folder, name, false, WindowsHostCall.WorkerArguments(config: Quote(config), operation: opId.ToString(), package: Quote(package)), "Crewden update coordinator");
         task.Run(null);
     }
     static int Worker(string config, string operation, string package) {
+        Guid opId = Guid.Parse(operation);
         var start = new ProcessStartInfo(Path.Combine(package, @"runtime\node.exe"),
-            Quote(Path.Combine(package, @"apps\node\lib\update-worker.js")) + " " + Quote(config) + " " + Guid.Parse(operation).ToString()) {
-            UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = package, RedirectStandardOutput = true, RedirectStandardError = true
+            Quote(Path.Combine(package, @"apps\node\lib\update-worker.js")) + " " + Quote(config) + " " + opId.ToString()) {
+            UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = package,
+            RedirectStandardOutput = true, RedirectStandardError = true,
+            StandardOutputEncoding = Utf8, StandardErrorEncoding = Utf8
         };
         string updateLogPath = Path.Combine(Path.GetDirectoryName(config), "node-update.log");
         RotateLogIfNeeded(updateLogPath);
-        using (var log = TextWriter.Synchronized(File.AppendText(updateLogPath)))
+        using (var log = TextWriter.Synchronized(new StreamWriter(updateLogPath, true, Utf8)))
         using (var worker = new Process {StartInfo = start}) {
             worker.OutputDataReceived += (s, e) => { if (e.Data != null) { log.WriteLine(e.Data); log.Flush(); } };
             worker.ErrorDataReceived += (s, e) => { if (e.Data != null) { log.WriteLine(e.Data); log.Flush(); } };
             worker.Start(); worker.BeginOutputReadLine(); worker.BeginErrorReadLine(); worker.WaitForExit();
             int code = worker.ExitCode;
-            // The coordinator is already gone. Retire the one-shot task's reference to its old release.
+            // The coordinator is already gone. Retire only this operation's one-shot task.
             dynamic service = Activator.CreateInstance(Type.GetTypeFromProgID("Schedule.Service"));
             service.Connect();
-            service.GetFolder("\\").DeleteTask(Key(config) + "-Update", 0);
+            DeleteTaskIfPresent(service.GetFolder("\\"), UpdateTaskName(Key(config), opId));
             return code;
         }
     }
@@ -253,7 +283,7 @@ internal static class GatewayHost {
         acl.SetAccessRuleProtection(true, false);
         acl.AddAccessRule(new PipeAccessRule(new SecurityIdentifier(WellKnownSidType.NetworkSid, null), PipeAccessRights.FullControl, AccessControlType.Deny));
         acl.AddAccessRule(new PipeAccessRule(User, PipeAccessRights.FullControl, AccessControlType.Allow));
-        return new NamedPipeServerStream(key, PipeDirection.InOut, 1, PipeTransmissionMode.Byte, PipeOptions.None, 4096, 4096, acl);
+        return new NamedPipeServerStream(key, PipeDirection.InOut, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous, 4096, 4096, acl);
     }
     static int Serve(string config, string key, int grace, string encodedOrigin) {
         string package = SelectedPackage(config);
@@ -266,9 +296,11 @@ internal static class GatewayHost {
             var gate = new object();
             GatewayJob child = null;
             var control = new Thread(() => {
-                while (true) {
+                while (!graceful.WaitOne(0)) {
                     try {
-                        pipe.WaitForConnection();
+                        IAsyncResult pending = pipe.BeginWaitForConnection(null, null);
+                        if (WaitHandle.WaitAny(new WaitHandle[] { pending.AsyncWaitHandle, graceful }) == 1) return;
+                        pipe.EndWaitForConnection(pending);
                         using (var reader = new StreamReader(pipe, Utf8, false, 1024, true))
                         using (var writer = new StreamWriter(pipe, Utf8, 1024, true)) {
                             try {
@@ -289,7 +321,13 @@ internal static class GatewayHost {
                         pipe.Disconnect();
                         if (graceful.WaitOne(0)) return;
                     } catch (ObjectDisposedException) { return; }
-                    catch (IOException) { if (pipe.IsConnected) pipe.Disconnect(); }
+                    catch (IOException) {
+                        try { if (pipe.IsConnected) pipe.Disconnect(); } catch { }
+                        if (graceful.WaitOne(0)) return;
+                    } catch (InvalidOperationException) {
+                        try { if (pipe.IsConnected) pipe.Disconnect(); } catch { }
+                        if (graceful.WaitOne(0)) return;
+                    }
                 }
             });
             control.IsBackground = true;
@@ -314,7 +352,7 @@ internal static class GatewayHost {
                 if (graceful.WaitOne(15000)) break;
                 if (!Enabled(FindTask(folder, key))) return 0;
             }
-            control.Join();
+            control.Join(5000);
             return 0;
         }
     }

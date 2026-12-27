@@ -3,9 +3,8 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { createHash, randomUUID } from 'node:crypto';
 import { createReadStream, existsSync } from 'node:fs';
-import { chmod, mkdir, mkdtemp, readFile, rename, rm, access, symlink, lstat } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, realpath, rename, rm, access, symlink, lstat } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
-import { pathToFileURL } from 'node:url';
 import lockfile from 'proper-lockfile';
 import {
   DESKTOP_SHELL_PROTOCOL,
@@ -22,18 +21,26 @@ import {
   type ReleaseManifest,
 } from '@nano/product-contracts';
 import { renameWithRetry } from './platform-io.js';
+import { windowsStopTimeoutMs } from './windows-platform.js';
+import {
+  canonicalizePathForComparison,
+  checkReadyVersionSlot,
+  isDirectEntrypoint,
+  isRuntimeSlotHealthy,
+  resolveWindowsSystemBinary,
+  retireBrokenSlot,
+  writeRuntimeIntegrityManifest,
+} from './update-slot-integrity.js';
 import { NodeConfiguration } from './configuration.js';
 import { applyGatewayEnvironment, atomicPrivate, defaultGatewayStartupSeconds, gatewayState, processBirth, type GatewayState } from './lifecycle.js';
 import { readUpdateFile, reportUpdate, updatePath, validLease, type UpdateLease, type UpdateHandoff } from './node-updater.js';
 import { loadNodeRelease, loadTrustedReleaseOptions, verifyReleaseMetadata } from './release.js';
 
+export { canonicalizePathForComparison, isDirectEntrypoint, resolveWindowsSystemBinary } from './update-slot-integrity.js';
+
 const exec = promisify(execFile);
-const CURL_BIN = process.platform === 'win32' && existsSync('C:\\Windows\\System32\\curl.exe')
-  ? 'C:\\Windows\\System32\\curl.exe'
-  : 'curl';
-const TAR_BIN = process.platform === 'win32' && existsSync('C:\\Windows\\System32\\tar.exe')
-  ? 'C:\\Windows\\System32\\tar.exe'
-  : 'tar';
+const CURL_BIN = resolveWindowsSystemBinary('curl');
+const TAR_BIN = resolveWindowsSystemBinary('tar');
 export const CURL_CONNECT_TIMEOUT_SECONDS = 30;
 export const CURL_SPEED_TIME_SECONDS = 60;
 export const CURL_SPEED_LIMIT_BYTES_PER_SEC = 1024;
@@ -146,7 +153,7 @@ async function downloadVerifiedAsset(
     if (actualDigest !== expectedSha256) {
       throw new Error(`Archive checksum mismatch for ${url}`);
     }
-    await rename(tmp, dest);
+    await renameWithRetry(tmp, dest);
     return false;
   } finally {
     await rm(tmp, { force: true }).catch(() => {});
@@ -250,10 +257,14 @@ async function prepareSplitArchiveUpdate(
 
   const finalVersionRoot = join(versionsDir, target.sha256);
   if (existsSync(join(finalVersionRoot, '.ready'))) {
-    const installed = await loadNodeRelease(finalVersionRoot);
-    if (!matches(installed, target)) throw new Error('Installed split-archive version does not match the selected target');
-    await onInstalling();
-    return { versionRoot: finalVersionRoot, runtimeReused: true };
+    const readyCheck = await checkReadyVersionSlot(finalVersionRoot, target, versionsDirName, matches, signal);
+    if (readyCheck === 'conflict') {
+      throw new Error('Installed split-archive version does not match the selected target');
+    }
+    if (readyCheck === 'valid') {
+      await onInstalling();
+      return { versionRoot: finalVersionRoot, runtimeReused: true };
+    }
   }
 
   const descriptorPath = join(cacheDir, `descriptor-${target.sha256}.json`);
@@ -276,37 +287,54 @@ async function prepareSplitArchiveUpdate(
   }
 
   const finalRuntimeRoot = join(runtimesDir, desc.runtime.sha256);
-  let runtimeReused = existsSync(join(finalRuntimeRoot, '.ready'));
+  let runtimeReused = await isRuntimeSlotHealthy(finalRuntimeRoot, desc.runtime.sha256);
   if (!runtimeReused) {
     const runtimeArchive = join(cacheDir, `${desc.runtime.sha256}-${desc.runtime.name}`);
-    runtimeReused = await downloadVerifiedAsset(desc.runtime.download_url, runtimeArchive, desc.runtime.sha256, signal, opts);
-    const runtimeStage = await mkdtemp(join(runtimesDir, '.runtime-stage-'));
-    let keepBacking = false;
+    const archiveCached = await downloadVerifiedAsset(desc.runtime.download_url, runtimeArchive, desc.runtime.sha256, signal, opts);
+    const unlockRuntime = await lockfile.lock(runtimesDir, {
+      lockfilePath: finalRuntimeRoot + '.publish-lock',
+      realpath: false,
+      retries: { retries: 120, minTimeout: 100, maxTimeout: 1000 },
+    });
     try {
-      await exec(TAR_BIN, ['-xzf', runtimeArchive, '-C', runtimeStage], { signal, windowsHide: true });
-      const nodeBin = join(runtimeStage, process.platform === 'win32' ? 'node.exe' : 'bin/node');
-      if (process.platform !== 'win32' && existsSync(nodeBin)) {
-        await chmod(nodeBin, 0o755);
-      }
-      if (existsSync(join(runtimeStage, 'layout.mjs'))) {
-        await exec(existsSync(nodeBin) ? nodeBin : process.execPath, [join(runtimeStage, 'layout.mjs'), 'runtime', runtimeStage, finalRuntimeRoot], { signal, windowsHide: true });
-      }
-      await atomicPrivate(join(runtimeStage, '.ready'), '');
-      if (process.platform === 'win32') {
-        // A child handle can block renaming the backing tree even after layout exits.
-        const junction = runtimeStage + '.junction';
-        await symlink(runtimeStage, junction, 'junction');
-        try {
-          keepBacking = await publishDirectory(junction, finalRuntimeRoot);
-        } finally {
-          await rm(junction, { force: true });
-        }
+      signal?.throwIfAborted();
+      if (await isRuntimeSlotHealthy(finalRuntimeRoot, desc.runtime.sha256)) {
+        runtimeReused = true;
       } else {
-        await publishDirectory(runtimeStage, finalRuntimeRoot);
+        await retireBrokenSlot(runtimesDir, finalRuntimeRoot, '.rejected-runtime');
+        runtimeReused = archiveCached;
+        const runtimeStage = await mkdtemp(join(runtimesDir, '.runtime-stage-'));
+        let keepBacking = false;
+        try {
+          await exec(TAR_BIN, ['-xzf', runtimeArchive, '-C', runtimeStage], { signal, windowsHide: true });
+          const nodeBin = join(runtimeStage, process.platform === 'win32' ? 'node.exe' : 'bin/node');
+          if (process.platform !== 'win32' && existsSync(nodeBin)) {
+            await chmod(nodeBin, 0o755);
+          }
+          if (existsSync(join(runtimeStage, 'layout.mjs'))) {
+            await exec(existsSync(nodeBin) ? nodeBin : process.execPath, [join(runtimeStage, 'layout.mjs'), 'runtime', runtimeStage, finalRuntimeRoot], { signal, windowsHide: true });
+          }
+          await writeRuntimeIntegrityManifest(runtimeStage, desc.runtime.sha256);
+          await atomicPrivate(join(runtimeStage, '.ready'), '');
+          if (process.platform === 'win32') {
+            // A child handle can block renaming the backing tree even after layout exits.
+            const junction = runtimeStage + '.junction';
+            await symlink(runtimeStage, junction, 'junction');
+            try {
+              keepBacking = await publishDirectory(junction, finalRuntimeRoot);
+            } finally {
+              await rm(junction, { force: true });
+            }
+          } else {
+            await publishDirectory(runtimeStage, finalRuntimeRoot);
+          }
+          await access(join(finalRuntimeRoot, '.ready'));
+        } finally {
+          if (!keepBacking) await rm(runtimeStage, { recursive: true, force: true }).catch(() => {});
+        }
       }
-      await access(join(finalRuntimeRoot, '.ready'));
     } finally {
-      if (!keepBacking) await rm(runtimeStage, { recursive: true, force: true }).catch(() => {});
+      await unlockRuntime();
     }
   }
 
@@ -316,41 +344,56 @@ async function prepareSplitArchiveUpdate(
   const hasLayout = existsSync(layoutScript);
   const ready = join(finalVersionRoot, '.ready');
   async function finishVersion(): Promise<Error | undefined> {
-    if (!matches(await loadNodeRelease(finalVersionRoot), target)) {
-      throw new Error('Installed split-archive version does not match the selected target');
+    const hadReadyAtStart = existsSync(ready);
+    let verifyError: Error | undefined;
+    if (hadReadyAtStart) {
+      const readyCheck = await checkReadyVersionSlot(finalVersionRoot, target, versionsDirName, matches, signal);
+      if (readyCheck === 'conflict') {
+        throw new Error('Installed split-archive version does not match the selected target');
+      }
+      if (readyCheck === 'valid') return;
+      verifyError = new Error('Cached split-archive version failed integrity verification');
+    } else if (existsSync(join(finalVersionRoot, '.release-manifest.json'))) {
+      if (!matches(await loadNodeRelease(finalVersionRoot), target)) {
+        throw new Error('Installed split-archive version does not match the selected target');
+      }
+    } else {
+      verifyError = new Error('Incomplete split-archive version is missing .release-manifest.json');
     }
-    if (existsSync(ready)) return;
-    if (hasLayout) {
-      const slot = await lstat(finalVersionRoot, { bigint: true });
+    const slot = await lstat(finalVersionRoot, { bigint: true });
+    if (!verifyError && hasLayout) {
       try {
         await exec(execNode, [layoutScript, 'verify', finalVersionRoot], { signal, timeout: 60000, windowsHide: true });
       } catch (error) {
         // Only the verifier's rejection establishes a bad layout. Cancellation or spawn failure is retryable in place.
         if (signal?.aborted || typeof (error as {code?: unknown}).code !== 'number') throw error;
-        if (existsSync(ready)) return;
-        const rejected = join(versionsDir, '.rejected-' + randomUUID());
-        const changed = new Error('Release version changed during layout verification');
-        const isSameSlot = async (path: string) => {
-          const entry = await lstat(path, { bigint: true });
-          return entry.dev === slot.dev && entry.ino === slot.ino && entry.birthtimeNs === slot.birthtimeNs;
-        };
-        try {
-          // The native desktop publisher can finish this slot during a Windows sharing-violation retry.
-          await renameWithRetry(finalVersionRoot, rejected, async () => {
-            if (existsSync(ready) || !(await isSameSlot(finalVersionRoot))) throw changed;
-          });
-        } catch (moveError) {
-          if (moveError === changed && existsSync(ready) && matches(await loadNodeRelease(finalVersionRoot), target)) return;
-          throw moveError;
-        }
-        // Check the detached entry too: a native publication can race the last check and the syscall.
-        if (existsSync(join(rejected, '.ready')) || !(await isSameSlot(rejected))) {
-          await publishDirectory(rejected, finalVersionRoot);
-          throw changed;
-        }
-        await rm(rejected, { recursive: true, force: true, maxRetries: 3 }).catch(() => {});
-        return error as Error;
+        verifyError = error as Error;
       }
+    }
+    if (verifyError) {
+      if (!hadReadyAtStart && existsSync(ready)) return;
+      const rejected = join(versionsDir, '.rejected-' + randomUUID());
+      const changed = new Error('Release version changed during layout verification');
+      const isSameSlot = async (path: string) => {
+        const entry = await lstat(path, { bigint: true });
+        return entry.dev === slot.dev && entry.ino === slot.ino && entry.birthtimeNs === slot.birthtimeNs;
+      };
+      try {
+        // The native desktop publisher can finish an unready slot during a Windows sharing-violation retry.
+        await renameWithRetry(finalVersionRoot, rejected, async () => {
+          if ((!hadReadyAtStart && existsSync(ready)) || !(await isSameSlot(finalVersionRoot))) throw changed;
+        });
+      } catch (moveError) {
+        if (moveError === changed && existsSync(ready) && matches(await loadNodeRelease(finalVersionRoot), target)) return;
+        throw moveError;
+      }
+      // Check the detached entry too: a native publication can race the last check and the syscall.
+      if ((!hadReadyAtStart && existsSync(join(rejected, '.ready'))) || !(await isSameSlot(rejected))) {
+        await publishDirectory(rejected, finalVersionRoot);
+        throw changed;
+      }
+      await rm(rejected, { recursive: true, force: true, maxRetries: 3 }).catch(() => {});
+      return verifyError;
     }
     await atomicPrivate(ready, `${target.sha256}\n`);
     if (versionsDirName === 'releases') {
@@ -458,7 +501,8 @@ async function notifyDesktopHostReload(desktopHome: string, imUrl: string): Prom
 
 /** Execute an authorized update under one config-scoped lock, independently of the Node it replaces. */
 export async function runUpdate(configPath: string, operationId: string): Promise<void> {
-  const config = await NodeConfiguration.read(resolve(configPath));
+  const canonicalConfigPath = await realpath(resolve(configPath)).catch(() => resolve(configPath));
+  const config = await NodeConfiguration.read(canonicalConfigPath);
   if (process.platform === 'win32') applyGatewayEnvironment(config.value);
   else if (config.value.im_service.lan_im_id) {
     const {applyLanRoute} = await import('./lan-identity.js');
@@ -499,15 +543,23 @@ export async function runUpdate(configPath: string, operationId: string): Promis
     await send({action:'terminal', state, error_code, resumed}); lease.state = state; delete lease.command; await write();
   };
   const startupSeconds = config.value.gateway?.startup_timeout_seconds ?? defaultGatewayStartupSeconds;
+  const graceSeconds = config.value.gateway?.shutdown_grace_seconds ?? 15;
   const cli = async (state: Pick<GatewayState, 'entry' | 'node_exec'>, action: string) => {
-    const timeout = process.platform === 'win32' && action === 'start' ? Math.max(120, startupSeconds + 30) * 1000 : 120000;
+    const timeout = action === 'stop'
+      ? (process.platform === 'win32'
+          ? Math.max(120_000, windowsStopTimeoutMs(graceSeconds) + 15_000)
+          : Math.max(120_000, Math.ceil(graceSeconds * 1000) + 30_000))
+      : process.platform === 'win32' && action === 'start'
+        ? Math.max(120, startupSeconds + 30) * 1000
+        : 120000;
     await exec(state.node_exec!, [state.entry!, action, '--config', config.path], {timeout, maxBuffer: 1024 * 1024, windowsHide: true});
   };
+  const expectedConfigKey = canonicalizePathForComparison(config.path);
   const verify = async (expected: NodeRelease | ReleaseManifest, previousPid: number) => {
     const deadline = Date.now() + startupSeconds * 1000;
     while (Date.now() < deadline) {
       const state = await gatewayState(config.path);
-      if (state && state.pid !== previousPid && state.config_path === config.path && state.ready && state.connected && state.runtime_pid
+      if (state && state.pid !== previousPid && canonicalizePathForComparison(state.config_path) === expectedConfigKey && state.ready && state.connected && state.runtime_pid
           && await processBirth(state.pid) === state.process_start && await processBirth(state.runtime_pid) && matches(state.release, expected)) {
         const r = await send({action:'poll'});
         if (r.registered.online && matches(r.registered.release, expected)) return;
@@ -677,6 +729,6 @@ export async function runUpdate(configPath: string, operationId: string): Promis
     await unlock();
   }
 }
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isDirectEntrypoint(import.meta.url, process.argv[1])) {
   runUpdate(process.argv[2]!, process.argv[3]!).catch(error => { console.error(error); process.exitCode = 1; });
 }

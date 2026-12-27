@@ -140,6 +140,17 @@ internal static class Launcher {
         }
         folder.DeleteTask(name, 0);
     }
+    static List<string> FindUpdateTaskNames(dynamic folder, string baseKey) {
+        var names = new List<string>();
+        foreach (dynamic task in folder.GetTasks(0)) {
+            string name = task.Name;
+            if (String.Equals(name, baseKey + "-Update", StringComparison.OrdinalIgnoreCase) ||
+                Regex.IsMatch(name, "^" + Regex.Escape(baseKey) + @"-Update-[0-9a-f]{32}$", RegexOptions.IgnoreCase)) {
+                names.Add(name);
+            }
+        }
+        return names;
+    }
     static void CloseInstalledLaunchers() {
         int currentPid = Process.GetCurrentProcess().Id;
         string homePrefix = Path.GetFullPath(Package.Home).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
@@ -148,17 +159,20 @@ internal static class Launcher {
                 if (process.Id == currentPid) continue;
                 string exePath;
                 try { exePath = process.MainModule.FileName; }
-                catch (InvalidOperationException) { if (process.HasExited) continue; throw; }
-                catch (Win32Exception ex) { if (ex.NativeErrorCode == 5) continue; throw; }
+                catch (InvalidOperationException) { continue; }
+                catch (Win32Exception ex) {
+                    if (ex.NativeErrorCode == 5 || ex.NativeErrorCode == 299 || ex.NativeErrorCode == 87) continue;
+                    throw;
+                }
                 if (!exePath.StartsWith(homePrefix, StringComparison.OrdinalIgnoreCase)) continue;
                 try {
                     if (process.CloseMainWindow() && process.WaitForExit(3000)) continue;
-                } catch (InvalidOperationException) { if (process.HasExited) continue; }
+                } catch (InvalidOperationException) { continue; }
                 try {
                     process.Kill();
                     if (!process.WaitForExit(10000))
                         throw new IOException("未能关闭正在运行的 Crewden 窗口。");
-                } catch (InvalidOperationException) { if (!process.HasExited) throw; }
+                } catch (InvalidOperationException) { }
             }
         }
     }
@@ -199,9 +213,12 @@ internal static class Launcher {
                 scheduler.Connect();
                 dynamic folder = scheduler.GetFolder("\\");
                 foreach (var entry in standaloneConnections) {
-                    var updateTask = FindScheduledTask(folder, GatewayTaskKey(entry.Key) + "-Update");
-                    if (updateTask != null && updateTask.GetInstances(0).Count != 0)
-                        throw new IOException("更新正在运行，请等待更新结束后重试。");
+                    string baseKey = GatewayTaskKey(entry.Key);
+                    foreach (string updateName in FindUpdateTaskNames(folder, baseKey)) {
+                        var updateTask = FindScheduledTask(folder, updateName);
+                        if (updateTask != null && updateTask.GetInstances(0).Count != 0)
+                            throw new IOException("更新正在运行，请等待更新结束后重试。");
+                    }
                 }
 
                 // Close any Manage/Connect windows launched from installers\<hash>\Crewden.exe before deleting files.
@@ -219,6 +236,9 @@ internal static class Launcher {
                     string key = GatewayTaskKey(config);
                     DeleteScheduledTask(folder, key);
                     DeleteScheduledTask(folder, key + "-Update");
+                    foreach (string updateName in FindUpdateTaskNames(folder, key)) {
+                        DeleteScheduledTask(folder, updateName);
+                    }
                 }
 
                 if (Directory.Exists(Package.Home)) {

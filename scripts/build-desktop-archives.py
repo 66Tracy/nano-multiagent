@@ -548,6 +548,12 @@ def attach_platform_runtime_and_host(
             "compile packaging/desktop/windows/DesktopGatewayHost.cs before building desktop-win32-x64 archives"
         )
     app["apps/node/lib/DesktopGatewayHost.exe"] = desktop_host_exe
+    desktop_host_config = root / "dist/desktop-windows-build/DesktopGatewayHost.exe.config"
+    if not desktop_host_config.is_file():
+        desktop_host_config = root / "packaging/desktop/windows/DesktopGatewayHost.exe.config"
+    if not desktop_host_config.is_file():
+        desktop_host_config = ROOT / "packaging/desktop/windows/DesktopGatewayHost.exe.config"
+    app["apps/node/lib/DesktopGatewayHost.exe.config"] = desktop_host_config
 
 
 def main() -> None:
