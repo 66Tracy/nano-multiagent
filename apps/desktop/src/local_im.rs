@@ -209,9 +209,16 @@ pub fn solo_error_guidance(err: &str) -> &'static str {
 /// Inspect `<nano_install_root>/solo-im/.solo-im.pid`, verify PID liveness and `im-server` command identity,
 /// terminate any leftover Solo IM process from a prior crash, and clean up the PID marker.
 pub fn reap_persisted_solo_im(paths: &DesktopPaths) {
+    reap_persisted_solo_im_with_terminator(paths, terminate_os_pid_bounded);
+}
+
+pub(crate) fn reap_persisted_solo_im_with_terminator(
+    paths: &DesktopPaths,
+    terminate: impl FnOnce(u32, Duration) -> bool,
+) -> bool {
     let pid_path = paths.solo_im_pid_path();
     let Ok(raw) = fs::read_to_string(&pid_path) else {
-        return;
+        return true;
     };
     if let Ok(info) = serde_json::from_str::<PersistedSoloImPid>(&raw) {
         if crate::is_os_pid_alive(info.pid) && verify_solo_im_process_identity(&info, paths) {
@@ -223,7 +230,17 @@ pub fn reap_persisted_solo_im(paths: &DesktopPaths) {
                     info.pid, info.port
                 ),
             );
-            terminate_os_pid_bounded(info.pid, Duration::from_secs(5));
+            if !terminate(info.pid, Duration::from_secs(5)) {
+                append_host_log(
+                    Some(paths),
+                    "ERROR",
+                    &format!(
+                        "Failed to confirm exit of stale Solo IM process pid={} port={}; preserving .solo-im.pid",
+                        info.pid, info.port
+                    ),
+                );
+                return false;
+            }
         }
         if let Ok(cfg_raw) = fs::read_to_string(paths.host_config_path()) {
             if let Ok(cfg) = serde_json::from_str::<crate::config::PersistedHostConfig>(&cfg_raw) {
@@ -254,6 +271,7 @@ pub fn reap_persisted_solo_im(paths: &DesktopPaths) {
         }
     }
     let _ = fs::remove_file(&pid_path);
+    true
 }
 
 /// Gracefully stop the currently supervised Solo IM child process (if any) and clean `.solo-im.pid`.

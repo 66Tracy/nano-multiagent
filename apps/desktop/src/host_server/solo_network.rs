@@ -47,6 +47,13 @@ pub(super) async fn handle_put_solo_network(
         }
     }
 
+    let restore_flags = |lan_flag: bool, ts_flag: bool| {
+        let mut cfg = state.host_config.write().unwrap();
+        cfg.solo_lan_enabled = lan_flag;
+        cfg.solo_tailscale_enabled = ts_flag;
+        let _ = write_private_json(&state.paths.host_config_path(), &*cfg);
+    };
+
     if !next_lan && prev_lan {lan::disable(&state);}
     let mut old_port_opt = Some(prev_port);
     let solo_active = is_solo || state.is_solo_process_running();
@@ -65,7 +72,10 @@ pub(super) async fn handle_put_solo_network(
                 state.dev_repo_root.as_deref(),
             ) {
                 Ok(b) => b,
-                Err(err) => return json_error(StatusCode::INTERNAL_SERVER_ERROR, err),
+                Err(err) => {
+                    restore_flags(prev_lan, prev_ts);
+                    return json_error(StatusCode::INTERNAL_SERVER_ERROR, err);
+                }
             };
             match start_and_rebootstrap_solo_im_process(&state, &bundle, None).await {
                 Ok((session_view, old_p)) => {
@@ -110,6 +120,7 @@ pub(super) async fn handle_put_solo_network(
                 }
                 Err(fail) => {
                     let msg = fail.into_message();
+                    restore_flags(prev_lan, prev_ts);
                     state.set_solo_failed(msg.clone());
                     state.ui_bridge.notify_host_context_updated();
                     return json_error(StatusCode::SERVICE_UNAVAILABLE, msg);
@@ -117,7 +128,20 @@ pub(super) async fn handle_put_solo_network(
             }
         }
         let net_status = reconcile_or_inspect_solo_network(&state, true, old_port_opt).await;
-        if sync_solo_access_policy(&state, &net_status).await && next_lan && !prev_lan {
+        if !next_ts && prev_ts {
+            if let Some(ref ts_err) = net_status.tailscale_error {
+                restore_flags(next_lan, prev_ts);
+                return json_error(StatusCode::BAD_GATEWAY, ts_err.clone());
+            }
+        }
+        if !sync_solo_access_policy(&state, &net_status).await {
+            restore_flags(prev_lan, prev_ts);
+            return json_error(
+                StatusCode::BAD_GATEWAY,
+                "同步本机工作区访问策略失败，请重试",
+            );
+        }
+        if next_lan && !prev_lan {
             if let Err(err) = lan::record(&state, net_status.primary_lan_origin.clone()) {
                 return json_error(StatusCode::INTERNAL_SERVER_ERROR, err);
             }
@@ -126,7 +150,10 @@ pub(super) async fn handle_put_solo_network(
     }
 
     if !next_ts {
-        disable_tailscale_serve_for_solo(&state).await;
+        if let Err(err) = disable_tailscale_serve_for_solo(&state).await {
+            restore_flags(next_lan, prev_ts);
+            return json_error(StatusCode::BAD_GATEWAY, err);
+        }
     }
     let net_status = reconcile_or_inspect_solo_network(&state, false, None).await;
     Json(net_status).into_response()

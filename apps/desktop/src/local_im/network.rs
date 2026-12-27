@@ -73,7 +73,9 @@ pub async fn reconcile_or_inspect_solo_network(
     } else if let Some(ref bin) = probe.bin {
         match query_tailscale_serve_target(bin).await {
             Err(err) => {
-                if tailscale_enabled {
+                if tailscale_enabled
+                    || (apply_changes && state.tailscale_served_port.lock().unwrap().is_some())
+                {
                     tailscale_error = Some(err);
                 }
             }
@@ -138,13 +140,37 @@ pub async fn reconcile_or_inspect_solo_network(
                         }
                     }
                 } else if apply_changes {
+                    let mut cleared = true;
                     if let Https443ServeTarget::LocalLoopbackPort(p) = target {
                         if owned_solo_ports.contains(&p) {
-                            let _ =
-                                run_tailscale_command(bin, &["serve", "--https=443", "off"]).await;
+                            match run_tailscale_command(bin, &["serve", "--https=443", "off"]).await
+                            {
+                                Ok(out) if out.status.success() => {}
+                                Ok(out) => {
+                                    cleared = false;
+                                    let stderr =
+                                        String::from_utf8_lossy(&out.stderr).trim().to_string();
+                                    let stdout =
+                                        String::from_utf8_lossy(&out.stdout).trim().to_string();
+                                    let detail = if !stderr.is_empty() { stderr } else { stdout };
+                                    tailscale_error = Some(if detail.is_empty() {
+                                        "关闭 Tailscale HTTPS 映射失败，请稍后重试。".to_string()
+                                    } else {
+                                        format!("关闭 Tailscale HTTPS 映射失败：{}", detail)
+                                    });
+                                    *state.tailscale_served_port.lock().unwrap() = Some(p);
+                                }
+                                Err(err) => {
+                                    cleared = false;
+                                    tailscale_error = Some(err);
+                                    *state.tailscale_served_port.lock().unwrap() = Some(p);
+                                }
+                            }
                         }
                     }
-                    *state.tailscale_served_port.lock().unwrap() = None;
+                    if cleared {
+                        *state.tailscale_served_port.lock().unwrap() = None;
+                    }
                 }
             }
         }

@@ -735,3 +735,44 @@ async fn node_readiness_respects_connect_ack_and_requires_an_existing_gateway_to
         .await
         .unwrap();
 }
+
+#[cfg(unix)]
+#[test]
+fn reap_persisted_solo_im_preserves_pid_file_when_termination_cannot_be_confirmed() {
+    let tmp = tempfile::tempdir().unwrap();
+    let paths = DesktopPaths::resolve(&crate::config::DesktopCliOptions {
+        isolated_root: Some(tmp.path().join("iso")),
+        ..Default::default()
+    })
+    .unwrap();
+    let marker_arg = tmp.path().join("im-server-fake-marker.js");
+    // Spawn a harmless child whose argv contains `im-server` so `verify_solo_im_process_identity` matches it.
+    let mut child = Command::new("/bin/sh")
+        .args(["-c", "sleep 30", &marker_arg.to_string_lossy()])
+        .spawn()
+        .unwrap();
+    let pid = child.id();
+    write_private_json(
+        &paths.solo_im_pid_path(),
+        &PersistedSoloImPid {
+            pid,
+            port: 18099,
+            entry_path: marker_arg.to_string_lossy().to_string(),
+            started_at: 1,
+            command_hint: "im-server".to_string(),
+            process_start: None,
+            process_image: None,
+        },
+    )
+    .unwrap();
+
+    // Simulate terminator failing to confirm exit -> `.solo-im.pid` MUST be preserved!
+    let reaped_failed = reap_persisted_solo_im_with_terminator(&paths, |_, _| false);
+    assert!(!reaped_failed);
+    assert!(paths.solo_im_pid_path().is_file());
+
+    // Real bounded terminator kills child, confirms exit, and removes `.solo-im.pid`.
+    reap_persisted_solo_im(&paths);
+    let _ = child.wait();
+    assert!(!paths.solo_im_pid_path().exists());
+}

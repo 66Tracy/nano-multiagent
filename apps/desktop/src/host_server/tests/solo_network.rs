@@ -336,4 +336,90 @@ async fn solo_network_lan_toggle_restarts_im_and_mock_tailscale_serve_enable_con
         json!({}),
         "Disabling background keep-alive on Solo must clean up tailscale serve --https=443 off"
     );
+
+    // 8. Verify External 03: lock-time `should_supervise_workspace_now` blocks stale background supervision
+    // after `keep_alive_in_background` is disabled or owner changes.
+    assert!(
+        crate::host_server::should_supervise_workspace_now(
+            &host.state,
+            SOLO_STORAGE_KEY,
+            Some("u-solo-1"),
+            true,
+        )
+        .is_none(),
+        "Disabled background Solo workspace must not be eligible for supervision"
+    );
+    let active_remote_key = host.state.host_config.read().unwrap().storage_key();
+    assert!(
+        crate::host_server::should_supervise_workspace_now(
+            &host.state,
+            &active_remote_key,
+            Some("wrong-owner"),
+            true,
+        )
+        .is_none(),
+        "Mismatched owner must not be eligible for supervision"
+    );
+
+    // 9. Verify External 15: failing `tailscale serve --https=443 off` or failing `solo-access-policy`
+    // rolls back persisted flags, preserves `tailscale_served_port`, and returns 502 instead of false 200!
+    // Switch back to Solo and enable Tailscale.
+    let back_to_solo = client
+        .put(format!("{}/desktop/v1/server", host_origin))
+        .header("Origin", &host_origin)
+        .header("Cookie", &cap_cookie)
+        .json(&json!({ "mode": "solo" }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(back_to_solo.status(), reqwest::StatusCode::OK);
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while Instant::now() < deadline && !host.state.is_solo_ready() {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(host.state.is_solo_ready());
+    let solo_port_now = host.state.host_config.read().unwrap().solo_im_port;
+
+    // Arm mock tailscale to fail `serve --https=443 off` while serving our port.
+    let mut ts_fail_off = serde_json::from_str::<Value>(&fs::read_to_string(&ts_state_path).unwrap()).unwrap();
+    ts_fail_off["fail_off"] = json!(true);
+    fs::write(&ts_state_path, serde_json::to_vec(&ts_fail_off).unwrap()).unwrap();
+    let ts_off_fail = client
+        .put(format!("{}/desktop/v1/solo/network", host_origin))
+        .header("Origin", &host_origin)
+        .header("Cookie", &cap_cookie)
+        .json(&json!({ "tailscale_enabled": false }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(ts_off_fail.status(), reqwest::StatusCode::BAD_GATEWAY);
+    assert!(
+        host.state.host_config.read().unwrap().solo_tailscale_enabled,
+        "solo_tailscale_enabled must roll back to true when serve off fails"
+    );
+    assert_eq!(
+        *host.state.tailscale_served_port.lock().unwrap(),
+        Some(solo_port_now),
+        "tailscale_served_port ownership must be preserved when serve off fails"
+    );
+
+    // Clear `fail_off`, then force `solo-access-policy` 500 -> PUT /desktop/v1/solo/network returns 502 and rolls back!
+    ts_fail_off["fail_off"] = json!(false);
+    fs::write(&ts_state_path, serde_json::to_vec(&ts_fail_off).unwrap()).unwrap();
+    let fail_policy_flag = tmp.path().join("fail-policy.flag");
+    fs::write(&fail_policy_flag, "1").unwrap();
+    let policy_fail = client
+        .put(format!("{}/desktop/v1/solo/network", host_origin))
+        .header("Origin", &host_origin)
+        .header("Cookie", &cap_cookie)
+        .json(&json!({ "tailscale_enabled": false }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(policy_fail.status(), reqwest::StatusCode::BAD_GATEWAY);
+    assert!(
+        host.state.host_config.read().unwrap().solo_tailscale_enabled,
+        "solo_tailscale_enabled must roll back when sync_solo_access_policy fails"
+    );
+    let _ = fs::remove_file(&fail_policy_flag);
 }

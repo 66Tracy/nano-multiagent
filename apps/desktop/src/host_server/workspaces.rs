@@ -211,7 +211,13 @@ pub(super) async fn handle_post_workspaces_manage(
                         let _solo_guard = state.solo_transition_lock.lock().await;
                         stop_solo_node_only(&state).await;
                         stop_active_solo_im(&state).await;
-                        disable_tailscale_serve_for_solo(&state).await;
+                        if let Err(err) = disable_tailscale_serve_for_solo(&state).await {
+                            append_host_log(
+                                Some(&state.paths),
+                                "WARN",
+                                &format!("disable_tailscale_serve_for_solo failed while stopping background Solo: {err}"),
+                            );
+                        }
                         state.set_solo_ready();
                     } else {
                         stop_managed_node_for_storage_key_async(&state, &updated_entry.storage_key)
