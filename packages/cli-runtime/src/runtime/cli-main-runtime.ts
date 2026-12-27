@@ -23,6 +23,7 @@ import {
   canonicalDreamingTimeZone,
   cycleSlotKey,
   mergeDreamingScheduleHandoff,
+  resolveColdDreamingSchedule,
   shouldDeferProactiveNightly,
   type DreamingHandoffSnapshot,
 } from '../knowledge/dreaming-schedule.js';
@@ -686,11 +687,10 @@ export class CliMainRuntime {
     const nowMs = this.nowMs();
     const tz = canonicalDreamingTimeZone(this.ownerTimezone);
     const anchorHour = cfg.knowledge?.dreaming?.nightlyHour ?? DEFAULT_DREAMING_SCHEDULE.nightlyHour;
-    const existing = ledger.getDreamingState(agentId) ?? {
+    const saved = ledger.getDreamingState(agentId);
+    const existing = saved ?? {
       agentId,
-      activationAt: nowMs,
-      lastCompletedCycle: cycleSlotKey(nowMs, tz, anchorHour),
-      lastConsolidatedCycle: cycleSlotKey(nowMs, tz, anchorHour),
+      ...resolveColdDreamingSchedule(snapshot, { nowMs, timeZone: tz, anchorHour }),
       failures: 0,
       integratedTaskContextIds: [],
       proactivitySignalsMd: null,

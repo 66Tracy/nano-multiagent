@@ -9,6 +9,7 @@ import {
   isHumanTaskRecord,
   isInitialSeedMemory,
   mergeDreamingScheduleHandoff,
+  resolveColdDreamingSchedule,
   nextDreamingRetryAt,
   shouldDeferLowVolumeCycle,
   type DreamingHandoffSnapshot,
@@ -310,6 +311,11 @@ export class Dreaming {
   async importHandoff(agentId: string, snapshot: DreamingHandoffSnapshot): Promise<{ merged: boolean }> {
     const config = this.configuration(agentId);
     if (!config) return { merged: false };
+    const existing = this.owners.has(agentId) ? await this.owner(config) : await this.ownerState(agentId);
+    if (!existing) {
+      await this.owner(config, snapshot);
+      return { merged: true };
+    }
     const current = await this.owner(config);
     const merged = mergeDreamingScheduleHandoff(current, snapshot);
     Object.assign(current, merged);
@@ -341,25 +347,28 @@ export class Dreaming {
     }
     return undefined;
   }
-  private async consumeColdHandoff(agentHome: string | undefined, owner: DreamingOwner): Promise<boolean> {
-    if (!agentHome) return false;
+  private async readColdHandoff(agentHome: string | undefined): Promise<DreamingHandoffSnapshot | undefined> {
+    if (!agentHome) return undefined;
     const handoffPath = join(agentHome, 'maintenance/dreaming-handoff.json');
     let parsed: DreamingHandoffSnapshot | undefined;
     try {
       parsed = JSON.parse(await readFile(handoffPath, 'utf8')) as DreamingHandoffSnapshot;
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
       throw error;
     }
-    if (parsed && typeof parsed === 'object') {
-      const merged = mergeDreamingScheduleHandoff(owner, parsed);
-      Object.assign(owner, merged);
-      if (merged.retryAt === undefined) delete owner.retryAt;
-    }
     await rm(handoffPath, { force: true }).catch(() => {});
+    return parsed && typeof parsed === 'object' ? parsed : undefined;
+  }
+  private async consumeColdHandoff(agentHome: string | undefined, owner: DreamingOwner): Promise<boolean> {
+    const parsed = await this.readColdHandoff(agentHome);
+    if (!parsed) return false;
+    const merged = mergeDreamingScheduleHandoff(owner, parsed);
+    Object.assign(owner, merged);
+    if (merged.retryAt === undefined) delete owner.retryAt;
     return true;
   }
-  private async owner(config: AgentConfiguration): Promise<DreamingOwner> {
+  private async owner(config: AgentConfiguration, incomingHandoff?: DreamingHandoffSnapshot): Promise<DreamingOwner> {
     const existing = this.owners.get(config.agentId); if (existing) return existing;
     const promise = (async () => {
       const tz = this.effectiveTimeZone();
@@ -377,6 +386,12 @@ export class Dreaming {
         }
         const agentHome = await this.resolveAgentHome(config);
         if (await this.consumeColdHandoff(agentHome, saved)) dirtyOwner = true;
+        if (incomingHandoff) {
+          const merged = mergeDreamingScheduleHandoff(saved, incomingHandoff);
+          Object.assign(saved, merged);
+          if (merged.retryAt === undefined) delete saved.retryAt;
+          dirtyOwner = true;
+        }
         if (dirtyOwner) await table.put(key(config.agentId), saved);
         return saved;
       }
@@ -386,22 +401,49 @@ export class Dreaming {
         try { imported = JSON.parse(await readFile(join(agentHome, 'maintenance/dreaming-state.json'), 'utf8')) as DreamingOwner; }
         catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
       }
-      const activationAt = imported?.activationAt ?? this.now();
-      const lastCompletedCycle = imported?.lastCompletedCycle ?? cycleSlotKey(imported?.lastSuccessAutomatic ?? activationAt, tz, anchorHour);
-      const lastConsolidatedCycle = imported?.lastConsolidatedCycle ?? lastCompletedCycle;
-      const owner: DreamingOwner = {
-        protocol: 2,
-        integrated: {},
-        ...(Array.isArray(imported?.integratedTaskContextIds) ? { integratedTaskContextIds: imported.integratedTaskContextIds } : {}),
-        activationAt,
-        ...(imported?.lastSuccessAutomatic !== undefined ? { lastSuccessAutomatic: imported.lastSuccessAutomatic } : {}),
-        lastCompletedCycle,
-        lastConsolidatedCycle,
-        streams: imported?.streams ?? await this.sources.baseline(config.agentId),
-        rotation: 0,
-        failures: 0,
-      };
-      await this.consumeColdHandoff(agentHome, owner);
+      const coldDiskHandoff = await this.readColdHandoff(agentHome);
+      const nowMs = this.now();
+      let owner: DreamingOwner;
+      if (imported) {
+        const activationAt = imported.activationAt ?? nowMs;
+        const lastCompletedCycle = imported.lastCompletedCycle ?? cycleSlotKey(imported.lastSuccessAutomatic ?? activationAt, tz, anchorHour);
+        const lastConsolidatedCycle = imported.lastConsolidatedCycle ?? lastCompletedCycle;
+        owner = {
+          protocol: 2,
+          integrated: {},
+          ...(Array.isArray(imported.integratedTaskContextIds) ? { integratedTaskContextIds: imported.integratedTaskContextIds } : {}),
+          activationAt,
+          ...(imported.lastSuccessAutomatic !== undefined ? { lastSuccessAutomatic: imported.lastSuccessAutomatic } : {}),
+          lastCompletedCycle,
+          lastConsolidatedCycle,
+          streams: imported.streams ?? await this.sources.baseline(config.agentId),
+          rotation: 0,
+          failures: 0,
+        };
+      } else {
+        const hasHistory = (s?: DreamingHandoffSnapshot) => Boolean(
+          s && (s.lastCompletedCycle !== undefined || s.lastConsolidatedCycle !== undefined || s.lastSuccessAutomatic !== undefined),
+        );
+        const seedSnapshot = hasHistory(incomingHandoff) ? incomingHandoff : coldDiskHandoff;
+        const schedule = resolveColdDreamingSchedule(seedSnapshot, { nowMs, timeZone: tz, anchorHour });
+        owner = {
+          protocol: 2,
+          integrated: {},
+          activationAt: schedule.activationAt,
+          ...(schedule.lastSuccessAutomatic !== undefined ? { lastSuccessAutomatic: schedule.lastSuccessAutomatic } : {}),
+          ...(schedule.lastCompletedCycle !== undefined ? { lastCompletedCycle: schedule.lastCompletedCycle } : {}),
+          ...(schedule.lastConsolidatedCycle !== undefined ? { lastConsolidatedCycle: schedule.lastConsolidatedCycle } : {}),
+          streams: await this.sources.baseline(config.agentId),
+          rotation: 0,
+          failures: 0,
+        };
+      }
+      for (const handoff of [coldDiskHandoff, incomingHandoff]) {
+        if (!handoff) continue;
+        const merged = mergeDreamingScheduleHandoff(owner, handoff);
+        Object.assign(owner, merged);
+        if (merged.retryAt === undefined) delete owner.retryAt;
+      }
       await table.put(key(config.agentId), owner); return owner;
     })();
     this.owners.set(config.agentId, promise);

@@ -306,6 +306,44 @@ function laterDateKey(a?: string, b?: string): string | undefined {
   return a >= b ? a : b;
 }
 
+/** Seed a cold target engine's Dreaming schedule from an optional handoff snapshot.
+ *
+ * When the incoming handoff carries real persisted cycle history, inherit it verbatim
+ * instead of fabricating today's cycle key (which would suppress overnight catch-up
+ * across a cold harness switch).
+ */
+export function resolveColdDreamingSchedule(
+  snapshot: DreamingHandoffSnapshot | undefined,
+  options: { nowMs: number; timeZone: string; anchorHour: number },
+): Pick<DreamingScheduleState, 'activationAt' | 'lastSuccessAutomatic' | 'lastCompletedCycle' | 'lastConsolidatedCycle'> {
+  if (
+    snapshot
+    && (
+      snapshot.lastCompletedCycle !== undefined
+      || snapshot.lastConsolidatedCycle !== undefined
+      || snapshot.lastSuccessAutomatic !== undefined
+    )
+  ) {
+    const fallbackCycle = snapshot.lastSuccessAutomatic !== undefined
+      ? cycleSlotKey(snapshot.lastSuccessAutomatic, options.timeZone, options.anchorHour)
+      : undefined;
+    const lastCompletedCycle = snapshot.lastCompletedCycle ?? fallbackCycle;
+    const lastConsolidatedCycle = snapshot.lastConsolidatedCycle ?? lastCompletedCycle;
+    return {
+      activationAt: snapshot.lastSuccessAutomatic ?? options.nowMs,
+      ...(snapshot.lastSuccessAutomatic !== undefined ? { lastSuccessAutomatic: snapshot.lastSuccessAutomatic } : {}),
+      ...(lastCompletedCycle !== undefined ? { lastCompletedCycle } : {}),
+      ...(lastConsolidatedCycle !== undefined ? { lastConsolidatedCycle } : {}),
+    };
+  }
+  const dayZeroCycle = cycleSlotKey(options.nowMs, options.timeZone, options.anchorHour);
+  return {
+    activationAt: options.nowMs,
+    lastCompletedCycle: dayZeroCycle,
+    lastConsolidatedCycle: dayZeroCycle,
+  };
+}
+
 /** Merge an incoming hot-switch handoff snapshot without resetting existing cycle or stream progress. */
 export function mergeDreamingScheduleHandoff<T extends DreamingScheduleState & { integratedTaskContextIds?: string[] }>(
   current: T,
