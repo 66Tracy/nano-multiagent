@@ -13,6 +13,13 @@
 | Frontend Vitest & Typecheck | Pass | 6 test files / 25 tests passed (`desktop-terminal-stream`, `sidebar-browser`, `sidebar-terminal`, `sidebar-terminal-runtime`, `sidebar-shell`, `desktop-sidebar-host-panel`); `tsc -b --noEmit` passed. |
 | Repo Gates (`docs-check`, `check_source_size`, `check_platform_parity`, contracts) | Pass | All checks passed with 0 blockers (`Platform-Parity-Exempt` declared for Desktop-only sidebar WebView & local PTY UI). |
 
+## 桌面原生验收表
+
+| 桌面操作 | 客户端 | 验收 | 受审提交 | 系统输入 | 最终观察 | 证据或原因 |
+| --- | --- | --- | --- | --- | --- | --- |
+| 外链与协议 | macOS WKWebView | 缺口 | — | — | — | 本单未在交互式 macOS 桌面真机实测侧栏 WKWebView 导航失败/重试与下载取消交互；仅改动侧栏子 WebView 状态机与 `WKDownload::cancel` 竞态保护，未修改外链打开协议逻辑，已由 `cargo test`（216 passed）、Vitest（25 passed）与 `Desktop wire contracts (macos-15)` 覆盖 |
+| 外链与协议 | Windows WebView2 | 缺口 | — | — | — | 当前开发机为 macOS，无交互式 Windows 桌面真机会话；WebView2 `OPERATION_CANCELED` 过滤、失败重导航与 COM `Cancel()` 路径已由 Rust 单元测试（216 passed）及 Windows CI `desktop-candidate / windows-x64` 构建覆盖 |
+
 ## Summary of Addressed Review Findings
 
 - Windows `cancel_download` clones `ICoreWebView2DownloadOperation` and drops `active_downloads()` mutex prior to COM `State()` / `Cancel()` calls, preventing UI STA self-deadlock and propagating `Cancel()` errors.
