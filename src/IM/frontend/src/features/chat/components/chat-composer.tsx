@@ -1118,11 +1118,12 @@ export function ChatComposer({
       pasteComposerFiles(event, onAddFiles);
       return;
     }
-    const pastedText =
+    const rawPastedText =
       typeof event.clipboardData?.getData === "function"
         ? (event.clipboardData.getData("text/plain") ?? "")
         : "";
-    if (!pastedText) return;
+    if (!rawPastedText) return;
+    const pastedText = rawPastedText.replace(/\r\n?/g, "\n");
     const el = event.currentTarget;
     const selStart = el.selectionStart ?? currentSelection.start;
     const selEnd = el.selectionEnd ?? currentSelection.end;

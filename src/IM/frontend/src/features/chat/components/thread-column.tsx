@@ -12,6 +12,7 @@ import { useTranslation } from "react-i18next";
 import { isImeComposing } from "../ime-guard";
 import { mentionNameMap } from "./mention-parser";
 import { useOptionalWorkspaceLayout } from "../use-workspace-layout";
+import { formatWorkspaceShiftShortcut } from "../workspace-layout";
 import { ScrollToBottomPill, UnreadBoundaryDivider } from "./unread-divider";
 import { useThreadScroll } from "./use-thread-scroll";
 import { MarkdownSurfaceContext } from "./message-markdown";
@@ -1456,7 +1457,13 @@ export function ThreadColumn({
               data-testid="thread-expand-btn"
               aria-pressed={isThreadFocused}
               aria-label={t(isThreadFocused ? "chat.workspaceLayout.restoreSplit" : "chat.workspaceLayout.expandThread")}
-              title={t(isThreadFocused ? "chat.workspaceLayout.restoreSplitShortcut" : "chat.workspaceLayout.expandThreadShortcut")}
+              title={
+                isThreadFocused
+                  ? t("chat.workspaceLayout.restoreSplitShortcut")
+                  : t("chat.workspaceLayout.expandThreadShortcut", {
+                      shortcut: formatWorkspaceShiftShortcut("E"),
+                    })
+              }
               onClick={() => workspaceLayout?.toggleThreadFocus()}
             >
               {isThreadFocused ? <Minimize2 size={15} strokeWidth={1.9} aria-hidden="true" /> : <Maximize2 size={15} strokeWidth={1.9} aria-hidden="true" />}

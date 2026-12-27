@@ -2,7 +2,12 @@ import React from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { useTranslation } from "../../../i18n";
 import { useOptionalWorkspaceLayout } from "../use-workspace-layout";
-import { MIN_PANE_WIDTHS, MAX_LIST_WIDTH_PX, type WorkspaceSplitterKind } from "../workspace-layout";
+import {
+  formatWorkspaceShiftShortcut,
+  MAX_LIST_WIDTH_PX,
+  MIN_PANE_WIDTHS,
+  type WorkspaceSplitterKind,
+} from "../workspace-layout";
 
 const KEY_STEP_PX = 16;
 const KEY_SHIFT_STEP_PX = 48;
@@ -87,7 +92,9 @@ export function WorkspaceSplitter({ kind, testId }: WorkspaceSplitterProps) {
           className="ws-splitter-bell-btn"
           data-testid="workspace-collapse-list-bell"
           aria-label={t("chat.workspaceLayout.collapseList")}
-          title={t("chat.workspaceLayout.collapseListShortcut")}
+          title={t("chat.workspaceLayout.collapseListShortcut", {
+            shortcut: formatWorkspaceShiftShortcut("S"),
+          })}
           onPointerDown={(event) => event.stopPropagation()}
           onClick={(event) => {
             event.stopPropagation();
@@ -126,7 +133,9 @@ export function LeftEdgePullHandle() {
   const label =
     layout.focusMode !== "normal"
       ? t("chat.workspaceLayout.pullRestoreSplit")
-      : t("chat.workspaceLayout.expandListShortcut");
+      : t("chat.workspaceLayout.expandListShortcut", {
+          shortcut: formatWorkspaceShiftShortcut("S"),
+        });
 
   return (
     <button

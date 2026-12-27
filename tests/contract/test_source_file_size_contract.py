@@ -255,9 +255,30 @@ def test_classification_and_physical_lines(repo, capsys):
         assert name + ":801" in out
 
 
-def test_local_invalid_source_is_not_silently_skipped(repo):
+def test_local_invalid_source_is_not_silently_skipped(repo, tmp_path, monkeypatch):
     Path("bad.ts").write_bytes(b"\xff")
     assert gate.main([]) == 2
     Path("bad.ts").unlink()
     Path("link.ts").symlink_to(CORE)
     assert gate.main([]) == 2
+    Path("link.ts").unlink()
+
+    # Tracked file whose parent directory was replaced with a symlink must fail closed.
+    write("sub/escape.ts", 5)
+    git("add", "sub/escape.ts")
+    target_dir = tmp_path.parent / f"{tmp_path.name}-outside"
+    target_dir.mkdir()
+    (target_dir / "escape.ts").write_text("export const x = 1;\n", encoding="utf-8")
+    Path("sub/escape.ts").unlink()
+    Path("sub").rmdir()
+    Path("sub").symlink_to(target_dir, target_is_directory=True)
+    assert gate.main([]) == 2
+    Path("sub").unlink()
+    git("rm", "-qf", "--cached", "sub/escape.ts")
+
+    # Accessing the repo root itself via a symlink/alias path (analogous to Windows 8.3/junctions)
+    # must NOT falsely reject regular production source files.
+    alias = tmp_path.parent / f"{tmp_path.name}-alias"
+    alias.symlink_to(tmp_path, target_is_directory=True)
+    monkeypatch.chdir(alias)
+    assert gate.main([]) == 0
