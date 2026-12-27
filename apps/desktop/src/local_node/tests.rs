@@ -217,14 +217,17 @@ process.stdin.on('end', () => {{
 
     // Notice `sessions.json` is empty (user logged out first)!
     let lock = std::sync::Mutex::new(());
-    assert!(stop_managed_node_for_storage_key(
-        &paths,
-        Some(&fake_repo),
-        &lock,
-        remote_origin,
-        None,
-        None,
-    ));
+    assert_eq!(
+        stop_managed_node_for_storage_key(
+            &paths,
+            Some(&fake_repo),
+            &lock,
+            remote_origin,
+            None,
+            None,
+        ),
+        StopManagedNodeOutcome::Stopped
+    );
     stop_all_managed_local_nodes(&paths, Some(&fake_repo));
 
     let lines: Vec<Value> = fs::read_to_string(&trace_path)
@@ -562,4 +565,179 @@ fn runtime_and_version_integrity_checks_reject_damaged_slots_and_retire_broken_r
     assert!(!verify_ready_ui_version_root(&vroot));
     fs::write(vroot.join("runtime/layout.mjs"), "// ok").unwrap();
     assert!(verify_ready_ui_version_root(&vroot));
+}
+
+#[test]
+fn stop_managed_node_returns_structured_outcomes_and_prefers_session_owner_hint() {
+    use crate::config::DesktopCliOptions;
+    let tmp = tempdir().unwrap();
+    let paths = DesktopPaths::resolve(&DesktopCliOptions {
+        isolated_root: Some(tmp.path().join("iso")),
+        ..Default::default()
+    })
+    .unwrap();
+
+    let fake_repo = tmp.path().join("fake-repo");
+    fs::create_dir_all(fake_repo.join("apps/node/lib")).unwrap();
+    let mode_path = tmp.path().join("mode.json");
+    let trace_path = tmp.path().join("trace.jsonl");
+    let cli_script = format!(
+        r#"const fs = require('node:fs');
+let raw = '';
+process.stdin.setEncoding('utf8');
+process.stdin.on('data', c => raw += c);
+process.stdin.on('end', () => {{
+  fs.appendFileSync({trace:?}, JSON.stringify({{ argv: process.argv.slice(2), stdin: JSON.parse(raw || '{{}}') }}) + '\n');
+  const reply = JSON.parse(fs.readFileSync({mode:?}, 'utf8'));
+  process.stdout.write(JSON.stringify(reply) + '\n');
+  if (!reply.ok) process.exit(2);
+}});
+"#,
+        trace = trace_path.to_string_lossy(),
+        mode = mode_path.to_string_lossy(),
+    );
+    fs::write(fake_repo.join("apps/node/lib/cli.js"), cli_script).unwrap();
+
+    let remote_origin = "https://team-outcomes.example.com";
+    let conn_dir = paths.connection_dir(remote_origin).unwrap();
+    fs::create_dir_all(&conn_dir).unwrap();
+    write_private_json(
+        &conn_dir.join(".desktop-active.json"),
+        &json!({ "managed_by": "crewden-desktop" }),
+    )
+    .unwrap();
+    fs::write(
+        conn_dir.join("config.yaml"),
+        "node:\n  node_id: node-team-1\n  user_id: user-disk-owner\nim_service:\n  url: https://team-outcomes.example.com\n",
+    )
+    .unwrap();
+
+    let lock = std::sync::Mutex::new(());
+
+    // 1. ForeignOwner: session_owner_hint must override config.yaml user_id.
+    fs::write(
+        &mode_path,
+        json!({ "ok": false, "status": 403, "error_code": "foreign_owner", "message": "managed by user-disk-owner" }).to_string(),
+    )
+    .unwrap();
+    assert_eq!(
+        stop_managed_node_for_storage_key(
+            &paths,
+            Some(&fake_repo),
+            &lock,
+            remote_origin,
+            None,
+            Some("user-signed-in"),
+        ),
+        StopManagedNodeOutcome::ForeignOwner {
+            message: "managed by user-disk-owner".to_string(),
+        }
+    );
+    let trace_lines: Vec<Value> = fs::read_to_string(&trace_path)
+        .unwrap()
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    let argv: Vec<String> = serde_json::from_value(trace_lines[0]["argv"].clone()).unwrap();
+    assert!(argv
+        .windows(2)
+        .any(|w| w == ["--owner-id", "user-signed-in"]));
+
+    // 2. ConfigMismatch
+    fs::write(
+        &mode_path,
+        json!({ "ok": false, "status": 409, "error_code": "gateway_config_mismatch", "message": "other config", "config_path": "/ext/config.yaml" }).to_string(),
+    )
+    .unwrap();
+    assert_eq!(
+        stop_managed_node_for_storage_key(
+            &paths,
+            Some(&fake_repo),
+            &lock,
+            remote_origin,
+            None,
+            None,
+        ),
+        StopManagedNodeOutcome::ConfigMismatch {
+            message: "other config".to_string(),
+            config_path: Some("/ext/config.yaml".to_string()),
+        }
+    );
+
+    // 3. ok=true with running=true -> normalized to Failed (status=500, code=node_stop_failed)
+    fs::write(
+        &mode_path,
+        json!({ "ok": true, "status": 200, "data": { "ok": true, "autostart": true, "running": true, "active_tasks": 0 } }).to_string(),
+    )
+    .unwrap();
+    assert!(matches!(
+        stop_managed_node_for_storage_key(
+            &paths,
+            Some(&fake_repo),
+            &lock,
+            remote_origin,
+            None,
+            None,
+        ),
+        StopManagedNodeOutcome::Failed { status: 500, ref code, .. } if code == "node_stop_failed"
+    ));
+
+    // 4. ok=false with valid 503 error status preserves status & code; non-4xx/5xx status normalizes to 500.
+    assert_eq!(normalize_stop_failure_status(200), 500);
+    assert_eq!(normalize_stop_failure_status(0), 500);
+    assert_eq!(normalize_stop_failure_status(503), 503);
+    fs::write(
+        &mode_path,
+        json!({ "ok": false, "status": 503, "error_code": "stop_timeout", "message": "still running" }).to_string(),
+    )
+    .unwrap();
+    assert_eq!(
+        stop_managed_node_for_storage_key(
+            &paths,
+            Some(&fake_repo),
+            &lock,
+            remote_origin,
+            None,
+            None,
+        ),
+        StopManagedNodeOutcome::Failed {
+            status: 503,
+            code: "stop_timeout".to_string(),
+            message: "still running".to_string(),
+        }
+    );
+    fs::write(
+        &mode_path,
+        json!({ "ok": false, "status": 200, "error_code": "stop_timeout", "message": "still running" }).to_string(),
+    )
+    .unwrap();
+    assert!(matches!(
+        stop_managed_node_for_storage_key(
+            &paths,
+            Some(&fake_repo),
+            &lock,
+            remote_origin,
+            None,
+            None,
+        ),
+        StopManagedNodeOutcome::Failed { status: 500, ref code, .. } if code == "local_admin_failed"
+    ));
+
+    // 5. not_bound -> Stopped
+    fs::write(
+        &mode_path,
+        json!({ "ok": false, "status": 404, "error_code": "not_bound", "message": "not bound" }).to_string(),
+    )
+    .unwrap();
+    assert_eq!(
+        stop_managed_node_for_storage_key(
+            &paths,
+            Some(&fake_repo),
+            &lock,
+            remote_origin,
+            None,
+            None,
+        ),
+        StopManagedNodeOutcome::Stopped
+    );
 }

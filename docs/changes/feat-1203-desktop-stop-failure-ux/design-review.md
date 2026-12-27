@@ -35,3 +35,12 @@
 - **`R2-W1`（WARNING）**：Runbook 中隔离宿主文件布局与健康检查命令有误（真实状态文件为 `<tmp_root>/desktop/host-state.json`，健康检查为带 `X-Crewden-Reload-Token` 请求 `/desktop/internal/status`，Playwright 入口为 `/desktop/bootstrap?nonce=<boot_nonce>&next=/chat`）。
   - **处置**：已按源码精确修正 `design.md` `Runbook for Reviewer`。
 - **`R2-R1`（Recommendation）**：已将 `apps/desktop/src/local_im.rs`、`apps/desktop/src/updater/solo.rs`、`apps/desktop/src/updater/activation.rs` 补入 `M1` 范围列。
+
+## Round 3
+
+- **审查提交**：`2ef3cc3becfddbb00327fc361ce70686c303c6e5`
+- **审查者**：Independent Design Reviewer (`b77799cc-579f-43a4-a58b-cc1e3db401b6`)
+
+### Verdict
+
+**`Approved`** — `0 CRITICAL / 0 WARNING`（`R2-W1` 与 `R2-R1` 均已关闭）

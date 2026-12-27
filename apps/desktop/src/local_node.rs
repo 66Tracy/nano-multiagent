@@ -115,8 +115,84 @@ pub(crate) fn read_origin_from_node_config(raw: &str) -> Option<String> {
     None
 }
 
+/// Structured outcome of stopping a Desktop-managed local node for one workspace storage key.
+#[must_use]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StopManagedNodeOutcome {
+    /// No Desktop-managed node pointer exists, the node is unbound, or it stopped cleanly.
+    Stopped,
+    /// The on-disk local node belongs to a different account (`403 foreign_owner`).
+    ForeignOwner { message: String },
+    /// A separate gateway process owns a conflicting config (`409 gateway_config_mismatch`).
+    ConfigMismatch {
+        message: String,
+        config_path: Option<String>,
+    },
+    /// Stopping a self-managed node failed (process still running, OS error, timeout, or bad reply).
+    Failed {
+        status: u16,
+        code: String,
+        message: String,
+    },
+}
+
+impl StopManagedNodeOutcome {
+    pub fn is_stopped(&self) -> bool {
+        matches!(self, Self::Stopped)
+    }
+
+    pub fn log_if_not_stopped(&self, paths: &DesktopPaths, context: &str, storage_key: &str) {
+        match self {
+            Self::Stopped => {}
+            Self::ForeignOwner { message } => {
+                let _ = append_host_log(
+                    Some(paths),
+                    "WARN",
+                    &format!(
+                        "{context}: skipped stopping foreign_owner node for {storage_key}: {message}"
+                    ),
+                );
+            }
+            Self::ConfigMismatch {
+                message,
+                config_path,
+            } => {
+                let _ = append_host_log(
+                    Some(paths),
+                    "WARN",
+                    &format!(
+                        "{context}: skipped stopping gateway_config_mismatch node for {storage_key} ({:?}): {message}",
+                        config_path
+                    ),
+                );
+            }
+            Self::Failed {
+                status,
+                code,
+                message,
+            } => {
+                let _ = append_host_log(
+                    Some(paths),
+                    "WARN",
+                    &format!(
+                        "{context}: failed to stop managed node for {storage_key} (status={status}, code={code}): {message}"
+                    ),
+                );
+            }
+        }
+    }
+}
+
+fn normalize_stop_failure_status(status: u16) -> u16 {
+    if (400..=599).contains(&status) {
+        status
+    } else {
+        500
+    }
+}
+
 /// Stop a managed local node for `storage_key` under its per-workspace lifecycle lock,
-/// falling back to `connections/<slug>/config.yaml` (`node.user_id` + `im_service.url`) when logged out.
+/// preferring the signed-in session owner and falling back to `connections/<slug>/config.yaml` when logged out.
 pub fn stop_managed_node_for_storage_key(
     paths: &DesktopPaths,
     dev_repo_root: Option<&Path>,
@@ -124,18 +200,27 @@ pub fn stop_managed_node_for_storage_key(
     storage_key: &str,
     runtime_origin_hint: Option<&str>,
     session_owner_hint: Option<&str>,
-) -> bool {
+) -> StopManagedNodeOutcome {
     let _guard = lock.lock().unwrap();
     let Ok(conn_dir) = paths.connection_dir(storage_key) else {
-        return false;
+        return StopManagedNodeOutcome::Failed {
+            status: 500,
+            code: "node_stop_failed".to_string(),
+            message: format!("Failed to resolve connection directory for {storage_key}"),
+        };
     };
     let active_path = conn_dir.join(".desktop-active.json");
     if !active_path.is_file() {
-        return false;
+        return StopManagedNodeOutcome::Stopped;
     }
     let cfg_raw = fs::read_to_string(conn_dir.join("config.yaml")).unwrap_or_default();
-    let owner_id = crate::updater::parse_node_owner_id_from_config(&cfg_raw)
-        .or_else(|| session_owner_hint.filter(|s| !s.is_empty()).map(str::to_string));
+    // Prefer the signed-in session owner so cross-account removal/toggle triggers `foreign_owner`
+    // protection; fall back to `config.yaml` only when the workspace is signed out.
+    let owner_id = session_owner_hint
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .or_else(|| crate::updater::parse_node_owner_id_from_config(&cfg_raw));
     let runtime_origin = if storage_key == crate::config::SOLO_STORAGE_KEY {
         runtime_origin_hint
             .filter(|s| !s.is_empty())
@@ -151,12 +236,22 @@ pub fn stop_managed_node_for_storage_key(
             .or_else(|| read_origin_from_node_config(&cfg_raw))
             .unwrap_or_else(|| storage_key.to_string())
     };
-    let Ok(bundle) =
-        resolve_bundle_for_connection_dir(paths, &conn_dir, Some(storage_key), dev_repo_root)
-    else {
-        return false;
+    let bundle = match resolve_bundle_for_connection_dir(
+        paths,
+        &conn_dir,
+        Some(storage_key),
+        dev_repo_root,
+    ) {
+        Ok(b) => b,
+        Err(err) => {
+            return StopManagedNodeOutcome::Failed {
+                status: 500,
+                code: "node_stop_failed".to_string(),
+                message: err,
+            };
+        }
     };
-    run_local_admin_sync(
+    match run_local_admin_sync(
         paths,
         &bundle,
         &runtime_origin,
@@ -165,8 +260,47 @@ pub fn stop_managed_node_for_storage_key(
         None,
         Some(&json!({ "action": "stop", "preserve_user_stopped": true })),
         Some(storage_key),
-    )
-    .is_ok()
+    ) {
+        Ok(res) if res.ok => {
+            if res.body["running"].as_bool() == Some(true) {
+                StopManagedNodeOutcome::Failed {
+                    status: 500,
+                    code: "node_stop_failed".to_string(),
+                    message: "Local node is still running after stop completed".to_string(),
+                }
+            } else {
+                StopManagedNodeOutcome::Stopped
+            }
+        }
+        Ok(res) => {
+            let code = res.body["code"]
+                .as_str()
+                .unwrap_or("node_stop_failed")
+                .to_string();
+            let message = res.body["detail"]
+                .as_str()
+                .unwrap_or("Failed to stop local node")
+                .to_string();
+            match code.as_str() {
+                "not_bound" => StopManagedNodeOutcome::Stopped,
+                "foreign_owner" => StopManagedNodeOutcome::ForeignOwner { message },
+                "gateway_config_mismatch" => StopManagedNodeOutcome::ConfigMismatch {
+                    message,
+                    config_path: res.body["config_path"].as_str().map(str::to_string),
+                },
+                _ => StopManagedNodeOutcome::Failed {
+                    status: normalize_stop_failure_status(res.status),
+                    code,
+                    message,
+                },
+            }
+        }
+        Err(err) => StopManagedNodeOutcome::Failed {
+            status: 500,
+            code: "local_admin_failed".to_string(),
+            message: err,
+        },
+    }
 }
 
 /// Gracefully stop all managed local node processes across all connections (including logged-out workspaces) without setting `user_stopped`.

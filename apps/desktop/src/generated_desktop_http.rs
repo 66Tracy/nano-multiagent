@@ -767,7 +767,8 @@ pub(super) fn valid_workspaces_reply(v: &Value) -> bool {
         && obj.get("node_managed").is_some_and(|v| v.is_boolean())
         && obj.get("node_online").is_some_and(|v| v.is_boolean())
         && obj.get("solo_running").is_some_and(|v| v.is_boolean())
-        && obj.get("last_used_at").is_some_and(|v| v.as_i64().is_some_and(|n| n >= -9007199254740991 && n <= 9007199254740991)))))))
+        && obj.get("last_used_at").is_some_and(|v| v.as_i64().is_some_and(|n| n >= -9007199254740991 && n <= 9007199254740991))))))
+        && obj.get("notice").is_none_or(|v| v.is_string() || v.is_null()))
 }
 
 pub(super) fn valid_dismiss_pending_server_reply(v: &Value) -> bool {
