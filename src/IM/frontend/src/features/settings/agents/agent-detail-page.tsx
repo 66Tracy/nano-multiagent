@@ -1325,6 +1325,20 @@ function AgentDetailPageContent({agentId, personal=false}: EditorProps & {agentI
         return current;
       }
       if (!sameEditableConfig(current, baseConfig.current, capabilities, personal) && !sameEditableConfig(current, config, capabilities, personal)) {
+        // Rebase external collaboration_scope updates (e.g. from SoloTeamInviteDialog) without dropping unrelated local draft edits.
+        if (
+          config.profile_version > baseConfig.current.profile_version &&
+          current.collaboration_scope === baseConfig.current.collaboration_scope &&
+          config.collaboration_scope !== baseConfig.current.collaboration_scope
+        ) {
+          baseConfig.current = config;
+          return {
+            ...current,
+            collaboration_scope: config.collaboration_scope,
+            profile_version: config.profile_version,
+            updated_at: config.updated_at,
+          };
+        }
         return current;
       }
       baseConfig.current = config;
@@ -2305,6 +2319,7 @@ function AgentDetailPageContent({agentId, personal=false}: EditorProps & {agentI
         <section className="im-agent-card" tabIndex={-1} data-group="behavior">
           <div><h3 className="im-agent-card-title">{zh?"协作与权限":t("agents.form.behavior.title")}</h3></div>
           <CollaborationScopeField
+            agentId={agentId}
             workMode={draft.work_mode}
             value={draft.collaboration_scope}
             savedScope={detailQuery.data?.config.collaboration_scope ?? "team"}
