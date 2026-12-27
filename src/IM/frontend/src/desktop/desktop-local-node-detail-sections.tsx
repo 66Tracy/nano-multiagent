@@ -543,6 +543,7 @@ export function DesktopLocalNodeDetailSections({
         existingIds={existingCustomAcpIds}
         submitting={upsertAcpMutation.isPending}
         errorMessage={acpModalError}
+        onClearError={() => setAcpModalError(null)}
         onClose={() => {
           setAcpModalOpen(false);
           setEditingAcpProbe(null);

@@ -23,3 +23,9 @@
 - **`R1-W4`（WARNING）**：delta-spec 未显式收窄既有 Scenario 末条不可用态子句适用范围。
   - **处置**：已在 `design.md` delta-spec 显式收窄末条仅适用于 `skip_probe: true` 草稿与后续刷新/运行时探测。
 - **`R1-R1` / `R1-R2`（Recommendations）**：已将 `creation/iOS` 保留复核项与离线引擎仅改名成功提示一并纳入 `design.md`。
+
+## Round 2
+
+- **审查提交**：`730517a81cd6884770b38c9759f6fa13d3a995c2`
+- **审查者**：Independent Design Reviewer (`e71fd19a-06d8-4523-bdf1-2267195790fc`)
+- **结论**：`Approved`（`0 CRITICAL, 0 WARNING`，所有 R1 发现均已关闭；采纳 `R2-R1` 建议让同 `runtimeId` 的 upsert 与 delete 共享分桶队列）

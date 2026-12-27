@@ -41,7 +41,7 @@ description: "仅主 PA：当主人明确提出查询或管理自己名下电脑
    - **`acp_worker` 为完整对象替换**，完整结构为：
      - `display_name`（必填 `string`）、`command`（必填 `string`）、`args`（必填 `string[]`）；
      - `mode`（可选 `string | null`，修改已有自定义 ACP 时**必须先用 `get` 读取原定义**并查看 `acp.available_modes` / `acp.default_mode`，从引擎实际上报的 `id` 中挑选合法模式或原样带回，省略或传 `null` 会清空既有 `mode`、改回跟随引擎默认；不要把 `--flag` 之类的 CLI 启动参数填到 `mode`；由于 Crewden 信任外部引擎自身管控单机常规工具权限、不再叠加第二层通用工具审批，为兼顾安全与流畅体验，**推荐**优先选用 `acp.available_modes` 中类似 `auto` / 自动审批类的权限模式，留空则沿用该引擎默认模式）；
-     - 注意：通过 `node_management` 调用 `upsert_acp_worker` 始终会执行实时探活并在返回 `catalog_item.acp` 中附带最新发现的 `available_modes` / `default_mode`（不支持 `skip_probe` 草稿旁路）。修改自定义 ACP 配置保存后，节点会自动温和热更新运行态（空闲会话立即切换，运行中的任务待本轮结束后下回合生效）。
+     - 注意：通过 `node_management` 调用 `upsert_acp_worker`（不支持 `skip_probe` 草稿旁路）采用**先探后写**：新增或改动命令/参数/模式/环境变量或新启用时，节点会先执行实时探活并在通过后落盘返回最新 `available_modes` / `default_mode`；若实时探活失败，节点会直接返回 `422 acp_worker_probe_failed` 与脱敏原因，**绝不覆盖既有配置与密文或新增不可用条目**，此时应如实告知主人原因并协助修正后重试，不得谎称已保存。若仅修改已有自定义 ACP 的显示名称（或仅禁用且未改动启动参数），节点跳过探活直接生效。修改配置保存后，节点会自动温和热更新运行态（空闲会话立即切换，运行中的任务待本轮结束后下回合生效）。
      - `env_updates`（可选数组 `Array<{ key: string, value: string | null }>`，仅更新非敏感环境变量，传 `value: null` 删除对应键；不修改环境变量时**省略 `env_updates`** 即可保留既有环境变量；注意这些变量**仅作为该 ACP 进程私有环境变量**，不会自动供全电脑独立 AI 安全审核复用）；
      - `enable`（可选 `boolean`，是否在保存后同时启用该 Worker）。
    - **严禁索要、写入或复述密钥**：如果自定义 ACP 需要配置 API Key、Token 等敏感环境变量，请明确提醒主人前往 `/settings/nodes` 页面自行填写，不要在聊天里输入密钥。返回结果仅包含 `env_keys`（不含值）。

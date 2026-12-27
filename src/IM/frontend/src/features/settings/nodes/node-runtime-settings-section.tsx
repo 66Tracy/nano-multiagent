@@ -256,6 +256,13 @@ export function NodeRuntimeSettingsSection({
                 `Saved draft configuration for "${res.catalog_item.display_name ?? variables.runtimeId}" (disabled until verified).`,
               ),
         );
+      } else {
+        setSaveSuccess(
+          text(
+            `已更新「${res.catalog_item.display_name ?? variables.runtimeId}」的显示名称。`,
+            `Updated display name for "${res.catalog_item.display_name ?? variables.runtimeId}".`,
+          ),
+        );
       }
       setSelectedRuntimes((prev) =>
         res.catalog_item.enabled
@@ -627,6 +634,7 @@ export function NodeRuntimeSettingsSection({
         existingIds={existingCustomIds}
         submitting={upsertAcpMutation.isPending}
         errorMessage={acpModalError}
+        onClearError={() => setAcpModalError(null)}
         onClose={() => {
           setAcpModalOpen(false);
           setEditingAcpItem(null);

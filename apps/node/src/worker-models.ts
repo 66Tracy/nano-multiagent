@@ -21,6 +21,7 @@ import {
   type CustomAcpWorkerProbeInput,
   type CustomAcpWorkerProbeResult,
   type CustomAcpWorkerRuntime,
+  type CustomAcpWorkerUpsertInput,
   type DesktopWorkerProbeItem,
   type RegisteredDshModelDescriptor,
   type ResolvedAcpWorkerLaunchConfig,
@@ -1844,6 +1845,113 @@ export class WorkerModelCatalogManager {
     await this.persist();
     return this.snapshot(probes);
   }
+
+  /** Record an already-verified live ACP probe result without re-spawning the external CLI. */
+  async recordVerifiedProbe(
+    runtime: CustomAcpWorkerRuntime,
+    launch: ResolvedAcpWorkerLaunchConfig,
+    probe: CustomAcpWorkerProbeResult,
+  ): Promise<WorkerRuntimeCatalogItem[]> {
+    if (!probe.available || (probe.outcome !== 'ready' && probe.outcome !== 'no_models')) {
+      throw new Error(`Cannot record non-available probe outcome "${probe.outcome}" as verified`);
+    }
+    await this.ensureLoaded();
+    this.bumpCustomGeneration(runtime);
+    const probes = await this.probeExecutables();
+    this.lastProbes = probes;
+    const currentProbe = probes.find(item => item.runtime === runtime);
+    const fingerprint = acpWorkerConfigFingerprint(launch);
+    const privatePath = configuredWorkerPath(launch.env);
+    const executable =
+      privatePath === undefined
+        ? currentProbe?.resolved_path ?? probe.resolved_path
+        : await resolveWorkerExecutable(launch.command, privatePath);
+    const secretValues = Object.values(launch.env);
+    if (privatePath !== undefined) {
+      if (executable) secretValues.push(executable);
+      secretValues.push(...privatePath.split(delimiter));
+    }
+    const cleanedModes = cleanModeOptions(probe.available_modes ?? [], secretValues);
+    const scrubbedDetail = probe.detail ? scrubProbeText(probe.detail, secretValues) : undefined;
+    const resolvedPath =
+      privatePath !== undefined
+        ? (executable ? launch.command : probe.resolved_path ?? null)
+        : (currentProbe?.resolved_path ?? probe.resolved_path ?? null);
+    this.cache.runtimes[runtime] = {
+      resolved_path: resolvedPath,
+      default_model: probe.default_model ?? null,
+      models: cleanModelOptions(probe.models),
+      checked_at: probe.checked_at || (this.deps.now ?? (() => new Date()))().toISOString(),
+      config_fingerprint: fingerprint,
+      probe_outcome: probe.outcome,
+      ...(scrubbedDetail ? { probe_detail: scrubbedDetail } : {}),
+      ...(cleanedModes.length > 0 ? { available_modes: cleanedModes } : {}),
+      ...(cleanedModes.length > 0 || probe.default_mode ? { default_mode: probe.default_mode ?? null } : {}),
+    };
+    if (probe.outcome === 'ready') {
+      this.fresh.add(runtime);
+    } else {
+      this.fresh.delete(runtime);
+    }
+    this.failed.delete(runtime);
+    await this.persist();
+    return this.snapshot(probes);
+  }
+
+  /** Refresh executable snapshot after a metadata-only ACP edit (display name / disable) without spawning a live probe. */
+  async syncAfterMetadataEdit(): Promise<WorkerRuntimeCatalogItem[]> {
+    await this.ensureLoaded();
+    const probes = await this.probeExecutables();
+    this.lastProbes = probes;
+    return this.snapshot(probes);
+  }
+}
+
+/** Decide whether a custom ACP upsert is a metadata-only or disable-only edit that may skip live probing. */
+export function shouldSkipAcpSaveProbe(
+  existing: StoredAcpWorkerConfig | undefined,
+  currentlyEnabled: boolean,
+  input: CustomAcpWorkerUpsertInput,
+): boolean {
+  if (!existing) return false;
+  if (input.enable === true && !currentlyEnabled) return false;
+  if (input.command !== existing.command) return false;
+  if (input.args.length !== existing.args.length) return false;
+  for (let i = 0; i < input.args.length; i++) {
+    if (input.args[i] !== existing.args[i]) return false;
+  }
+  const nextMode = input.mode ?? undefined;
+  const prevMode = existing.mode ?? undefined;
+  if (nextMode !== prevMode) return false;
+  if (input.env_updates && input.env_updates.length > 0) return false;
+  const displayNameChanged = input.display_name !== existing.display_name;
+  const disablingNow = input.enable === false && currentlyEnabled;
+  return displayNameChanged || disablingNow;
+}
+
+/** Compute the exact launch config fingerprint that `probeAcpWorkerDraft` probes for a candidate ACP upsert. */
+export function computeCandidateAcpFingerprint(
+  runtimeId: CustomAcpWorkerRuntime,
+  input: CustomAcpWorkerUpsertInput,
+  existingLaunches?: readonly ResolvedAcpWorkerLaunchConfig[],
+): string {
+  const matched = existingLaunches?.find(item => item.id === runtimeId);
+  const mergedEnv: Record<string, string> = { ...(matched?.env ?? {}) };
+  for (const update of input.env_updates ?? []) {
+    if (update.value === null) {
+      delete mergedEnv[update.key];
+    } else {
+      mergedEnv[update.key] = update.value;
+    }
+  }
+  return acpWorkerConfigFingerprint({
+    id: runtimeId,
+    display_name: input.display_name,
+    command: input.command,
+    args: [...input.args],
+    ...(input.mode ? { mode: input.mode } : {}),
+    env: mergedEnv,
+  });
 }
 
 /** Run a read-only zero-token ACP v1 probe without modifying node config, secrets, or disk cache. */
