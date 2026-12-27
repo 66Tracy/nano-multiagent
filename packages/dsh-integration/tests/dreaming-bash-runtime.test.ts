@@ -5,6 +5,13 @@ import {tmpdir} from 'node:os';
 import {setTimeout as delay} from 'node:timers/promises';
 import {expect,it} from 'vitest';
 import {registerNoopTaskHosts} from './helpers/noop-task-hosts.js';
+import {selectDreamingShell} from '../src/knowledge/dreaming-agent.js';
+
+it('selects pwsh on win32 and bash on POSIX platforms for Dreaming maintenance', () => {
+  expect(selectDreamingShell('win32').toolName).toBe('pwsh');
+  expect(selectDreamingShell('darwin').toolName).toBe('bash');
+  expect(selectDreamingShell('linux').toolName).toBe('bash');
+});
 
 it.each(['timeout','cancel'])('stops native Dreaming Bash before finishing after %s',async mode=>{
   const {prepareProfile,RuntimeClient}=await import('../lib/client.js');

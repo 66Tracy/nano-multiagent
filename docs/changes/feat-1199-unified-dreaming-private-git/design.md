@@ -84,7 +84,7 @@ flowchart TB
    - 方案：
      - 定义平台空设备 `gitNullDevice(platform)`：Windows 为 `'NUL'`，POSIX 为 `'/dev/null'`。
      - `buildIsolatedGitEnv()` 清除继承环境中的所有 `GIT_*` 键（大小写无关），注入 `GIT_CONFIG_NOSYSTEM=1`、`GIT_ATTR_NOSYSTEM=1`、`GIT_CONFIG_GLOBAL=<nullDevice>`、`GIT_TERMINAL_PROMPT=0`；**仅当 `source === 'bundled'` 时**设置 `GIT_EXEC_PATH=<execPathDir>`，当 `source !== 'bundled'`（系统 `git` 或 `NANO_MEMORY_GIT_PATH`）时严禁设置 `GIT_EXEC_PATH`（保持已清除，防止破坏常规 Git 查找 `libexec/git-core`）。
-     - `privateGitConfigArgs(platform)` 返回 `['-c', `core.hooksPath=${nullDevice}`, '-c', 'commit.gpgsign=false', '-c', 'core.autocrlf=false', '-c', 'core.quotepath=false', '-c', 'safe.directory=*']`；`init` 显式带 `--quiet --template=`。
+     - `privateGitConfigArgs(platform)` 返回 `['-c', `core.hooksPath=${nullDevice}`, '-c', 'commit.gpgsign=false', '-c', 'core.quotepath=false', '-c', 'safe.directory=*']`；`init` 显式带 `--quiet --template=`、补齐 `.git/info` 并写入仓内 `core.autocrlf=false`（不通过 `-c` 覆写仓内显式 `core.autocrlf`，同时宿主/用户全局配置已由 `GIT_CONFIG_NOSYSTEM=1` + `GIT_CONFIG_GLOBAL=<null>` 隔离，且 `commitPendingChanges()` 走 `hash-object -w --no-filters --stdin` 保持原字节）。
      - `apps/node/src/solo-bridge.ts` 保留 `options.gitBinary` 测试覆写优先权，默认走 `resolvePrivateGitBinary()`，所有调用复用 `buildIsolatedGitEnv()` 与 `privateGitConfigArgs()`，并在 `git commit` 追加 `--no-verify`。
 
 3. **统一由宿主 `MemoryDocuments` 执行 DSH Dreaming 原子 Git 提交，补齐边缘态与基础设施失败语义**
@@ -107,7 +107,7 @@ flowchart TB
    - 理由：Windows 上 DSH `ctx.shell` 由 `@deepseek-ai/dsh-pwsh-local` 提供后端，硬编码 `NativeBash` 会造成工具名与方言错配；同时模型仍可能使用 Shell 做 `rm`/`mv`，必须清晰告知其禁止运行 `git`。
    - 方案：
      - `packages/dsh-integration/package.json` 显式声明 `"@deepseek-ai/dsh-tool-pwsh": "0.2.2-rc.5"`；`dreaming-agent.ts` 通过 `selectDreamingShell(platform = process.platform)` 在 Windows 注册 `@deepseek-ai/dsh-tool-pwsh`（工具名 `'pwsh'`）、在 POSIX 注册 `@deepseek-ai/dsh-tool-bash`（工具名 `'bash'`），均设 `{ enableRunInBackground: false, promoteOnTimeout: false }`，同步更新 `allowed`、`ctx.tools.restrict` 与 `tools/pre-execute`。
-     - 同步更新 `dreaming-prompts.ts`（含 L205 与 L228-235）、`memory-anchors.ts`（L94）与 `dreaming-agent.ts`（L282 修复提示）：全部移除 `"commit message"` / `"stage and commit"` / 硬编码 `"bash"`，明确告知模型平台 Shell 仅用于前台文件操作、**禁止运行 `git` 命令**、硬锚点撤回理由写在更新页或最终简短回复中，由宿主统一校验与原子提交。
+     - 同步更新 `dreaming-prompts.ts`（含 L205 与 L228-235）、`memory-anchors.ts`（L94）、`dreaming-agent.ts`（L282 修复提示）与 `packages/personal-assistant/assets/skills/nano-memory/SKILL.md`（及 `nanoassistant-docs/references/automation.md`、`dreaming-provenance.md`）：全部移除 `"commit message"` / `"stage and commit"` / `"git add"` / `"git commit"` / 硬编码 `"bash"`，明确告知模型平台 Shell 仅用于前台文件操作、**禁止运行 `git` 命令**、硬锚点撤回理由写在更新页或最终简短回复中，由宿主统一校验与原子提交。
 
 5. **双端打包、落盘验真与既有夹具兼容性精确闭环**
    - `scripts/build-desktop-archives.py`：从 `apps/desktop/tauri.conf.json` 动态读取 `bundle.macOS.minimumSystemVersion` 传入 `ensure_macos_private_git(cache_dir, min_macos)`；在 `write_tar_gz()` 显式可执行后缀列表加入 `"bin/git"`；支持 `--private-git-dir` / `--skip-private-git`（仅离线测试夹具显式传入，正式打包与 CI 默认强校验）。
@@ -147,8 +147,8 @@ flowchart TB
 | 平台 | 处置方式 | 变更内容与验证投影 |
 |---|---|---|
 | `Web` | `platform-exempt` | 无 Web UI 或浏览器协议改动 |
-| `Desktop (macOS)` | `native-sync` | `build-desktop-archives.py` 动态读取 `minimumSystemVersion` 编译并打入单文件 arm64 `runtime/git/bin/git`（`.nano-release.json` 写 `bundled_private_git: true`，`distribution.py` 自动签名并校验 `found_git`），`packaging/desktop/layout.mjs` 隔离 `PATH` 验真，DSH Dreaming 走宿主统一提交 + `bash` |
-| `Desktop (Windows)` | `native-sync` | `build-desktop-archives.py` 裁剪并打入 5 文件 `runtime/git/git.exe` + DLL（`.nano-release.json` 写 `bundled_private_git: true`），`packaging/desktop/layout.mjs` 隔离 `PATH` 验真，DSH Dreaming 走宿主统一提交 + `pwsh` |
+| `Desktop (macOS)` | `shared` | 共享 `scripts/build-desktop-archives.py`（动态读取 `minimumSystemVersion` 编译并打入单文件 arm64 `runtime/git/bin/git`，`.nano-release.json` 写 `bundled_private_git: true`）、`packaging/desktop/macos/distribution.py`（自动签名并校验 `found_git`）、`packaging/desktop/layout.mjs`（隔离 `PATH` 验真）及 `@nano/cli-runtime` / `@nano/dsh-integration`（宿主统一提交 + `bash`），无需修改 `apps/desktop/` Tauri 壳代码 |
+| `Desktop (Windows)` | `shared` | 共享 `scripts/build-desktop-archives.py`（裁剪并打入 5 文件 `runtime/git/git.exe` + DLL，`.nano-release.json` 写 `bundled_private_git: true`）、`packaging/desktop/layout.mjs`（隔离 `PATH` 验真）及 `@nano/cli-runtime` / `@nano/dsh-integration`（宿主统一提交 + `pwsh`），无需修改 `apps/desktop/` Tauri 壳代码 |
 | `iOS` | `platform-exempt` | iOS 客户端不运行本地节点与 Dreaming 记忆仓库 |
 | `Node (macOS / Windows / Linux)` | `shared` | `@nano/cli-runtime` 共享私有 Git 解析/隔离与 `MemoryDocuments.commitPendingChanges()`；`@nano/dsh-integration` 共享宿主统一提交与按平台选择 `pwsh`/`bash`；Windows 独立安装包（`build-windows-archives.py` + `packaging/windows/layout.mjs`）同步内置 5 文件私有 Git 并写 `bundled_private_git: true`；Headless Linux/macOS 与在线 `nano-node.tgz` 未声明该字段，平滑回退系统 `git`（保留全量配置隔离） |
 

@@ -208,7 +208,7 @@ export function apply(ctx) {
         expect(execFileSync('git', ['ls-tree', '-r', '--name-only', 'HEAD'], {cwd:memory,encoding:'utf8'}).split('\n')).not.toContain('.gitignore');
       }
       if (mode === 'git-conversion') {
-        // Host atomic commit uses --no-filters + core.autocrlf=false, preserving exact CRLF bytes on first pass.
+        // Host atomic commit uses --no-filters + repo-local core.autocrlf=false, preserving exact CRLF bytes on first pass.
         expect(await readFile(join(memoryRoot,'knowledge/converted.md'),'utf8')).toBe('A line.\r\n');
         expect(execFileSync('git', ['show', 'HEAD:knowledge/converted.md'], {cwd:memoryRoot,encoding:'utf8'})).toBe('A line.\r\n');
         expect(git('status','--porcelain')).toBe('');

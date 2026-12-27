@@ -752,9 +752,10 @@ export async function copyCleanMemorySnapshot(
     execPathDir: resolvedGit.execPathDir,
     source: resolvedGit.source,
   });
-  const cfgArgs = privateGitConfigArgs();
+  const cfgArgs = [...privateGitConfigArgs(), '-c', 'core.autocrlf=false'];
   try {
     execFileSync(resolvedGit.binary, [...cfgArgs, 'init', '--quiet', '--template='], { cwd: targetMemoryRoot, env: cleanGitEnv, stdio: 'pipe', windowsHide: true });
+    execFileSync(resolvedGit.binary, [...cfgArgs, 'config', '--local', 'core.autocrlf', 'false'], { cwd: targetMemoryRoot, env: cleanGitEnv, stdio: 'pipe', windowsHide: true });
     execFileSync(resolvedGit.binary, [...cfgArgs, 'add', '-A'], { cwd: targetMemoryRoot, env: cleanGitEnv, stdio: 'pipe', windowsHide: true });
     execFileSync(
       resolvedGit.binary,
