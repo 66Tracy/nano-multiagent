@@ -368,9 +368,9 @@ export function DesktopWorkspaceSwitchDialog({
                   {text("下次在这台电脑上使用该团队时，需要重新登录。", "You’ll need to sign in again on this computer.")}
                 </p>
                 {error && (
-                  <p className="node-form-error" role="alert" style={{ margin: "0 0 12px" }}>
+                  <div className="node-form-error" role="alert" style={{ margin: "0 0 12px" }}>
                     {error}
-                  </p>
+                  </div>
                 )}
                 <div className="desktop-action-row">
                   <button type="button" className="desktop-btn" disabled={busy} autoFocus
