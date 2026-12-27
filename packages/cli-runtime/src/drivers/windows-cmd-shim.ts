@@ -6,37 +6,43 @@ const MAX_SHIM_BYTES = 64 * 1024;
 const PARSE_CACHE_LIMIT = 256;
 const NODE_CACHE_LIMIT = 256;
 
-// Both dp0 spellings end in a separator; tolerate a redundant trailing one.
-const DP0 = String.raw`(?:%~dp0|%dp0%)\\?`;
-const DP0_NODE_EXE = `"${DP0}node\\.exe"`;
-const dp0Path = (group: string): string => `"${DP0}(?<${group}>[^"\\r\\n]+)"`;
+// `%dp0%` is ONLY valid in templates that execute `:find_dp0` (`SET dp0=%~dp0`);
+// templates without `:find_dp0` must strictly use `%~dp0`.
+const DP0_WITH_FIND = String.raw`(?:%~dp0|%dp0%)\\?`;
+const DP0_TILDE_ONLY = String.raw`%~dp0\\?`;
+const dp0NodeExe = (dp0: string): string => `"${dp0}node\\.exe"`;
+const dp0Path = (dp0: string, group: string): string => `"${dp0}(?<${group}>[^"\\r\\n]+)"`;
 
 const ECHO_OFF = String.raw`@echo off\n`;
 const FIND_DP0 = String.raw`GOTO start\n:find_dp0\nSET dp0=%~dp0\nEXIT /b\n:start\nSETLOCAL\nCALL :find_dp0\n`;
 const NODE_PATH_BLOCK = String.raw`(?:@IF NOT DEFINED NODE_PATH \(\n@SET "NODE_PATH=(?<nodePath>[^"\r\n]*)"\n\) ELSE \(\n@SET "NODE_PATH=(?<nodePathElse>[^"\r\n]*)"\n\)\n)?`;
 const PATHEXT_STRIP = String.raw`SET PATHEXT=%PATHEXT:;\.JS;=;%`;
 
-// Modern npm cmd-shim selects the interpreter through %_prog%.
+// Modern npm cmd-shim selects the interpreter through %_prog% after `:find_dp0`.
 const NPM_PROG_NODE_SHIM = new RegExp(
-  String.raw`^${ECHO_OFF}${FIND_DP0}IF EXIST ${DP0_NODE_EXE} \(\nSET "_prog=${DP0}node\.exe"\n\) ELSE \(\nSET "_prog=node"\n${PATHEXT_STRIP}\n\)\nendLocal & goto #_undefined_# 2>NUL \|\| title %COMSPEC% & "%_prog%" +${dp0Path('script')} +%\*$`,
+  String.raw`^${ECHO_OFF}${FIND_DP0}IF EXIST ${dp0NodeExe(DP0_WITH_FIND)} \(\nSET "_prog=${DP0_WITH_FIND}node\.exe"\n\) ELSE \(\nSET "_prog=node"\n${PATHEXT_STRIP}\n\)\nendLocal & goto #_undefined_# 2>NUL \|\| title %COMSPEC% & "%_prog%" +${dp0Path(DP0_WITH_FIND, 'script')} +%\*$`,
   'i',
 );
 
-// Legacy npm and pnpm repeat the script path in both interpreter branches.
+// Legacy npm and pnpm repeat the script path in both interpreter branches without `:find_dp0`.
 const BRANCHED_NODE_SHIM = new RegExp(
-  String.raw`^(?:@SETLOCAL\n)?${NODE_PATH_BLOCK}@?IF EXIST ${DP0_NODE_EXE} \(\n${DP0_NODE_EXE} +${dp0Path('script')} +%\*\n\) ELSE \(\n(?:@?SETLOCAL\n)?@?${PATHEXT_STRIP}\nnode +${dp0Path('scriptElse')} +%\*\n\)$`,
+  String.raw`^(?:@SETLOCAL\n)?${NODE_PATH_BLOCK}@?IF EXIST ${dp0NodeExe(DP0_TILDE_ONLY)} \(\n${dp0NodeExe(DP0_TILDE_ONLY)} +${dp0Path(DP0_TILDE_ONLY, 'script')} +%\*\n\) ELSE \(\n(?:@?SETLOCAL\n)?@?${PATHEXT_STRIP}\nnode +${dp0Path(DP0_TILDE_ONLY, 'scriptElse')} +%\*\n\)$`,
   'i',
 );
 
-// npm shims for native executables need no interpreter.
-const NPM_DIRECT_SHIM = new RegExp(
-  String.raw`^${ECHO_OFF}(?:${FIND_DP0})?${dp0Path('target')} +%\*$`,
+// npm direct native-binary shims: `%dp0%` allowed only when `:find_dp0` ran.
+const NPM_DIRECT_SHIM_WITH_FIND = new RegExp(
+  String.raw`^${ECHO_OFF}${FIND_DP0}${dp0Path(DP0_WITH_FIND, 'target')} +%\*$`,
+  'i',
+);
+const NPM_DIRECT_SHIM_PLAIN = new RegExp(
+  String.raw`^${ECHO_OFF}${dp0Path(DP0_TILDE_ONLY, 'target')} +%\*$`,
   'i',
 );
 
-// pnpm native-executable shims may omit echo-off.
+// pnpm native-executable shims may omit echo-off and never define `:find_dp0`.
 const PNPM_DIRECT_SHIM = new RegExp(
-  String.raw`^(?:@SETLOCAL\n)?@?${dp0Path('target')} +%\*$`,
+  String.raw`^(?:@SETLOCAL\n)?@?${dp0Path(DP0_TILDE_ONLY, 'target')} +%\*$`,
   'i',
 );
 
@@ -52,6 +58,8 @@ export type ParsedWindowsCmdShim =
 export interface WindowsCmdShimResolution {
   program: string;
   prefixArgs: readonly string[];
+  /** Literal NODE_PATH prefix declared by pnpm shims (safe to merge into isolated child envs). */
+  nodePathPrefix?: string;
   /** Set only when the shim itself mutates the environment (e.g. pnpm's NODE_PATH prepend). */
   env?: NodeJS.ProcessEnv;
 }
@@ -63,7 +71,7 @@ interface ParseCacheEntry {
 }
 
 const parseCache = new Map<string, ParseCacheEntry>();
-const nodeCache = new Map<string, string | null>();
+const nodeCache = new Map<string, string>();
 
 function isPlainRelativePath(spelled: string): boolean {
   return (
@@ -116,7 +124,7 @@ export function parseWindowsCmdShim(contents: string): ParsedWindowsCmdShim | nu
     return { kind: 'node', script: branched.script, nodePathPrefix: nodePath };
   }
 
-  for (const pattern of [NPM_DIRECT_SHIM, PNPM_DIRECT_SHIM]) {
+  for (const pattern of [NPM_DIRECT_SHIM_WITH_FIND, NPM_DIRECT_SHIM_PLAIN, PNPM_DIRECT_SHIM]) {
     const target = pattern.exec(canonical)?.groups?.target;
     if (target) {
       return isPlainRelativePath(target) ? { kind: 'direct', target } : null;
@@ -157,13 +165,26 @@ function readParsedShim(program: string): ParsedWindowsCmdShim | null {
   return parsed;
 }
 
-function firstEnvKey(env: NodeJS.ProcessEnv, name: string): string | undefined {
+/** Return the last defined case-insensitive key so `{ ...process.env, KEY: override }` honors overrides. */
+function lastEnvKey(env: NodeJS.ProcessEnv, name: string): string | undefined {
   const lower = name.toLowerCase();
-  return Object.keys(env).find(key => key.toLowerCase() === lower && env[key] !== undefined);
+  let match: string | undefined;
+  for (const key of Object.keys(env)) {
+    if (key.toLowerCase() === lower && env[key] !== undefined) {
+      match = key;
+    }
+  }
+  return match;
+}
+
+function isTruthyFlag(raw: string | undefined): boolean {
+  if (!raw) return false;
+  const normalized = raw.trim().toLowerCase();
+  return normalized === '1' || normalized === 'true' || normalized === 'yes';
 }
 
 function isWindowsPathStyle(filePath: string): boolean {
-  return process.platform === 'win32' || /^[A-Za-z]:[\\/]/.test(filePath) || filePath.startsWith('\\\\');
+  return /^[A-Za-z]:[\\/]/.test(filePath) || filePath.startsWith('\\\\');
 }
 
 function resolveRelativeTarget(directory: string, relativePath: string, winStyle: boolean): string {
@@ -215,27 +236,39 @@ function probeShimNode(
 }
 
 function resolveShimNode(directory: string, env: NodeJS.ProcessEnv, winStyle: boolean): string | null {
-  const pathKey = firstEnvKey(env, 'PATH');
+  const pathKey = lastEnvKey(env, 'PATH');
   const pathValue = (pathKey ? env[pathKey] : undefined) ?? '';
-  const pathExtKey = firstEnvKey(env, 'PATHEXT');
+  const pathExtKey = lastEnvKey(env, 'PATHEXT');
   const pathExtValue = (pathExtKey ? env[pathExtKey] : undefined) || DEFAULT_PATHEXT;
   const key = `${winStyle ? 'w' : 'p'}\n${directory}\n${pathValue}\n${pathExtValue}`;
   const cached = nodeCache.get(key);
-  if (cached !== undefined && (cached === null || statFile(cached))) {
-    return cached;
+  if (cached !== undefined) {
+    if (statFile(cached)) {
+      return cached;
+    }
+    nodeCache.delete(key);
   }
   const resolved = probeShimNode(directory, pathValue, pathExtValue, winStyle);
-  if (nodeCache.size >= NODE_CACHE_LIMIT) {
-    nodeCache.clear();
+  // Only cache verified positive hits so late Node installs or removed shadowing shims recover immediately.
+  if (resolved !== null) {
+    if (nodeCache.size >= NODE_CACHE_LIMIT) {
+      nodeCache.clear();
+    }
+    nodeCache.set(key, resolved);
   }
-  nodeCache.set(key, resolved);
   return resolved;
 }
 
 function withNodePath(env: NodeJS.ProcessEnv, prefix: string): NodeJS.ProcessEnv {
-  const key = firstEnvKey(env, 'NODE_PATH') ?? 'NODE_PATH';
-  const existing = env[key];
-  return { ...env, [key]: existing ? `${prefix};${existing}` : prefix };
+  const winningKey = lastEnvKey(env, 'NODE_PATH');
+  const existing = winningKey ? env[winningKey] : undefined;
+  const next: NodeJS.ProcessEnv = {};
+  for (const [k, v] of Object.entries(env)) {
+    if (k.toLowerCase() === 'node_path') continue;
+    next[k] = v;
+  }
+  next[winningKey ?? 'NODE_PATH'] = existing ? `${prefix};${existing}` : prefix;
+  return next;
 }
 
 /** Resolve a verified Windows npm/pnpm `.cmd` shim directly to its interpreter or executable.
@@ -256,8 +289,8 @@ export function resolveWindowsCmdShim(
   if (!/\.cmd$/i.test(program)) {
     return null;
   }
-  const disableKey = firstEnvKey(env, DISABLE_FLAG);
-  if (disableKey && env[disableKey]) {
+  const disableKey = lastEnvKey(env, DISABLE_FLAG);
+  if (disableKey && isTruthyFlag(env[disableKey])) {
     return null;
   }
   const winStyle = isWindowsPathStyle(program);
@@ -290,7 +323,9 @@ export function resolveWindowsCmdShim(
   return {
     program: nodeExe,
     prefixArgs: [script],
-    ...(parsed.nodePathPrefix ? { env: withNodePath(env, parsed.nodePathPrefix) } : {}),
+    ...(parsed.nodePathPrefix
+      ? { nodePathPrefix: parsed.nodePathPrefix, env: withNodePath(env, parsed.nodePathPrefix) }
+      : {}),
   };
 }
 

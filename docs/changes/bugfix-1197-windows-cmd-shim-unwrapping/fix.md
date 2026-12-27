@@ -21,10 +21,11 @@
    - 路径安全校验：拒绝含 `[%^&|<>":\r\n\0]`、绝对路径或盘符相对路径（如 `D:evil.js`、ADS `a.js:zone`）的目标；校验目标文件真实存在且为普通文件。
    - 解释器解析：优先选择 shim 同目录的 `node.exe`，否则按 `env.PATH`（大小写无关）与 `PATHEXT` 顺序查找，遇到首个匹配项即停止且仅接受 `.exe`（绝不跳过 `node.com` / `node.cmd`）。
    - 缓存与开关：按 `(path, mtimeMs, size)` 缓存解析结果以防升级后陈旧；支持 `NANO_DISABLE_CMD_SHIM_RESOLUTION=1` 显式退回 `cmd.exe`。
-2. **接入 `buildWindowsSafeSpawnSpec()`（`packages/cli-runtime/src/drivers/cli-process.ts`）**：
+2. **接入 `buildWindowsSafeSpawnSpec()`、`CliProcess` 与 DSH `prepareControlledCliSpawn()`（`packages/cli-runtime/src/drivers/cli-process.ts`、`packages/dsh-integration/src/credentials/cli-runner.ts`）**：
    - 当 `platform === 'win32'` 且目标为 `.cmd` 时，优先调用 `resolveWindowsCmdShim(executable, env)`；
-   - 解包成功时直接返回 `{ command: resolved.program, args: [...resolved.prefixArgs, ...args], env: resolved.env ?? env, windowsVerbatimArguments: false }`（允许安全透传含 `"`、`\r`、`\n`、JSON 等任意非 NUL 参数，零 `cmd.exe` 中间层）；
-   - 未命中白名单或解析失败时无缝回退到 `buildSafeWindowsBatchSpawn()`，保持对未知 `.cmd`/`.bat` 的严格安全边界。
+   - 解包成功时直接返回 `{ command: resolved.program, args: [...resolved.prefixArgs, ...args], env: resolved.env ?? env, windowsVerbatimArguments: false }`，且 `CliProcess` 直接透传 `spec.windowsVerbatimArguments`（允许安全透传含 `"`、`\r`、`\n`、JSON 等任意非 NUL 参数，零 `cmd.exe` 中间层）；
+   - `prepareControlledCliSpawn()` 复用 `resolveWindowsCmdShim(resolvedCommand, searchEnv)`，仅将字面量 `nodePathPrefix` 合入隔离后的 `normalizedChildEnv`（绝不向受控子进程泄露 `baseEnv` 凭据）；
+   - 未命中白名单或解析失败时无缝回退到 `buildSafeWindowsBatchSpawn()` / `cmd.exe` 守卫，保持对未知 `.cmd`/`.bat` 的严格安全边界。
 
 ## 3. 验证计划
 

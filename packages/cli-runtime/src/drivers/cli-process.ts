@@ -2,7 +2,7 @@
 import { spawn, type ChildProcess, type SpawnOptions } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { mergeCliEnvironment, nativeCliEnvironment } from './cli-environment.js';
-import { buildSafeWindowsBatchSpawn, isWindowsBatch } from './worker-executable.js';
+import { buildSafeWindowsBatchSpawn } from './worker-executable.js';
 import { resolveWindowsCmdShim } from './windows-cmd-shim.js';
 import { isProcessExited, resolveWindowsSystemRoot, terminateRuntimeTree } from './process-tree.js';
 
@@ -124,7 +124,6 @@ export class CliProcess {
   constructor(runtime: string, args: string[], cwd: string, private readonly options?: CliProcessOptions) {
     options?.signal?.throwIfAborted();
     const env = mergeCliEnvironment(nativeCliEnvironment(), options?.env);
-    const batch = isWindowsBatch(runtime);
     const spec = buildWindowsSafeSpawnSpec(runtime, args, env);
     this.child = spawn(spec.command, spec.args, {
       cwd,
@@ -132,7 +131,7 @@ export class CliProcess {
       stdio: 'pipe',
       shell: false,
       windowsHide: true,
-      windowsVerbatimArguments: batch || spec.windowsVerbatimArguments,
+      windowsVerbatimArguments: spec.windowsVerbatimArguments,
       detached: process.platform !== 'win32',
     });
     const redact = (text: string) => (options?.redact ? options.redact(text) : text);
