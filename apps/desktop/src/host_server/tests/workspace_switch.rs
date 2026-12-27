@@ -558,7 +558,28 @@ process.on('SIGTERM', () => srv.close(() => process.exit(0)));
     assert_eq!(body_mismatch_update["code"], json!("gateway_config_mismatch"));
     assert!(paths.desktop_active_path(team_c).unwrap().is_file());
 
-    // 3. Turning off keep-alive on Solo when stop returns running=true returns 500 and rolls back Solo keep_alive.
+    // 3. Turning off keep-alive on remote when CLI returns custom error_code still normalizes to `node_stop_failed`.
+    fs::write(
+        &mode_path,
+        json!({ "ok": false, "status": 500, "error_code": "stop_failed", "message": "Gateway process did not stop" }).to_string(),
+    )
+    .unwrap();
+    let res_remote_fail = super::desktop_http::MANAGE_WORKSPACES
+        .request(
+            &client,
+            &host_origin,
+            &json!({ "action": "update", "storage_key": team_d, "keep_alive_in_background": false }),
+        )
+        .header("Origin", &host_origin)
+        .header("Cookie", &cap_cookie)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res_remote_fail.status(), reqwest::StatusCode::INTERNAL_SERVER_ERROR);
+    let body_remote_fail: Value = res_remote_fail.json().await.unwrap();
+    assert_eq!(body_remote_fail["code"], json!("node_stop_failed"));
+
+    // 3b. Turning off keep-alive on Solo when stop returns running=true returns 500 and rolls back Solo keep_alive.
     fs::write(
         &mode_path,
         json!({ "ok": true, "status": 200, "data": { "ok": true, "autostart": true, "running": true, "active_tasks": 0 } }).to_string(),

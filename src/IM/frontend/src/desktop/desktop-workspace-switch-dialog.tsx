@@ -367,6 +367,11 @@ export function DesktopWorkspaceSwitchDialog({
                   {selected.node_managed && text("这台电脑会停止为该团队运行助手。", "Assistants for this crew will stop running here. ")}
                   {text("下次在这台电脑上使用该团队时，需要重新登录。", "You’ll need to sign in again on this computer.")}
                 </p>
+                {error && (
+                  <p className="node-form-error" role="alert" style={{ margin: "0 0 12px" }}>
+                    {error}
+                  </p>
+                )}
                 <div className="desktop-action-row">
                   <button type="button" className="desktop-btn" disabled={busy} autoFocus
                     onClick={() => {
@@ -383,7 +388,14 @@ export function DesktopWorkspaceSwitchDialog({
                   </button>
                 </div>
                 {forceRemoveEligible && (
-                  <div className="desktop-workspace-force-remove" style={{ marginTop: 10 }}>
+                  <div
+                    className="desktop-workspace-force-remove"
+                    style={{
+                      marginTop: 14,
+                      paddingTop: 12,
+                      borderTop: "1px solid var(--border-subtle, rgba(0, 0, 0, 0.08))",
+                    }}
+                  >
                     <button
                       type="button"
                       className="desktop-btn"
@@ -393,7 +405,7 @@ export function DesktopWorkspaceSwitchDialog({
                     >
                       {text("仍要从列表移除", "Remove from list anyway")}
                     </button>
-                    <p style={{ margin: "6px 0 0", fontSize: 12, opacity: 0.8 }}>
+                    <p style={{ margin: "6px 0 0", fontSize: 12, opacity: 0.78 }}>
                       {text(
                         "残留后台进程不会被关闭，需手动处理。",
                         "The background node process will not be stopped and must be closed manually.",
@@ -574,7 +586,7 @@ export function DesktopWorkspaceSwitchDialog({
           </div>
         )}
 
-        {error && (
+        {error && !removing && (
           <p className="node-form-error" role="alert" style={{ margin: "10px 0 0" }}>
             {error}
           </p>

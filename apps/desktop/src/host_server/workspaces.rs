@@ -290,8 +290,8 @@ pub(super) async fn handle_post_workspaces_manage(
                             }
                             StopManagedNodeOutcome::Failed {
                                 status,
-                                code,
                                 message,
+                                ..
                             } => {
                                 restore_workspace_keep_alive(
                                     &state,
@@ -300,7 +300,7 @@ pub(super) async fn handle_post_workspaces_manage(
                                 );
                                 let http_status = StatusCode::from_u16(status)
                                     .unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
-                                return json_error_code(http_status, &code, message);
+                                return json_error_code(http_status, "node_stop_failed", message);
                             }
                         }
                     } else {
@@ -342,8 +342,8 @@ pub(super) async fn handle_post_workspaces_manage(
                             }
                             StopManagedNodeOutcome::Failed {
                                 status,
-                                code,
                                 message,
+                                ..
                             } => {
                                 restore_workspace_keep_alive(
                                     &state,
@@ -352,7 +352,7 @@ pub(super) async fn handle_post_workspaces_manage(
                                 );
                                 let http_status = StatusCode::from_u16(status)
                                     .unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
-                                return json_error_code(http_status, &code, message);
+                                return json_error_code(http_status, "node_stop_failed", message);
                             }
                         }
                     }
