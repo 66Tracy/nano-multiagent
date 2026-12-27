@@ -29,9 +29,11 @@ export function DesktopLocalSaveBar({ local, writeLocked }: DesktopLocalSaveBarP
   if (!inspect || writeLocked) return null;
   if (!dirty && !saveError && confirmBusyCount === null && !saveNotice) return null;
 
+  const isWarning = confirmBusyCount !== null || (dirty && requiresRestart);
+
   return (
     <div
-      className={`nodes-save-bar${saveError ? " error" : !dirty && saveNotice ? " saved" : ""}`}
+      className={`nodes-save-bar${saveError ? " error" : isWarning ? " warn" : !dirty && saveNotice ? " saved" : ""}`}
       role={saveError || confirmBusyCount !== null ? "alert" : "status"}
       data-testid="desktop-local-save-bar"
     >
@@ -87,7 +89,7 @@ export function DesktopLocalSaveBar({ local, writeLocked }: DesktopLocalSaveBarP
           <>
             <button
               type="button"
-              className="nodes-btn sm on-dark"
+              className="nodes-btn sm"
               disabled={configMutation.isPending}
               onClick={() => setConfirmBusyCount(null)}
             >
@@ -116,7 +118,7 @@ export function DesktopLocalSaveBar({ local, writeLocked }: DesktopLocalSaveBarP
           <>
             <button
               type="button"
-              className={`nodes-btn sm${saveError ? "" : " on-dark"}`}
+              className="nodes-btn sm"
               disabled={configMutation.isPending}
               onClick={() => {
                 setSaveError(null);
