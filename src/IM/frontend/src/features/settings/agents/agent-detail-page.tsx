@@ -1837,7 +1837,7 @@ function AgentDetailPageContent({agentId, personal=false}: EditorProps & {agentI
         className="flex items-center gap-3"
       >
         <span
-          className="h-5 w-5 shrink-0 animate-spin rounded-full border-2 border-slate-200 border-t-[var(--im-accent)]"
+          className="h-5 w-5 shrink-0 animate-spin rounded-full border-2 border-slate-200 border-t-[var(--im-action)]"
           aria-hidden="true"
         />
         <p className="m-0 text-sm font-medium text-slate-600">{t("agents.detail.loading")}</p>
@@ -2220,7 +2220,7 @@ function AgentDetailPageContent({agentId, personal=false}: EditorProps & {agentI
             <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600">
               <span className="[overflow-wrap:anywhere]">{zh ? "当前配置" : "Current"} · {current}</span>
               {!closed && !deleting && !testingModel &&
-                <button type="button" className="text-[var(--im-accent)] hover:underline" disabled={testDisabled || mutation.isPending || check.busy} onClick={() => setTestingModel(true)}>
+                <button type="button" className="text-[var(--im-action)] hover:underline" disabled={testDisabled || mutation.isPending || check.busy} onClick={() => setTestingModel(true)}>
                   {zh ? "测试模型" : "Test model"}
                 </button>}
             </div>

@@ -4,9 +4,9 @@
   font-weight: 550;
   padding: 1px 7px;
   border-radius: 999px;
-  background: var(--im-accent-soft, #eee7fc);
-  color: var(--im-accent-2, #5732bf);
-  border: 1px solid var(--im-accent-border, #d1bff3);
+  background: var(--im-tint);
+  color: var(--im-action-hover);
+  border: 1px solid var(--im-tint-border);
   white-space: nowrap;
 }
 

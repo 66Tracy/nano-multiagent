@@ -684,7 +684,7 @@ export function ModelServicesPanel({ node, initialAdd = false, proxyContainer, f
               <Link
                 to={`/settings/nodes?node=${encodeURIComponent(node.node_id)}`}
                 data-testid="models-guardrail-node-link"
-                style={{ fontWeight: 600, color: 'var(--im-accent, #2e6b4f)', textDecoration: 'underline', textUnderlineOffset: 2 }}
+                style={{ fontWeight: 600, color: 'var(--im-action)', textDecoration: 'underline', textUnderlineOffset: 2 }}
               >
                 {text('去节点详情调整 →', 'Adjust in Node settings →')}
               </Link>

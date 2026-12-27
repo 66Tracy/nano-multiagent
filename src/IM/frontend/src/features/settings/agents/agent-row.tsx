@@ -80,10 +80,10 @@ export function AgentRow({ agent, nodes, nodesPending = false, team = false, sta
       }`}
       style={{
         background: isActive
-          ? "var(--im-accent-soft)"
+          ? "var(--im-tint)"
           : undefined,
         outlineColor: isActive
-          ? "var(--im-accent-border)"
+          ? "var(--im-tint-border)"
           : "transparent",
         cursor: "pointer",
       }}

@@ -64,8 +64,8 @@
 }
 
 .im-settings-nav-item.is-active {
-  background: color-mix(in srgb, var(--im-accent, #6b43d8) 10%, transparent);
-  color: var(--im-accent, #6b43d8);
+  background: color-mix(in srgb, var(--im-action) 10%, transparent);
+  color: var(--im-action);
   font-weight: 600;
 }
 
@@ -183,8 +183,8 @@
   margin-bottom: 18px;
   padding: 13px 16px;
   border-radius: 14px;
-  border: 1px solid color-mix(in srgb, var(--im-accent, #6b43d8) 14%, var(--im-border));
-  background: color-mix(in srgb, var(--im-accent, #6b43d8) 4%, var(--im-surface-subtle, #f8f8fb));
+  border: 1px solid color-mix(in srgb, var(--im-action) 14%, var(--im-border));
+  background: color-mix(in srgb, var(--im-action) 4%, var(--im-surface-subtle, #f8f8fb));
   font-size: 13.5px;
   color: var(--im-text);
 }
@@ -203,7 +203,7 @@
   width: 28px;
   height: 28px;
   border-radius: 8px;
-  background: color-mix(in srgb, var(--im-accent, #6b43d8) 10%, #ffffff);
-  color: var(--im-accent, #6b43d8);
+  background: color-mix(in srgb, var(--im-action) 10%, #ffffff);
+  color: var(--im-action);
   flex-shrink: 0;
 }

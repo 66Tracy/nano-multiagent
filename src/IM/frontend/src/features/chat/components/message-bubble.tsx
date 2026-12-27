@@ -126,7 +126,7 @@ export function MessageReceipt({ receipts: cached, load }: {
     }}>
       <Dialog.Trigger asChild>
         <button ref={trigger} type="button"
-          className={`inline-flex h-5 w-5 shrink-0 items-center justify-center rounded focus-visible:outline-2 focus-visible:outline-offset-1 ${status === "read" ? "text-[var(--im-accent)]" : "text-[var(--im-text-muted)]"}`}
+          className={`inline-flex h-5 w-5 shrink-0 items-center justify-center rounded focus-visible:outline-2 focus-visible:outline-offset-1 ${status === "read" ? "text-[var(--im-action)]" : "text-[var(--im-text-muted)]"}`}
           aria-label={label}>
           <Icon size={14} strokeWidth={1.8} aria-hidden="true" />
         </button>
@@ -140,7 +140,7 @@ export function MessageReceipt({ receipts: cached, load }: {
           {receipts.map(receipt => {
             const Mark = receipt.status === "sent" ? Check : CheckCheck;
             const tint = receipt.status === "read"
-              ? "bg-[var(--im-accent-soft)] text-[var(--im-accent-2)]"
+              ? "bg-[var(--im-tint)] text-[var(--im-action-hover)]"
               : "bg-[var(--im-surface-2)] text-[var(--im-text-muted)]";
             return (
               <span key={receipt.recipient_id} className="flex min-h-8 items-center gap-2">

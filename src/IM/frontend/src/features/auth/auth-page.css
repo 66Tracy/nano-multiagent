@@ -13,23 +13,23 @@
 .crew-account .im-auth-label-row { font-size: 13px; font-weight: 500; }
 .crew-account .im-auth-field input { min-height: 44px; padding: 10px 14px; border: 1px solid #d6cbe3; border-radius: 8px; background: #fff; font-size: 14.5px; line-height: 1.45; }
 .crew-account .im-auth-field input:hover:not(:disabled) { border-color: #9b82bd; }
-.crew-account .im-auth-field input:focus-visible { border-color: #6b43d8; box-shadow: 0 0 0 3px #6b43d81a; }
+.crew-account .im-auth-field input:focus-visible { border-color: var(--im-action); box-shadow: 0 0 0 3px #6b43d81a; }
 .crew-account .im-auth-field input[aria-invalid='true'] { border-color: var(--im-danger); }
 .crew-account .im-auth-field input:disabled { background: #f4f0fa; }
 .crew-account .im-auth-password-input { padding-right: 48px !important; }
 .crew-account .im-auth-password-toggle { width: 40px; height: 40px; right: 3px; }
 .crew-account .im-auth-hint { font-size: 12px; line-height: 1.5; }
-.crew-account .im-auth-submit { min-height: 44px; margin-top: 2px; background: #302049; color: white; border-radius: 8px; font-size: 14px; font-weight: 500; }
-.crew-account .im-auth-submit:hover:not(:disabled) { background: #482d6d; }
-.crew-account .im-auth-submit:focus-visible { outline: 3px solid #6b43d8; outline-offset: 4px; }
+.crew-account .im-auth-submit { min-height: 44px; margin-top: 2px; background: var(--im-action); color: white; border-radius: 8px; font-size: 14px; font-weight: 500; }
+.crew-account .im-auth-submit:hover:not(:disabled) { background: var(--im-action-hover); }
+.crew-account .im-auth-submit:focus-visible { outline: 3px solid var(--im-focus); outline-offset: 4px; }
 .crew-account .im-auth-footer { margin-top: 20px; font-size: 13px; line-height: 1.65; flex-wrap: wrap; }
-.crew-account .im-auth-link { color: #6b43d8; font-weight: 500; }
+.crew-account .im-auth-link { color: var(--im-action); font-weight: 500; }
 .crew-account .im-auth-link:hover { text-decoration: underline; text-underline-offset: 4px; }
 .crew-account-story { padding: 36px 40px 26px; background: #fff; display: flex; flex-direction: column; min-width: 0; }
 .crew-account-story h2 { font-size: 34px; line-height: 1.25; letter-spacing: -1.4px; font-weight: 550; white-space: pre-line; margin: 0 0 12px; }
 .crew-account-story-intro { font-size: 13.5px; line-height: 1.7; color: #756286; margin: 0; max-width: 350px; }
 .crew-account-illustration { position: relative; margin: auto 0; padding: 20px 3px 16px; }
-.crew-account-note { position: relative; z-index: 2; display: flex; align-items: flex-start; gap: 12px; padding: 14px 18px; margin-right: 32px; background: white; border-radius: 12px 12px 12px 3px; box-shadow: 0 12px 25px -20px #38265070; transform: rotate(-3deg); }
+.crew-account-note { position: relative; z-index: 2; display: flex; align-items: flex-start; gap: 12px; padding: 14px 18px; margin-right: 32px; background: white; border-radius: 12px 12px 12px 3px; box-shadow: 0 12px 25px -20px #38265070; }
 .crew-account-human { display: grid; place-items: center; width: 30px; height: 30px; flex: none; background: #f1e4ce; color: #866941; border-radius: 50%; font-size: 11px; }
 .crew-account-note p { font-size: 13px; line-height: 1.65; margin: 2px 0 0; }
 .crew-account-connection { position: relative; display: flex; justify-content: space-around; width: 80%; height: 28px; margin: 0 auto; }
@@ -38,14 +38,14 @@
 .crew-account-connection > span:nth-child(2) { height: 28px; margin-top: 0; }
 .crew-account-crew { display: flex; justify-content: space-around; width: 80%; margin: 0 auto; position: relative; z-index: 2; }
 .crew-account-crew > div { text-align: center; flex: 1; }
-.crew-account-crew div > span { display: inline-flex; align-items: center; justify-content: center; width: 40px; height: 40px; border-radius: 11px; color: #6b43d8; background: #f6f2fd; border: 1px solid #d6c7e9; }
+.crew-account-crew div > span { display: inline-flex; align-items: center; justify-content: center; width: 40px; height: 40px; border-radius: 11px; color: var(--im-action); background: #f6f2fd; border: 1px solid #d6c7e9; }
 .crew-account-crew .is-specialist { color: #84679f; background: #f1eaf7; }
 .crew-account-crew .is-quality { color: #43816d; background: #e5f1ec; border-color: #c9dfd4; }
 .crew-account-crew svg { width: 20px; height: 20px; }
 .crew-account-crew small { display: block; font-size: 10px; color: #756286; margin-top: 6px; }
-.crew-account-result { position: relative; z-index: 1; margin: 16px 0 0 32px; padding: 16px 18px; background: white; border: 1px solid #d9cce8; border-radius: 10px; box-shadow: 7px 7px 0 #d5c5e9; transform: rotate(2deg); }
+.crew-account-result { position: relative; z-index: 1; margin: 16px 0 0 32px; padding: 16px 18px; background: white; border: 1px solid #d9cce8; border-radius: 10px; box-shadow: 0 1px 2px rgb(20 18 26 / 0.06); }
 .crew-account-result > div { display: flex; align-items: center; gap: 10px; }
-.crew-account-result div > span { display: grid; place-items: center; width: 30px; height: 34px; color: #6b43d8; background: #f3edfc; border-radius: 4px; }
+.crew-account-result div > span { display: grid; place-items: center; width: 30px; height: 34px; color: var(--im-action); background: #f3edfc; border-radius: 4px; }
 .crew-account-result svg { width: 16px; height: 16px; }
 .crew-account-result div > svg { margin-left: auto; color: #43816d; }
 .crew-account-result strong { font-size: 12px; font-weight: 550; }
@@ -57,25 +57,25 @@
 .im-auth-oauth-group { display: grid; gap: 14px; margin-bottom: 16px; }
 .im-auth-oauth-row { display: grid; gap: 10px; }
 .im-auth-oauth-row--grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-.im-auth-oauth-btn { display: inline-flex; align-items: center; justify-content: center; gap: 9px; min-height: 44px; width: 100%; padding: 9px 14px; border: 1px solid #d6cbe3; border-radius: 8px; background: #fff; color: #302049; font-size: 14px; font-weight: 500; cursor: pointer; white-space: nowrap; transition: background-color 140ms ease, border-color 140ms ease; }
+.im-auth-oauth-btn { display: inline-flex; align-items: center; justify-content: center; gap: 9px; min-height: 44px; width: 100%; padding: 9px 14px; border: 1px solid #d6cbe3; border-radius: 8px; background: #fff; color: var(--im-text); font-size: 14px; font-weight: 500; cursor: pointer; white-space: nowrap; transition: background-color 140ms ease, border-color 140ms ease; }
 .im-auth-oauth-btn:hover:not(:disabled) { background: #f8f5fd; border-color: #9b82bd; }
 .im-auth-oauth-btn:disabled { opacity: 0.6; cursor: not-allowed; }
 .im-auth-divider { display: flex; align-items: center; gap: 12px; color: #867294; font-size: 12px; }
 .im-auth-divider::before, .im-auth-divider::after { content: ''; flex: 1; height: 1px; background: #e4dbf0; }
 .im-auth-forgot-link { font-size: 13px; font-weight: 500; }
-.im-auth-inline-email { font-weight: 550; color: #302049; word-break: break-word; }
-.im-auth-inline-link { display: inline; border: 0; padding: 0; background: transparent; color: #6b43d8; font: inherit; font-weight: 500; cursor: pointer; }
+.im-auth-inline-email { font-weight: 550; color: var(--im-text); word-break: break-word; }
+.im-auth-inline-link { display: inline; border: 0; padding: 0; background: transparent; color: var(--im-action); font: inherit; font-weight: 500; cursor: pointer; }
 .im-auth-inline-link:hover:not(:disabled) { text-decoration: underline; text-underline-offset: 4px; }
 .im-auth-inline-link:disabled { opacity: 0.6; cursor: default; }
-.im-auth-resend-link { border: 0; padding: 0; background: transparent; color: #6b43d8; font-size: 12.5px; font-weight: 500; cursor: pointer; }
+.im-auth-resend-link { border: 0; padding: 0; background: transparent; color: var(--im-action); font-size: 12.5px; font-weight: 500; cursor: pointer; }
 .im-auth-resend-link:hover:not(:disabled) { text-decoration: underline; text-underline-offset: 4px; }
 .im-auth-resend-link:disabled { color: #867294; cursor: default; }
 .im-auth-email-row { display: grid; grid-template-columns: 1fr auto; gap: 10px; align-items: end; }
-.im-auth-code-btn { min-height: 44px; padding: 0 16px; border: 1px solid #d6cbe3; border-radius: 8px; background: #f8f5fd; color: #302049; font-size: 13px; font-weight: 500; white-space: nowrap; cursor: pointer; }
+.im-auth-code-btn { min-height: 44px; padding: 0 16px; border: 1px solid #d6cbe3; border-radius: 8px; background: #f8f5fd; color: var(--im-text); font-size: 13px; font-weight: 500; white-space: nowrap; cursor: pointer; }
 .im-auth-code-btn:hover:not(:disabled) { background: #efe8fb; border-color: #9b82bd; }
 .im-auth-code-btn:disabled { opacity: 0.6; cursor: not-allowed; }
 .im-auth-status { margin: 0; padding: 10px 14px; border-radius: 8px; background: #eef7f3; color: #2b644f; font-size: 13px; line-height: 1.5; }
-.im-auth-admin-notice { margin: 0 0 18px; padding: 14px 16px; border-radius: 10px; background: #f6f2fd; border: 1px solid #dfd4ef; color: #302049; font-size: 13.5px; line-height: 1.65; }
+.im-auth-admin-notice { margin: 0 0 18px; padding: 14px 16px; border-radius: 10px; background: #f6f2fd; border: 1px solid #dfd4ef; color: var(--im-text); font-size: 13.5px; line-height: 1.65; }
 .im-auth-submit-link { display: inline-flex; align-items: center; justify-content: center; text-decoration: none; }
 .crew-account .im-auth-footer .desktop-server-bar {
   flex-basis: 100%;
@@ -88,8 +88,8 @@
 }
 .crew-account .im-auth-footer .desktop-server-bar code { color: var(--im-text-muted); }
 .im-auth-config-retry { display: grid; gap: 10px; margin-bottom: 14px; }
-.im-auth-inline-btn { justify-self: start; padding: 6px 14px; border: 1px solid #d6cbe3; border-radius: 8px; background: #fff; color: #302049; font-size: 13px; font-weight: 500; cursor: pointer; }
-.crew-account .im-auth-link:focus-visible, .crew-account .im-auth-password-toggle:focus-visible, .crew-account .im-auth-resend-link:focus-visible, .crew-account .im-auth-inline-link:focus-visible { outline: 3px solid #6b43d8; outline-offset: 3px; border-radius: 4px; }
+.im-auth-inline-btn { justify-self: start; padding: 6px 14px; border: 1px solid #d6cbe3; border-radius: 8px; background: #fff; color: var(--im-text); font-size: 13px; font-weight: 500; cursor: pointer; }
+.crew-account .im-auth-link:focus-visible, .crew-account .im-auth-password-toggle:focus-visible, .crew-account .im-auth-resend-link:focus-visible, .crew-account .im-auth-inline-link:focus-visible { outline: 3px solid var(--im-focus); outline-offset: 3px; border-radius: 4px; }
 @media (max-width: 1050px) {
   .crew-account-main { width: calc(100% - 48px); }
   .crew-account-story { padding: 38px 30px 28px; }

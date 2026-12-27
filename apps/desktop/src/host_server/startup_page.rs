@@ -71,7 +71,7 @@ pub(super) fn render_seed_preparation_html(state: &HostSharedState) -> String {
   * { box-sizing: border-box; }
   html, body {
     margin: 0; width: 100%; height: 100%; overflow: auto;
-    background: #F6F5FA; color: #241C35;
+    background: #F6F5FA; color: #1F1D24;
     font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Segoe UI", sans-serif;
     display: flex; align-items: center; justify-content: center; padding: 20px;
   }
@@ -89,16 +89,16 @@ pub(super) fn render_seed_preparation_html(state: &HostSharedState) -> String {
     display: grid; place-items: center; flex-shrink: 0;
   }
   .mark svg { width: 26px; height: 26px; }
-  .brand-name { font-size: 16px; font-weight: 700; color: #6B43D8; letter-spacing: -0.2px; }
+  .brand-name { font-size: 16px; font-weight: 700; color: #1F1D24; letter-spacing: -0.2px; }
   h1 { margin: 0 0 8px; font-size: 21px; font-weight: 700; line-height: 1.3; }
   p { margin: 0; font-size: 13.5px; line-height: 1.55; color: #655D77; }
   .bar-track {
     margin-top: 22px; height: 7px; border-radius: 999px;
-    background: #EEEAF8; overflow: hidden; position: relative;
+    background: #F1EDFB; overflow: hidden; position: relative;
   }
   .bar-fill {
     position: absolute; inset: 0 auto 0 0; width: 42%; border-radius: 999px;
-    background: linear-gradient(90deg, #6B43D8, #8D68F0);
+    background: linear-gradient(90deg, #DDD3F5, #FFD862);
     animation: slide 1.35s ease-in-out infinite;
   }
   @keyframes slide {
@@ -127,14 +127,14 @@ pub(super) fn render_seed_preparation_html(state: &HostSharedState) -> String {
   .actions { display: none; margin-top: 16px; gap: 10px; flex-wrap: wrap; }
   button {
     border: 0; border-radius: 10px; padding: 9px 16px; font-size: 13px; font-weight: 600;
-    background: #6B43D8; color: #FFFFFF; cursor: pointer;
+    background: #1F1D24; color: #FFFFFF; cursor: pointer;
   }
-  button:hover { background: #5B35C5; }
+  button:hover { background: #3A3741; }
   button:disabled { opacity: 0.6; cursor: default; }
   .btn-secondary {
-    background: #F3EFFC; color: #5433B5; border: 1px solid rgba(107, 67, 216, 0.2);
+    background: #FFFFFF; color: #1F1D24; border: 1px solid rgba(31, 29, 36, 0.16);
   }
-  .btn-secondary:hover { background: #EAE3FA; }
+  .btn-secondary:hover { background: #F1EDFB; }
   .team-divider {
     margin-top: 22px; padding-top: 16px;
     border-top: 1px solid rgba(36, 28, 53, 0.08);
@@ -148,13 +148,13 @@ pub(super) fn render_seed_preparation_html(state: &HostSharedState) -> String {
   .team-input-row { display: flex; gap: 8px; }
   .team-input-row input {
     flex: 1; min-width: 0; height: 36px; border-radius: 10px;
-    border: 1px solid rgba(36, 28, 53, 0.16); padding: 0 12px; font-size: 13px; color: #241C35;
+    border: 1px solid rgba(36, 28, 53, 0.16); padding: 0 12px; font-size: 13px; color: #1F1D24;
   }
-  .team-input-row input:focus { outline: 2px solid rgba(107, 67, 216, 0.35); border-color: #6B43D8; }
+  .team-input-row input:focus { outline: 3px solid rgba(185, 169, 238, 0.35); border-color: #B9A9EE; }
   .team-err { display: none; margin-top: 8px; font-size: 12px; color: #B91C1C; }
   .dl-overlay {
     display: none; position: fixed; inset: 0; z-index: 40;
-    background: rgba(24, 18, 38, 0.48); backdrop-filter: blur(2px);
+    background: rgba(20, 18, 26, 0.48); backdrop-filter: blur(2px);
     align-items: center; justify-content: center; padding: 20px;
   }
   .dl-overlay.open { display: flex; }
@@ -165,11 +165,11 @@ pub(super) fn render_seed_preparation_html(state: &HostSharedState) -> String {
   }
   .dl-chip {
     display: inline-block; padding: 3px 10px; border-radius: 999px;
-    font-size: 11.5px; font-weight: 600; background: #F3EFFC; color: #5B35C5;
+    font-size: 11.5px; font-weight: 600; background: #F1EDFB; color: #1F1D24;
     margin-bottom: 10px;
   }
   .dl-chip.warn { background: #FEF3C7; color: #92400E; }
-  .dl-card h2 { margin: 0 0 8px; font-size: 18px; font-weight: 700; color: #241C35; }
+  .dl-card h2 { margin: 0 0 8px; font-size: 18px; font-weight: 700; color: #1F1D24; }
   .dl-compare {
     margin-top: 14px; padding: 12px 14px; border-radius: 12px;
     background: #F8F7FC; border: 1px solid rgba(36, 28, 53, 0.08);
@@ -178,7 +178,7 @@ pub(super) fn render_seed_preparation_html(state: &HostSharedState) -> String {
   .dl-compare-row span { display: block; font-size: 11.5px; color: #655D77; margin-bottom: 2px; }
   .dl-compare-row code {
     display: block; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-    font-size: 12.5px; color: #241C35; overflow-wrap: anywhere;
+    font-size: 12.5px; color: #1F1D24; overflow-wrap: anywhere;
   }
   .dl-http-warn {
     display: none; margin-top: 12px; padding: 10px 12px; border-radius: 10px;

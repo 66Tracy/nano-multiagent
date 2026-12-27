@@ -515,7 +515,7 @@ export function AgentCreatePage() {
         {!isMobile && <AgentsRailDesktop isCreatePage />}
         <div className="im-agent-panel im-agent-settings im-create-state">
           <section className="grid w-full max-w-lg gap-4">
-            <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="var(--im-accent)"
+            <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="var(--im-action)"
               strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
               <rect x="3" y="4" width="18" height="13" rx="2" /><path d="M8 21h8m-4-4v4" />
             </svg>

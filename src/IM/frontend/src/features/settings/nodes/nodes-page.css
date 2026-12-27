@@ -5,8 +5,8 @@
   --node-ink: var(--im-text);
   --node-muted: var(--im-text-muted);
   --node-line: var(--im-border);
-  --node-accent: var(--im-accent);
-  --node-soft: var(--im-accent-soft);
+  --node-accent: var(--im-action);
+  --node-soft: var(--im-tint);
   color: var(--node-ink);
   font-size: 14px;
 }
@@ -161,8 +161,8 @@
 
 .nodes-btn.primary:hover:not(:disabled),
 .node-button.primary:hover:not(:disabled) {
-  background: var(--im-accent-2);
-  border-color: var(--im-accent-2);
+  background: var(--im-action-hover);
+  border-color: var(--im-action-hover);
 }
 
 .nodes-btn.ghost {
@@ -1346,7 +1346,7 @@
 .node-modal-overlay {
   position: fixed;
   inset: 0;
-  background: rgba(34, 24, 54, 0.36);
+  background: rgb(20 18 26 / 0.36);
   backdrop-filter: blur(2px);
   z-index: 80;
 }

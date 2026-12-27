@@ -482,7 +482,7 @@ export function AgentEventSourcesPanel({
             </h3>
             <button
               type="button"
-              className="text-[13px] font-medium text-[var(--im-accent)] hover:underline"
+              className="text-[13px] font-medium text-[var(--im-action)] hover:underline"
               onClick={() => setModal(null)}
             >
               {t("agents.eventSources.actions.close")}
@@ -506,7 +506,7 @@ export function AgentEventSourcesPanel({
                     data-testid={`event-source-type-${type}`}
                     className={`rounded-xl border p-3 text-left transition ${
                       selected
-                        ? "border-[var(--im-accent)] bg-purple-50/60"
+                        ? "border-[var(--im-action)] bg-purple-50/60"
                         : "border-slate-200 bg-white hover:border-slate-300"
                     }`}
                     onClick={() => {
@@ -767,7 +767,7 @@ export function AgentEventSourcesPanel({
                   setModalError(null);
                   saveMutation.mutate(modal);
                 }}
-                className="rounded-lg bg-[var(--im-accent)] px-4 py-2 text-[13px] font-medium text-white transition hover:opacity-95 disabled:opacity-50"
+                className="rounded-lg bg-[var(--im-action)] px-4 py-2 text-[13px] font-medium text-white transition hover:opacity-95 disabled:opacity-50"
               >
                 {saveMutation.isPending
                   ? t("agents.eventSources.actions.saving")
@@ -847,7 +847,7 @@ export function AgentEventSourcesPanel({
           </button>
           <button
             type="button"
-            className="rounded-lg bg-[var(--im-accent)] px-3.5 py-2 text-[13px] font-medium text-white transition hover:opacity-95 disabled:cursor-not-allowed disabled:opacity-50"
+            className="rounded-lg bg-[var(--im-action)] px-3.5 py-2 text-[13px] font-medium text-white transition hover:opacity-95 disabled:cursor-not-allowed disabled:opacity-50"
             disabled={writesDisabled}
             onClick={() => {
               setModalError(null);
@@ -1011,7 +1011,7 @@ export function AgentEventSourcesPanel({
                             {source.webhook_endpoint ? (
                               <button
                                 type="button"
-                                className="text-[11px] font-medium text-[var(--im-accent)] hover:underline"
+                                className="text-[11px] font-medium text-[var(--im-action)] hover:underline"
                                 onClick={async () => {
                                   if (await copyText(source.webhook_endpoint!)) {
                                     setCopiedId(source.source_id);
@@ -1127,7 +1127,7 @@ export function AgentEventSourcesPanel({
                         {needsGmailAuth ? (
                           <button
                             type="button"
-                            className="rounded-md bg-[var(--im-accent)] px-2.5 py-1 text-[12px] font-medium text-white disabled:opacity-50"
+                            className="rounded-md bg-[var(--im-action)] px-2.5 py-1 text-[12px] font-medium text-white disabled:opacity-50"
                             disabled={writesDisabled || reauthMutation.isPending}
                             onClick={() => reauthMutation.mutate(source.source_id)}
                           >

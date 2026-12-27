@@ -84,7 +84,7 @@
   font-size: 12px;
   font-weight: 600;
   line-height: 1.4;
-  color: var(--im-accent, #6b43d8);
+  color: var(--im-action);
   cursor: pointer;
   white-space: nowrap;
 }

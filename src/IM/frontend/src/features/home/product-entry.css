@@ -7,9 +7,10 @@
   --im-text: var(--home-ink);
   --im-text-muted: var(--home-muted);
   --im-topbar-fg: var(--home-ink);
-  --im-accent: var(--home-green);
-  --im-accent-2: #5732bf;
-  --im-accent-soft: #e6ddf8;
+  /* Public site keeps its brand-purple actions (spec non-goal); scope the role tokens. */
+  --im-action: var(--home-green);
+  --im-action-hover: #5732bf;
+  --im-tint: #e6ddf8;
   --im-border: var(--home-line);
   --im-border-strong: #c7b9dc;
   --im-surface-2: #f4f0fa;

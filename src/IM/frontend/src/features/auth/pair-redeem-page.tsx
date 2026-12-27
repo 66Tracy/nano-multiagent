@@ -180,12 +180,12 @@ export function PairRedeemPage() {
             style={{
               padding: "20px 16px",
               borderRadius: 14,
-              border: "1.5px solid rgba(91, 77, 245, 0.25)",
-              background: "rgba(91, 77, 245, 0.05)",
+              border: "1px solid var(--im-tint-border)",
+              background: "var(--im-tint)",
               textAlign: "center",
               fontSize: 14,
               fontWeight: 600,
-              color: "#3b30a8",
+              color: "var(--im-text)",
             }}
           >
             {status === "binding_node"

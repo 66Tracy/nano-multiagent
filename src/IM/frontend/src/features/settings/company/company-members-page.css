@@ -22,11 +22,11 @@
   margin-bottom: 12px;
 }
 .company-page-back:hover {
-  color: var(--im-accent-2);
+  color: var(--im-action-hover);
   text-decoration: underline;
 }
 .company-page-back:focus-visible {
-  outline: 2px solid var(--im-accent);
+  outline: 2px solid var(--im-action);
   outline-offset: 3px;
 }
 
@@ -36,7 +36,7 @@
 .company-refresh { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 34px; height: 34px; border: 1px solid var(--im-border); border-radius: 10px; background: var(--im-surface); color: var(--im-text-muted); cursor: pointer; transition: background 150ms, color 150ms; }
 .company-refresh:hover { background: var(--im-hover); color: var(--im-text); }
 .company-refresh:disabled, .company-action:disabled { opacity: 0.5; cursor: default; }
-.company-refresh:focus-visible, .company-action:focus-visible { outline: 2px solid var(--im-accent); outline-offset: 3px; }
+.company-refresh:focus-visible, .company-action:focus-visible { outline: 2px solid var(--im-action); outline-offset: 3px; }
 .company-directory { overflow: hidden; background: var(--im-surface); border: 1px solid var(--im-border); border-radius: 16px; box-shadow: 0 2px 4px rgb(30 50 60 / 0.02); }
 
 /* Header and rows share column geometry; identity labels align after the avatar. */
@@ -63,8 +63,8 @@
 .company-action { border: 0; border-radius: 8px; padding: 7px 12px; font-size: 12px; line-height: 18px; font-weight: 500; white-space: nowrap; cursor: pointer; transition: background 150ms, color 150ms; }
 .company-action--suspend { background: transparent; color: var(--im-text-muted); }
 .company-action--suspend:hover { background: #fff1f1; color: var(--im-danger); }
-.company-action--approve { background: var(--im-accent-soft); color: var(--im-accent); }
-.company-action--approve:hover { background: var(--im-accent-border); }
+.company-action--approve { background: var(--im-tint); color: var(--im-action); }
+.company-action--approve:hover { background: var(--im-tint-border); }
 
 /* ── Invite Teammates Hero Card ── */
 .company-invite-card {
@@ -102,7 +102,7 @@
   border-radius: 10px;
   background: #f4f1ff;
   border: 1px solid #e4ddfb;
-  color: var(--im-accent);
+  color: var(--im-action);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -170,7 +170,7 @@
   padding: 1px 7px;
   border-radius: 6px;
   background: #efeafd;
-  color: #4b32c3;
+  color: var(--im-action);
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   font-size: 11px;
   font-weight: 600;
@@ -199,7 +199,7 @@
   padding: 0 16px;
   border-radius: 10px;
   border: 1px solid transparent;
-  background: var(--im-accent);
+  background: var(--im-action);
   color: #ffffff;
   font-size: 13px;
   font-weight: 600;
@@ -244,7 +244,7 @@
 }
 
 .company-invite-link-btn:hover:not(:disabled) {
-  color: var(--im-accent);
+  color: var(--im-action);
 }
 
 .company-invite-custom-panel {
@@ -298,9 +298,9 @@
 
 .company-invite-pill.is-selected,
 .company-invite-pill[aria-pressed="true"] {
-  border-color: var(--im-accent);
-  background: var(--im-accent-soft);
-  color: var(--im-accent);
+  border-color: var(--im-action);
+  background: var(--im-tint);
+  color: var(--im-action);
   font-weight: 600;
 }
 
@@ -330,8 +330,8 @@
 }
 
 .company-invite-note-input:focus {
-  border-color: var(--im-accent);
-  box-shadow: 0 0 0 3px rgb(107 67 216 / 0.12);
+  border-color: var(--im-action);
+  box-shadow: 0 0 0 3px rgb(185 169 238 / 0.25);
 }
 
 .company-invite-secondary-btn {
