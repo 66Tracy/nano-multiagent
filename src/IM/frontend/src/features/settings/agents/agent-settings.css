@@ -16,7 +16,8 @@
 .im-settings-action { border: 1px solid var(--im-border); background: var(--im-surface); color: var(--im-text); cursor: pointer; }
 .im-settings-action:hover { background: var(--im-surface-2); }
 .im-settings-action:disabled { opacity: .45; cursor: not-allowed; }
-.im-agent-settings .im-settings-action-primary { background: var(--im-action); border-color: var(--im-action); color: white; }
+.im-agent-settings .im-settings-action-primary { background: var(--im-hero); border-color: var(--im-hero-border); color: var(--im-hero-fg); font-weight: 650; }
+.im-agent-settings .im-settings-action-primary:hover:not(:disabled) { background: var(--im-hero-hover); }
 .im-settings-save-state { color: var(--im-text-muted); font-size: 12px; align-self: center; }
 .im-settings-availability { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 16px; padding: 9px 28px; border-bottom: 1px solid var(--im-border); background: #fafbfc; font-size: 12px; color: var(--im-text-muted); }
 .im-settings-availability > p { margin: 0; }

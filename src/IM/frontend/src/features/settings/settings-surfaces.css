@@ -56,7 +56,8 @@
 .settings-card {
   background: var(--im-surface);
   border: 1px solid var(--im-border);
-  border-radius: 14px;
+  border-radius: 16px;
+  box-shadow: 0 6px 20px -16px rgb(48 32 73 / 0.12);
   margin-bottom: 20px;
 }
 .settings-section {

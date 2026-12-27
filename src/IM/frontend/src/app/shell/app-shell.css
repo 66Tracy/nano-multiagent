@@ -3,15 +3,16 @@
 .im-shell-main { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
 .im-shell-rail { width: 88px; flex-shrink: 0; display: flex; flex-direction: column; align-items: center; gap: 36px; padding: 24px 10px 16px; background: var(--im-tint-surface); border-right: 1px solid var(--im-border); z-index: 40; }
 .im-nano-brand { display: inline-flex; align-items: center; gap: 8px; font-weight: 700; }
-.im-shell-rail .im-shell-brand-link { display: grid; place-items: center; width: 48px; height: 48px; border-radius: 17px 17px 17px 5px; background: var(--im-butter); color: var(--im-brand); }
-.im-shell-rail .im-shell-brand svg { width: 32px; height: 32px; }
+.im-shell-rail .im-shell-brand-link { display: grid; place-items: center; width: 46px; height: 46px; border-radius: 15px 15px 15px 5px; background: var(--im-butter); border: 1px solid #efd062; color: var(--im-brand); box-shadow: 0 4px 10px -4px rgb(209 158 29 / 0.25); }
+.im-shell-rail .im-shell-brand svg { width: 30px; height: 30px; }
 .im-shell-rail .im-shell-brand span { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden; }
 .im-shell-tabs { display: flex; flex-direction: column; gap: 12px; width: 100%; flex: 1; }
 .im-shell-tabs a { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 7px; min-height: 66px; padding: 9px 2px; border-radius: 14px; color: var(--im-text-muted); font-size: 12px; font-weight: 600; line-height: 1.25; text-decoration: none; }
 .im-shell-tabs svg { width: 24px; height: 24px; }
 .im-shell-rail-icon-wrap { position: relative; display: inline-flex; align-items: center; justify-content: center; }
-.im-shell-tabs a:hover { background: var(--im-tint); }
-.im-shell-tabs a.active { background: var(--im-tint-strong); color: var(--im-text); }
+.im-shell-tabs a:hover { background: var(--im-tint); color: var(--im-text); }
+.im-shell-tabs a.active { background: var(--im-tint-strong); box-shadow: inset 0 0 0 1px var(--im-tint-border); color: var(--im-text); }
+.im-shell-tabs a.active svg { color: var(--im-action); }
 .im-shell-rail-invite { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; width: 64px; padding: 7px 4px; margin-bottom: -22px; border: 0; border-radius: 12px; background: transparent; color: var(--im-text-muted); font: inherit; font-size: 11.5px; font-weight: 600; cursor: pointer; }
 .im-shell-rail-invite:hover { background: var(--im-tint); color: var(--im-text); }
 .im-shell-rail-invite:focus-visible { outline: 2px solid var(--im-action); outline-offset: 3px; }

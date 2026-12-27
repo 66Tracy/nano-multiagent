@@ -198,18 +198,19 @@
   height: 38px;
   padding: 0 16px;
   border-radius: 10px;
-  border: 1px solid transparent;
-  background: var(--im-action);
-  color: #ffffff;
+  border: 1px solid var(--im-hero-border);
+  background: var(--im-hero);
+  color: var(--im-hero-fg);
   font-size: 13px;
-  font-weight: 600;
+  font-weight: 660;
   white-space: nowrap;
   cursor: pointer;
+  box-shadow: 0 3px 8px -3px rgb(217 164 24 / 0.28);
   transition: background 140ms ease, transform 120ms ease;
 }
 
 .company-invite-primary-btn:hover:not(:disabled) {
-  filter: brightness(0.95);
+  background: var(--im-hero-hover);
 }
 
 .company-invite-primary-btn:disabled {

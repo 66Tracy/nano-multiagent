@@ -1,45 +1,46 @@
 @import "tailwindcss";
 
-/* Crewden: neutral reading surfaces, butter warmth, light-lavender selection, ink actions. */
+/* Crewden: airy porcelain canvas, warm sunny butter primary CTAs, light-lavender surfaces/tints, muted-iris small controls. */
 :root {
   --im-viewport-height: 100vh;
-  --im-bg: #fff;
+  --im-bg: #fcfbfe;
   --im-surface: #ffffff;
-  --im-surface-2: #f6f6f6;
+  --im-surface-2: #f6f4fb;
   --im-topbar: var(--im-surface);
-  --im-topbar-fg: #29352f;
-  /* Ink action: regular primary buttons, on-state controls, tab underline, links. */
-  --im-action: #1f1d24;
-  --im-action-hover: #3a3741;
+  --im-topbar-fg: #241d31;
+  /* Muted iris control accent: links, switches, checkboxes, active icons, small badges (never large solid button blocks). */
+  --im-action: #625694;
+  --im-action-hover: #52477d;
   --im-action-fg: #ffffff;
-  /* Butter hero: the single most important forward action on a screen. */
-  --im-hero: #ffd862;
-  --im-hero-hover: #f7cb45;
-  --im-hero-fg: #2b2214;
-  --im-text: #30263e;
-  --im-text-muted: #6d6676;
-  --im-border: #e9e6ec;
-  --im-border-strong: #dad6e0;
+  /* Warm sunny butter: primary action buttons and forward CTAs across the product. */
+  --im-hero: #ffd966;
+  --im-hero-hover: #ffcf44;
+  --im-hero-border: #e8bf44;
+  --im-hero-fg: #231b2e;
+  --im-text: #241d31;
+  --im-text-muted: #726886;
+  --im-border: #ebe6f4;
+  --im-border-strong: #dcd4ec;
   --im-danger: #c44747;
   --im-warning: #aa6b1d;
-  --im-success: #20835d;
+  --im-success: #1b835b;
   --im-shadow: 0 8px 24px -12px rgb(48 32 73 / 0.12);
   --im-shadow-strong: 0 18px 48px -16px rgb(48 32 73 / 0.18);
 
   --im-sidebar: #ffffff;
-  --im-hover: #f5f5f5;
+  --im-hover: #f4f1fb;
   --im-surface-hover: var(--im-hover);
-  /* Light lavender tint: selection, light buttons, info tags, locked state. */
-  --im-tint: #f1edfb;
-  --im-tint-strong: #e6dff8;
-  --im-tint-border: #ddd3f5;
+  /* Light lavender tint: sidebars, selection pills, secondary tint buttons, info tags, locked state. */
+  --im-tint: #f1ecfc;
+  --im-tint-strong: #e7defa;
+  --im-tint-border: #d8cef3;
   --im-tint-fg: var(--im-text);
-  --im-tint-surface: #faf8fe;
-  --im-focus: #b9a9ee;
-  --im-text-sub: #6d6676;
+  --im-tint-surface: #f7f4fe;
+  --im-focus: #a996e8;
+  --im-text-sub: #726886;
   --im-overlay: rgb(26 43 54 / 0.24);
-  --im-success-soft: #e7f5ec;
-  --im-success-text: #286744;
+  --im-success-soft: #e8f7ef;
+  --im-success-text: #17734d;
   --im-user-bubble: #fff0b5;
   --im-user-bubble-text: #443424;
   /* Brand purple: only the brand-mark list (logo, welcome mascot). Never a control fill. */
@@ -50,8 +51,8 @@
 
   --im-font-sans: "Helvetica Neue", "PingFang SC", "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", ui-sans-serif, system-ui, -apple-system, sans-serif;
   --im-font-mono: ui-monospace, "SF Mono", Menlo, monospace;
-  --im-butter: #fff0b5;
-  --im-butter-soft: #fff6d8;
+  --im-butter: #ffe688;
+  --im-butter-soft: #fff8df;
   --im-butter-fg: #6b4e0e;
   --im-mint: #ddefe5;
 }
@@ -300,19 +301,20 @@ body {
   justify-content: center;
   gap: 0.5rem;
   margin-top: 0.125rem;
-  background: var(--im-action);
-  color: var(--im-action-fg);
-  border: 0;
-  border-radius: 0.5625rem;
+  background: var(--im-hero);
+  color: var(--im-hero-fg);
+  border: 1px solid var(--im-hero-border);
+  border-radius: 0.65rem;
   padding: 0.625rem 1rem;
   font: inherit;
   font-size: 14px;
-  font-weight: 600;
+  font-weight: 650;
   cursor: pointer;
+  box-shadow: 0 3px 10px -4px rgb(217 164 24 / 0.30);
 }
 
 .im-auth-submit:hover:not(:disabled) {
-  background: var(--im-action-hover);
+  background: var(--im-hero-hover);
 }
 
 .im-auth-submit:focus-visible {
@@ -440,8 +442,14 @@ body {
 }
 
 .im-btn-primary {
-  background: var(--im-action);
-  color: var(--im-action-fg);
+  background: var(--im-hero);
+  color: var(--im-hero-fg);
+  border: 1px solid var(--im-hero-border);
+  box-shadow: 0 2px 8px -4px rgb(217 164 24 / 0.28);
+}
+
+.im-btn-primary:hover:not(:disabled) {
+  background: var(--im-hero-hover);
 }
 
 .im-btn:disabled {
@@ -1080,9 +1088,13 @@ body {
 }
 
 .chat-sidebar-action--primary {
-  background: var(--im-action);
-  border-color: var(--im-action);
-  color: var(--im-action-fg);
+  background: var(--im-hero);
+  border-color: var(--im-hero-border);
+  color: var(--im-hero-fg);
+}
+
+.chat-sidebar-action--primary:hover:not(:disabled) {
+  background: var(--im-hero-hover);
 }
 
 .chat-sidebar-action:disabled {
@@ -2331,9 +2343,9 @@ body {
 }
 
 .chat-pane-composer-send {
-  background: var(--im-action);
-  color: var(--im-action-fg);
-  border: 0;
+  background: var(--im-hero);
+  color: var(--im-hero-fg);
+  border: 1px solid var(--im-hero-border);
   border-radius: 50%;
   width: 32px;
   height: 32px;
@@ -2349,7 +2361,7 @@ body {
 }
 
 .chat-pane-composer-send:not(:disabled):hover {
-  background: color-mix(in srgb, var(--im-action), black 12%);
+  background: var(--im-hero-hover);
 }
 
 .chat-pane-composer-send:focus-visible {
@@ -4756,15 +4768,19 @@ a.im-md-link--in-app:hover {
 }
 
 .chat-modal-btn-primary {
-  background: var(--im-action);
-  color: var(--im-action-fg);
-  border: 0;
+  background: var(--im-hero);
+  color: var(--im-hero-fg);
+  border: 1px solid var(--im-hero-border);
   border-radius: 0.5rem;
   padding: 0.45rem 0.85rem;
   font: inherit;
   font-weight: 700;
   font-size: 0.875rem;
   cursor: pointer;
+}
+
+.chat-modal-btn-primary:hover:not(:disabled) {
+  background: var(--im-hero-hover);
 }
 
 .chat-modal-btn-primary:disabled {
@@ -6749,11 +6765,11 @@ a.im-md-link--in-app:hover {
   cursor: not-allowed;
 }
 
-/* Primary (allow_once) — accent solid fill */
+/* Primary (allow_once) — warm butter primary fill */
 .chat-permission-btn--primary {
-  background: var(--im-action);
-  color: var(--im-action-fg);
-  border-color: var(--im-action);
+  background: var(--im-hero);
+  color: var(--im-hero-fg);
+  border-color: var(--im-hero-border);
 }
 
 /* Danger (deny) — danger-tinted border + bg */
@@ -8610,9 +8626,9 @@ a.chat-ref-card--available:hover {
 }
 
 .chat-forward-submit {
-  border: 0;
-  background: var(--im-action);
-  color: #fff;
+  border: 1px solid var(--im-hero-border);
+  background: var(--im-hero);
+  color: var(--im-hero-fg);
 }
 
 .chat-forward-submit:disabled {

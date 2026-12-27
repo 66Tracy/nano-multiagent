@@ -677,14 +677,15 @@ export function ModelServicesPanel({ node, initialAdd = false, proxyContainer, f
       {heading && !!data?.services.length && !offline && <p className="model-list-hint">
         {data.guardrail?.enabled
           ? <>
-              {text(
-                `AI 安全把关已开启（当前审核模型：${data.guardrail.model_display_name || data.guardrail.model || ''}）；`,
-                `AI safety review is on (${data.guardrail.model_display_name || data.guardrail.model || ''}). `,
-              )}
+              <span>
+                {text(
+                  `AI 安全把关已开启（当前审核模型：${data.guardrail.model_display_name || data.guardrail.model || ''}）`,
+                  `AI safety review is on (${data.guardrail.model_display_name || data.guardrail.model || ''})`,
+                )}
+              </span>
               <Link
                 to={`/settings/nodes?node=${encodeURIComponent(node.node_id)}`}
                 data-testid="models-guardrail-node-link"
-                style={{ fontWeight: 600, color: 'var(--im-action)', textDecoration: 'underline', textUnderlineOffset: 2 }}
               >
                 {text('去节点详情调整 →', 'Adjust in Node settings →')}
               </Link>

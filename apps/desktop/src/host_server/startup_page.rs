@@ -71,34 +71,38 @@ pub(super) fn render_seed_preparation_html(state: &HostSharedState) -> String {
   * { box-sizing: border-box; }
   html, body {
     margin: 0; width: 100%; height: 100%; overflow: auto;
-    background: #F6F5FA; color: #1F1D24;
+    background-color: #FCFBFE;
+    background-image:
+      radial-gradient(ellipse 50% 46% at 16% 14%, rgba(255, 226, 128, 0.24), transparent 72%),
+      radial-gradient(ellipse 54% 50% at 86% 86%, rgba(214, 199, 252, 0.28), transparent 72%);
+    color: #241D31;
     font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Segoe UI", sans-serif;
     display: flex; align-items: center; justify-content: center; padding: 20px;
   }
   .card {
     width: min(472px, 100%);
     background: #FFFFFF;
-    border: 1px solid rgba(36, 28, 53, 0.08);
+    border: 1px solid #EBE6F4;
     border-radius: 22px;
     padding: 30px 28px 26px;
-    box-shadow: 0 18px 44px -18px rgba(36, 28, 53, 0.14);
+    box-shadow: 0 22px 54px -22px rgba(48, 32, 73, 0.16);
   }
   .brand { display: flex; align-items: center; gap: 12px; margin-bottom: 20px; }
   .mark {
-    width: 44px; height: 44px; border-radius: 14px; background: #FFF0B5;
+    width: 44px; height: 44px; border-radius: 14px; background: #FFE688; border: 1px solid #EFD062;
     display: grid; place-items: center; flex-shrink: 0;
   }
   .mark svg { width: 26px; height: 26px; }
-  .brand-name { font-size: 16px; font-weight: 700; color: #1F1D24; letter-spacing: -0.2px; }
+  .brand-name { font-size: 16px; font-weight: 700; color: #241D31; letter-spacing: -0.2px; }
   h1 { margin: 0 0 8px; font-size: 21px; font-weight: 700; line-height: 1.3; }
-  p { margin: 0; font-size: 13.5px; line-height: 1.55; color: #655D77; }
+  p { margin: 0; font-size: 13.5px; line-height: 1.55; color: #726886; }
   .bar-track {
     margin-top: 22px; height: 7px; border-radius: 999px;
-    background: #F1EDFB; overflow: hidden; position: relative;
+    background: #F1ECFC; overflow: hidden; position: relative;
   }
   .bar-fill {
     position: absolute; inset: 0 auto 0 0; width: 42%; border-radius: 999px;
-    background: linear-gradient(90deg, #DDD3F5, #FFD862);
+    background: linear-gradient(90deg, #D8CEF3, #FFD966);
     animation: slide 1.35s ease-in-out infinite;
   }
   @keyframes slide {
@@ -126,15 +130,15 @@ pub(super) fn render_seed_preparation_html(state: &HostSharedState) -> String {
   }
   .actions { display: none; margin-top: 16px; gap: 10px; flex-wrap: wrap; }
   button {
-    border: 0; border-radius: 10px; padding: 9px 16px; font-size: 13px; font-weight: 600;
-    background: #1F1D24; color: #FFFFFF; cursor: pointer;
+    border: 1px solid #E8BF44; border-radius: 10px; padding: 9px 16px; font-size: 13px; font-weight: 650;
+    background: #FFD966; color: #231B2E; cursor: pointer;
   }
-  button:hover { background: #3A3741; }
+  button:hover { background: #FFCF44; }
   button:disabled { opacity: 0.6; cursor: default; }
   .btn-secondary {
-    background: #FFFFFF; color: #1F1D24; border: 1px solid rgba(31, 29, 36, 0.16);
+    background: #F1ECFC; color: #241D31; border: 1px solid #D8CEF3;
   }
-  .btn-secondary:hover { background: #F1EDFB; }
+  .btn-secondary:hover { background: #E7DEFA; }
   .team-divider {
     margin-top: 22px; padding-top: 16px;
     border-top: 1px solid rgba(36, 28, 53, 0.08);

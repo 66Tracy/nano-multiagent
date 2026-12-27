@@ -443,23 +443,24 @@
 
 .solo-invite-primary-btn {
   width: 100%;
-  border: 0;
-  border-radius: 9px;
+  border: 1px solid var(--im-hero-border);
+  border-radius: 10px;
   padding: 10px 14px;
-  background: var(--im-action);
-  color: var(--im-action-fg);
+  background: var(--im-hero);
+  color: var(--im-hero-fg);
   font: inherit;
-  font-size: 13px;
-  font-weight: 600;
+  font-size: 13.5px;
+  font-weight: 660;
   cursor: pointer;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 6px;
+  box-shadow: 0 3px 8px -3px rgb(217 164 24 / 0.28);
 }
 
 .solo-invite-primary-btn:hover:not(:disabled) {
-  background: var(--im-action-hover);
+  background: var(--im-hero-hover);
 }
 
 .solo-invite-primary-btn:disabled {

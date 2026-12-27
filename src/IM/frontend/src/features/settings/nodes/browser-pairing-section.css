@@ -55,8 +55,8 @@
 }
 .chrome-row .chrome-btn, .chrome-step .chrome-btn { color: var(--im-action); }
 .chrome-btn:hover:enabled, .chrome-close:hover:enabled { background: #f5f2ff; }
-.chrome-btn.primary { background: var(--im-action); border-color: transparent; color: white; min-width: 86px; }
-.chrome-btn.primary:hover:enabled { background: var(--im-action-hover); }
+.chrome-btn.primary { background: var(--im-hero); border-color: var(--im-hero-border); color: var(--im-hero-fg); min-width: 86px; }
+.chrome-btn.primary:hover:enabled { background: var(--im-hero-hover); }
 .chrome-btn.danger { color: #b12d38; }
 .chrome-btn.danger:hover:enabled { background: #fff3f4; }
 .chrome-dialog :disabled { opacity: .5; cursor: default; }

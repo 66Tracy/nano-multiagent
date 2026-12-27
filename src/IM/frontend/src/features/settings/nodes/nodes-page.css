@@ -16,7 +16,7 @@
   min-height: 0;
   min-width: 0;
   overflow-y: auto;
-  background: #f6f6f7;
+  background: var(--im-bg);
 }
 
 .nodes-frame {
@@ -154,27 +154,29 @@
 
 .nodes-btn.primary,
 .node-button.primary {
-  background: var(--node-accent);
-  border-color: var(--node-accent);
-  color: #fff;
+  background: var(--im-hero);
+  border-color: var(--im-hero-border);
+  color: var(--im-hero-fg);
+  box-shadow: 0 2px 8px -3px rgb(217 164 24 / 0.26);
 }
 
 .nodes-btn.primary:hover:not(:disabled),
 .node-button.primary:hover:not(:disabled) {
-  background: var(--im-action-hover);
-  border-color: var(--im-action-hover);
+  background: var(--im-hero-hover);
+  border-color: var(--im-hero-border);
 }
 
 /* Butter hero: the single page-level forward action (connect node / create assistant). */
 .nodes-btn.hero {
   background: var(--im-hero);
-  border-color: var(--im-hero);
+  border-color: var(--im-hero-border);
   color: var(--im-hero-fg);
+  box-shadow: 0 3px 9px -3px rgb(217 164 24 / 0.28);
 }
 
 .nodes-btn.hero:hover:not(:disabled) {
   background: var(--im-hero-hover);
-  border-color: var(--im-hero-hover);
+  border-color: var(--im-hero-border);
 }
 
 .nodes-btn.ghost {

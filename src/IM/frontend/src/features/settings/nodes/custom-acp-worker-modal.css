@@ -792,13 +792,13 @@
 }
 
 .acp-modal-btn.primary {
-  border: 1px solid var(--im-action);
-  background: var(--im-action);
-  color: #ffffff;
+  border: 1px solid var(--im-hero-border);
+  background: var(--im-hero);
+  color: var(--im-hero-fg);
 }
 
 .acp-modal-btn.primary:hover:not(:disabled) {
-  background: var(--im-action-hover);
+  background: var(--im-hero-hover);
 }
 
 .acp-modal-btn:disabled {

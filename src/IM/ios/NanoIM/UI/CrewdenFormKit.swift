@@ -167,7 +167,7 @@ enum CrewdenIconTone {
 
     var foreground: Color {
         switch self {
-        case .brand: NanoTheme.ink
+        case .brand: NanoTheme.accent
         case .warm: NanoTheme.warmText
         case .neutral: NanoTheme.muted
         case .danger: NanoTheme.dangerText
@@ -755,8 +755,7 @@ struct CrewdenButtonStyle: ButtonStyle {
 
     private var foregroundColor: Color {
         switch variant {
-        case .primary: NanoTheme.surface
-        case .hero: NanoTheme.heroForeground
+        case .primary, .hero: NanoTheme.heroForeground
         case .secondary, .compactChipAccent: NanoTheme.ink
         case .outline, .compactChip: NanoTheme.ink
         case .destructive, .compactChipDestructive: .red
@@ -765,8 +764,7 @@ struct CrewdenButtonStyle: ButtonStyle {
 
     private var backgroundColor: Color {
         switch variant {
-        case .primary: NanoTheme.accent
-        case .hero: NanoTheme.hero
+        case .primary, .hero: NanoTheme.hero
         case .secondary, .compactChipAccent: NanoTheme.softAccent
         case .outline, .compactChip: NanoTheme.surface
         case .destructive, .compactChipDestructive: Color.red.opacity(0.09)
@@ -775,8 +773,8 @@ struct CrewdenButtonStyle: ButtonStyle {
 
     private var borderColor: Color? {
         switch variant {
-        case .primary, .hero: nil
-        case .secondary, .compactChipAccent: NanoTheme.accent.opacity(0.12)
+        case .primary, .hero: NanoTheme.heroForeground.opacity(0.18)
+        case .secondary, .compactChipAccent: NanoTheme.accent.opacity(0.16)
         case .outline, .compactChip: NanoTheme.border
         case .destructive, .compactChipDestructive: Color.red.opacity(0.28)
         }
