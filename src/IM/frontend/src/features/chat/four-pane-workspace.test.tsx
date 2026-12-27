@@ -8,7 +8,11 @@ import {
   useWorkspaceLayout,
   WorkspaceLayoutProvider,
 } from "./use-workspace-layout";
-import { DEFAULT_PANE_WIDTHS, WORKSPACE_LAYOUT_STORAGE_KEY } from "./workspace-layout";
+import {
+  DEFAULT_PANE_WIDTHS,
+  formatWorkspaceShiftShortcut,
+  WORKSPACE_LAYOUT_STORAGE_KEY,
+} from "./workspace-layout";
 
 function FourPaneHarness({
   initialViewport = 1440,
@@ -333,6 +337,7 @@ describe("WorkspaceLayoutProvider & splitters integration (feat-1134)", () => {
       const winExpand = screen.getByTestId("workspace-expand-list-bell");
       expect(winExpand.getAttribute("title")).toContain("Ctrl+Shift+S");
       expect(winExpand.getAttribute("title")).not.toContain("⌘");
+      expect(formatWorkspaceShiftShortcut("E")).toBe("Ctrl+Shift+E");
       winRender.unmount();
 
       Object.defineProperty(window.navigator, "platform", { value: "MacIntel", configurable: true });
@@ -342,6 +347,7 @@ describe("WorkspaceLayoutProvider & splitters integration (feat-1134)", () => {
       });
       render(<FourPaneHarness initialConversationId="conv-1" initialThreadOpen={true} />);
       expect(screen.getByTestId("workspace-collapse-list-bell").getAttribute("title")).toContain("⌘⇧S");
+      expect(formatWorkspaceShiftShortcut("E")).toBe("⌘⇧E");
     } finally {
       if (originalPlatform) {
         Object.defineProperty(window.navigator, "platform", originalPlatform);

@@ -284,4 +284,88 @@ describe('desktop-shell-protocol compatibility & cross-platform normalization', 
       rmSync(tmpRepo, { recursive: true, force: true });
     }
   });
+
+  it('compares synthetic PR merge checkouts against develop base.sha so prior develop bumps cannot mask PR breaks', async () => {
+    const tmpRepo = mkdtempSync(join(tmpdir(), 'nano-shell-merge-repo-'));
+    try {
+      const git = (...args: string[]) =>
+        execFileSync('git', args, { cwd: tmpRepo, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+      git('init', '-q', '-b', 'develop');
+      git('config', 'user.name', 'Contract Test');
+      git('config', 'user.email', 'contract@example.test');
+      cpSync(resolve(REPO_ROOT, 'packages/product-contracts/src'), join(tmpRepo, 'packages/product-contracts/src'), {
+        recursive: true,
+      });
+      cpSync(
+        resolve(REPO_ROOT, 'packages/product-contracts/package.json'),
+        join(tmpRepo, 'packages/product-contracts/package.json'),
+      );
+
+      const httpPath = join(tmpRepo, 'packages/product-contracts/src/desktop-http.ts');
+      const specPath = join(tmpRepo, 'packages/product-contracts/src/desktop-shell-protocol.json');
+      const originalHttp = readFileSync(httpPath, 'utf8');
+      const originalSpec = JSON.parse(readFileSync(specPath, 'utf8')) as DesktopShellProtocolSpec;
+
+      // MB: base commit with legacyRemovedOp at (8, 9)
+      const mbHttp = originalHttp.replace(
+        "  bootstrap: route('GET', '/desktop/bootstrap', 'none'),",
+        "  bootstrap: route('GET', '/desktop/bootstrap', 'none'),\n  legacyRemovedOp: route('GET', '/desktop/v1/legacy-removed', 'none'),",
+      );
+      writeFileSync(httpPath, mbHttp);
+      writeFileSync(specPath, JSON.stringify({ ...originalSpec, contract_fingerprint: '0'.repeat(64) }, null, 2) + '\n');
+      git('add', '-A');
+      git('commit', '-qm', 'MB base');
+      const mbSha = git('rev-parse', 'HEAD');
+
+      // PR branch from MB removes legacyRemovedOp without bumping past develop's future bump
+      git('checkout', '-qb', 'pr-branch');
+      writeFileSync(httpPath, originalHttp);
+      git('add', '-A');
+      git('commit', '-qm', 'PR removes legacyRemovedOp without bump');
+      const prHeadSha = git('rev-parse', 'HEAD');
+
+      // develop advances independently with a shell_protocol bump to (mac+1, win+1)
+      git('checkout', '-q', 'develop');
+      const developSpec: DesktopShellProtocolSpec = {
+        ...originalSpec,
+        platforms: {
+          'desktop-darwin-arm64': { shell_protocol: originalSpec.platforms['desktop-darwin-arm64'].shell_protocol + 1 },
+          'desktop-win32-x64': { shell_protocol: originalSpec.platforms['desktop-win32-x64'].shell_protocol + 1 },
+        },
+        contract_fingerprint: '1'.repeat(64),
+      };
+      writeFileSync(specPath, JSON.stringify(developSpec, null, 2) + '\n');
+      git('add', '-A');
+      git('commit', '-qm', 'develop advances shell_protocol');
+      const developBaseSha = git('rev-parse', 'HEAD');
+
+      // Synthetic GitHub PR merge commit: HEAD = merge(developBaseSha, prHeadSha)
+      git('merge', '--no-ff', '-m', 'synthetic PR merge', 'pr-branch');
+      const mergedHeadSpec = { ...developSpec, contract_fingerprint: originalSpec.contract_fingerprint };
+      writeFileSync(specPath, JSON.stringify(mergedHeadSpec, null, 2) + '\n');
+
+      // Resolving via NANO_CONTRACT_BASE_REF + HEAD must resolve developBaseSha (NOT mbSha!)
+      const envRes = resolveContractBaseRef(tmpRepo, [], {
+        NANO_CONTRACT_BASE_REF: developBaseSha,
+        NANO_CONTRACT_HEAD_REF: 'HEAD',
+      });
+      expect(envRes).toEqual({ baseRef: developBaseSha });
+
+      // Resolving via CHANGE_MANIFEST with base_sha must also resolve developBaseSha (NOT mbSha!)
+      const manifestPath = join(tmpRepo, 'pr-manifest.json');
+      writeFileSync(
+        manifestPath,
+        JSON.stringify({ base_sha: developBaseSha, merge_base: mbSha, head_sha: prHeadSha }),
+      );
+      expect(resolveContractBaseRef(tmpRepo, [], { CHANGE_MANIFEST: manifestPath })).toEqual({
+        baseRef: developBaseSha,
+      });
+
+      // Comparing HEAD against developBaseSha blocks the unbumped PR breaking change
+      const errors = await compareDesktopShellProtocolBaseCompatibility(tmpRepo, envRes.baseRef!);
+      expect(errors.join('\n')).toContain('removed desktopHttp operation "legacyRemovedOp"');
+    } finally {
+      rmSync(tmpRepo, { recursive: true, force: true });
+    }
+  });
 });

@@ -276,6 +276,8 @@ def test_fingerprints_component_inputs_before_build_and_reuse(
 
 
 def test_resolve_command_and_exclusive_file_lock(tmp_path: Path, monkeypatch):
+    import errno
+    import types
     import scripts.e2e_ui as e2e_ui
 
     monkeypatch.setattr(
@@ -289,3 +291,29 @@ def test_resolve_command_and_exclusive_file_lock(tmp_path: Path, monkeypatch):
     lock_file = tmp_path / "build.lock"
     with e2e_ui._exclusive_file_lock(lock_file):
         assert lock_file.exists()
+
+    # Simulate Windows non-blocking lock contention (>10s builds must retry instead of raising EDEADLK)
+    calls: list[tuple[int, int]] = []
+    sleeps: list[float] = []
+    attempts = {"count": 0}
+
+    def fake_locking(fd: int, mode: int, nbytes: int) -> None:
+        calls.append((mode, nbytes))
+        if mode == 2:  # LK_NBLCK
+            attempts["count"] += 1
+            if attempts["count"] == 1:
+                raise OSError(errno.EDEADLK, "deadlock")
+            if attempts["count"] == 2:
+                raise OSError(errno.EACCES, "busy")
+
+    fake_msvcrt = types.SimpleNamespace(LK_NBLCK=2, LK_UNLCK=0, locking=fake_locking)
+    monkeypatch.setattr(e2e_ui.os, "name", "nt")
+    monkeypatch.setattr(e2e_ui, "msvcrt", fake_msvcrt)
+    monkeypatch.setattr(e2e_ui.time, "sleep", lambda s: sleeps.append(s))
+
+    with pytest.raises(RuntimeError, match="boom"):
+        with e2e_ui._exclusive_file_lock(tmp_path / "win.lock"):
+            raise RuntimeError("boom")
+
+    assert calls == [(2, 1), (2, 1), (2, 1), (0, 1)]
+    assert sleeps == [0.1, 0.1]

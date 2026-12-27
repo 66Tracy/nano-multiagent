@@ -263,7 +263,7 @@ jobs:
       - name: Check same-revision cross-boundary contracts
         env:
           NANO_CONTRACT_BASE_REF: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.merge_group.base_sha || '' }}
-          NANO_CONTRACT_HEAD_REF: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || 'HEAD' }}
+          NANO_CONTRACT_HEAD_REF: HEAD
         run: pnpm inventory:contracts
       - name: Exercise the critical Python client against the built IM service
         run: node tests/integration/critical-im-client.mjs

@@ -500,7 +500,18 @@ export function compareDesktopShellProtocolTransition(
   for (const platform of DESKTOP_PLATFORMS) {
     const baseVer = baseSpec.platforms?.[platform]?.shell_protocol;
     const headVer = headSpec.platforms?.[platform]?.shell_protocol;
-    if (!isPositiveInt(baseVer) || !isPositiveInt(headVer)) continue;
+    if (!isPositiveInt(baseVer)) {
+      errors.push(
+        `Base ${DESKTOP_SHELL_PROTOCOL_REL_PATH}: platforms.${platform}.shell_protocol must be a positive integer`,
+      );
+      continue;
+    }
+    if (!isPositiveInt(headVer)) {
+      errors.push(
+        `${DESKTOP_SHELL_PROTOCOL_REL_PATH}: platforms.${platform}.shell_protocol must be a positive integer`,
+      );
+      continue;
+    }
     if (headVer < baseVer) {
       errors.push(
         `${DESKTOP_SHELL_PROTOCOL_REL_PATH}: platforms.${platform}.shell_protocol decreased from ${baseVer} to ${headVer}; shell_protocol must be monotonically non-decreasing`,
@@ -628,9 +639,27 @@ export function resolveContractBaseRef(
   const manifestPath = (env.CHANGE_MANIFEST || env.NANO_CHANGE_MANIFEST || '').trim();
   if (manifestPath) {
     try {
-      const parsed = JSON.parse(readFileSync(manifestPath, 'utf8')) as { merge_base?: unknown };
+      const parsed = JSON.parse(readFileSync(manifestPath, 'utf8')) as {
+        base_sha?: unknown;
+        merge_base?: unknown;
+      };
       if (typeof parsed.merge_base !== 'string' || !SHA40_RE.test(parsed.merge_base)) {
         return { baseRef: null, error: `Invalid merge_base in change manifest ${manifestPath}` };
+      }
+      // On synthetic PR merge checkouts (HEAD = merge(base_sha, head_sha)), compare the checked-out
+      // working tree against merge-base(base_sha, HEAD) == base_sha so commits already on develop
+      // cannot mask an unbumped breaking change in the PR.
+      if (typeof parsed.base_sha === 'string' && SHA40_RE.test(parsed.base_sha)) {
+        try {
+          const checkedOutBase = execFileSync('git', ['merge-base', parsed.base_sha, 'HEAD'], {
+            cwd: root,
+            encoding: 'utf8',
+            stdio: ['ignore', 'pipe', 'pipe'],
+          }).trim();
+          if (checkedOutBase) return { baseRef: checkedOutBase };
+        } catch {
+          // Fall back to manifest merge_base if base_sha is unavailable in a shallow/isolated repo.
+        }
       }
       return { baseRef: parsed.merge_base };
     } catch (error) {
@@ -749,21 +778,32 @@ export async function compareDesktopShellProtocolBaseCompatibility(
   const headSpec = options?.specOverride ?? loadDesktopShellProtocolSpec(root);
   const { fingerprint: headFingerprint, surface: headSurface } = computeDesktopShellContractFingerprint(root);
 
-  const decrementErrors: string[] = [];
+  const versionErrors: string[] = [];
   const unbumped: DesktopShellPlatform[] = [];
   for (const platform of DESKTOP_PLATFORMS) {
     const baseVer = baseSpec.platforms?.[platform]?.shell_protocol;
     const headVer = headSpec.platforms?.[platform]?.shell_protocol;
-    if (!isPositiveInt(baseVer) || !isPositiveInt(headVer)) continue;
+    if (!isPositiveInt(baseVer)) {
+      versionErrors.push(
+        `Base ${DESKTOP_SHELL_PROTOCOL_REL_PATH}: platforms.${platform}.shell_protocol must be a positive integer`,
+      );
+      continue;
+    }
+    if (!isPositiveInt(headVer)) {
+      versionErrors.push(
+        `${DESKTOP_SHELL_PROTOCOL_REL_PATH}: platforms.${platform}.shell_protocol must be a positive integer`,
+      );
+      continue;
+    }
     if (headVer < baseVer) {
-      decrementErrors.push(
+      versionErrors.push(
         `${DESKTOP_SHELL_PROTOCOL_REL_PATH}: platforms.${platform}.shell_protocol decreased from ${baseVer} to ${headVer}; shell_protocol must be monotonically non-decreasing`,
       );
     } else if (headVer === baseVer) {
       unbumped.push(platform);
     }
   }
-  if (decrementErrors.length > 0) return decrementErrors;
+  if (versionErrors.length > 0) return versionErrors;
   if (unbumped.length === 0) return [];
   if (baseSpec.contract_fingerprint === headFingerprint) return [];
 

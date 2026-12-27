@@ -3,18 +3,22 @@
 from __future__ import annotations
 
 from contextlib import contextmanager
+import errno
 import hashlib
 import json
 import os
 from pathlib import Path
 import shutil
 import subprocess
+import time
 from typing import Iterator
 
 if os.name == "nt":
     import msvcrt
 else:
     import fcntl
+
+    msvcrt = None
 
 
 FRONTEND = "src/IM/frontend"
@@ -88,12 +92,17 @@ def _exclusive_file_lock(path: Path) -> Iterator[None]:
     """Acquire an exclusive advisory lock across POSIX (`fcntl`) and Windows (`msvcrt`)."""
     with path.open("a+b") as lock:
         if os.name == "nt":
-            lock.seek(0, os.SEEK_END)
-            if lock.tell() == 0:
-                lock.write(b"0")
-                lock.flush()
-            lock.seek(0)
-            msvcrt.locking(lock.fileno(), msvcrt.LK_LOCK, 1)
+            # Windows UCRT _LK_LOCK aborts with EDEADLK after ~10s; poll LK_NBLCK so long
+            # frontend/viewer builds serialize reliably across concurrent worktrees.
+            while True:
+                lock.seek(0)
+                try:
+                    msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+                    break
+                except OSError as exc:
+                    if exc.errno not in (errno.EACCES, errno.EDEADLK):
+                        raise
+                    time.sleep(0.1)
             try:
                 yield
             finally:
