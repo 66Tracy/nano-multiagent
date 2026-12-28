@@ -687,7 +687,7 @@ export function ModelServiceEditor({
             </h3>
             <p className="model-hint">
               {draft.models.length > 1
-                ? text('点击任一模型的「调参」可设置显示名称、上下文窗口与推理等级。', 'Click Configure on any model to adjust its display name, context window, or reasoning levels.')
+                ? text('点击任一模型即可展开调整名称、上下文窗口与推理等级。', 'Click any model to expand and adjust its display name, context window, or reasoning levels.')
                 : text('填写服务提供的模型 ID；显示名称只影响界面展示。', 'Use the upstream model ID. Display names only change its UI label.')}
             </p>
           </div>

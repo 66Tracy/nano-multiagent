@@ -1,4 +1,4 @@
-import { ChevronDown, ChevronRight, ChevronUp } from 'lucide-react';
+import { ChevronDown, ChevronRight } from 'lucide-react';
 import type { ReactNode } from 'react';
 import type { CatalogProvider, ServiceModel } from '../../onboarding/onboarding-api';
 import { humanizeModelLabel } from './humanize-model-label';
@@ -124,41 +124,43 @@ export function CompactModelRow({
       data-expanded={String(isExpanded)}
     >
       {showCompactHeader && (
-        <div className="model-compact-summary">
-          <div className="model-compact-main">
-            <span className="model-compact-name">{primaryTitle}</span>
-            {isPendingNewRow && (
+        <div className={`model-compact-summary${isPendingNewRow ? ' is-pending' : ''}`}>
+          {isPendingNewRow ? (
+            <div className="model-compact-main model-compact-main-pending">
+              <span className="model-compact-name">{primaryTitle}</span>
               <span className="model-cap-pill is-neutral">
                 {text('请选择或输入模型 ID', 'Select or type model ID')}
               </span>
-            )}
-            {showSecondaryId && <code className="model-compact-id">{trimmedId}</code>}
-            {contextTag && <span className="model-cap-pill is-neutral">{contextTag}</span>}
-            {hasImage && (
-              <span className="model-cap-pill">{text('图片输入', 'Image input')}</span>
-            )}
-            {reasoningRows !== undefined && (
-              <span className="model-cap-pill">{text('推理等级', 'Reasoning')}</span>
-            )}
-          </div>
-          <div className="model-compact-actions">
-            {!isPendingNewRow && (
-              <button
-                type="button"
-                className={`model-btn-sm ${isExpanded ? 'model-btn-tint' : 'model-btn-outline'}`}
-                data-testid="model-compact-toggle"
-                aria-expanded={isExpanded}
-                disabled={disabled || (!canCollapse && isExpanded)}
-                onClick={onToggleExpand}
-              >
-                <span>{isExpanded ? text('收起', 'Collapse') : text('调参', 'Configure')}</span>
-                {isExpanded ? (
-                  <ChevronUp size={13} aria-hidden="true" />
-                ) : (
-                  <ChevronDown size={13} aria-hidden="true" />
+            </div>
+          ) : (
+            <button
+              type="button"
+              className="model-compact-trigger"
+              data-testid="model-compact-toggle"
+              aria-expanded={isExpanded}
+              aria-label={`${isExpanded ? text('收起', 'Collapse') : text('展开设置', 'Expand settings')} ${primaryTitle}`}
+              disabled={disabled || (!canCollapse && isExpanded)}
+              onClick={onToggleExpand}
+            >
+              <span className="model-compact-main">
+                <span className="model-compact-name">{primaryTitle}</span>
+                {showSecondaryId && <code className="model-compact-id">{trimmedId}</code>}
+                {contextTag && <span className="model-cap-pill is-neutral">{contextTag}</span>}
+                {hasImage && (
+                  <span className="model-cap-pill">{text('图片输入', 'Image input')}</span>
                 )}
-              </button>
-            )}
+                {reasoningRows !== undefined && (
+                  <span className="model-cap-pill">{text('推理等级', 'Reasoning')}</span>
+                )}
+              </span>
+              <ChevronDown
+                size={15}
+                className={`model-compact-chevron${isExpanded ? ' is-open' : ''}`}
+                aria-hidden="true"
+              />
+            </button>
+          )}
+          <div className="model-compact-actions">
             <button
               type="button"
               className="model-remove"
