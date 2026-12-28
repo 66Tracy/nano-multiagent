@@ -135,6 +135,16 @@ CREATE TABLE IF NOT EXISTS conversation_participants (
     FOREIGN KEY (conversation_id) REFERENCES conversations(id) ON DELETE CASCADE,
     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
 );
+CREATE TABLE IF NOT EXISTS conversation_user_hidden (
+    conversation_id TEXT NOT NULL,
+    user_id TEXT NOT NULL,
+    hidden_at TEXT NOT NULL,
+    PRIMARY KEY (conversation_id, user_id),
+    FOREIGN KEY (conversation_id) REFERENCES conversations(id) ON DELETE CASCADE,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS conversation_user_hidden_by_user
+    ON conversation_user_hidden(user_id, conversation_id);
 CREATE TABLE IF NOT EXISTS messages (
     id TEXT PRIMARY KEY,
     conversation_id TEXT NOT NULL,
@@ -199,6 +209,21 @@ CREATE TABLE IF NOT EXISTS thread_deliveries (
     user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     unread INTEGER NOT NULL DEFAULT 1,
     PRIMARY KEY(message_id,user_id)
+);
+CREATE TABLE IF NOT EXISTS thread_titles (
+    conversation_id TEXT NOT NULL,
+    root_message_id TEXT NOT NULL,
+    title TEXT NOT NULL DEFAULT '',
+    source TEXT NOT NULL DEFAULT 'auto' CHECK (source IN ('auto', 'manual')),
+    status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'provisional', 'ready', 'failed')),
+    claimed_agent_id TEXT,
+    generation TEXT NOT NULL,
+    attempts INTEGER NOT NULL DEFAULT 0,
+    retry_at INTEGER NOT NULL DEFAULT 0,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (conversation_id, root_message_id),
+    FOREIGN KEY (conversation_id) REFERENCES conversations(id) ON DELETE CASCADE,
+    FOREIGN KEY (root_message_id) REFERENCES messages(id) ON DELETE CASCADE
 );
 CREATE TABLE IF NOT EXISTS message_images (
     image_id TEXT PRIMARY KEY,

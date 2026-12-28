@@ -108,6 +108,9 @@ def test_inno_setup_manifest_defines_default_checked_desktop_shortcut_and_close_
     assert "CloseApplications=yes" in iss_text
     assert "AppMutex=" not in iss_text
     assert "function PrepareToInstall" in iss_text
+    assert "--prepare-seed" not in iss_text
+    assert "PrepareFailed" not in iss_text
+    assert "RedirectionGuard=no" not in iss_text
     assert '#include "WindowsHostArgs.generated.iss"' in iss_text
     assert "PrepareOverwriteHostArgs(InstalledExe, DesktopHome(''))" in iss_text
     host_args = (
@@ -121,9 +124,13 @@ def test_inno_setup_manifest_defines_default_checked_desktop_shortcut_and_close_
     ]
     assert len(task_lines) == 1
     assert "unchecked" not in task_lines[0].lower()
-    assert 'Name: "{userdesktop}\\Crewden Desktop"' in iss_text
+    assert "AppName=Crewden\n" in iss_text
+    assert 'Name: "{userdesktop}\\Crewden"' in iss_text
     assert "Tasks: desktopicon" in iss_text
-    assert 'Name: "{userprograms}\\Crewden Desktop"' in iss_text
+    assert 'Name: "{userprograms}\\Crewden"' in iss_text
+    assert 'Type: files; Name: "{userprograms}\\Crewden Desktop.lnk"' in iss_text
+    assert 'Type: files; Name: "{userdesktop}\\Crewden Desktop.lnk"' in iss_text
+    assert 'ValueData: "URL:Crewden"' in iss_text
     assert not any(
         "postinstall" in line.lower()
         for line in iss_text.splitlines()
@@ -181,8 +188,8 @@ def test_desktop_shell_protocol_versions() -> None:
     )
     mac_proto = spec["platforms"]["desktop-darwin-arm64"]["shell_protocol"]
     win_proto = spec["platforms"]["desktop-win32-x64"]["shell_protocol"]
-    assert mac_proto == 8
-    assert win_proto == 9
+    assert mac_proto == 11
+    assert win_proto == 12
     assert (
         builder.PLATFORM_CONFIG["desktop-darwin-arm64"]["shell_protocol"] == mac_proto
     )
@@ -264,8 +271,17 @@ def test_windows_desktop_offers_location_only_for_first_install():
     )
     assert "DisableDirPage=auto" in setup
     assert "UsePreviousAppDir=yes" in setup
+    assert "AppendDefaultDirName=no" in setup
+    assert "MinVersion=10.0.17763" in setup
     assert "DefaultDirName={localappdata}\\CrewdenDesktop\\bin" in setup
     assert "PrepareInstallHostArgs(" in setup
+    assert "if FileExists(HostExe) then begin" in setup
+    assert "ssPostInstall" not in setup
+    assert setup.index("function IsWebView2Installed()") < setup.index(
+        "function PrepareToInstall("
+    )
+    prepare_body = setup[setup.index("function PrepareToInstall(") :]
+    assert "if not IsWebView2Installed() then begin" in prepare_body
     assert "uninsdeletevalue" in setup
     assert "if ExitCode = 2 then begin" in setup
     assert "Result := CustomMessage('PathTooLong');" in setup
@@ -356,11 +372,50 @@ def test_attach_platform_runtime_and_host_requires_compiled_windows_gateway_host
     host_exe = tmp_path / "dist/desktop-windows-build/DesktopGatewayHost.exe"
     host_exe.parent.mkdir(parents=True)
     host_exe.write_bytes(b"MZ")
+    with pytest.raises(RuntimeError, match="WindowsJobRunner.exe"):
+        bda.attach_platform_runtime_and_host(
+            "desktop-win32-x64", win_app, win_runtime, node_root, tmp_path
+        )
+
+    job_runner_exe = tmp_path / "dist/desktop-windows-build/WindowsJobRunner.exe"
+    job_runner_exe.write_bytes(b"MZ")
     bda.attach_platform_runtime_and_host(
         "desktop-win32-x64", win_app, win_runtime, node_root, tmp_path
     )
     assert win_runtime["node.exe"] == node_root / "node.exe"
     assert win_app["apps/node/lib/DesktopGatewayHost.exe"] == host_exe
+    assert win_app["packages/cli-runtime/lib/WindowsJobRunner.exe"] == job_runner_exe
+    assert (
+        Path(str(win_app["apps/node/lib/DesktopGatewayHost.exe.config"])).name
+        == "DesktopGatewayHost.exe.config"
+    )
+    assert "DesktopGatewayHost.exe.config" in (
+        ROOT / "packaging/desktop/windows/CrewdenDesktop.iss"
+    ).read_text(encoding="utf-8")
+    assert "QuoteWindowsHostArg(" in (
+        ROOT / "packaging/desktop/windows/WindowsHostArgs.generated.iss"
+    ).read_text(encoding="utf-8")
+
+    # Standalone Windows archive builder must also enforce both compiled helpers.
+    bwa = _load_module("build_windows_archives", "scripts/build-windows-archives.py")
+    standalone_build = tmp_path / "dist/windows-build"
+    standalone_build.mkdir(parents=True)
+    standalone_app: dict[str, object] = {}
+    with pytest.raises(RuntimeError, match="GatewayHost.exe"):
+        bwa.attach_windows_helpers(standalone_app, standalone_build)
+    (standalone_build / "GatewayHost.exe").write_bytes(b"MZ")
+    with pytest.raises(RuntimeError, match="WindowsJobRunner.exe"):
+        bwa.attach_windows_helpers(standalone_app, standalone_build)
+    (standalone_build / "WindowsJobRunner.exe").write_bytes(b"MZ")
+    bwa.attach_windows_helpers(standalone_app, standalone_build)
+    assert (
+        standalone_app["apps/node/lib/GatewayHost.exe"]
+        == standalone_build / "GatewayHost.exe"
+    )
+    assert (
+        standalone_app["packages/cli-runtime/lib/WindowsJobRunner.exe"]
+        == standalone_build / "WindowsJobRunner.exe"
+    )
 
 
 def test_dev_host_probe_command_windows_python_fallback_and_exit_code_validation(
@@ -419,3 +474,171 @@ def test_dev_host_probe_command_windows_python_fallback_and_exit_code_validation
         "path": None,
         "version": None,
     }
+
+
+def _make_minimal_pe(imports: list[str]) -> bytes:
+    """Build a tiny valid PE32+ binary whose import directory lists `imports`."""
+    import struct
+
+    buf = bytearray(0x600)
+    buf[0:2] = b"MZ"
+    struct.pack_into("<I", buf, 0x3C, 0x80)
+    buf[0x80:0x84] = b"PE\x00\x00"
+    struct.pack_into("<H", buf, 0x80 + 6, 1)  # NumberOfSections
+    struct.pack_into("<H", buf, 0x80 + 20, 0xF0)  # SizeOfOptionalHeader (PE32+)
+    opt_off = 0x80 + 24
+    struct.pack_into("<H", buf, opt_off, 0x20B)  # PE32+ magic
+    imp_rva = 0x2000 if imports else 0
+    struct.pack_into("<II", buf, opt_off + 112 + 8, imp_rva, 0x100)
+    sec_off = opt_off + 0xF0
+    buf[sec_off : sec_off + 6] = b".idata"
+    struct.pack_into("<IIII", buf, sec_off + 8, 0x400, 0x2000, 0x400, 0x200)
+    if imports:
+        desc_off = 0x200
+        str_off = 0x200 + (len(imports) + 1) * 20
+        for idx, dll in enumerate(imports):
+            name_rva = 0x2000 + (str_off - 0x200)
+            struct.pack_into("<IIIII", buf, desc_off + idx * 20, 1, 0, 0, name_rva, 1)
+            encoded = dll.encode("ascii") + b"\x00"
+            buf[str_off : str_off + len(encoded)] = encoded
+            str_off += len(encoded)
+    return bytes(buf)
+
+
+def test_private_git_bundle_trims_windows_closure_and_rejects_network_dlls(
+    tmp_path: Path,
+) -> None:
+    import zipfile
+
+    pgb = _load_module("private_git_bundle", "scripts/private_git_bundle.py")
+    zip_ok = tmp_path / "mingit-ok.zip"
+    with zipfile.ZipFile(zip_ok, "w") as zf:
+        zf.writestr(
+            "ucrt64/bin/git.exe",
+            _make_minimal_pe(["KERNEL32.dll", "libz-1.dll", "libiconv-2.dll"]),
+        )
+        zf.writestr("ucrt64/bin/libz-1.dll", _make_minimal_pe(["KERNEL32.dll"]))
+        zf.writestr("ucrt64/bin/libiconv-2.dll", _make_minimal_pe(["KERNEL32.dll"]))
+        zf.writestr("ucrt64/bin/libcurl-4.dll", _make_minimal_pe(["KERNEL32.dll"]))
+        zf.writestr("usr/bin/sh.exe", _make_minimal_pe(["KERNEL32.dll"]))
+        zf.writestr("LICENSE.txt", b"GPLv2\n")
+
+    out_dir = tmp_path / "trimmed"
+    files = pgb.extract_minimal_windows_git_from_zip(zip_ok, out_dir)
+    assert files == [
+        "GIT-LICENSE",
+        "git.exe",
+        "libiconv-2.dll",
+        "libz-1.dll",
+        "private-git-manifest.json",
+    ]
+    assert not (out_dir / "libcurl-4.dll").exists()
+    assert not (out_dir / "sh.exe").exists()
+
+    # Forbidden network/MSYS2 DLL imported by git.exe must fail closed.
+    zip_bad = tmp_path / "mingit-bad.zip"
+    with zipfile.ZipFile(zip_bad, "w") as zf:
+        zf.writestr("ucrt64/bin/git.exe", _make_minimal_pe(["libcurl-4.dll"]))
+        zf.writestr("ucrt64/bin/libcurl-4.dll", _make_minimal_pe(["KERNEL32.dll"]))
+    with pytest.raises(RuntimeError, match="network/MSYS2 dependency"):
+        pgb.extract_minimal_windows_git_from_zip(zip_bad, tmp_path / "trimmed-bad")
+
+    # Standalone Windows archive helper attaches git/git.exe from prepared directory.
+    bwa = _load_module("build_windows_archives", "scripts/build-windows-archives.py")
+    runtime_map: dict[str, object] = {}
+    bwa.attach_windows_private_git(runtime_map, explicit_dir=out_dir)
+    assert runtime_map["git/git.exe"] == out_dir / "git.exe"
+    assert runtime_map["git/libz-1.dll"] == out_dir / "libz-1.dll"
+    assert runtime_map["git/private-git-manifest.json"] == (
+        out_dir / "private-git-manifest.json"
+    )
+
+
+def test_desktop_layout_verify_enforces_private_git_for_desktop_only(
+    tmp_path: Path,
+) -> None:
+    import os
+    import shutil
+    import subprocess
+    import sys
+
+    if sys.platform not in ("darwin", "win32"):
+        pytest.skip(
+            "Private Git layout verification applies to macOS and Windows Desktop"
+        )
+
+    stage = tmp_path / "stage"
+    (stage / "apps/node/lib").mkdir(parents=True)
+    (stage / "apps/node/lib/cli.js").write_text("", encoding="utf-8")
+    (stage / "apps/im-server/lib").mkdir(parents=True)
+    (stage / "apps/im-server/lib/main.js").write_text("", encoding="utf-8")
+    (stage / "packages/dsh-integration").mkdir(parents=True)
+    (stage / "packages/dsh-integration/client.js").write_text("", encoding="utf-8")
+    (stage / "node_modules/@nano/dsh-integration").mkdir(parents=True)
+    (stage / "node_modules/@nano/dsh-integration/package.json").write_text(
+        json.dumps(
+            {"name": "@nano/dsh-integration", "exports": {"./client": "./client.js"}}
+        ),
+        encoding="utf-8",
+    )
+    (stage / "node_modules/@nano/dsh-integration/client.js").write_text(
+        "export {};\n", encoding="utf-8"
+    )
+    for pkg in ("@deepseek-ai/dsh", "@deepseek-ai/dsh-base"):
+        pdir = stage / "node_modules" / pkg
+        pdir.mkdir(parents=True)
+        (pdir / "package.json").write_text("{}", encoding="utf-8")
+    (stage / "node_modules/@nano/personal-assistant").mkdir(parents=True)
+    (stage / "node_modules/@nano/personal-assistant/index.js").write_text(
+        "export {};\n", encoding="utf-8"
+    )
+    (stage / "node_modules/@nano/personal-assistant/package.json").write_text(
+        json.dumps(
+            {"name": "@nano/personal-assistant", "type": "module", "main": "index.js"}
+        ),
+        encoding="utf-8",
+    )
+    (stage / "node_modules/fastify").mkdir(parents=True)
+    (stage / "node_modules/fastify/index.js").write_text(
+        "module.exports = {};\n", encoding="utf-8"
+    )
+    (stage / "node_modules/sharp").mkdir(parents=True)
+    (stage / "node_modules/sharp/index.js").write_text(
+        "module.exports = () => ({ png: () => ({ toBuffer: async () => Buffer.alloc(8) }) });\n",
+        encoding="utf-8",
+    )
+
+    layout = ROOT / "packaging/desktop/layout.mjs"
+    # Missing bundled private Git inside a Desktop payload must fail verify.
+    missing = subprocess.run(
+        ["node", str(layout), "verify", str(stage)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert missing.returncode != 0
+    assert "Missing required bundled private Git" in (missing.stderr + missing.stdout)
+
+    # Supplying a runnable private Git binary passes verify even with stripped PATH.
+    git_dest = (
+        stage / "runtime/git/git.exe"
+        if sys.platform == "win32"
+        else stage / "runtime/git/bin/git"
+    )
+    git_dest.parent.mkdir(parents=True, exist_ok=True)
+    sys_git = shutil.which("git")
+    assert sys_git is not None
+    if sys.platform == "darwin":
+        # Use a standalone wrapper pointing to host git for this fast unit check.
+        git_dest.write_text(f'#!/bin/sh\nexec "{sys_git}" "$@"\n', encoding="utf-8")
+        os.chmod(git_dest, 0o755)
+    else:
+        shutil.copy2(sys_git, git_dest)
+
+    ok = subprocess.run(
+        ["node", str(layout), "verify", str(stage)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert ok.returncode == 0, ok.stderr + ok.stdout

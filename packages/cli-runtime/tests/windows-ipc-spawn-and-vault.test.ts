@@ -89,7 +89,7 @@ describe('CLI-3a: windowsHide: true on CliProcess, spawnWindowsSafe, and browser
       );
       execFileSpy.mockImplementation(
         (file: string, args: readonly string[], opts: Record<string, unknown>, cb?: (err: Error | null, stdout: string, stderr: string) => void) => {
-          if (file !== 'powershell.exe') {
+          if (!/[/\\]WindowsPowerShell[/\\]v1\.0[/\\]powershell\.exe$/i.test(file)) {
             return (actualChildProcess.execFile as (...a: unknown[]) => unknown)(file, args, opts, cb);
           }
           if (typeof cb === 'function') cb(new Error('not running'), '', '');
@@ -116,7 +116,9 @@ describe('CLI-3a: windowsHide: true on CliProcess, spawnWindowsSafe, and browser
       );
 
       spawnSpy.mockClear();
-      const proc = new cliProcessMod.CliProcess(process.execPath, ['-e', 'setTimeout(() => {}, 50)'], tmpdir());
+      const proc = new cliProcessMod.CliProcess(process.execPath, ['-e', 'setTimeout(() => {}, 50)'], tmpdir(), {
+        env: { NANO_DISABLE_WINDOWS_JOB_RUNNER: '1' },
+      });
       await proc.close();
       expect(spawnSpy).toHaveBeenCalledWith(
         process.execPath, ['-e', 'setTimeout(() => {}, 50)'],
@@ -135,8 +137,10 @@ describe('CLI-3a: windowsHide: true on CliProcess, spawnWindowsSafe, and browser
         const browserMod = await import('../src/computer/browser-connection.js');
         await expect(browserMod.dailyPrerequisites('Default')).rejects.toThrow(/Open daily Chrome on the node/);
         expect(execFileSpy).toHaveBeenCalledWith(
-          'powershell.exe', expect.any(Array),
-          expect.objectContaining({ windowsHide: true }), expect.any(Function),
+          expect.stringMatching(/[/\\]WindowsPowerShell[/\\]v1\.0[/\\]powershell\.exe$/i),
+          expect.any(Array),
+          expect.objectContaining({ windowsHide: true, timeout: 10_000 }),
+          expect.any(Function),
         );
       } finally {
         if (originalPlatform) Object.defineProperty(process, 'platform', originalPlatform);

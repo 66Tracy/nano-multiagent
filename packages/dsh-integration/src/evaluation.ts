@@ -7,6 +7,8 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { EvaluationHistory, EvaluationQuestion, EvaluationLimits, EvaluationUsage, MemoryCandidate, PreparationResult, EvaluationAnswer, AgentConfiguration as ProductConfiguration } from '@nano/product-contracts';
 import { prepareProfile, RuntimeClient } from './client.js';
+import { WINDOWS_RM_RETRY_OPTIONS } from './fs-retry.js';
+import { terminateRuntimeTree } from './runtime-health.js';
 import { RpcPeer } from './rpc.js';
 import { contextTools } from './agent-context.js';
 import { hash } from './evaluation/history.js';
@@ -197,7 +199,11 @@ export class NanoMemoryCandidate implements MemoryCandidate {
   private kill() {
     const child = this.active?.client.process;
     if (!child?.pid || child.exitCode !== null || child.signalCode !== null) return;
-    try { process.kill(process.platform === 'win32' ? child.pid : -child.pid, 'SIGKILL'); }
+    if (process.platform === 'win32') {
+      void terminateRuntimeTree(child.pid).catch(() => {});
+      return;
+    }
+    try { process.kill(-child.pid, 'SIGKILL'); }
     catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error; }
   }
   private stop(run: Running): Promise<void> {
@@ -216,9 +222,9 @@ export class NanoMemoryCandidate implements MemoryCandidate {
     if (this.stopped && run.stage === 'prepare') {
       teardown.publish('productClosed');
       // This private directory contains at most the Unix control socket, never the workspace.
-      rmSync(run.socketDir, { recursive: true, force: true });
+      rmSync(run.socketDir, WINDOWS_RM_RETRY_OPTIONS);
       teardown.publish('removed');
-    } else await rm(run.socketDir, { recursive: true, force: true });
+    } else await rm(run.socketDir, WINDOWS_RM_RETRY_OPTIONS);
     if (this.active === run) this.active = undefined;
   }
 

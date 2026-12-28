@@ -6,9 +6,11 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { z } from 'zod';
 import {
   compareDesktopShellProtocol,
+  compareDesktopShellProtocolBaseCompatibility,
   computeDesktopShellContractFingerprint,
   DESKTOP_SHELL_PROTOCOL_REL_PATH,
   loadDesktopShellProtocolSpec,
+  resolveContractBaseRef,
 } from './contract-inventory/desktop-shell-protocol.js';
 import {desktopEventConstants, renderWKOperations} from './render-window-bridge.js';
 import { renderDesktopLocal, validator } from './render-desktop-local.js';
@@ -44,6 +46,7 @@ const handlers = {
   localProbeWorkers: 'handle_local_probe_workers',
   localRefreshWorkers: 'handle_local_refresh_workers', localProbeAcpWorker: 'handle_local_probe_acp_worker', localUpsertAcpWorker: 'handle_local_upsert_acp_worker', localDeleteAcpWorker: 'handle_local_delete_acp_worker', localBrowser: 'handle_local_browser', localConnect: 'handle_local_connect', localLifecycle: 'handle_local_lifecycle',
   localConfig: 'handle_local_config', workspaceOpen: 'handle_workspace_open',
+  workspacePickDirectory: 'directory_picker::handle_workspace_pick_directory',
   workspaceFileMeta: 'handle_workspace_file_meta', workspaceFileRead: 'handle_workspace_file_read',
   workspaceHtmlPreview: 'handle_workspace_html_preview', trajectoryPrepare: 'handle_local_trajectory_prepare',
   trajectorySocket: 'handle_local_trajectory_ws', workPrepare: 'handle_local_work_prepare', workSocket: 'handle_local_work_ws',
@@ -91,7 +94,7 @@ const clients = [
   ...(['bootstrap','internalStatus','internalDeepLink','internalShutdown','seedRetry','soloRetry','switchServer','dismissPendingServer','context',
     'authLogin','authRegister','authSetup','authPairRedeem','authRefresh','authLogout'] as const).map(op => constant(op, desktopHttp[op])),
   ...(['displayUpdatePrefs','usagePreference','setUsagePreference','usageEvent','networkProxy','updateNetworkProxy','soloNetwork','updateSoloNetwork','workspaces','manageWorkspaces','soloDockerExport','soloDockerExportReveal',
-    'localSoloAssets','localImportSoloModels','localCloneSoloAgent','openDesktopPermissions','workspaceFileMeta','workspaceFileRead','workspaceHtmlPreview','workPrepare',
+    'localSoloAssets','localImportSoloModels','localCloneSoloAgent','openDesktopPermissions','workspacePickDirectory','workspaceFileMeta','workspaceFileRead','workspaceHtmlPreview','workPrepare',
     'imageViewerOpen','imageViewerState','imageViewerInvalidate',
     'sidebarBootstrap','sidebarUpdatePrefs','sidebarEventsPrepare','sidebarBrowserOpen','sidebarBrowserAction','sidebarBrowserSnapshot','sidebarBrowserSnapshotBytes','sidebarBrowserDownloadAction','sidebarRecentDelete','sidebarConversationClose','sidebarTerminalCreate','sidebarTerminalStatus','sidebarTerminalClose'] as const).map(op => constant(op, desktopHttp[op], true)),
 ];
@@ -298,6 +301,7 @@ fn nonempty<'de, D: serde::Deserializer<'de>>(d: D) -> Result<String, D::Error> 
 
 ${authTypes()}
 `;
+const normalizeEol = (text: string): string => text.replace(/\r\n/g, '\n');
 const repoRoot = fileURLToPath(new URL('..', import.meta.url));
 const checkOnly = process.argv.includes('--check');
 const ackShellProtocol = process.argv.includes('--ack-shell-protocol');
@@ -306,24 +310,38 @@ if (checkOnly && ackShellProtocol) {
 }
 const generatedLocal = renderDesktopLocal();
 const shellSpec = loadDesktopShellProtocolSpec(repoRoot);
-if (ackShellProtocol) {
-  const { fingerprint } = computeDesktopShellContractFingerprint(repoRoot);
-  const updated = { ...shellSpec, contract_fingerprint: fingerprint };
-  writeFileSync(
-    new URL('../' + DESKTOP_SHELL_PROTOCOL_REL_PATH, import.meta.url),
-    JSON.stringify(updated, null, 2) + '\n',
-  );
-}
-const shellProtocolErrors = compareDesktopShellProtocol(repoRoot, {
-  generatedLocalSource: generatedLocal,
+const candidateSpec = ackShellProtocol
+  ? { ...shellSpec, contract_fingerprint: computeDesktopShellContractFingerprint(repoRoot).fingerprint }
+  : shellSpec;
+const baseRefResolution = resolveContractBaseRef(repoRoot, process.argv, process.env, {
+  defaultToOriginDevelop: ackShellProtocol,
 });
+const shellProtocolErrors = [
+  ...compareDesktopShellProtocol(repoRoot, {
+    specOverride: candidateSpec,
+    generatedLocalSource: generatedLocal,
+  }),
+  ...(baseRefResolution.error ? [baseRefResolution.error] : []),
+  ...(baseRefResolution.baseRef
+    ? await compareDesktopShellProtocolBaseCompatibility(repoRoot, baseRefResolution.baseRef, {
+        specOverride: candidateSpec,
+      })
+    : []),
+];
 if (shellProtocolErrors.length > 0) {
   throw new Error(shellProtocolErrors.join('\n'));
 }
-for (const [filename, generated] of [['apps/desktop/src/generated_desktop_http.rs',output],['apps/desktop/src/generated_desktop_local.rs',generatedLocal],
+if (ackShellProtocol) {
+  writeFileSync(
+    new URL('../' + DESKTOP_SHELL_PROTOCOL_REL_PATH, import.meta.url),
+    JSON.stringify(candidateSpec, null, 2) + '\n',
+  );
+}
+for (const [filename, rawGenerated] of [['apps/desktop/src/generated_desktop_http.rs',output],['apps/desktop/src/generated_desktop_local.rs',generatedLocal],
   ['src/IM/ios/NanoIM/Features/Chat/GeneratedWKBridge.swift', renderWKOperations()]]) {
+  const generated = normalizeEol(rawGenerated);
   const file = new URL('../' + filename, import.meta.url);
   if (checkOnly) {
-    if (readFileSync(file, 'utf8') !== generated) throw new Error(`Stale ${filename}: pnpm exec tsx scripts/generate-desktop-http.ts`);
+    if (normalizeEol(readFileSync(file, 'utf8')) !== generated) throw new Error(`Stale ${filename}: pnpm exec tsx scripts/generate-desktop-http.ts`);
   } else writeFileSync(file, generated);
 }

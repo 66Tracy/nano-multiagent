@@ -26,7 +26,10 @@ pub use configuration::{
     sync_solo_connection_config_origin,
 };
 pub use lan::{build_lan_origins, detect_lan_ipv4_addresses, is_rfc1918_private_ipv4};
-pub use network::{reconcile_or_inspect_solo_network, SoloNetworkStatus};
+pub use network::{
+    reconcile_or_inspect_solo_network, reconcile_or_inspect_solo_network_with_intent,
+    SoloNetworkStatus,
+};
 use process::{
     stop_managed_solo_im_blocking, terminate_os_pid_bounded, verify_solo_im_process_identity,
 };
@@ -40,8 +43,8 @@ use std::process::{Child, ChildStdin, Command};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 pub use tailscale::{
-    disable_tailscale_serve_for_solo, parse_tailscale_serve_https_443, resolve_tailscale_bin,
-    Https443ServeTarget,
+    disable_tailscale_serve_for_solo, disable_tailscale_serve_for_solo_explicit,
+    parse_tailscale_serve_https_443, resolve_tailscale_bin, Https443ServeTarget,
 };
 use tokio::sync::watch;
 
@@ -209,9 +212,16 @@ pub fn solo_error_guidance(err: &str) -> &'static str {
 /// Inspect `<nano_install_root>/solo-im/.solo-im.pid`, verify PID liveness and `im-server` command identity,
 /// terminate any leftover Solo IM process from a prior crash, and clean up the PID marker.
 pub fn reap_persisted_solo_im(paths: &DesktopPaths) {
+    reap_persisted_solo_im_with_terminator(paths, terminate_os_pid_bounded);
+}
+
+pub(crate) fn reap_persisted_solo_im_with_terminator(
+    paths: &DesktopPaths,
+    terminate: impl FnOnce(u32, Duration) -> bool,
+) -> bool {
     let pid_path = paths.solo_im_pid_path();
     let Ok(raw) = fs::read_to_string(&pid_path) else {
-        return;
+        return true;
     };
     if let Ok(info) = serde_json::from_str::<PersistedSoloImPid>(&raw) {
         if crate::is_os_pid_alive(info.pid) && verify_solo_im_process_identity(&info, paths) {
@@ -223,7 +233,17 @@ pub fn reap_persisted_solo_im(paths: &DesktopPaths) {
                     info.pid, info.port
                 ),
             );
-            terminate_os_pid_bounded(info.pid, Duration::from_secs(5));
+            if !terminate(info.pid, Duration::from_secs(5)) {
+                append_host_log(
+                    Some(paths),
+                    "ERROR",
+                    &format!(
+                        "Failed to confirm exit of stale Solo IM process pid={} port={}; preserving .solo-im.pid",
+                        info.pid, info.port
+                    ),
+                );
+                return false;
+            }
         }
         if let Ok(cfg_raw) = fs::read_to_string(paths.host_config_path()) {
             if let Ok(cfg) = serde_json::from_str::<crate::config::PersistedHostConfig>(&cfg_raw) {
@@ -254,6 +274,7 @@ pub fn reap_persisted_solo_im(paths: &DesktopPaths) {
         }
     }
     let _ = fs::remove_file(&pid_path);
+    true
 }
 
 /// Gracefully stop the currently supervised Solo IM child process (if any) and clean `.solo-im.pid`.
@@ -362,7 +383,9 @@ pub async fn start_and_bootstrap_solo_for_bundle(
             tokio::select! {
                 _ = rx.changed() => {
                     if *rx.borrow() {
-                        crate::host_server::stop_solo_node_only(state).await;
+                        crate::host_server::stop_solo_node_only(state)
+                            .await
+                            .log_if_not_stopped(&state.paths, "solo_start_cancelled", SOLO_STORAGE_KEY);
                         stop_active_solo_im(state).await;
                         return Err(SoloStartFailure::Cancelled);
                     }
@@ -377,7 +400,9 @@ pub async fn start_and_bootstrap_solo_for_bundle(
         let already_ready = match connect_outcome {
             Ok(ready) => ready,
             Err(err) => {
-                crate::host_server::stop_solo_node_only(state).await;
+                crate::host_server::stop_solo_node_only(state)
+                    .await
+                    .log_if_not_stopped(&state.paths, "solo_connect_failed", SOLO_STORAGE_KEY);
                 stop_active_solo_im(state).await;
                 return Err(SoloStartFailure::Error(err));
             }
@@ -385,7 +410,9 @@ pub async fn start_and_bootstrap_solo_for_bundle(
 
         let gw_state_path = state.paths.solo_connection_dir().join(".gateway-state.json");
         if let Err(failure) = readiness::wait_for_node(&gw_state_path, already_ready, &mut cancel_rx).await {
-            crate::host_server::stop_solo_node_only(state).await;
+            crate::host_server::stop_solo_node_only(state)
+                .await
+                .log_if_not_stopped(&state.paths, "solo_readiness_failed", SOLO_STORAGE_KEY);
             stop_active_solo_im(state).await;
             return Err(failure);
         }

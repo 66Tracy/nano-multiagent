@@ -167,8 +167,16 @@ export class RuntimeClient {
     });
     // Inspection RPC failures reject the request, so its owner can stop the whole group.
     this.rpc = RpcPeer.open('stdio', this.process.stdout, this.process.stdin, (error, source) => {
-      this.rpcDisconnect = {source, errno: (error as NodeJS.ErrnoException).code,
-        terminationRequested: !options.inspectionWorker && this.process.kill('SIGTERM')};
+      let terminationRequested = false;
+      if (!options.inspectionWorker && this.process.exitCode === null && this.process.signalCode === null) {
+        if (process.platform === 'win32' && this.process.pid) {
+          terminationRequested = true;
+          void terminateRuntimeTree(this.process.pid).catch(() => { this.process.kill('SIGTERM'); });
+        } else {
+          terminationRequested = this.process.kill('SIGTERM');
+        }
+      }
+      this.rpcDisconnect = {source, errno: (error as NodeJS.ErrnoException).code, terminationRequested};
     });
     if (this.inspector) {
       this.rpc.handle('configuration.inspect', async value => {
@@ -206,7 +214,13 @@ export class RuntimeClient {
     if (this.ownsInspector) await this.inspector?.close();
     if (this.process.exitCode === null && this.process.signalCode === null) {
       await this.rpc.request('shutdown', {}).catch(() => {});
-      this.process.kill('SIGTERM');
+      if (this.process.exitCode === null && this.process.signalCode === null) {
+        if (process.platform === 'win32' && this.process.pid) {
+          await terminateRuntimeTree(this.process.pid).catch(() => { this.process.kill('SIGTERM'); });
+        } else {
+          this.process.kill('SIGTERM');
+        }
+      }
     }
     await this.exited;
   }
@@ -384,7 +398,11 @@ export class RuntimeSupervisor {
       health?.close();
       this.ready = false;
       await markUnavailable();
-      client.process.kill('SIGTERM');
+      if (process.platform === 'win32' && client.process.pid && client.process.exitCode === null && client.process.signalCode === null) {
+        await (this.options.terminateTree ?? terminateRuntimeTree)(client.process.pid).catch(() => { client.process.kill('SIGTERM'); });
+      } else {
+        client.process.kill('SIGTERM');
+      }
       await client.exited;
       throw error;
     } finally { settleLaunch(); }

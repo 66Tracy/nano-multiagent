@@ -47,7 +47,8 @@ const secureWindowsState = `
  */
 export async function prepareWeChatState(path: string): Promise<void> {
   if (process.platform === 'win32') {
-    const shell = join(process.env.SystemRoot!, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+    const systemRoot = process.env.SystemRoot || process.env.WINDIR || 'C:\\Windows';
+    const shell = join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
     await promisify(execFile)(shell, ['-NoProfile', '-NonInteractive', '-Command', secureWindowsState], {
       env: { ...process.env, WECHAT_STATE_DB: path }, windowsHide: true, timeout: 10_000,
     });

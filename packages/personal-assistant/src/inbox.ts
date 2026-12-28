@@ -70,7 +70,7 @@ export class InboxStore {
     this.clockNow = clockNow;
     this.boundPayloads = options?.boundPayloads ?? true;
     this.db = new DatabaseSync(path);
-    this.db.exec(`PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;
+    this.db.exec(`PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;
       CREATE TABLE IF NOT EXISTS inbox(seq INTEGER PRIMARY KEY,agent_id TEXT,target TEXT,message_id TEXT,payload TEXT,attention INTEGER,consumed INTEGER DEFAULT 0,UNIQUE(agent_id,message_id));
       CREATE INDEX IF NOT EXISTS inbox_topics ON inbox(agent_id,target) WHERE json_extract(payload,'$.metadata.thread_root_message_id') IS NOT NULL;
       CREATE INDEX IF NOT EXISTS inbox_blocking_target ON inbox(agent_id,target) WHERE consumed=0 AND attention=1;

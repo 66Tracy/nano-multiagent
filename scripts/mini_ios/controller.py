@@ -17,11 +17,11 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 if __package__:
-    from . import admission, release, release_worker
+    from . import admission, failure_logs, release, release_worker, source_cache
 else:
     # launchd uses python -I, so only add the trusted install directory.
     sys.path.insert(0, str(ROOT))
-    import admission, release, release_worker
+    import admission, failure_logs, release, release_worker, source_cache
 
 TASKS = ("ios", "desktop", "archive")
 PROTECTED = (".github/", "scripts/ci_", "scripts/mini_ios/", "src/IM/ios/scripts/")
@@ -32,15 +32,20 @@ def task_of(job):
 
 
 def roots():
-    return {
+    paths = {
         "ios": ROOT,
         **{t: Path(f"/Users/Shared/nano-{t}-live") for t in ("desktop", "archive")},
     }
 
+    second = Path("/Users/Shared/nano-desktop2-live")
+    if (second / "volume-uuid").is_file():
+        paths["desktop2"] = second
+    return paths
+
 
 REPO = "Mrchen116/nano-multiagent"
 OWNER, REPO_ID, WORKFLOW = 45305047, 1157761512, 286794183
-RUNS = f"actions/workflows/{WORKFLOW}/runs?event=pull_request&per_page=30"
+RUNS = f"actions/workflows/{WORKFLOW}/runs?per_page=60"
 
 
 def api(path, **fields):
@@ -54,21 +59,47 @@ def trusted(run):
     return (
         run["workflow_id"] == WORKFLOW
         and run["path"] == ".github/workflows/ci.yml"
-        and run["event"] == "pull_request"
         # Other jobs can keep the run queued after this job has started.
         and run["status"] in ("queued", "in_progress")
         and run["repository"]["id"] == run["head_repository"]["id"] == REPO_ID
         and run["actor"]["id"] == run["triggering_actor"]["id"] == OWNER
-        and len(run["pull_requests"]) == 1
-        and run["pull_requests"][0]["head"]["repo"]["id"] == REPO_ID
-        and run["pull_requests"][0]["head"]["sha"] == run["head_sha"]
-        and run["pull_requests"][0]["base"]["ref"] == "develop"
+        and (
+            (
+                run["event"] == "push"
+                and run.get("head_branch") == "develop"
+                and (ROOT / "develop-enabled").is_file()
+            )
+            or (
+                run["event"] == "pull_request"
+                and len(run["pull_requests"]) == 1
+                and run["pull_requests"][0]["head"]["repo"]["id"] == REPO_ID
+                and run["pull_requests"][0]["head"]["sha"] == run["head_sha"]
+                and run["pull_requests"][0]["base"]["ref"] == "develop"
+            )
+        )
     )
 
 
 def matches(run, pr, job, claimed_sha=None):
     # develop can advance while testing. A result belongs to the originally
     # verified merge tree, never to a replacement run or a new head.
+    if run["event"] == "push":
+        sha = run["head_sha"]
+        return (
+            trusted(run)
+            and (claimed_sha is None or claimed_sha == sha)
+            and re.fullmatch("[0-9a-f]{40}", sha) is not None
+            and job["run_id"] == run["id"]
+            and job["run_attempt"] == run["run_attempt"]
+            and job["status"] == "in_progress"
+            and job["name"]
+            in [
+                f"Mini {lane} #develop {sha} {flag}"
+                for lane in ("iOS", "archive", "desktop")
+                for flag in ("true", "false")
+                if lane != "archive" or flag == "false"
+            ]
+        )
     sha = claimed_sha or pr["merge_commit_sha"]
     return (
         trusted(run)
@@ -131,20 +162,28 @@ def ready(root):
 def current(run, job, claimed_sha=None):
     live = api(f"actions/runs/{run['id']}")
     actual = api(f"actions/jobs/{job['id']}")
-    return (
+    valid = (
         actual["id"] == job["id"]
         and actual["name"] == job["name"]
         and actual["started_at"] == job["started_at"]
         and live["run_attempt"] == run["run_attempt"]
+        and live["event"] == run["event"]
         and live["head_sha"] == run["head_sha"]
         and trusted(live)
         and matches(
             live,
-            api(f"pulls/{run['pull_requests'][0]['number']}"),
+            None
+            if run["event"] == "push"
+            else api(f"pulls/{run['pull_requests'][0]['number']}"),
             actual,
             claimed_sha,
         )
     )
+    # The jobs list can precede publication of the waiter steps. Only promote
+    # the same verified attempt; never infer support from the branch alone.
+    if valid and supports_standby(actual) and not supports_standby(job):
+        job["steps"] = actual["steps"]
+    return valid
 
 
 def safe_files(run):
@@ -164,7 +203,9 @@ def safe_files(run):
 
 
 def supports_standby(job):
-    return any(
+    # The standby grant is PR-specific. Push jobs fall back to the ordinary
+    # hosted lane, and must never displace a waiting PR.
+    return " #develop " not in job["name"] and any(
         step["name"] == "Wait for authenticated Mini result v3"
         for step in job.get("steps", [])
     )
@@ -266,10 +307,11 @@ def send_receipt(run, job, message):
     print(run["id"], run["run_attempt"], task_of(job), message, flush=True)
 
 
-def execute(run, job, nonce, window, guard):
+def execute(run, job, nonce, window, guard, lane=None):
     _, _, _, sha, flag = job["name"].split()
     task = task_of(job)
-    root = guard.roots[task]
+    lane = lane or task
+    root = guard.roots[lane]
     if guard.paused():
         notify(run, job, "cloud:policy")
         return
@@ -284,15 +326,34 @@ def execute(run, job, nonce, window, guard):
             )
         return
     notify(run, job, "claimed")
-    if not guard.begin(task, nonce):
+    if not guard.begin(
+        lane,
+        nonce,
+        job=dict(ticket=ticket(run, job), pr=job["name"].split()[2], sha=sha),
+    ):
         notify(run, job, "cloud:policy")
         return
     request = root / "request.json"
     try:
-        temp = root / "next.json"
-        temp.write_text(json.dumps(dict(nonce=nonce, sha=sha, journey=flag == "true")))
-        temp.chmod(0o644)
-        temp.replace(request)
+
+        def publish(data):
+            temp = root / "next.json"
+            temp.write_text(json.dumps(data))
+            temp.chmod(0o644)
+            temp.replace(request)
+
+        data = dict(nonce=nonce, sha=sha, journey=flag == "true")
+        if (ROOT / "source-cache-enabled").is_file():
+            try:
+                source_cache.issue(root, data, publish)
+            except (OSError, ValueError, KeyError, subprocess.SubprocessError) as exc:
+                print(ticket(run, job), "source", type(exc).__name__, flush=True)
+                if not request.exists():
+                    notify(run, job, "cloud:download")
+                    return
+                # Once published the worker alone owns the verdict.
+        else:
+            publish(data)
         deadline = time.monotonic() + 1140
         recheck = time.monotonic() + 30
         errors = 0
@@ -300,6 +361,15 @@ def execute(run, job, nonce, window, guard):
         while time.monotonic() < deadline:
             time.sleep(10)
             result = read_signal(nonce, root)
+            if result == "fail":
+                try:
+                    failure_logs.save(
+                        ROOT, lane, run, job, read_signal("log-owner", root) == nonce
+                    )
+                except OSError as exc:
+                    print(
+                        "failure log", ticket(run, job), type(exc).__name__, flush=True
+                    )
             try:
                 if result or time.monotonic() >= recheck:
                     if not current(run, job, sha):
@@ -359,7 +429,7 @@ def execute(run, job, nonce, window, guard):
     finally:
         (root / "draining").touch()
         request.unlink(missing_ok=True)
-        guard.end(task)
+        guard.end(lane)
         (root / "out" / nonce).unlink(missing_ok=True)
         (root / "out" / (nonce + ".reason")).unlink(missing_ok=True)
 
@@ -400,6 +470,7 @@ def candidates(seen, complete):
     return sorted(
         waiting,
         key=lambda pair: (
+            pair[0]["event"] == "push",
             TASKS.index(task_of(pair[1])),
             pair[1]["started_at"],
             pair[1]["id"],
@@ -422,8 +493,8 @@ class Dispatcher:
 
     def __init__(self, pool):
         self.pool = pool
-        self.slots = {task: Slot() for task in TASKS}
         self.guard = admission.Guard(roots())
+        self.slots = {lane: Slot() for lane in self.guard.roots}
         self.seen = admission.read_json(ROOT / "tickets.json")
         self.complete = set()
         self.safe = set()
@@ -448,12 +519,18 @@ class Dispatcher:
         temp.write_text(json.dumps(self.seen))
         temp.replace(ROOT / "tickets.json")
 
-    def start(self, run, job, window):
-        slot = self.slots[task_of(job)]
+    def start(self, run, job, window, lane):
+        slot = self.slots[lane]
         slot.nonce = secrets.token_hex(16)
         slot.started = time.monotonic()
         slot.active = self.pool.submit(
-            execute, run, job, slot.nonce, window, self.guard
+            execute,
+            run,
+            job,
+            slot.nonce,
+            window,
+            self.guard,
+            lane,
         )
 
     def busy(self, task):
@@ -491,15 +568,19 @@ class Dispatcher:
             for root in self.guard.roots.values()
         ):
             return False
-        if task in active or not ready(self.guard.roots[task]):
+        # Keep GitHub tickets keyed by task; only the physical slot varies.
+        lane = "desktop2" if task == "desktop" and task in active else task
+        if (
+            lane not in self.slots
+            or lane in active
+            or not ready(self.guard.roots[lane])
+        ):
             return False
-        return not active or (
-            len(active) == 1
-            and {task, active[0]} == {"ios", "desktop"}
-            # The first worker only publishes busy after download. Guard.begin
-            # serializes both admissions and rechecks resources before execution.
-            and self.guard.dual_ok()
-        )
+        if active and (
+            not admission.can_pair(active, lane) or not self.guard.dual_ok()
+        ):
+            return False
+        return lane
 
     def reserve(self, run, job, blocker):
         task = task_of(job)
@@ -596,8 +677,10 @@ class Dispatcher:
             return
         if state not in ("queued", "in_progress", "pending", "requested", "waiting"):
             return
-        if state != "in_progress" and not self.available(task, self.running()):
-            return
+        if state != "in_progress":
+            lane = self.available(task, self.running())
+            if not lane:
+                return
         if not current(run, job, job["name"].split()[3]):
             del self.waiting[key]
             withdraw(entry.child)
@@ -614,13 +697,21 @@ class Dispatcher:
         if state == "in_progress":
             notify(run, job, f"host:{entry.child}")
         else:
-            self.start(run, job, age(job) + 35)
+            self.start(run, job, age(job) + 35, lane)
             withdraw(entry.child)
 
     def route(self, run, job):
         task = task_of(job)
         slot = self.slots[task]
         pending = bool(slot.pending) and not supports_standby(job)
+        if run["event"] == "push":
+            if self.waiting or any(s.pending for s in self.slots.values()):
+                return
+            lane = self.available(task, self.running())
+            if lane and 0 <= age(job) < 35 and current(run, job) and 0 <= age(job) < 35:
+                self.remember(run, job)
+                self.start(run, job, 35, lane)
+            return
         key = run["pull_requests"][0]["number"], run["head_sha"]
         if task != "ios" and (ROOT / (task + "-enabled")).is_file():
             if key not in self.safe and safe_files(run):
@@ -642,13 +733,14 @@ class Dispatcher:
                 notify(run, job, "cloud:policy")
                 return
         active = self.running()
-        if self.available(task, active):
+        lane = self.available(task, active)
+        if lane:
             if not pending and not 0 <= age(job) < 35:
                 return
             self.remember(run, job)
             if pending:
                 slot.pending = ()
-            self.start(run, job, slot.window if pending else 35)
+            self.start(run, job, slot.window if pending else 35, lane)
             return
         if (
             supports_standby(job)
@@ -689,7 +781,14 @@ class Dispatcher:
             # Reserve the next idle interval. Never interrupt a running PR.
             if age(job) >= 100:
                 self.release_request = None
-            elif not active and all(ready(r) for r in self.guard.roots.values()):
+            elif (
+                not active
+                and all(ready(self.guard.roots[t]) for t in TASKS)
+                and not any(
+                    (r / "draining").exists() and not ready(r)
+                    for r in self.guard.roots.values()
+                )
+            ):
                 self.save_ticket(key)
                 self.release_job = self.pool.submit(
                     release_worker.dispatch, api, ROOT, self.release_request

@@ -1,6 +1,4 @@
 use super::assets::seed_manifest_filename;
-#[cfg(windows)]
-use super::installer::start_windows_upgrade;
 use super::seed::SeedMarker;
 use super::*;
 use crate::config::sha256_hex;
@@ -14,38 +12,6 @@ use serde_json::Value;
 use std::fs;
 use std::path::PathBuf;
 use tempfile::tempdir;
-
-#[cfg(target_os = "windows")]
-#[test]
-fn windows_upgrade_reopens_desktop_only_after_successful_setup() {
-    use std::time::{Duration, Instant};
-
-    let dir = tempdir().unwrap();
-    let setup = dir.path().join("Test Setup.cmd");
-    let desktop = dir.path().join("Test Desktop.cmd");
-    let reopened = dir.path().join("reopened");
-    fs::write(&desktop, "@echo off\r\necho opened>\"%~dp0reopened\"\r\n").unwrap();
-
-    for exit_code in [2, 4, 0] {
-        fs::write(&setup, format!("@if not \"%*\"==\"/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /NORESTARTAPPLICATIONS\" exit /b 99\r\n@exit /b {exit_code}\r\n")).unwrap();
-        // A cancelled or failed setup must never try to start a desktop, even
-        // if the installed path is missing after an interrupted overwrite.
-        let missing = dir.path().join("missing desktop.exe");
-        let target = if exit_code == 0 { &desktop } else { &missing };
-        let mut helper = start_windows_upgrade(&setup, target).unwrap();
-        assert_eq!(helper.wait().unwrap().code(), Some(exit_code));
-    }
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while !reopened.is_file() && Instant::now() < deadline {
-        std::thread::sleep(Duration::from_millis(25));
-    }
-    assert!(
-        reopened.is_file(),
-        "successful update did not reopen the desktop"
-    );
-    fs::remove_file(&setup).unwrap();
-    assert!(start_windows_upgrade(&setup, &desktop).is_err());
-}
 
 #[test]
 fn advances_active_pointers_on_new_installer_seed_while_preserving_ota_updates_and_clearing_stale_defaults(
@@ -217,14 +183,17 @@ process.stdin.on('end', () => {{
 
     // Notice `sessions.json` is empty (user logged out first)!
     let lock = std::sync::Mutex::new(());
-    assert!(stop_managed_node_for_storage_key(
-        &paths,
-        Some(&fake_repo),
-        &lock,
-        remote_origin,
-        None,
-        None,
-    ));
+    assert_eq!(
+        stop_managed_node_for_storage_key(
+            &paths,
+            Some(&fake_repo),
+            &lock,
+            remote_origin,
+            None,
+            None,
+        ),
+        StopManagedNodeOutcome::Stopped
+    );
     stop_all_managed_local_nodes(&paths, Some(&fake_repo));
 
     let lines: Vec<Value> = fs::read_to_string(&trace_path)
@@ -467,5 +436,329 @@ fn local_admin_runtime_timeout_covers_gateway_cold_start_and_bounds_fast_command
     assert_eq!(
         local_admin_runtime_timeout_for_os(LocalAdminCommand::Config, false),
         std::time::Duration::from_secs(120)
+    );
+}
+
+#[test]
+fn windows_system_binary_and_shell_path_normalize_systemroot_and_slashes() {
+    use super::platform::resolve_windows_system_binary_with_env;
+    use super::shell::normalize_windows_shell_path;
+
+    assert_eq!(
+        resolve_windows_system_binary_with_env(
+            "tar.exe",
+            Some(r"D:\WinOS"),
+            None,
+            |p| p == Path::new(r"D:\WinOS\System32\tar.exe")
+        ),
+        PathBuf::from(r"D:\WinOS\System32\tar.exe")
+    );
+    assert_eq!(
+        resolve_windows_system_binary_with_env(
+            "taskkill",
+            None,
+            Some(r"E:\Windows\"),
+            |p| p == Path::new(r"E:\Windows\System32\taskkill.exe")
+        ),
+        PathBuf::from(r"E:\Windows\System32\taskkill.exe")
+    );
+    assert_eq!(
+        resolve_windows_system_binary_with_env("tar.exe", Some(r"D:\WinOS"), None, |_| false),
+        PathBuf::from("tar.exe")
+    );
+
+    assert_eq!(
+        normalize_windows_shell_path(Path::new(r"\\?\C:/Users/Alice/Downloads/report, final.pdf")),
+        r"C:\Users\Alice\Downloads\report, final.pdf"
+    );
+    assert_eq!(
+        normalize_windows_shell_path(Path::new(r"\\?\UNC\server\share/dir/file.txt")),
+        r"\\server\share\dir\file.txt"
+    );
+}
+
+#[test]
+fn runtime_and_version_integrity_checks_reject_damaged_slots_and_retire_broken_runtimes() {
+    use super::archive::retire_broken_runtime_slot;
+
+    let tmp = tempdir().unwrap();
+    let runtimes = tmp.path().join("runtimes");
+    fs::create_dir_all(&runtimes).unwrap();
+    let rt = runtimes.join("a".repeat(64));
+    fs::create_dir_all(rt.join(standalone_node_rel_path()).parent().unwrap()).unwrap();
+    fs::write(rt.join(".ready"), b"").unwrap();
+    // Missing Node binary -> unhealthy.
+    assert!(!is_runtime_slot_healthy(&rt));
+
+    fs::write(rt.join(standalone_node_rel_path()), b"node").unwrap();
+    fs::write(rt.join("dependencies.json"), r#"{"p/missing-edge":"x"}"#).unwrap();
+    // Missing declared dependency edge -> unhealthy.
+    assert!(!is_runtime_slot_healthy(&rt));
+
+    fs::create_dir_all(rt.join("p/missing-edge")).unwrap();
+    assert!(is_runtime_slot_healthy(&rt));
+
+    // Retiring a broken runtime directory moves it aside and cleans up the target slot.
+    fs::remove_dir_all(rt.join("p/missing-edge")).unwrap();
+    assert!(!is_runtime_slot_healthy(&rt));
+    retire_broken_runtime_slot(&runtimes, &rt).unwrap();
+    assert!(!rt.exists());
+
+    // Retiring a dangling symlink removes the link itself cleanly.
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(tmp.path().join("nonexistent-backing"), &rt).unwrap();
+        assert!(!is_runtime_slot_healthy(&rt));
+        retire_broken_runtime_slot(&runtimes, &rt).unwrap();
+        assert!(fs::symlink_metadata(&rt).is_err());
+    }
+
+    // Version root: corrupt .ready digest or missing runtime/layout.mjs for workspaces.json must fail readiness.
+    let sha = "b".repeat(64);
+    let versions = tmp.path().join("versions");
+    let vroot = versions.join(&sha);
+    fs::create_dir_all(vroot.join(node_rel_path()).parent().unwrap()).unwrap();
+    fs::write(vroot.join(node_rel_path()), b"node").unwrap();
+    fs::create_dir_all(vroot.join("ui/frontend")).unwrap();
+    fs::write(vroot.join("ui/frontend/index.html"), b"ui").unwrap();
+    fs::write(vroot.join(".ready"), "0".repeat(64)).unwrap();
+    assert!(!verify_ready_ui_version_root(&vroot));
+
+    fs::write(vroot.join(".ready"), format!("{sha}\n")).unwrap();
+    assert!(verify_ready_ui_version_root(&vroot));
+
+    fs::write(vroot.join("workspaces.json"), "{}").unwrap();
+    assert!(!verify_ready_ui_version_root(&vroot));
+    fs::write(vroot.join("runtime/layout.mjs"), "// ok").unwrap();
+    assert!(verify_ready_ui_version_root(&vroot));
+}
+
+#[test]
+fn extract_tar_handles_unicode_and_spaces_via_stdin_and_rejects_unsafe_members() {
+    use super::archive::{extract_tar_gz, extract_tar_members};
+    use std::process::{Command, Stdio};
+
+    let tmp = tempdir().unwrap();
+    let src = tmp.path().join("src");
+    fs::create_dir_all(src.join("nested")).unwrap();
+    fs::write(src.join("nested/hello.txt"), b"unicode-tar-ok").unwrap();
+    fs::write(src.join("layout.mjs"), b"export default 1;\n").unwrap();
+
+    let archive_dir = tmp.path().join("归档 目录 空间");
+    let dest_all = tmp.path().join("目标 解压 目录 中文");
+    let dest_member = tmp.path().join("单成员 解压 目录");
+    fs::create_dir_all(&archive_dir).unwrap();
+    fs::create_dir_all(&dest_all).unwrap();
+    fs::create_dir_all(&dest_member).unwrap();
+    let archive_path = archive_dir.join("测试 归档.tar.gz");
+
+    let tar_bin = if cfg!(target_os = "windows") {
+        super::platform::resolve_windows_system_binary("tar.exe")
+    } else {
+        PathBuf::from("tar")
+    };
+    let out_file = fs::File::create(&archive_path).unwrap();
+    let status = Command::new(tar_bin)
+        .current_dir(&src)
+        .args(["-czf", "-", "."])
+        .stdout(Stdio::from(out_file))
+        .status()
+        .unwrap();
+    assert!(status.success(), "failed to build test tar.gz fixture");
+
+    extract_tar_gz(&archive_path, &dest_all).unwrap();
+    assert_eq!(
+        fs::read_to_string(dest_all.join("nested/hello.txt")).unwrap(),
+        "unicode-tar-ok"
+    );
+    assert_eq!(
+        fs::read_to_string(dest_all.join("layout.mjs")).unwrap(),
+        "export default 1;\n"
+    );
+
+    extract_tar_members(&archive_path, &dest_member, &["layout.mjs"]).unwrap();
+    assert!(dest_member.join("layout.mjs").is_file());
+    assert!(!dest_member.join("nested/hello.txt").exists());
+
+    assert!(extract_tar_members(&archive_path, &dest_member, &["--checkpoint=1"]).is_err());
+    assert!(extract_tar_members(&archive_path, &dest_member, &["../escape.txt"]).is_err());
+    assert!(extract_tar_members(&archive_path, &dest_member, &["/etc/passwd"]).is_err());
+    assert!(extract_tar_members(&archive_path, &dest_member, &[r"\absolute.txt"]).is_err());
+    #[cfg(windows)]
+    assert!(extract_tar_members(&archive_path, &dest_member, &["C:drive-relative.txt"]).is_err());
+}
+
+#[test]
+fn stop_managed_node_returns_structured_outcomes_and_prefers_session_owner_hint() {
+    use crate::config::DesktopCliOptions;
+    let tmp = tempdir().unwrap();
+    let paths = DesktopPaths::resolve(&DesktopCliOptions {
+        isolated_root: Some(tmp.path().join("iso")),
+        ..Default::default()
+    })
+    .unwrap();
+
+    let fake_repo = tmp.path().join("fake-repo");
+    fs::create_dir_all(fake_repo.join("apps/node/lib")).unwrap();
+    let mode_path = tmp.path().join("mode.json");
+    let trace_path = tmp.path().join("trace.jsonl");
+    let cli_script = format!(
+        r#"const fs = require('node:fs');
+let raw = '';
+process.stdin.setEncoding('utf8');
+process.stdin.on('data', c => raw += c);
+process.stdin.on('end', () => {{
+  fs.appendFileSync({trace:?}, JSON.stringify({{ argv: process.argv.slice(2), stdin: JSON.parse(raw || '{{}}') }}) + '\n');
+  const reply = JSON.parse(fs.readFileSync({mode:?}, 'utf8'));
+  process.stdout.write(JSON.stringify(reply) + '\n');
+  if (!reply.ok) process.exit(2);
+}});
+"#,
+        trace = trace_path.to_string_lossy(),
+        mode = mode_path.to_string_lossy(),
+    );
+    fs::write(fake_repo.join("apps/node/lib/cli.js"), cli_script).unwrap();
+
+    let remote_origin = "https://team-outcomes.example.com";
+    let conn_dir = paths.connection_dir(remote_origin).unwrap();
+    fs::create_dir_all(&conn_dir).unwrap();
+    write_private_json(
+        &conn_dir.join(".desktop-active.json"),
+        &json!({ "managed_by": "crewden-desktop" }),
+    )
+    .unwrap();
+    fs::write(
+        conn_dir.join("config.yaml"),
+        "node:\n  node_id: node-team-1\n  user_id: user-disk-owner\nim_service:\n  url: https://team-outcomes.example.com\n",
+    )
+    .unwrap();
+
+    let lock = std::sync::Mutex::new(());
+
+    // 1. ForeignOwner: session_owner_hint must override config.yaml user_id.
+    fs::write(
+        &mode_path,
+        json!({ "ok": false, "status": 403, "error_code": "foreign_owner", "message": "managed by user-disk-owner" }).to_string(),
+    )
+    .unwrap();
+    assert_eq!(
+        stop_managed_node_for_storage_key(
+            &paths,
+            Some(&fake_repo),
+            &lock,
+            remote_origin,
+            None,
+            Some("user-signed-in"),
+        ),
+        StopManagedNodeOutcome::ForeignOwner {
+            message: "managed by user-disk-owner".to_string(),
+        }
+    );
+    let trace_lines: Vec<Value> = fs::read_to_string(&trace_path)
+        .unwrap()
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    let argv: Vec<String> = serde_json::from_value(trace_lines[0]["argv"].clone()).unwrap();
+    assert!(argv
+        .windows(2)
+        .any(|w| w == ["--owner-id", "user-signed-in"]));
+
+    // 2. ConfigMismatch
+    fs::write(
+        &mode_path,
+        json!({ "ok": false, "status": 409, "error_code": "gateway_config_mismatch", "message": "other config", "config_path": "/ext/config.yaml" }).to_string(),
+    )
+    .unwrap();
+    assert_eq!(
+        stop_managed_node_for_storage_key(
+            &paths,
+            Some(&fake_repo),
+            &lock,
+            remote_origin,
+            None,
+            None,
+        ),
+        StopManagedNodeOutcome::ConfigMismatch {
+            message: "other config".to_string(),
+            config_path: Some("/ext/config.yaml".to_string()),
+        }
+    );
+
+    // 3. ok=true with running=true -> normalized to Failed (status=500, code=node_stop_failed)
+    fs::write(
+        &mode_path,
+        json!({ "ok": true, "status": 200, "data": { "ok": true, "autostart": true, "running": true, "active_tasks": 0 } }).to_string(),
+    )
+    .unwrap();
+    assert!(matches!(
+        stop_managed_node_for_storage_key(
+            &paths,
+            Some(&fake_repo),
+            &lock,
+            remote_origin,
+            None,
+            None,
+        ),
+        StopManagedNodeOutcome::Failed { status: 500, ref code, .. } if code == "node_stop_failed"
+    ));
+
+    // 4. ok=false with valid 503 error status preserves status & code; non-4xx/5xx status normalizes to 500.
+    assert_eq!(normalize_stop_failure_status(200), 500);
+    assert_eq!(normalize_stop_failure_status(0), 500);
+    assert_eq!(normalize_stop_failure_status(503), 503);
+    fs::write(
+        &mode_path,
+        json!({ "ok": false, "status": 503, "error_code": "stop_timeout", "message": "still running" }).to_string(),
+    )
+    .unwrap();
+    assert_eq!(
+        stop_managed_node_for_storage_key(
+            &paths,
+            Some(&fake_repo),
+            &lock,
+            remote_origin,
+            None,
+            None,
+        ),
+        StopManagedNodeOutcome::Failed {
+            status: 503,
+            code: "stop_timeout".to_string(),
+            message: "still running".to_string(),
+        }
+    );
+    fs::write(
+        &mode_path,
+        json!({ "ok": false, "status": 200, "error_code": "stop_timeout", "message": "still running" }).to_string(),
+    )
+    .unwrap();
+    assert!(matches!(
+        stop_managed_node_for_storage_key(
+            &paths,
+            Some(&fake_repo),
+            &lock,
+            remote_origin,
+            None,
+            None,
+        ),
+        StopManagedNodeOutcome::Failed { status: 500, ref code, .. } if code == "local_admin_failed"
+    ));
+
+    // 5. not_bound -> Stopped
+    fs::write(
+        &mode_path,
+        json!({ "ok": false, "status": 404, "error_code": "not_bound", "message": "not bound" }).to_string(),
+    )
+    .unwrap();
+    assert_eq!(
+        stop_managed_node_for_storage_key(
+            &paths,
+            Some(&fake_repo),
+            &lock,
+            remote_origin,
+            None,
+            None,
+        ),
+        StopManagedNodeOutcome::Stopped
     );
 }

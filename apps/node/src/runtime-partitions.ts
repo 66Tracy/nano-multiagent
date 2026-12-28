@@ -84,6 +84,11 @@ export class RuntimePartitions {
   isDormant(key: string): boolean {
     return this.partitions.get(key)?.state === 'dormant';
   }
+  /** Wait for an already in-flight partition launch without initiating a new launch. */
+  async waitForPartitionStart(key: string): Promise<void> {
+    const pending = this.starting.get(key);
+    if (pending) await pending;
+  }
   /** Shut down the ordinary DSH partition and return it to `dormant` when zero DSH agents remain. */
   async reclaimDormantOrdinaryIfEmpty(): Promise<boolean> {
     const ordinary = this.partitions.get('ordinary');
@@ -109,7 +114,8 @@ export class RuntimePartitions {
     current.generation++;
     return true;
   }
-  availableFor(agentId: string) { return this.options.allowed?.(agentId) !== false && this.agents.get(agentId)?.runtime.available === true; }
+  isRetired(agentId: string) { return this.options.retired?.(agentId) === true; }
+  availableFor(agentId: string) { return this.options.allowed?.(agentId) !== false && !this.isRetired(agentId) && this.agents.get(agentId)?.runtime.available === true; }
   private agentId(value: Record<string, unknown>): string | undefined {
     const ids = [value.agentId, value.rootAgentId].filter((id): id is string => typeof id === 'string');
     for (const id of [value.rootSessionId, value.parentSessionId, value.sessionId]) if (typeof id === 'string') {
@@ -146,6 +152,26 @@ export class RuntimePartitions {
     for (const [id,owner] of this.sessionAgents) if (owner===agentId) {
       this.sessionAgents.delete(id);
       this.sessions.delete(id);
+    }
+  }
+  /** Unregister a dedicated partition once its runtime has been shut down during deletion. */
+  removePartition(partitionKey: string): void {
+    const partition = this.partitions.get(partitionKey);
+    if (!partition) return;
+    this.awaitingModelSnapshot.delete(partition);
+    this.starting.delete(partitionKey);
+    this.partitions.delete(partitionKey);
+    for (const [id, current] of this.agents) {
+      if (current === partition) this.agents.delete(id);
+    }
+    for (const [id, current] of this.sessions) {
+      if (current === partition) this.sessions.delete(id);
+    }
+    for (const [id, observer] of this.observers) {
+      if (observer.partition === partition) this.observers.delete(id);
+    }
+    for (const [id, owner] of this.approvals) {
+      if (owner.partition === partition) this.approvals.delete(id);
     }
   }
   forAgent(agentId: string): RuntimePartition {
@@ -272,7 +298,9 @@ export class RuntimePartitions {
       await main;
       await this.startPartition(cliMain);
     }
-    const personal = [...this.partitions.values()].filter(p => p.key.startsWith('personal:') && p.agents.length);
+    const personal = [...this.partitions.values()].filter(
+      p => p.key.startsWith('personal:') && p.agents.length && !p.agents.every(a => this.options.retired?.(a.agentId)),
+    );
     await this.startPersonal(main, personal);
   }
   /** Wake the ordinary host for scoped maintenance even when the current Agent runs on CLI. */
@@ -590,7 +618,7 @@ export class RuntimePartitions {
       if (generation !== partition.generation) throw new Error('trajectory generation_changed');
       this.observers.set(id, {partition, generation}); return result;
     }
-    const readOnly = method.startsWith('configuration.') || ['session.export', 'session.work.check', 'session.work.children', 'session.work.child', 'task.execution.state', 'knowledge.usage'].includes(method);
+    const readOnly = method.startsWith('configuration.') || ['runtime.oneshot_text', 'session.export', 'session.work.check', 'session.work.children', 'session.work.child', 'task.execution.state', 'knowledge.usage'].includes(method);
     const effectiveParams =
       method === 'session.submit' && partition.key !== 'cli-main' && this.options.beforeDshSubmit && typeof value.sessionId === 'string'
         ? this.options.beforeDshSubmit(value.sessionId, value)

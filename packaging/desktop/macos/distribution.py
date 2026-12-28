@@ -165,6 +165,7 @@ def prepare_archive(archive, tmp, identity):
 
 def verify_archive(archive, tmp, floor, requirement):
     found_node = False
+    found_git = False
     with tarfile.open(archive) as src:
         for item in src:
             binary = tmp / Path(item.name).name
@@ -177,9 +178,12 @@ def verify_archive(archive, tmp, floor, requirement):
             if "arm64" in output("lipo", "-archs", binary).split():
                 check_target(binary, floor)
                 found_node |= item.name == "bin/node"
+                found_git |= item.name == "git/bin/git"
             binary.unlink()
     if archive.name == ARCHIVES["runtime"] and not found_node:
         raise ValueError("Missing arm64 bin/node in the runtime seed")
+    if archive.name == ARCHIVES["runtime"] and not found_git:
+        raise ValueError("Missing arm64 git/bin/git in the runtime seed")
 
 
 def sign_candidate(candidate, target, identity, profile):

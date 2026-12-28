@@ -1,47 +1,88 @@
 use super::platform::normalize_windows_verbatim_path;
+#[cfg(any(target_os = "windows", test))]
+use super::platform::strip_windows_verbatim_prefix;
 use crate::config::{append_private_jsonl, DesktopPaths};
 use serde_json::json;
 use std::path::Path;
+#[cfg(target_os = "macos")]
 use std::process::Command;
 
+/// Normalize a local path for Win32 shell APIs (`ILCreateFromPathW`, `ShellExecuteW`, `explorer.exe`):
+/// strip `\\?\` verbatim prefixes and convert forward slashes `/` to backslashes `\`.
+#[cfg(any(target_os = "windows", test))]
+pub(crate) fn normalize_windows_shell_path(raw_path: &Path) -> String {
+    strip_windows_verbatim_prefix(&raw_path.to_string_lossy()).replace('/', "\\")
+}
+
+/// Invoke `ShellExecuteW` on a short-lived COM STA thread using `PCWSTR::null()` (default registered verb)
+/// so MSIX/UWP handlers and non-`"open"` ProgIds resolve reliably without MTA apartment conflicts.
 #[cfg(target_os = "windows")]
-fn open_or_reveal_windows_path(resolved_path: &Path, reveal: bool) -> Result<(), String> {
-    use std::os::windows::ffi::OsStrExt;
+pub(crate) fn shell_execute_windows_sta(
+    target: &str,
+    parameters: Option<&str>,
+) -> Result<(), isize> {
     use windows::{
-        core::{w, HSTRING, PCWSTR},
+        core::{HSTRING, PCWSTR},
         Win32::{
-            System::SystemInformation::GetWindowsDirectoryW,
+            System::Com::{
+                CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE,
+            },
             UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL},
         },
     };
 
-    if !reveal {
-        let target = HSTRING::from(resolved_path.as_os_str());
-        let instance = unsafe {
-            ShellExecuteW(
+    let target_owned = target.to_string();
+    let params_owned = parameters.map(str::to_string);
+    std::thread::spawn(move || -> Result<(), isize> {
+        unsafe {
+            let hr = CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+            let should_uninit = hr.is_ok();
+            let file = HSTRING::from(target_owned.as_str());
+            let params_h = params_owned.as_deref().map(HSTRING::from);
+            let params_ptr = params_h
+                .as_ref()
+                .map(|p| PCWSTR::from_raw(p.as_ptr()))
+                .unwrap_or(PCWSTR::null());
+            let instance = ShellExecuteW(
                 None,
-                w!("open"),
-                &target,
                 PCWSTR::null(),
+                &file,
+                params_ptr,
                 PCWSTR::null(),
                 SW_SHOWNORMAL,
-            )
-        };
-        if (instance.0 as isize) <= 32 {
-            return Err(format!(
-                "ShellExecuteW failed to open {} (code {})",
-                resolved_path.display(),
-                instance.0 as isize
-            ));
+            );
+            if should_uninit {
+                CoUninitialize();
+            }
+            let code = instance.0 as isize;
+            if code <= 32 {
+                Err(code)
+            } else {
+                Ok(())
+            }
         }
-        return Ok(());
+    })
+    .join()
+    .unwrap_or(Err(0))
+}
+
+#[cfg(target_os = "windows")]
+pub(crate) fn open_or_reveal_windows_path(resolved_path: &Path, reveal: bool) -> Result<(), String> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows::Win32::System::SystemInformation::GetWindowsDirectoryW;
+
+    let win_path = normalize_windows_shell_path(resolved_path);
+
+    if !reveal {
+        return shell_execute_windows_sta(&win_path, None).map_err(|code| {
+            format!("ShellExecuteW failed to open {} (code {})", win_path, code)
+        });
     }
 
     // SHOpenFolderAndSelectItems natively handles spaces, commas, and UNC shares without
     // explorer.exe command-line comma splitting. Run on a short-lived STA thread so COM
     // apartment initialization never conflicts with MTA worker threads.
-    let wide: Vec<u16> = resolved_path
-        .as_os_str()
+    let wide: Vec<u16> = std::ffi::OsStr::new(&win_path)
         .encode_wide()
         .chain(std::iter::once(0))
         .collect();
@@ -97,29 +138,13 @@ fn open_or_reveal_windows_path(resolved_path: &Path, reveal: bool) -> Result<(),
     if len == 0 || len >= win_dir.len() {
         return Err("Unable to resolve Windows directory for Explorer".to_string());
     }
-    let explorer = HSTRING::from(format!(
+    let explorer = format!(
         "{}\\explorer.exe",
         String::from_utf16_lossy(&win_dir[..len])
-    ));
-    let params = HSTRING::from(format!("/select,\"{}\"", resolved_path.display()));
-    let instance = unsafe {
-        ShellExecuteW(
-            None,
-            w!("open"),
-            &explorer,
-            &params,
-            PCWSTR::null(),
-            SW_SHOWNORMAL,
-        )
-    };
-    if (instance.0 as isize) <= 32 {
-        return Err(format!(
-            "Explorer failed to reveal {} (code {})",
-            resolved_path.display(),
-            instance.0 as isize
-        ));
-    }
-    Ok(())
+    );
+    let params = format!("/select,\"{}\"", win_path);
+    shell_execute_windows_sta(&explorer, Some(&params))
+        .map_err(|code| format!("Explorer failed to reveal {} (code {})", win_path, code))
 }
 
 /// Safely open or reveal a verified local path in Finder / Explorer without shell interpolation.
@@ -193,28 +218,12 @@ pub fn open_external_url(paths: &DesktopPaths, raw_url: &str) -> Result<(), Stri
 
     #[cfg(target_os = "windows")]
     {
-        use windows::{
-            core::{w, HSTRING, PCWSTR},
-            Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL},
-        };
-        let target = HSTRING::from(clean.as_str());
-        let instance = unsafe {
-            ShellExecuteW(
-                None,
-                w!("open"),
-                &target,
-                PCWSTR::null(),
-                PCWSTR::null(),
-                SW_SHOWNORMAL,
-            )
-        };
-        if (instance.0 as isize) <= 32 {
-            return Err(format!(
+        return shell_execute_windows_sta(&clean, None).map_err(|code| {
+            format!(
                 "Failed to open external URL in default browser (code {})",
-                instance.0 as isize
-            ));
-        }
-        return Ok(());
+                code
+            )
+        });
     }
 
     #[allow(unreachable_code)]
@@ -273,28 +282,9 @@ pub fn open_external_scheme_url(paths: &DesktopPaths, raw_url: &str) -> Result<(
 
     #[cfg(target_os = "windows")]
     {
-        use windows::{
-            core::{w, HSTRING, PCWSTR},
-            Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL},
-        };
-        let target = HSTRING::from(clean.as_str());
-        let instance = unsafe {
-            ShellExecuteW(
-                None,
-                w!("open"),
-                &target,
-                PCWSTR::null(),
-                PCWSTR::null(),
-                SW_SHOWNORMAL,
-            )
-        };
-        if (instance.0 as isize) <= 32 {
-            return Err(format!(
-                "Failed to open external protocol URL (code {})",
-                instance.0 as isize
-            ));
-        }
-        return Ok(());
+        return shell_execute_windows_sta(&clean, None).map_err(|code| {
+            format!("Failed to open external protocol URL (code {})", code)
+        });
     }
 
     #[allow(unreachable_code)]

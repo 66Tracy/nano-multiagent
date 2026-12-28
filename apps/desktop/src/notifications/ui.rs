@@ -1,4 +1,6 @@
+use std::path::PathBuf;
 use std::sync::{Mutex, RwLock};
+use tokio::sync::oneshot;
 
 #[derive(Debug, Clone, Default)]
 pub struct WindowAttentionState {
@@ -16,6 +18,15 @@ pub trait DesktopUiBridge: Send + Sync {
     fn window_attention(&self) -> WindowAttentionState;
     fn update_current_route(&self, route: &str) -> Option<String>;
     fn update_unread_badge(&self, total_unread: u64);
+    /// Sync the most recently updated still-unread conversation route for tray left-click navigation.
+    fn update_unread_target(&self, _latest_route: Option<&str>) {}
+    /// Reset unread badge/attention state during logout, account switch, or server switch.
+    fn clear_unread_badge(&self) {
+        self.update_unread_badge(0);
+    }
+    /// Request platform taskbar attention (Windows taskbar highlight / tray dot) and record a
+    /// pending alert route when `is_zero_unread_alert` is true.
+    fn request_taskbar_attention(&self, _target_route: Option<&str>, _is_zero_unread_alert: bool) {}
     fn activate_route(&self, target_route: &str);
     fn clear_session_navigation(&self) {}
     fn focus_window(&self) {}
@@ -25,11 +36,34 @@ pub trait DesktopUiBridge: Send + Sync {
     fn close_image_viewer_window(&self) {}
     fn set_locale(&self, _locale: &str) {}
     fn apply_display_zoom(&self, _zoom_percent: u16) {}
+    fn pick_directory(
+        &self,
+        _initial_dir: Option<PathBuf>,
+        _title: Option<String>,
+        guard: crate::directory_picker::PickerGuard,
+    ) -> oneshot::Receiver<Result<Option<PathBuf>, String>> {
+        drop(guard);
+        let (tx, rx) = oneshot::channel();
+        let _ = tx.send(Err("Directory picker is not available in this host".to_string()));
+        rx
+    }
 }
+
+pub type DirectoryPickerHook = Box<
+    dyn FnMut(
+            Option<PathBuf>,
+            Option<String>,
+            crate::directory_picker::PickerGuard,
+        ) -> oneshot::Receiver<Result<Option<PathBuf>, String>>
+        + Send,
+>;
 
 #[derive(Default)]
 pub struct NoopUiBridge {
     pub badge_count: Mutex<u64>,
+    pub latest_unread_route: Mutex<Option<String>>,
+    pub taskbar_attention_count: Mutex<u64>,
+    pub last_attention_route: Mutex<Option<String>>,
     pub activated_routes: Mutex<Vec<String>>,
     pub focus_count: Mutex<u64>,
     pub context_update_count: Mutex<u64>,
@@ -39,6 +73,7 @@ pub struct NoopUiBridge {
     pub pending_route: Mutex<Option<String>>,
     pub display_zoom_percent: Mutex<Option<u16>>,
     pub locale: Mutex<Option<String>>,
+    pub directory_picker_hook: Mutex<Option<DirectoryPickerHook>>,
 }
 
 impl NoopUiBridge {
@@ -79,6 +114,15 @@ impl DesktopUiBridge for NoopUiBridge {
 
     fn update_unread_badge(&self, total_unread: u64) {
         *self.badge_count.lock().unwrap() = total_unread;
+    }
+
+    fn update_unread_target(&self, latest_route: Option<&str>) {
+        *self.latest_unread_route.lock().unwrap() = latest_route.map(str::to_string);
+    }
+
+    fn request_taskbar_attention(&self, target_route: Option<&str>, _is_zero_unread_alert: bool) {
+        *self.taskbar_attention_count.lock().unwrap() += 1;
+        *self.last_attention_route.lock().unwrap() = target_route.map(str::to_string);
     }
 
     fn activate_route(&self, target_route: &str) {
@@ -122,5 +166,20 @@ impl DesktopUiBridge for NoopUiBridge {
 
     fn close_image_viewer_window(&self) {
         *self.closed_image_viewers.lock().unwrap() += 1;
+    }
+
+    fn pick_directory(
+        &self,
+        initial_dir: Option<PathBuf>,
+        title: Option<String>,
+        guard: crate::directory_picker::PickerGuard,
+    ) -> oneshot::Receiver<Result<Option<PathBuf>, String>> {
+        if let Some(hook) = self.directory_picker_hook.lock().unwrap().as_mut() {
+            return hook(initial_dir, title, guard);
+        }
+        drop(guard);
+        let (tx, rx) = oneshot::channel();
+        let _ = tx.send(Err("Directory picker hook not configured".to_string()));
+        rx
     }
 }

@@ -133,7 +133,8 @@ it("opens an old Work link at the exact reply, even when the root is absent from
   await act(async () => { resolve(response({execution_cleanup_revision:0,message:message("reply","root")})); });
   const thread = await screen.findByRole("complementary", {name:"Thread"}, {timeout:5000});
   await waitFor(() => expect(thread.querySelector(".im-work-message-target")).toHaveAttribute("id", "thread-message-reply"));
-  expect(within(thread).getByText("Message root")).toBeVisible();
+  expect(within(thread).getByTestId("thread-header-title")).toHaveTextContent("Message root");
+  expect(thread.querySelector("#thread-message-root")).toHaveTextContent("Message root");
   expect(new URLSearchParams(router.state.location.search).get("thread")).toBe("root");
   expect(beforeLeave).toHaveBeenCalledOnce();
   fireEvent.click(screen.getByRole("button", {name:/back to work/i}));

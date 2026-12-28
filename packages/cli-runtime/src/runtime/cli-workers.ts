@@ -102,7 +102,11 @@ export interface LocalCliWorkersOptions {
   onWorkerCallback: (workerId: string, label: string, state: CliEndState, text: string, handedBack?: boolean) => void;
   onThreadTerminated: (event: { workerId: string; threadTarget: string; bindingCreatedAt?: number; state: 'failed' | 'interrupted'; reason: string }) => void;
   onThreadConsumed?: (event: { workerId: string; threadTarget: string; bindingCreatedAt?: number; messageIds: string[] }) => void;
-  onPermission?: WorkerPermissionHandler;
+  onPermission?: (
+    action: Parameters<WorkerPermissionHandler>[0],
+    signal: AbortSignal,
+    workerMeta?: { workerId: string; label: string; runtime: string; runtimeDisplayName?: string },
+  ) => ReturnType<WorkerPermissionHandler>;
   getActiveTurn?: () => ActiveTurnContext | undefined;
   computer?: HostComputerExecutor;
   computerGate?: HostComputerGateExecutor;
@@ -606,7 +610,15 @@ export class LocalCliWorkers {
         onReasoningDelta: (_turnId, delta) => {
           if (delta) this.flushThreadConsumed(handle);
         },
-        onPermission: this.options.onPermission,
+        onPermission: this.options.onPermission
+          ? (action, signal) =>
+              this.options.onPermission!(action, signal, {
+                workerId: handle.workerId,
+                label: handle.label,
+                runtime,
+                ...(acpLaunch?.display_name ? { runtimeDisplayName: acpLaunch.display_name } : {}),
+              })
+          : undefined,
         onReport: async (reportId, message) => {
           const clean = this.options.redact ? this.options.redact(message) : message;
           handle.reports.push({ id: reportId, time: Date.now(), text: clean });

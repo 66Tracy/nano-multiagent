@@ -16,15 +16,16 @@ RUNS = f"actions/workflows/{CI}/runs"
 # the only downstream job is Mac CI coverage (permissions: {}). Never retry
 # node-release.yml, whose downstream jobs can sign or publish.
 WORKFLOWS = {
-    "ci.yml": "626883a8407ab8225928d51b11edd4f06950b930",
-    "desktop-candidate.yml": "79ca497b4e9f31c3e8b73014811d57b7e48c3531",
+    "ci.yml": "0885253bae39ff6fa6703555ce99e959da61e7aa",
+    "desktop-candidate.yml": "3ef904872d35f25645b12a97f339e49539f1dfee",
 }
+DAILY = "Desktop wire contracts (macos-15)"
 MACS = {
     "iOS test": "macos-26",
     "iOS archive": "macos-26",
-    "Desktop wire contracts (macos-15)": "macos-15",
+    DAILY: "macos-15",
     "Desktop wire contracts (macos-26)": "macos-26",
-    "desktop-candidate / macos-arm64": "macos-15",
+    "desktop-candidate / macos-arm64": "macos-26",
 }
 UNACQUIRED = (
     "The job was not acquired by Runner of type hosted even after multiple attempts"
@@ -58,7 +59,10 @@ def eligible(run):
         and run["conclusion"] in ("failure", "cancelled")
         and (
             run["event"] == "pull_request"
-            or (run["event"] == "workflow_dispatch" and run["head_branch"] == "develop")
+            or (
+                run["event"] in ("workflow_dispatch", "push")
+                and run["head_branch"] == "develop"
+            )
         )
     )
 
@@ -84,7 +88,7 @@ def capacity(job):
 
 
 def original_source(run, jobs):
-    if run["event"] == "workflow_dispatch":
+    if run["event"] in ("workflow_dispatch", "push"):
         return run["head_sha"]
     # Run metadata gives the PR head, not the merge commit actually checked out.
     checkout = next(
@@ -92,7 +96,13 @@ def original_source(run, jobs):
         for j in jobs
         if j["name"] == "Change unit is archived" and j["conclusion"] == "success"
     )
-    # Capture ANSI job logs only in memory, never print them to the terminal.
+    for step in checkout["steps"]:
+        match = re.fullmatch(
+            r"Resolve immutable PR change manifest ([a-f0-9]{40})", step["name"]
+        )
+        if match and step["conclusion"] == "success":
+            return match[1]
+    # Older runs only provide a checkout log.
     log = gh(f"actions/jobs/{checkout['id']}/logs", "--allow-escape-sequences").decode(
         errors="replace"
     )
@@ -103,7 +113,7 @@ def original_source(run, jobs):
 
 
 def still_current(run, source, pr_number):
-    if run["event"] == "workflow_dispatch":
+    if run["event"] in ("workflow_dispatch", "push"):
         return pr_number is None and api("branches/develop")["commit"]["sha"] == source
     pr = api(f"pulls/{pr_number}")
     return (
@@ -122,12 +132,13 @@ def retry(run, pr_number, history, now):
         return
     rid, attempt = run["id"], run["run_attempt"]
     previous = history.get(str(rid), [])
-    if len(previous) >= len(BACKOFF) or any(x["attempt"] >= attempt for x in previous):
+    if any(x["attempt"] >= attempt for x in previous):
         return
     updated = datetime.fromisoformat(
         run["updated_at"].replace("Z", "+00:00")
     ).timestamp()
-    if not BACKOFF[len(previous)] <= now - updated < 86400:
+    delay = BACKOFF[min(len(previous), len(BACKOFF) - 1)]
+    if now - updated < delay:
         return
     page = api(f"actions/runs/{rid}/jobs?filter=latest&per_page=100")
     jobs = page["jobs"]
@@ -140,10 +151,30 @@ def retry(run, pr_number, history, now):
     ):
         return
     cancelled = [j for j in jobs if j["conclusion"] == "cancelled"]
-    if not cancelled or not all(capacity(j) for j in cancelled):
-        return
-    target = next((j for j in cancelled if j["run_attempt"] == attempt), None)
-    if not target:
+    # Only the latest develop dispatch can keep retrying 15. Its SHA is
+    # immutable even if develop advances while the hosted queue is full.
+    daily = run["event"] == "workflow_dispatch" and pr_number is None
+    target = next(
+        (j for j in cancelled if j["run_attempt"] == attempt and j["name"] == DAILY),
+        None,
+    )
+    nightly = daily and target is not None
+    if nightly:
+        if not capacity(target):
+            return
+    else:
+        if len(previous) >= len(BACKOFF) or now - updated >= 86400:
+            return
+        if not cancelled or not all(capacity(j) for j in cancelled):
+            return
+        target = next((j for j in cancelled if j["run_attempt"] == attempt), None)
+        if not target:
+            return
+    if run["event"] == "push" and target["name"] not in (
+        "iOS test",
+        "iOS archive",
+        "Desktop wire contracts (macos-26)",
+    ):
         return
     if target["name"] in (
         "iOS archive",
@@ -163,7 +194,7 @@ def retry(run, pr_number, history, now):
         ):
             print("Unreviewed workflow", rid, name, flush=True)
             return
-    if not still_current(run, source, pr_number):
+    if not nightly and not still_current(run, source, pr_number):
         return
     fresh = latest(run["event"], run["head_branch"])
     if not eligible(fresh) or (
@@ -188,7 +219,7 @@ def main():
     with STATE.with_suffix(".lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         history = json.loads(STATE.read_bytes()) if STATE.exists() else {}
-        branches = [("workflow_dispatch", "develop", None)]
+        branches = [("workflow_dispatch", "develop", None), ("push", "develop", None)]
         branches.extend(
             ("pull_request", p["head"]["ref"], p["number"])
             for p in api("pulls?base=develop&state=open&per_page=100")

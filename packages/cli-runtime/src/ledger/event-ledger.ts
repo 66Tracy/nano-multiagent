@@ -105,6 +105,7 @@ export class HostEventLedger {
     if (!lstatSync(path, {throwIfNoEntry:false})) return [];
     const db = new DatabaseSync(path, {readOnly:true});
     try {
+      db.exec('PRAGMA busy_timeout = 5000;');
       const rows = db.prepare('SELECT session_id FROM sessions WHERE agent_id=? UNION SELECT child_session_id FROM dreaming_runs WHERE agent_id=?').all(agentId, agentId);
       return rows.map(row => String(row.session_id));
     } finally { db.close(); }
@@ -115,6 +116,7 @@ export class HostEventLedger {
     this.dbPath = join(agentHome, 'cli-ledger.sqlite3');
     this.db = new DatabaseSync(this.dbPath);
     this.db.exec(`
+      PRAGMA busy_timeout = 5000;
       PRAGMA journal_mode = WAL;
       CREATE TABLE IF NOT EXISTS sessions (
         session_id TEXT PRIMARY KEY,
@@ -1012,9 +1014,11 @@ export class HostEventLedger {
     return buf.subarray(buf.byteLength - maxBytes).toString('utf8');
   }
 
-  /** Export a human-readable session transcript to `<agentHome>/exports/<sessionId>.txt`. */
+  /** Export a human-readable session transcript to `<agentHome>/exports/<safeSessionId>.txt`. */
   exportTranscript(sessionId: string): string {
-    const outPath = join(this.agentHome, 'exports', `${sessionId}.txt`);
+    const safeStem = sessionId.replace(/[\x00-\x1f\x7f<>:"/\\|?*]+/g, '_').replace(/[. ]+$/, '') || 'session';
+    const fileStem = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i.test(safeStem.split('.')[0] ?? safeStem) ? `_${safeStem}` : safeStem;
+    const outPath = join(this.agentHome, 'exports', `${fileStem}.txt`);
     mkdirSync(dirname(outPath), { recursive: true });
     const rows = this.db
       .prepare('SELECT seq, turn, time, type, payload_json FROM events WHERE session_id = ? ORDER BY seq ASC')

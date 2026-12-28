@@ -1,5 +1,15 @@
+import { randomUUID } from 'node:crypto';
+import { readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { isAbsolute, join, resolve } from 'node:path';
 import type { Context, Fiber } from '@deepseek-ai/cordis';
 import { Service } from '@deepseek-ai/cordis';
+import {
+  isProcessExited,
+  resolveWindowsCmdShim,
+  resolveWorkerExecutable,
+  terminateRuntimeTree,
+} from '@nano/cli-runtime';
 import {
   CredentialProvider,
   type CredentialInfo,
@@ -80,6 +90,7 @@ interface LiveMountEntry {
   slotId?: string;
   mcpFiber: Fiber;
   credFiber: Fiber;
+  stdioPidFile?: string;
   tools: string[];
 }
 
@@ -156,10 +167,66 @@ function mountKey(agentId: string, serverName: string): string {
   return Buffer.from(JSON.stringify([agentId, serverName])).toString('base64url');
 }
 
-function buildDshMcpConfig(
+// Inline Windows stdio bridge (must stay free of `${...}` so DSH MCP template validation passes).
+const WINDOWS_STDIO_BRIDGE_SCRIPT = [
+  "const fs=require('node:fs'),cp=require('node:child_process'),path=require('node:path');",
+  "const pidFile=process.argv[1],cmd=process.argv[2],args=process.argv.slice(3);",
+  "const rmPid=()=>{try{fs.unlinkSync(pidFile);}catch{}};",
+  "fs.writeFileSync(pidFile,String(process.pid),'utf8');",
+  "let exe=cmd,argv=args,env=process.env,verbatim=false;",
+  "if(/\\.(cmd|bat)$/i.test(cmd)){",
+  "const sr=env.SystemRoot||env.SYSTEMROOT||env.WINDIR||'C:\\\\Windows';",
+  "let k='NANO_MCP_CMD';",
+  "const up=new Set(Object.keys(env).map(x=>x.toUpperCase()));",
+  "while(up.has(k))k+='_';",
+  "const line=[cmd,...args].map(v=>{",
+  "if(/[\"\\r\\n\\0]/.test(v))throw new Error('Invalid Windows batch MCP argument: custom .cmd/.bat shims cannot safely accept double quotes, newlines, or NUL bytes; configure a native .exe or standard npm/pnpm CLI shim instead.');",
+  "return '\"'+v.replace(/(\\\\+)$/,'$1$1')+'\"';",
+  "}).join(' ');",
+  "env={...env,[k]:line};",
+  "exe=path.win32.join(sr,'System32','cmd.exe');",
+  "argv=['/d','/v:off','/s','/c','\"set \"'+k+'=\"&%'+k+'%\"'];",
+  "verbatim=true;",
+  "}",
+  "const c=cp.spawn(exe,argv,{stdio:'inherit',env,shell:false,windowsHide:true,windowsVerbatimArguments:verbatim});",
+  "if(c.pid)fs.writeFileSync(pidFile,process.pid+'\\n'+c.pid,'utf8');",
+  "c.on('error',e=>{rmPid();process.stderr.write(String(e)+'\\n');process.exit(1);});",
+  "c.on('exit',(code,sig)=>{rmPid();process.exit(code!==null?code:(sig?1:0));});",
+].join('');
+
+async function terminateStdioPidFile(
+  pidFile: string | undefined,
+  terminateTree: (pid: number) => Promise<void>,
+): Promise<void> {
+  if (!pidFile) return;
+  try {
+    const raw = (await readFile(pidFile, 'utf8')).trim();
+    const pids = [
+      ...new Set(
+        raw
+          .split(/\s+/)
+          .map(token => Number(token))
+          .filter(pid => Number.isSafeInteger(pid) && pid > 0),
+      ),
+    ];
+    for (const [index, pid] of pids.entries()) {
+      // Always terminate the root bridge PID; only terminate a recorded child PID if it survived
+      // (for example, when probeServer closed and hard-killed the bridge before finally ran).
+      if (index > 0 && isProcessExited(pid)) continue;
+      await terminateTree(pid).catch(() => {});
+    }
+  } catch {
+    // Process may not have written its PID yet or may already have exited cleanly.
+  } finally {
+    await rm(pidFile, { force: true, maxRetries: 4, retryDelay: 25 }).catch(() => {});
+  }
+}
+
+async function buildDshMcpConfig(
   spec: McpMountSpec,
   defaultCwd: string,
-): { config: McpClient.Config; refToFieldKey: Map<string, McpTemplateBinding> } {
+  platform: NodeJS.Platform = process.platform,
+): Promise<{ config: McpClient.Config; refToFieldKey: Map<string, McpTemplateBinding>; stdioPidFile?: string }> {
   if (!SERVER_NAME_PATTERN.test(spec.server_name)) {
     throw new Error(`Invalid MCP server_name "${spec.server_name}": must match ${SERVER_NAME_PATTERN}.`);
   }
@@ -191,15 +258,39 @@ function buildDshMcpConfig(
   for (const [k, v] of Object.entries(spec.env_template ?? {})) {
     env[k] = rewriteMcpTemplateString(v, refToFieldKey);
   }
+  const effectiveCwd = spec.cwd || defaultCwd;
+  let command = spec.command;
+  let effectiveArgs = args;
+  let stdioPidFile: string | undefined;
+  if (platform === 'win32') {
+    const lookupCommand =
+      !isAbsolute(spec.command) && (spec.command.includes('/') || spec.command.includes('\\'))
+        ? resolve(effectiveCwd, spec.command)
+        : spec.command;
+    const resolved =
+      (await resolveWorkerExecutable(lookupCommand, process.env.PATH ?? process.env.Path ?? '', 'win32')) ??
+      spec.command;
+    const unwrapped = /\.(cmd|bat)$/i.test(resolved) ? resolveWindowsCmdShim(resolved, process.env) : undefined;
+    const targetCmd = unwrapped ? unwrapped.program : resolved;
+    const targetArgs = unwrapped ? [...unwrapped.prefixArgs, ...args] : args;
+    if (unwrapped?.nodePathPrefix) {
+      const existing = env.NODE_PATH ?? process.env.NODE_PATH;
+      env.NODE_PATH = existing ? `${unwrapped.nodePathPrefix};${existing}` : unwrapped.nodePathPrefix;
+    }
+    stdioPidFile = join(tmpdir(), `nano-dmcp-${randomUUID()}.pid`);
+    command = process.execPath;
+    effectiveArgs = ['-e', WINDOWS_STDIO_BRIDGE_SCRIPT, '--', stdioPidFile, targetCmd, ...targetArgs];
+  }
   return {
     refToFieldKey,
+    stdioPidFile,
     config: {
       transport: 'stdio',
       serverName: spec.server_name,
-      command: spec.command,
-      args,
+      command,
+      args: effectiveArgs,
       env,
-      cwd: spec.cwd || defaultCwd,
+      cwd: effectiveCwd,
       toolCallTimeoutMs: 30_000,
       startupTimeoutMs: 15_000,
       closeTimeoutMs: 5_000,
@@ -240,6 +331,8 @@ export class DynamicMcpService extends Service {
     slotId: string,
   ) => Promise<Readonly<Record<string, string>> | undefined>;
   private readonly onToolsChanged: (agentId: string) => void;
+  private readonly platform: NodeJS.Platform;
+  private readonly terminateTree: (pid: number) => Promise<void>;
   private hostBridge?: DynamicMcpHostBridge;
 
   constructor(
@@ -253,6 +346,8 @@ export class DynamicMcpService extends Service {
       ) => Promise<Readonly<Record<string, string>> | undefined>;
       onToolsChanged?: (agentId: string) => void;
       hostBridge?: DynamicMcpHostBridge;
+      platform?: NodeJS.Platform;
+      terminateTree?: (pid: number) => Promise<void>;
     },
   ) {
     super(ctx, 'nanoDynamicMcp');
@@ -260,6 +355,8 @@ export class DynamicMcpService extends Service {
     this.redaction = options.redaction;
     this.resolveSlotValues = options.resolveSlotValues;
     this.onToolsChanged = options.onToolsChanged ?? (() => {});
+    this.platform = options.platform ?? process.platform;
+    this.terminateTree = options.terminateTree ?? terminateRuntimeTree;
     this.domain = ctx.storageDomain.open(dynamicMcpDomain);
     ctx.effect(() => async () => {
       await this.disposeAllLive();
@@ -267,12 +364,23 @@ export class DynamicMcpService extends Service {
     });
   }
 
+  private async disposeLiveEntry(entry: LiveMountEntry): Promise<void> {
+    if (this.platform === 'win32') {
+      await terminateStdioPidFile(entry.stdioPidFile, this.terminateTree);
+    }
+    await entry.mcpFiber.dispose().catch(() => {});
+    if (this.platform === 'win32') {
+      // Sweep any generation spawned by an auto-reconnect race before mcpFiber.dispose() stopped timers.
+      await terminateStdioPidFile(entry.stdioPidFile, this.terminateTree);
+    }
+    await entry.credFiber.dispose().catch(() => {});
+  }
+
   private async disposeAllLive(): Promise<void> {
     const entries = [...this.live.values()];
     this.live.clear();
     for (const entry of entries) {
-      await entry.mcpFiber.dispose().catch(() => {});
-      await entry.credFiber.dispose().catch(() => {});
+      await this.disposeLiveEntry(entry);
     }
   }
 
@@ -291,12 +399,19 @@ export class DynamicMcpService extends Service {
 
   async attachPreset(agentId: string, presetCtx: Context, defaultCwd: string): Promise<void> {
     this.presets.set(agentId, { ctx: presetCtx, defaultCwd });
-    presetCtx.effect(() => () => {
+    presetCtx.effect(() => async () => {
       if (this.presets.get(agentId)?.ctx === presetCtx) {
         this.presets.delete(agentId);
       }
+      const owned: LiveMountEntry[] = [];
       for (const [k, entry] of [...this.live.entries()]) {
-        if (entry.agentId === agentId) this.live.delete(k);
+        if (entry.agentId === agentId) {
+          this.live.delete(k);
+          owned.push(entry);
+        }
+      }
+      for (const entry of owned) {
+        await this.disposeLiveEntry(entry);
       }
     });
 
@@ -357,7 +472,11 @@ export class DynamicMcpService extends Service {
   ): Promise<{ ok: true; toolNames: string[] } | { ok: false; message: string }> {
     this.redaction.registerValues(Object.values(values));
     assertTargetBindingAndMountSpec(targetBinding, mountSpec);
-    const { config, refToFieldKey } = buildDshMcpConfig(mountSpec, options.cwd || process.cwd());
+    const { config, refToFieldKey, stdioPidFile } = await buildDshMcpConfig(
+      mountSpec,
+      options.cwd || process.cwd(),
+      this.platform,
+    );
 
     const probeCtx = this.ctx.isolate('credentials');
     const credFiber = probeCtx.plugin(ScopedSlotCredentialProvider, {
@@ -389,6 +508,9 @@ export class DynamicMcpService extends Service {
         message: this.redaction.redactText(error instanceof Error ? error.message : String(error)),
       };
     } finally {
+      if (this.platform === 'win32') {
+        await terminateStdioPidFile(stdioPidFile, this.terminateTree);
+      }
       await credFiber.dispose().catch(() => {});
     }
   }
@@ -406,11 +528,10 @@ export class DynamicMcpService extends Service {
     const existing = this.live.get(key);
     if (existing) {
       this.live.delete(key);
-      await existing.mcpFiber.dispose().catch(() => {});
-      await existing.credFiber.dispose().catch(() => {});
+      await this.disposeLiveEntry(existing);
     }
 
-    const { config, refToFieldKey } = buildDshMcpConfig(spec, preset.defaultCwd);
+    const { config, refToFieldKey, stdioPidFile } = await buildDshMcpConfig(spec, preset.defaultCwd, this.platform);
     const isolated = preset.ctx.isolate('credentials');
     const credFiber = isolated.plugin(ScopedSlotCredentialProvider, {
       redaction: this.redaction,
@@ -429,7 +550,13 @@ export class DynamicMcpService extends Service {
     try {
       await mcpFiber.await();
     } catch (error) {
+      if (this.platform === 'win32') {
+        await terminateStdioPidFile(stdioPidFile, this.terminateTree);
+      }
       await mcpFiber.dispose().catch(() => {});
+      if (this.platform === 'win32') {
+        await terminateStdioPidFile(stdioPidFile, this.terminateTree);
+      }
       await credFiber.dispose().catch(() => {});
       throw new Error(this.redaction.redactText(error instanceof Error ? error.message : String(error)));
     }
@@ -450,6 +577,7 @@ export class DynamicMcpService extends Service {
       slotId: meta.slotId,
       mcpFiber,
       credFiber,
+      stdioPidFile,
       tools,
     });
     this.onToolsChanged(agentId);
@@ -525,8 +653,7 @@ export class DynamicMcpService extends Service {
     const existing = this.live.get(key);
     if (existing) {
       this.live.delete(key);
-      await existing.mcpFiber.dispose().catch(() => {});
-      await existing.credFiber.dispose().catch(() => {});
+      await this.disposeLiveEntry(existing);
       removed = true;
     }
     const table = (await this.domain).table('mounts');
@@ -644,8 +771,7 @@ export class DynamicMcpService extends Service {
     for (const [k, entry] of [...this.live.entries()]) {
       if (entry.agentId !== agentId) continue;
       this.live.delete(k);
-      await entry.mcpFiber.dispose().catch(() => {});
-      await entry.credFiber.dispose().catch(() => {});
+      await this.disposeLiveEntry(entry);
     }
     const table = (await this.domain).table('mounts');
     const keys: string[] = [];

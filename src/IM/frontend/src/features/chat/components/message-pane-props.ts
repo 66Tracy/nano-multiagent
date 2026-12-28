@@ -120,6 +120,8 @@ export interface MessagePaneProps {
   onReadMessage?(messageId: string): void | Promise<boolean | void>;
   configLabel?: string;
   onPreferenceChange?(patch: { is_pinned?: boolean; is_muted?: boolean }): Promise<unknown>;
+  onHide?(): void;
+  hideDisabled?: boolean;
   globalAgentIds?: string[];
   manageableWorkAgentIds?: string[];
   agentNodeNames?: Record<string, string>;

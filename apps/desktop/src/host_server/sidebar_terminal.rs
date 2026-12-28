@@ -96,19 +96,32 @@ pub(super) async fn handle_sidebar_terminal_create(
         Ok(v) => v,
         Err(err) => return err,
     };
-    let cwd = resolve_terminal_cwd(&state, &headers, &storage_key, body.agent_id.as_deref()).await;
     let cols = body.cols.clamp(10, 500) as u16;
     let rows = body.rows.clamp(4, 500) as u16;
-    let created = match state.sidebar_terminal.create_session(
+    let created = if let Some(existing) = state.sidebar_terminal.attach_running_session_for_tab(
         &storage_key,
         &user_id,
         &body.conversation_id,
-        cwd,
+        &body.tab_id,
         cols,
         rows,
     ) {
-        Ok(info) => info,
-        Err(msg) => return json_error(StatusCode::INTERNAL_SERVER_ERROR, msg),
+        existing
+    } else {
+        let cwd =
+            resolve_terminal_cwd(&state, &headers, &storage_key, body.agent_id.as_deref()).await;
+        match state.sidebar_terminal.create_session(
+            &storage_key,
+            &user_id,
+            &body.conversation_id,
+            &body.tab_id,
+            cwd,
+            cols,
+            rows,
+        ) {
+            Ok(info) => info,
+            Err(msg) => return json_error(StatusCode::INTERNAL_SERVER_ERROR, msg),
+        }
     };
 
     let ticket = random_hex_token(24);
@@ -164,7 +177,7 @@ pub(super) async fn handle_sidebar_terminal_ws(
         }
         state.session_epoch_tx.subscribe()
     };
-    let Some((replay, running, exit_code, rx)) = state.sidebar_terminal.subscribe_session(
+    let Some((snapshot, rx)) = state.sidebar_terminal.subscribe_session(
         &entry.session_id,
         &entry.storage_key,
         &entry.user_id,
@@ -179,9 +192,7 @@ pub(super) async fn handle_sidebar_terminal_ws(
             entry.session_id,
             entry.storage_key,
             entry.user_id,
-            replay,
-            running,
-            exit_code,
+            snapshot,
             rx,
             epoch_rx,
         )
@@ -195,16 +206,25 @@ async fn run_sidebar_terminal_ws(
     session_id: String,
     storage_key: String,
     user_id: String,
-    replay: String,
-    running: bool,
-    exit_code: Option<i32>,
+    snapshot: crate::sidebar_terminal::TerminalSubscriptionSnapshot,
     mut rx: tokio::sync::broadcast::Receiver<crate::sidebar_terminal::TerminalStreamEvent>,
     mut epoch_rx: watch::Receiver<u64>,
 ) {
-    if !replay.is_empty() {
+    let mut last_sent_seq = snapshot.seq;
+    if snapshot.is_reattach {
         if ws
             .send(AxumWsMessage::Text(
-                json!({ "type": "output", "data": replay }).to_string(),
+                json!({ "type": "resync", "data": snapshot.replay }).to_string(),
+            ))
+            .await
+            .is_err()
+        {
+            return;
+        }
+    } else if !snapshot.replay.is_empty() {
+        if ws
+            .send(AxumWsMessage::Text(
+                json!({ "type": "output", "data": snapshot.replay }).to_string(),
             ))
             .await
             .is_err()
@@ -212,10 +232,10 @@ async fn run_sidebar_terminal_ws(
             return;
         }
     }
-    if !running {
+    if !snapshot.running {
         let _ = ws
             .send(AxumWsMessage::Text(
-                json!({ "type": "exit", "exit_code": exit_code }).to_string(),
+                json!({ "type": "exit", "exit_code": snapshot.exit_code }).to_string(),
             ))
             .await;
     }
@@ -229,17 +249,52 @@ async fn run_sidebar_terminal_ws(
             }
             ev = rx.recv() => {
                 match ev {
-                    Ok(crate::sidebar_terminal::TerminalStreamEvent::Output(data)) => {
+                    Ok(crate::sidebar_terminal::TerminalStreamEvent::Output { seq, data }) => {
+                        if seq <= last_sent_seq {
+                            continue;
+                        }
+                        last_sent_seq = seq;
                         if ws.send(AxumWsMessage::Text(json!({ "type": "output", "data": data }).to_string())).await.is_err() {
                             break;
                         }
                     }
-                    Ok(crate::sidebar_terminal::TerminalStreamEvent::Exit(code)) => {
-                        if ws.send(AxumWsMessage::Text(json!({ "type": "exit", "exit_code": code }).to_string())).await.is_err() {
+                    Ok(crate::sidebar_terminal::TerminalStreamEvent::Exit { seq, exit_code }) => {
+                        if seq <= last_sent_seq {
+                            continue;
+                        }
+                        last_sent_seq = seq;
+                        if ws.send(AxumWsMessage::Text(json!({ "type": "exit", "exit_code": exit_code }).to_string())).await.is_err() {
                             break;
                         }
                     }
-                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(skipped)) => {
+                        let Some((resync, new_rx)) = mgr.resync_session(&session_id, &storage_key, &user_id) else {
+                            break;
+                        };
+                        rx = new_rx;
+                        last_sent_seq = resync.seq;
+                        if ws
+                            .send(AxumWsMessage::Text(
+                                json!({
+                                    "type": "resync",
+                                    "data": resync.replay,
+                                    "skipped": skipped,
+                                })
+                                .to_string(),
+                            ))
+                            .await
+                            .is_err()
+                        {
+                            break;
+                        }
+                        if !resync.running {
+                            let _ = ws
+                                .send(AxumWsMessage::Text(
+                                    json!({ "type": "exit", "exit_code": resync.exit_code }).to_string(),
+                                ))
+                                .await;
+                        }
+                    }
                     Err(_) => break,
                 }
             }

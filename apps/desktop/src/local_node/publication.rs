@@ -1,3 +1,4 @@
+use super::archive::run_bundle_layout;
 use super::node_rel_path;
 use crate::config::DesktopPaths;
 use serde_json::Value;
@@ -118,11 +119,25 @@ impl Drop for PublicationLock {
     }
 }
 
+fn ensure_staged_bundle_file(stage: &Path, rel: &str) -> Result<(), String> {
+    let path = stage.join(rel);
+    match fs::metadata(&path) {
+        Ok(meta) if meta.is_file() => Ok(()),
+        Ok(_) => Err(format!(
+            "Staged version bundle is missing required file {} (path exists but is not a regular file)",
+            path.display()
+        )),
+        Err(err) => Err(format!(
+            "Staged version bundle is missing required file {} ({err})",
+            path.display()
+        )),
+    }
+}
+
 // Caller holds versions.lock through publication and final verification.
 pub(crate) fn publish_version(stage: &Path, target: &Path, paths: &DesktopPaths) -> Result<PublicationLock, String> {
-    if !stage.join(node_rel_path()).is_file() || !stage.join("ui/frontend/index.html").is_file() {
-        return Err("Staged version bundle is missing ui/frontend/index.html or runtime".into());
-    }
+    ensure_staged_bundle_file(stage, node_rel_path())?;
+    ensure_staged_bundle_file(stage, "ui/frontend/index.html")?;
     let sha = target.file_name().and_then(|s| s.to_str()).unwrap_or_default();
     if seed_version_root(paths, sha)? != target {
         return Err("Invalid version directory".into());
@@ -131,8 +146,7 @@ pub(crate) fn publish_version(stage: &Path, target: &Path, paths: &DesktopPaths)
         .map_err(|e| format!("Cannot lock version {}: {e}", target.display()))?;
     if let Some(meta) = plain_metadata(target).map_err(|e| e.to_string())? {
         let manifest = target.join(".release-manifest.json");
-        if !meta.is_dir() || verify_ready_ui_version_root(target)
-        {
+        if !meta.is_dir() || verify_ready_version_bundle_deep(target) {
             return Err(format!("Refusing to replace version {}", target.display()));
         }
         let empty = fs::read_dir(target).map_err(|e| e.to_string())?.next().is_none();
@@ -150,13 +164,61 @@ pub(crate) fn publish_version(stage: &Path, target: &Path, paths: &DesktopPaths)
     Ok(lock)
 }
 
-/// Verify that a staged or active version root contains `.ready`, Node runtime, and SPA `ui/frontend/index.html`.
+fn is_sha256_dirname(root: &Path) -> Option<&str> {
+    let name = root.file_name()?.to_str()?;
+    (name.len() == 64 && name.bytes().all(|b| b.is_ascii_hexdigit())).then_some(name)
+}
+
+/// Verify that a staged or active version root contains a valid `.ready`, Node runtime,
+/// SPA `ui/frontend/index.html`, and `runtime/layout.mjs` when `workspaces.json` is present.
 pub fn verify_ready_ui_version_root(root: &Path) -> bool {
-    root.parent().is_some_and(|dir| plain_metadata(dir).is_ok())
+    let ready_path = root.join(".ready");
+    if !(root.parent().is_some_and(|dir| plain_metadata(dir).is_ok())
         && matches!(plain_metadata(root), Ok(Some(m)) if m.is_dir())
-        && matches!(plain_metadata(&root.join(".ready")), Ok(Some(m)) if m.is_file())
+        && matches!(plain_metadata(&ready_path), Ok(Some(m)) if m.is_file())
         && root.join(node_rel_path()).is_file()
-        && root.join("ui/frontend/index.html").is_file()
+        && root.join("ui/frontend/index.html").is_file())
+    {
+        return false;
+    }
+    if let Some(expected_sha) = is_sha256_dirname(root) {
+        let Ok(raw_ready) = fs::read_to_string(&ready_path) else {
+            return false;
+        };
+        if !raw_ready.trim().eq_ignore_ascii_case(expected_sha) {
+            return false;
+        }
+    }
+    if root.join("workspaces.json").is_file() && !root.join("runtime/layout.mjs").is_file() {
+        return false;
+    }
+    true
+}
+
+/// Deep integrity check for a published version slot: runs `layout.mjs verify` whenever
+/// the full Node app (`apps/node/lib/cli.js`) and `workspaces.json` are present.
+pub fn verify_ready_version_bundle_deep(root: &Path) -> bool {
+    verify_ready_version_bundle_deep_with_tools(root, None)
+}
+
+pub(crate) fn verify_ready_version_bundle_deep_with_tools(
+    root: &Path,
+    override_tools: Option<(&Path, &Path)>,
+) -> bool {
+    if !verify_ready_ui_version_root(root) {
+        return false;
+    }
+    if !root.join("apps/node/lib/cli.js").is_file() || !root.join("workspaces.json").is_file() {
+        return true;
+    }
+    let default_node = root.join(node_rel_path());
+    let default_layout = root.join("runtime/layout.mjs");
+    let (node_bin, layout) = override_tools.unwrap_or((&default_node, &default_layout));
+    if !node_bin.is_file() || !layout.is_file() {
+        return false;
+    }
+    run_bundle_layout(node_bin, layout, "verify", &[root])
+        .is_ok_and(|out| out.status.success())
 }
 
 pub(crate) fn publish_seed_directory(stage: &Path, target: &Path) -> Result<(), String> {

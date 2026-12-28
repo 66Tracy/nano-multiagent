@@ -1,27 +1,34 @@
 //! Windows WebView2 native adapter for sidebar browser tabs (aligned with `windows = 0.62` & `webview2-com = 0.39`).
 
-use super::{unique_downloads_destination, SidebarBrowserManager, TrackedDownload};
+use super::{
+    unique_downloads_destination, DownloadCancelOutcome, SidebarBrowserManager, TrackedDownload,
+};
 use crate::sidebar_state::is_loopback_host;
 use crate::tray::MAIN_WEBVIEW_LABEL;
 use serde_json::json;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
+use std::time::Duration;
 use tauri::{AppHandle, Manager, Webview};
 use tokio::sync::oneshot;
 use uuid::Uuid;
 use webview2_com::Microsoft::Web::WebView2::Win32::{
     ICoreWebView2, ICoreWebView2Controller, ICoreWebView2DownloadOperation,
     ICoreWebView2Environment15, ICoreWebView2NavigationCompletedEventArgs,
-    ICoreWebView2PermissionRequestedEventArgs, ICoreWebView2PermissionRequestedEventArgs3,
-    ICoreWebView2_15, ICoreWebView2_2, ICoreWebView2_28, ICoreWebView2_4, ICoreWebView2_8,
-    COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_PNG,
+    ICoreWebView2NavigationStartingEventArgs, ICoreWebView2PermissionRequestedEventArgs,
+    ICoreWebView2PermissionRequestedEventArgs3, ICoreWebView2ProcessFailedEventArgs,
+    ICoreWebView2SourceChangedEventArgs, ICoreWebView2_15, ICoreWebView2_2, ICoreWebView2_28,
+    ICoreWebView2_4, ICoreWebView2_8, COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_PNG,
     COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_USER_CANCELED, COREWEBVIEW2_DOWNLOAD_STATE_COMPLETED,
-    COREWEBVIEW2_DOWNLOAD_STATE_INTERRUPTED, COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN,
-    COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_DOWN, COREWEBVIEW2_PERMISSION_KIND_CAMERA,
-    COREWEBVIEW2_PERMISSION_KIND_CLIPBOARD_READ, COREWEBVIEW2_PERMISSION_KIND_GEOLOCATION,
-    COREWEBVIEW2_PERMISSION_KIND_MICROPHONE, COREWEBVIEW2_PERMISSION_KIND_NOTIFICATIONS,
-    COREWEBVIEW2_PERMISSION_KIND_OTHER_SENSORS, COREWEBVIEW2_PERMISSION_STATE_ALLOW,
-    COREWEBVIEW2_PERMISSION_STATE_DENY,
+    COREWEBVIEW2_DOWNLOAD_STATE_IN_PROGRESS, COREWEBVIEW2_DOWNLOAD_STATE_INTERRUPTED,
+    COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN, COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_DOWN,
+    COREWEBVIEW2_PERMISSION_KIND_CAMERA, COREWEBVIEW2_PERMISSION_KIND_CLIPBOARD_READ,
+    COREWEBVIEW2_PERMISSION_KIND_GEOLOCATION, COREWEBVIEW2_PERMISSION_KIND_MICROPHONE,
+    COREWEBVIEW2_PERMISSION_KIND_NOTIFICATIONS, COREWEBVIEW2_PERMISSION_KIND_OTHER_SENSORS,
+    COREWEBVIEW2_PERMISSION_STATE_ALLOW, COREWEBVIEW2_PERMISSION_STATE_DENY,
+    COREWEBVIEW2_PROCESS_FAILED_KIND, COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED,
+    COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED,
+    COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED,
 };
 use webview2_com::{
     take_pwstr, AcceleratorKeyPressedEventHandler, BytesReceivedChangedEventHandler,
@@ -30,7 +37,8 @@ use webview2_com::{
     FindActiveMatchIndexChangedEventHandler, FindMatchCountChangedEventHandler,
     FindStartCompletedHandler, FocusChangedEventHandler, HistoryChangedEventHandler,
     IsDocumentPlayingAudioChangedEventHandler, NavigationCompletedEventHandler,
-    PermissionRequestedEventHandler, ProcessFailedEventHandler, StateChangedEventHandler,
+    NavigationStartingEventHandler, PermissionRequestedEventHandler, ProcessFailedEventHandler,
+    SourceChangedEventHandler, StateChangedEventHandler,
 };
 use windows::core::{Interface, HSTRING, PWSTR};
 use windows::Win32::System::Com::StructuredStorage::CreateStreamOnHGlobal;
@@ -39,6 +47,13 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetKeyState, VK_ADD, VK_CONTROL, VK_F5, VK_LEFT, VK_MENU, VK_NUMPAD0, VK_OEM_MINUS,
     VK_OEM_PLUS, VK_RIGHT, VK_SHIFT, VK_SUBTRACT, VK_TAB,
 };
+
+/// Return true only for fatal browser or main-frame renderer exits; recoverable GPU, utility,
+/// sandbox helper, plugin, and subframe exits are self-healed by WebView2 without closing the tab.
+pub(crate) fn is_fatal_webview2_process_failure(kind: COREWEBVIEW2_PROCESS_FAILED_KIND) -> bool {
+    kind == COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED
+        || kind == COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED
+}
 
 fn active_downloads() -> &'static Mutex<HashMap<String, SendDownload>> {
     static MAP: OnceLock<Mutex<HashMap<String, SendDownload>>> = OnceLock::new();
@@ -63,7 +78,77 @@ pub fn attach_platform_hooks(
             return;
         };
 
-        // 1. Navigation completed: title/URL/back/forward/HTTP status & unreachable error page.
+        // 1a. Navigation starting: clear stale HTTP status and signal loading (matching macOS parity).
+        {
+            let mgr = manager.clone();
+            let tid = tab_id.clone();
+            let mut token = 0i64;
+            let handler = NavigationStartingEventHandler::create(Box::new(
+                move |sender: Option<ICoreWebView2>, args: Option<ICoreWebView2NavigationStartingEventArgs>| {
+                    let (Some(wv), Some(ev)) = (sender, args) else {
+                        return Ok(());
+                    };
+                    let mut cancelled = windows::core::BOOL::default();
+                    if ev.Cancel(&mut cancelled).is_ok() && cancelled.as_bool() {
+                        return Ok(());
+                    }
+                    mgr.reset_http_status(&tid);
+                    let mut can_back = windows::core::BOOL::default();
+                    let mut can_fwd = windows::core::BOOL::default();
+                    let _ = wv.CanGoBack(&mut can_back);
+                    let _ = wv.CanGoForward(&mut can_fwd);
+                    mgr.record_nav_update(
+                        &tid,
+                        None,
+                        None,
+                        None,
+                        Some(true),
+                        Some(can_back.as_bool()),
+                        Some(can_fwd.as_bool()),
+                        None,
+                    );
+                    Ok(())
+                },
+            ));
+            let _ = core.add_NavigationStarting(&handler, &mut token);
+        }
+
+        // 1b. Source changed: sync address bar URL on SPA pushState/replaceState/hash navigations.
+        {
+            let mgr = manager.clone();
+            let tid = tab_id.clone();
+            let mut token = 0i64;
+            let handler = SourceChangedEventHandler::create(Box::new(
+                move |sender: Option<ICoreWebView2>, _args: Option<ICoreWebView2SourceChangedEventArgs>| {
+                    let Some(wv) = sender else {
+                        return Ok(());
+                    };
+                    let mut source_ptr = PWSTR::null();
+                    let _ = wv.Source(&mut source_ptr);
+                    let url = take_pwstr(source_ptr);
+                    if url.starts_with("http://") || url.starts_with("https://") {
+                        let mut can_back = windows::core::BOOL::default();
+                        let mut can_fwd = windows::core::BOOL::default();
+                        let _ = wv.CanGoBack(&mut can_back);
+                        let _ = wv.CanGoForward(&mut can_fwd);
+                        mgr.record_nav_update(
+                            &tid,
+                            Some(url),
+                            None,
+                            None,
+                            None,
+                            Some(can_back.as_bool()),
+                            Some(can_fwd.as_bool()),
+                            None,
+                        );
+                    }
+                    Ok(())
+                },
+            ));
+            let _ = core.add_SourceChanged(&handler, &mut token);
+        }
+
+        // 1c. Navigation completed: title/URL/back/forward/HTTP status & unreachable error page.
         {
             let mgr = manager.clone();
             let tid = tab_id.clone();
@@ -105,16 +190,21 @@ pub fn attach_platform_hooks(
                             http_status,
                         );
                     } else {
+                        let mut web_err = Default::default();
+                        if ev.WebErrorStatus(&mut web_err).is_ok()
+                            && web_err == COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED
+                        {
+                            return Ok(());
+                        }
                         let is_loopback = url::Url::parse(&url).map(|u| is_loopback_host(&u)).unwrap_or(false);
-                        mgr.emit_event(json!({
-                            "type": "navigation_failed",
-                            "tab_id": tid,
-                            "conversation_id": cid,
-                            "url": url,
-                            "code": http_status.unwrap_or(0),
-                            "message": "页面加载失败",
-                            "is_loopback": is_loopback,
-                        }));
+                        mgr.record_nav_failure(
+                            &tid,
+                            &cid,
+                            url,
+                            http_status.unwrap_or(0) as i64,
+                            "页面加载失败".to_string(),
+                            is_loopback,
+                        );
                     }
                     Ok(())
                 },
@@ -275,13 +365,7 @@ pub fn attach_platform_hooks(
                             let mut rec = 0i64;
                             let _ = d.BytesReceived(&mut rec);
                             if reason == COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_USER_CANCELED {
-                                mgr_s.update_download_progress(
-                                    &id_s,
-                                    "cancelled",
-                                    rec.max(0) as u64,
-                                    None,
-                                    None,
-                                );
+                                mgr_s.finalize_download_cancelled(&id_s, Some(rec.max(0) as u64));
                             } else {
                                 mgr_s.update_download_progress(
                                     &id_s,
@@ -460,15 +544,28 @@ pub fn attach_platform_hooks(
             let _ = controller.add_AcceleratorKeyPressed(&handler, &mut token);
         }
 
-        // 10. Renderer crash isolation (`ProcessFailed`).
+        // 10. Renderer crash isolation (`ProcessFailed`): tear down only on fatal browser/main-frame render exits.
         {
             let mgr = manager.clone();
             let label = format!("{}{}", super::SIDEBAR_WEBVIEW_PREFIX, tab_id);
             let mut token = 0i64;
-            let handler = ProcessFailedEventHandler::create(Box::new(move |_, _| {
-                mgr.on_web_content_process_terminated(&label);
-                Ok(())
-            }));
+            let handler = ProcessFailedEventHandler::create(Box::new(
+                move |_, args: Option<ICoreWebView2ProcessFailedEventArgs>| {
+                    let is_fatal = match args {
+                        Some(ev) => {
+                            let mut kind = Default::default();
+                            ev.ProcessFailedKind(&mut kind)
+                                .map(|_| is_fatal_webview2_process_failure(kind))
+                                .unwrap_or(true)
+                        }
+                        None => true,
+                    };
+                    if is_fatal {
+                        mgr.on_web_content_process_terminated(&label);
+                    }
+                    Ok(())
+                },
+            ));
             let _ = core.add_ProcessFailed(&handler, &mut token);
         }
     });
@@ -588,15 +685,45 @@ pub fn capture_snapshot_png(wv: &Webview, tx: oneshot::Sender<Option<Vec<u8>>>) 
     }
 }
 
-pub fn cancel_download(app: &AppHandle, download_id: &str) {
+pub fn cancel_download(
+    app: &AppHandle,
+    _manager: Arc<SidebarBrowserManager>,
+    download_id: &str,
+) -> Result<DownloadCancelOutcome, String> {
     let dl_id = download_id.to_string();
-    let _ = app.run_on_main_thread(move || {
-        if let Some(dl) = active_downloads().lock().unwrap().remove(&dl_id) {
-            unsafe {
-                let _ = dl.0.Cancel();
-            }
-        }
-    });
+    let (tx, rx) = std::sync::mpsc::channel();
+    app.run_on_main_thread(move || {
+        // Clone COM interface and release the mutex BEFORE invoking COM methods on the STA thread
+        // so synchronous/re-entrant `StateChanged` callbacks never deadlock on `active_downloads()`.
+        let op = active_downloads()
+            .lock()
+            .unwrap()
+            .get(&dl_id)
+            .map(|dl| dl.0.clone());
+        let outcome = match op {
+            None => Ok(DownloadCancelOutcome::NotActive),
+            Some(dl) => unsafe {
+                let mut state = Default::default();
+                let state_ok = dl.State(&mut state).is_ok();
+                if state_ok && state == COREWEBVIEW2_DOWNLOAD_STATE_COMPLETED {
+                    active_downloads().lock().unwrap().remove(&dl_id);
+                    Ok(DownloadCancelOutcome::AlreadyCompleted)
+                } else if !state_ok || state == COREWEBVIEW2_DOWNLOAD_STATE_IN_PROGRESS {
+                    match dl.Cancel() {
+                        Ok(()) => Ok(DownloadCancelOutcome::CancelInitiated),
+                        Err(e) => Err(format!("取消下载失败: {e}")),
+                    }
+                } else {
+                    active_downloads().lock().unwrap().remove(&dl_id);
+                    Ok(DownloadCancelOutcome::NotActive)
+                }
+            },
+        };
+        let _ = tx.send(outcome);
+    })
+    .map_err(|e| format!("无法在主线程取消下载: {e}"))?;
+    rx.recv_timeout(Duration::from_secs(2))
+        .map_err(|_| "取消下载超时".to_string())?
 }
 
 pub fn attach_popup_permission_hooks(

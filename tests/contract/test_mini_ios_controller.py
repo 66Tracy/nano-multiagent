@@ -211,7 +211,7 @@ def test_overlap_879_oldest_ticket_survives_handoff(dispatch, monkeypatch):
     (x.out / "ready").write_text(str(int(x.now)))
     d.poll()
     d.pool.submit.assert_called_once_with(
-        c.execute, x.run, x.job, d.slots["ios"].nonce, 220, d.guard
+        c.execute, x.run, x.job, d.slots["ios"].nonce, 220, d.guard, "ios"
     )
 
     def finish(_):
@@ -324,7 +324,7 @@ def test_ready_during_final_github_recheck(dispatch, monkeypatch):
     monkeypatch.setattr(c, "current", current)
     x.router.poll()
     x.router.pool.submit.assert_called_once_with(
-        c.execute, x.run, x.job, x.router.slots["ios"].nonce, 220, x.router.guard
+        c.execute, x.run, x.job, x.router.slots["ios"].nonce, 220, x.router.guard, "ios"
     )
     assert x.receipts == ["busy"]
 
@@ -630,3 +630,129 @@ def test_recheck_timeout_keeps_worker_verdict(dispatch, monkeypatch, errors, ver
     assert x.receipts == ["claimed", "cloud:policy" if verdict == "cloud" else verdict]
     assert not x.router.guard.live
     assert not (c.ROOT / "request.json").exists()
+
+
+def test_two_desktops_have_separate_workers_and_one_github_lane(dispatch, monkeypatch):
+    x = dispatch
+    d = x.router
+    d.guard.roots["desktop2"] = c.ROOT / "desktop2"
+    d.slots["desktop2"] = c.Slot()
+    for key in ("desktop", "desktop2"):
+        out = d.guard.roots[key] / "out"
+        out.mkdir(parents=True)
+        (out / "ready").write_text(str(int(x.now)))
+    monkeypatch.setattr(d.guard, "dual_ok", lambda: True)
+    assert d.available("desktop", []) == "desktop"
+    assert d.available("desktop", ["desktop2"]) == "desktop"
+    lane = d.available("desktop", ["desktop"])
+    assert lane == "desktop2"
+    assert not d.available("desktop", ["desktop", "desktop2"])
+    assert not d.available("ios", ["desktop", "desktop2"])
+    assert not d.available("archive", ["desktop2"])
+    d.release_request = ("pending",)
+    assert not d.available("desktop", ["desktop"])
+    d.release_request = None
+    job = dict(x.job, name=x.job["name"].replace("iOS", "desktop"))
+    d.start(x.run, job, 35, lane)
+    assert not d.slots["desktop"].active
+    nonce = d.slots[lane].nonce
+    assert c.ticket(x.run, job).endswith("/desktop")
+    first = d.guard.roots["desktop"]
+    second = d.guard.roots[lane]
+    (first / "request.json").write_text("first")
+    (first / "out" / nonce).write_text("pass")
+
+    def finish(_):
+        assert (second / "request.json").exists()
+        assert (second / ("lease-" + nonce)).is_file()
+        (second / "out" / nonce).write_text("fail")
+
+    monkeypatch.setattr(c.time, "sleep", finish)
+    monkeypatch.setattr(c, "current", lambda *a: True)
+    fn, *args = d.pool.submit.call_args.args
+    fn(*args)
+    assert x.receipts == ["claimed", "fail"]
+    assert not (second / "request.json").exists()
+    assert (first / "request.json").read_text() == "first"
+    assert (first / "out" / nonce).read_text() == "pass"
+
+
+@pytest.mark.parametrize(
+    "window, verdict, retry",
+    [(35, "cloud", True), (70, "cloud", False), (35, "fail", False)],
+)
+def test_late_v3_steps_requeue_only_first_resource_stop(
+    monkeypatch, tmp_path, fixture, window, verdict, retry
+):
+    run, pr, job = fixture
+    job.update(started_at="now", steps=[], name=job["name"].replace("iOS", "desktop"))
+    actual = dict(job, steps=[dict(name="Wait for authenticated Mini result v3")])
+    monkeypatch.setattr(c, "api", Mock(side_effect=[run, actual, pr]))
+    monkeypatch.setattr(c, "ROOT", tmp_path)
+    monkeypatch.setattr(c, "age", lambda _: 10)
+    monkeypatch.setattr(c, "ready", lambda _: True)
+    monkeypatch.setattr(c.time, "sleep", lambda _: None)
+    monkeypatch.setattr(
+        c,
+        "read_signal",
+        lambda name, root: "policy" if name.endswith(".reason") else verdict,
+    )
+    sent = []
+    monkeypatch.setattr(c, "notify", lambda run, job, msg: sent.append(msg))
+    guard = c.admission.Guard(dict(ios=tmp_path, desktop=tmp_path))
+    result = c.execute(run, job, "c" * 32, window, guard)
+    if retry:
+        assert result == (run, job) and sent == ["claimed"]
+    else:
+        assert result is None and sent == [
+            "claimed",
+            "fail" if verdict == "fail" else "cloud:policy",
+        ]
+
+
+def test_develop_trust_and_fallback(dispatch):
+    x = dispatch
+    run = dict(x.run, event="push", head_branch="develop", pull_requests=[])
+    job = dict(
+        x.job,
+        name="Mini iOS #develop " + "a" * 40 + " true",
+        steps=[dict(name="Wait for authenticated Mini result v3")],
+    )
+    assert not c.trusted(run)
+    (c.ROOT / "develop-enabled").touch()
+    assert c.matches(run, None, job)
+    assert not c.supports_standby(job)
+    assert not c.trusted(dict(run, head_branch="main"))
+    assert not c.trusted(dict(run, event="workflow_dispatch"))
+    assert not c.trusted(dict(run, actor={"id": 2}))
+    assert not c.matches(
+        run, None, dict(job, name=job["name"].replace("a" * 40, "b" * 40))
+    )
+    assert not c.matches(run, None, dict(job, run_attempt=3))
+    assert not c.matches(run, None, dict(job, name=x.job["name"]))
+
+
+def test_develop_only_uses_spare_capacity(dispatch):
+    x = dispatch
+    d = x.router
+    (c.ROOT / "develop-enabled").touch()
+    run = dict(x.run, id=25, event="push", head_branch="develop", pull_requests=[])
+    job = dict(x.job, id=35, run_id=25, name="Mini iOS #develop " + "a" * 40 + " true")
+    x.jobs[25] = job
+    x.runs.insert(0, run)
+    assert [r["id"] for r, j in c.candidates(set(), set())] == [24, 25]
+    d.slots["ios"].active = None
+    (x.out / "ready").write_text(str(int(x.now)))
+    d.release_request = ("pending",)
+    d.route(run, job)
+    d.release_request = None
+    d.waiting["pr"] = object()
+    d.route(run, job)
+    d.waiting.clear()
+    d.slots["archive"].pending = (x.run, x.job)
+    d.route(run, job)
+    d.slots["archive"].pending = ()
+    d.pool.submit.assert_not_called()
+    d.route(run, job)
+    d.pool.submit.assert_called_once()
+    assert d.pool.submit.call_args.args[1:3] == (run, job)

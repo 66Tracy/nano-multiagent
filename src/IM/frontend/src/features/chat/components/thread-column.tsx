@@ -3,13 +3,16 @@ import { ChatImageStreamProvider } from "../image-viewer/chat-image-stream-conte
 import { MessageFrame, ReadTextMessage } from "./message-frame";
 import { shouldGroupWithPreviousMessage, type GroupableMessage } from "./message-grouping";
 import { useDesktopHistoryPage, useDesktopHistory } from "../desktop-history-view";
-import { chatRelayHttp } from "@nano/product-contracts/im-chat-http";
+import { chatRelayHttp, deriveRootFallbackTitle, validateManualThreadTitle, type ThreadTitleSource } from "@nano/product-contracts/im-chat-http";
 import { randomUuid } from "../../../random-uuid";
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref, type RefObject } from "react";
 import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, Bell, BellRing, FileText, Maximize2, Minimize2, PanelRight, X } from "lucide-react";
+import { ArrowLeft, Bell, BellRing, Check, FileText, Maximize2, Minimize2, PanelRight, Pencil, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { isImeComposing } from "../ime-guard";
+import { mentionNameMap } from "./mention-parser";
 import { useOptionalWorkspaceLayout } from "../use-workspace-layout";
+import { formatWorkspaceShiftShortcut } from "../workspace-layout";
 import { ScrollToBottomPill, UnreadBoundaryDivider } from "./unread-divider";
 import { useThreadScroll } from "./use-thread-scroll";
 import { MarkdownSurfaceContext } from "./message-markdown";
@@ -81,6 +84,8 @@ interface ThreadPage {
   root: Message;
   following: boolean;
   next_before?: string | null;
+  title?: string;
+  title_source?: ThreadTitleSource;
   viewer_last_read_message_id?: string | null;
   first_unread_message_id?: string | null;
   unread_count?: number;
@@ -99,6 +104,8 @@ export interface ThreadBodyRenderContext {
 interface ThreadColumnProps {
   conversation: Conversation;
   rootId: string;
+  /** Already-loaded main-timeline root message for true 0ms header fallback before HTTP returns. */
+  initialRootMessage?: Message | null;
   composerStore?: Map<string, ComposerSnapshot>;
   targetId?: string | null;
   visitKey?: string;
@@ -317,6 +324,7 @@ function ThreadMessageRow({
 export function ThreadColumn({
   conversation,
   rootId,
+  initialRootMessage = null,
   targetId,
   visitKey,
   selfUserId,
@@ -913,6 +921,108 @@ export function ThreadColumn({
   });
 
   const [optimisticMenu, setOptimisticMenu] = useState<{ key: string; anchor: { x: number; y: number } } | null>(null);
+  const [editingTitle, setEditingTitle] = useState(false);
+  const [titleDraft, setTitleDraft] = useState("");
+  const [savingTitle, setSavingTitle] = useState(false);
+  const [titleError, setTitleError] = useState("");
+  const titleInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    setEditingTitle(false);
+    setTitleDraft("");
+    setSavingTitle(false);
+    setTitleError("");
+  }, [conversation.id, rootId]);
+
+  const headerMentionNames = useMemo(
+    () => mentionNameMap(conversation.participants),
+    [conversation.participants],
+  );
+  const resolvedHeaderTitle = useMemo(() => {
+    if (data?.title && (data.title_source === "manual" || data.title_source === "auto")) {
+      return { text: data.title, isDefault: false };
+    }
+    if (data?.root?.thread?.title && (data.root.thread.title_source === "manual" || data.root.thread.title_source === "auto")) {
+      return { text: data.root.thread.title, isDefault: false };
+    }
+    if (
+      !data &&
+      initialRootMessage?.thread?.title &&
+      (initialRootMessage.thread.title_source === "manual" || initialRootMessage.thread.title_source === "auto")
+    ) {
+      return { text: initialRootMessage.thread.title, isDefault: false };
+    }
+    const uiLocale: "zh" | "en" = i18n.language.startsWith("en") ? "en" : "zh";
+    const rootSource = data?.root ?? initialRootMessage ?? savedRoot;
+    if (rootSource) {
+      const localFallback = deriveRootFallbackTitle({
+        content: "content" in rootSource ? rootSource.content : rootSource.text,
+        attachments: "attachments" in rootSource ? rootSource.attachments : undefined,
+        sticker: "sticker" in rootSource ? rootSource.sticker : undefined,
+        interactive: "interactive" in rootSource ? rootSource.interactive : undefined,
+        attachment_annotation: "attachment_annotation" in rootSource ? rootSource.attachment_annotation : undefined,
+        attachment_annotations: "attachment_annotations" in rootSource ? rootSource.attachment_annotations : undefined,
+        mentionNames: headerMentionNames,
+        locale: uiLocale,
+      });
+      if (localFallback) return { text: localFallback, isDefault: false };
+    }
+    if (data?.title) return { text: data.title, isDefault: false };
+    return { text: t("chat.messagePane.threadTitle"), isDefault: true };
+  }, [data, headerMentionNames, i18n.language, initialRootMessage, savedRoot, t]);
+
+  const scrollToThreadStart = useCallback(() => {
+    const el = scrollerRef.current;
+    if (!el) return;
+    if (typeof el.scrollTo === "function") {
+      el.scrollTo({ top: 0, behavior: "smooth" });
+    } else {
+      el.scrollTop = 0;
+    }
+  }, [scrollerRef]);
+
+  const startEditTitle = useCallback(() => {
+    setTitleError("");
+    setTitleDraft(resolvedHeaderTitle.isDefault ? "" : resolvedHeaderTitle.text);
+    setEditingTitle(true);
+    requestAnimationFrame(() => {
+      titleInputRef.current?.focus();
+      titleInputRef.current?.select();
+    });
+  }, [resolvedHeaderTitle]);
+
+  const cancelEditTitle = useCallback(() => {
+    setEditingTitle(false);
+    setTitleError("");
+  }, []);
+
+  const saveEditedTitle = useCallback(async () => {
+    if (savingTitle) return;
+    const valid = validateManualThreadTitle(titleDraft);
+    if (!valid) {
+      setTitleError(t("chat.messagePane.threadRenameInvalid"));
+      return;
+    }
+    setSavingTitle(true);
+    setTitleError("");
+    try {
+      const op = chatRelayHttp.updateThreadTitle.request({ params, body: { title: valid } });
+      const result = op.decode(await authFetchJson(op.path, op.init, "updateThreadTitle"));
+      updateLatest((page) => ({
+        ...page,
+        title: result.title,
+        title_source: result.title_source,
+        ...(page.root.thread
+          ? { root: { ...page.root, thread: { ...page.root.thread, title: result.title, title_source: result.title_source } } }
+          : {}),
+      }));
+      setEditingTitle(false);
+    } catch {
+      setTitleError(t("chat.messagePane.threadRenameError"));
+    } finally {
+      setSavingTitle(false);
+    }
+  }, [params, savingTitle, t, titleDraft, updateLatest]);
 
   async function toggleFollow() {
     if (!data || updatingFollow) return;
@@ -1213,32 +1323,101 @@ export function ThreadColumn({
             </button>
           )}
           <div className="chat-pane-header-body">
-            {mainHidden ? (
-              <div className="chat-thread-breadcrumb">
+            {editingTitle ? (
+              <div className="chat-thread-title-editor" data-testid="thread-title-editor">
+                <input
+                  ref={titleInputRef}
+                  type="text"
+                  className="chat-thread-title-input"
+                  data-testid="thread-title-input"
+                  value={titleDraft}
+                  maxLength={60}
+                  disabled={savingTitle}
+                  placeholder={t("chat.messagePane.threadRenamePlaceholder")}
+                  aria-label={t("chat.messagePane.threadRename")}
+                  onChange={(event) => {
+                    setTitleDraft(event.target.value);
+                    if (titleError) setTitleError("");
+                  }}
+                  onKeyDown={(event) => {
+                    if (isImeComposing(event)) return;
+                    if (event.key === "Escape") {
+                      event.preventDefault();
+                      event.stopPropagation();
+                      cancelEditTitle();
+                    } else if (event.key === "Enter") {
+                      event.preventDefault();
+                      event.stopPropagation();
+                      void saveEditedTitle();
+                    }
+                  }}
+                />
                 <button
                   type="button"
-                  className="chat-thread-breadcrumb-parent"
-                  data-testid="thread-breadcrumb-parent"
-                  onClick={() => workspaceLayout?.returnFromThreadBreadcrumb()}
-                  title={
-                    isThreadFocused
-                      ? t("chat.workspaceLayout.restoreSplitShortcut")
-                      : t("chat.workspaceLayout.backToMainChat")
-                  }
+                  className="chat-thread-title-editor-btn is-save"
+                  data-testid="thread-title-save-btn"
+                  aria-label={t("chat.messagePane.threadRenameSave")}
+                  title={t("chat.messagePane.threadRenameSave")}
+                  disabled={savingTitle}
+                  onClick={() => void saveEditedTitle()}
                 >
-                  {conversation.title}
+                  <Check size={14} aria-hidden="true" />
                 </button>
-                <span className="chat-thread-breadcrumb-sep" aria-hidden="true">›</span>
-                <h2 className="chat-pane-title">
-                  <PanelRight size={14} aria-hidden="true" />
-                  {t("chat.messagePane.threadTitle")}
-                </h2>
+                <button
+                  type="button"
+                  className="chat-thread-title-editor-btn"
+                  data-testid="thread-title-cancel-btn"
+                  aria-label={t("chat.messagePane.threadRenameCancel")}
+                  title={t("chat.messagePane.threadRenameCancel")}
+                  disabled={savingTitle}
+                  onClick={cancelEditTitle}
+                >
+                  <X size={14} aria-hidden="true" />
+                </button>
               </div>
             ) : (
-              <h2 className="chat-pane-title">
-                <PanelRight size={14} aria-hidden="true" />
-                {t("chat.messagePane.threadTitle")}
-              </h2>
+              <div className={mainHidden ? "chat-thread-breadcrumb" : "chat-thread-title-row"}>
+                {mainHidden && (
+                  <>
+                    <button
+                      type="button"
+                      className="chat-thread-breadcrumb-parent"
+                      data-testid="thread-breadcrumb-parent"
+                      onClick={() => workspaceLayout?.returnFromThreadBreadcrumb()}
+                      title={
+                        isThreadFocused
+                          ? t("chat.workspaceLayout.restoreSplitShortcut")
+                          : t("chat.workspaceLayout.backToMainChat")
+                      }
+                    >
+                      {conversation.title}
+                    </button>
+                    <span className="chat-thread-breadcrumb-sep" aria-hidden="true">›</span>
+                  </>
+                )}
+                <button
+                  type="button"
+                  className="chat-pane-title chat-thread-title-btn"
+                  data-testid="thread-header-title"
+                  onClick={scrollToThreadStart}
+                  title={`${resolvedHeaderTitle.text} — ${t("chat.messagePane.threadScrollToStart")}`}
+                >
+                  <PanelRight size={14} className="shrink-0" aria-hidden="true" />
+                  <span className="chat-thread-title-text">{resolvedHeaderTitle.text}</span>
+                </button>
+                {canWrite && !isOffline && Boolean(data) && (
+                  <button
+                    type="button"
+                    className="chat-thread-title-edit-btn"
+                    data-testid="thread-title-edit-btn"
+                    aria-label={t("chat.messagePane.threadRename")}
+                    title={t("chat.messagePane.threadRename")}
+                    onClick={startEditTitle}
+                  >
+                    <Pencil size={13} aria-hidden="true" />
+                  </button>
+                )}
+              </div>
             )}
             {isMobile && <span className="chat-thread-source">{conversation.title}</span>}
           </div>
@@ -1278,7 +1457,13 @@ export function ThreadColumn({
               data-testid="thread-expand-btn"
               aria-pressed={isThreadFocused}
               aria-label={t(isThreadFocused ? "chat.workspaceLayout.restoreSplit" : "chat.workspaceLayout.expandThread")}
-              title={t(isThreadFocused ? "chat.workspaceLayout.restoreSplitShortcut" : "chat.workspaceLayout.expandThreadShortcut")}
+              title={
+                isThreadFocused
+                  ? t("chat.workspaceLayout.restoreSplitShortcut")
+                  : t("chat.workspaceLayout.expandThreadShortcut", {
+                      shortcut: formatWorkspaceShiftShortcut("E"),
+                    })
+              }
               onClick={() => workspaceLayout?.toggleThreadFocus()}
             >
               {isThreadFocused ? <Minimize2 size={15} strokeWidth={1.9} aria-hidden="true" /> : <Maximize2 size={15} strokeWidth={1.9} aria-hidden="true" />}
@@ -1290,6 +1475,11 @@ export function ThreadColumn({
             </button>
           )}
         </header>
+        {titleError && (
+          <p className="chat-thread-title-error" role="alert" data-testid="thread-title-error">
+            {titleError}
+          </p>
+        )}
         <div className="chat-pane-messages-stage">
         <div ref={scrollerRef} className="chat-pane-messages" onScroll={trackScroll}>
           <ChatImageStreamProvider

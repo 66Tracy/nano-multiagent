@@ -107,6 +107,7 @@ export interface UserStreamNotificationHint {
   conversation_title?: string;
   conversation_unread?: number;
   thread_root_message_id?: string;
+  thread_title?: string;
   agent_id?: string;
   sender_name?: string;
   preview_text?: string;

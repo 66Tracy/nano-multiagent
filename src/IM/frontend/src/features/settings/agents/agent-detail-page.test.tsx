@@ -234,10 +234,9 @@ describe("agent detail page", () => {
       const name = await screen.findByDisplayValue("Core Planner");
       await userEvent.clear(name);
       await userEvent.type(name, "Unsaved emergency edit");
-      // Top header uses the saved name (not the unsaved draft) and no duplicate brake exists at the bottom.
-      expect(screen.getAllByRole("button", {name: "Disable Agent Core Planner"})).toHaveLength(1);
-      expect(view.container.querySelector(".agent-management")).toBeNull();
-      await userEvent.click(screen.getByRole("button", {name: "Disable Agent Core Planner"}));
+      // Top header uses unified Manage menu and no duplicate stop brake exists at the bottom.
+      await userEvent.click(await screen.findByRole("button", {name: "Manage Core Planner"}));
+      await userEvent.click(screen.getByRole("button", {name: "Disable assistant"}));
       const dialog = screen.getByRole("dialog");
       expect(dialog).toHaveTextContent("Disable Core Planner?");
       await userEvent.click(screen.getByRole("button", {name: "Confirm disable"}));
@@ -248,7 +247,7 @@ describe("agent detail page", () => {
     } finally { view.unmount(); vi.unstubAllGlobals(); useAuthStore.setState({user:original}); }
   });
 
-  it("removes the permanent deletion action when an Agent is turned back on", async () => {
+  it("keeps the permanent deletion action visible across disabled and enabled states", async () => {
     const original = useAuthStore.getState().user;
     useAuthStore.setState({user: {id: "owner-1"} as never});
     let lifecycle = lifecycleFixture("agent-core-1",{desired:"disabled",observed:"disabled",revision:2,applied_revision:2});
@@ -257,17 +256,27 @@ describe("agent detail page", () => {
         if (init?.method === "PUT") lifecycle = {...lifecycle, desired: "enabled", observed: "enabled", revision: 3, applied_revision: 3};
         return Response.json(lifecycle);
       }
-      if (String(url).endsWith("/deletion")) return Response.json({agent_id:"agent-core-1",eligible:true,revision:2,profile_version:1});
+      if (String(url).endsWith("/deletion")) {
+        return Response.json({
+          agent_id: "agent-core-1",
+          eligible: true,
+          requires_stop: lifecycle.desired === "enabled",
+          revision: lifecycle.revision,
+          profile_version: 1,
+        });
+      }
       return Response.json({binding: null, creation: null});
     }));
     apiMocks.getAgentDetailStateMock.mockResolvedValue(makeDashboardDetailState());
     const view = renderDetailPage();
     try {
-      expect(await screen.findByRole("button", {name: "Permanently delete Agent"})).toBeVisible();
+      const deleteButtons = await screen.findAllByRole("button", {name: "Delete assistant"});
+      expect(deleteButtons.length).toBeGreaterThanOrEqual(1);
       await userEvent.click(screen.getByRole("button", {name: "Enable Agent Core Planner"}));
-      await screen.findByRole("button", {name: "Disable Agent Core Planner"});
-      expect(screen.queryByRole("button", {name: "Permanently delete Agent"})).not.toBeInTheDocument();
-      expect(view.container.querySelector(".agent-management")).toBeNull();
+      await screen.findByRole("button", {name: "Manage Core Planner"});
+      // Even after re-enabling, the bottom Delete assistant card stays visible and enabled.
+      const deleteCard = view.container.querySelector<HTMLElement>('[data-group="delete"]')!;
+      expect(within(deleteCard).getByRole("button", {name: "Delete assistant"})).toBeVisible();
     } finally { view.unmount(); vi.unstubAllGlobals(); useAuthStore.setState({user: original}); }
   });
 

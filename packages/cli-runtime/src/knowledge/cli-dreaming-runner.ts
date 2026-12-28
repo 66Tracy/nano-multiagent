@@ -1541,7 +1541,13 @@ export class CliDreamingRunner {
     const stageMemoryDir = join(stageRoot, 'memory');
     const stageRolloutsDir = join(stageRoot, 'rollouts');
     const maxRepairTurns = this.options.maxRepairTurns ?? 2;
-    const removeStage = () => rmSync(stageRoot, { recursive: true, force: true });
+    const removeStage = () => {
+      try {
+        rmSync(stageRoot, { recursive: true, force: true, maxRetries: 6, retryDelay: 50 });
+      } catch {
+        // Best-effort temp cleanup so transient Windows handles never mask a completed Dreaming run.
+      }
+    };
     runState.cleanupStage = () => {
       delete runState.cleanupStage;
       if (!stageProcesses.size) return removeStage();
@@ -1777,11 +1783,11 @@ export class CliDreamingRunner {
         const stageDocs = await MemoryDocuments.open(stageRoot, role, this.docFs);
         try {
           const [repoIssues, consolIssues] = await Promise.all([
-            stageDocs.repositoryIssues(),
+            stageDocs.repositoryIssues({ allowUncommitted: true }),
             stageDocs.consolidationIssues(),
           ]);
           const contentRepoIssues = repoIssues.filter(
-            i => i.reason !== 'Uncommitted change' && i.reason !== 'Ignored Markdown file is not recorded in Git',
+            i => i.reason !== 'Ignored Markdown file is not recorded in Git',
           );
           return [...extraIssues, ...contentRepoIssues, ...consolIssues];
         } finally {

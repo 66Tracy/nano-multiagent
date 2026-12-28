@@ -49,7 +49,7 @@ import { createPersonalAgent, getPersonalAgent, type CreatePersonalAgent, type P
 import { updateAccount } from '../settings/im-settings-api';
 import { ModelProxyDialog } from '../settings/models/model-proxy-dialog';
 import { ModelServicesPanel, type LiftedModelPrimaryAction } from '../settings/models/model-services-panel';
-import { probeNodeAcpWorker, upsertNodeAcpWorker } from '../settings/agents/im-agent-config-api';
+import { getAgentConfigRequestDetail, probeNodeAcpWorker, upsertNodeAcpWorker } from '../settings/agents/im-agent-config-api';
 import { CustomAcpWorkerModal } from '../settings/nodes/custom-acp-worker-modal';
 import { getOnboarding, setupNode } from './onboarding-api';
 import { bindingTargetKey } from './binding-target';
@@ -270,7 +270,8 @@ export function OnboardingPage() {
       }
     },
     onError: (err) => {
-      setAcpModalError(err instanceof Error && err.message ? err.message : text('保存自定义 ACP 引擎失败，请检查配置后重试。', 'Failed to save custom ACP engine. Check your settings and retry.'));
+      const detail = getAgentConfigRequestDetail(err);
+      setAcpModalError(detail || text('保存自定义 ACP 引擎失败，请检查配置后重试。', 'Failed to save custom ACP engine. Check your settings and retry.'));
     },
   });
   const mainRuntimes: WorkerRuntimeCatalogItem[] = (setup.data?.main_runtimes ?? []).filter(item => item.runtime !== 'dsh');
@@ -1071,6 +1072,7 @@ export function OnboardingPage() {
         existingIds={customAcpRuntimes.map(item => item.runtime)}
         submitting={saveAcpWorker.isPending}
         errorMessage={acpModalError}
+        onClearError={() => setAcpModalError(null)}
         onClose={() => {
           if (!saveAcpWorker.isPending) {
             setAcpModalOpen(false);

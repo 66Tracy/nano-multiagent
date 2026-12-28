@@ -1,6 +1,6 @@
 # IM - Conversations and Messages Specification
 
-> 对齐: feat-1144
+> 对齐: feat-1182
 > 上级: [IM Specification](spec.md)
 
 ## Purpose
@@ -854,7 +854,7 @@ Agent 私聊的投递回执不授予成员资格。原聊天允许实际成员�
 
 ### Requirement: 会话与话题摘要暴露逐话题未读与定位元数据
 
-会话查询与实时已读事件除保留总 `unread_count`（主时间线未读与所有未读话题回复之和）外，SHALL 为当前查看者暴露主时间线未读数（`main_unread_count`）、存在未读回复的话题个数（`unread_thread_count`）、单条根消息摘要中的查看者未读回复条数（`thread.unread_count`），以及按根消息主时间线先后顺序排列的当前会话未读话题清单（`unread_threads`），以支撑多端拆分展示与屏幕外未读话题定位。
+会话查询与实时已读事件除保留总 `unread_count`（主时间线未读与所有未读话题回复之和）外，SHALL 为当前查看者暴露主时间线未读数（`main_unread_count`）、存在未读回复的话题个数（`unread_thread_count`）、单条根消息摘要中的查看者未读回复条数（`thread.unread_count`）与当前有效话题标题元数据（`thread.title`、`thread.title_source`），以及按根消息主时间线先后顺序排列的当前会话未读话题清单（`unread_threads`，含 `thread_title`），并在话题通知投影（`UserStreamNotificationHint`）中携带 `thread_title`，以支撑多端拆分展示、屏幕外未读话题定位与跨端通知标题复用。
 
 #### Scenario: 会话列表与已读事件拆分返回主未读与未读话题数
 - **GIVEN** 当前查看者在某会话中同时存在主时间线未读与至少 1 个有未读回复的话题
@@ -862,10 +862,11 @@ Agent 私聊的投递回执不授予成员资格。原聊天允许实际成员�
 - **THEN** 响应与事件均返回准确的 `unread_count`、`main_unread_count` 与 `unread_thread_count`
 - **AND** 当某条话题被读完或被取消关注时，`conversation.read` 携带对应 `thread_root_message_id` 与最新剩余未读数以便多端即时更新
 
-#### Scenario: 根消息摘要与未读话题清单按查看者隔离
-- **GIVEN** 同一会话中用户 A 关注并有未读回复的话题与用户 B 不同
-- **WHEN** 用户 A 与用户 B 分别读取主时间线历史或当前会话未读话题清单
+#### Scenario: 根消息摘要与未读话题清单按查看者隔离并携带有效话题标题
+- **GIVEN** 同一会话中用户 A 关注并有未读回复的话题与用户 B 不同，且部分话题已有手动或自动标题
+- **WHEN** 用户 A 与用户 B 分别读取主时间线历史、话题详情、当前会话未读话题清单或收到话题消息通知事件
 - **THEN** 每条根消息摘要的 `thread.unread_count` 与会话 `unread_threads` 清单均仅反映当前查看者自己的未读状态，且 `unread_threads` 按根消息在主时间线中的先后顺序稳定排列
+- **AND** 根消息摘要（`thread.title` / `thread.title_source`）、话题详情、未读话题清单（`thread_title`）及 `UserStreamNotificationHint.thread_title` 一致返回当前有效话题标题（手动 > 自动 > 根消息首句兜底）
 - **AND** 私聊话题的逐话题未读记录不改变既有 Agent 群话题关注列表（`thread_list`）的返回范围
 
 ### Requirement: 引用与话题互不替代
@@ -891,8 +892,8 @@ Agent 私聊的投递回执不授予成员资格。原聊天允许实际成员�
 
 #### Scenario: 助手切换为私有或失去共同私密群后历史同事私聊双向封禁但保留历史与个人偏好控制
 - **GIVEN** 同事 B 与主人 A 名下的助手 X 曾建立一对一私聊并存在历史消息，随后 A 将 X 切换为「私有」（`owner_only`），或 X 处于「项目级」（`project`）而 B 已不再与 X 共享任何未解散私密群
-- **WHEN** B 读取会话列表、该会话详情或消息时间线，修改个人置顶/免打扰或删除该直聊，或 B / X 尝试向该会话发送新消息
-- **THEN** B 仍可读取该会话与既有消息记录，会话快照标记 `can_write: false` 与对应的 `write_blocked_reason`（`"agent_private"` 或 `"agent_project_restricted"`），且 B 仍可通过 `PATCH /im/v1/conversations/{id}` 调整本人的 `is_pinned` 与 `is_muted` 偏好或移除该直聊；B 与 X 向该会话发送新消息或修改会话标题均返回 403 拒绝。
+- **WHEN** B 读取会话列表、该会话详情或消息时间线，修改个人置顶/免打扰或将直聊移出列表，或 B / X 尝试向该会话发送新消息
+- **THEN** B 仍可读取该会话与既有消息记录，会话快照标记 `can_write: false` 与对应的 `write_blocked_reason`（`"agent_private"` 或 `"agent_project_restricted"`），且 B 仍可通过 `PATCH /im/v1/conversations/{id}` 调整本人的 `is_pinned` 与 `is_muted` 偏好或经 `POST /im/v1/conversations/{id}/hide` 仅将该直聊移出本人列表（不破坏对端历史）；B 与 X 向该会话发送新消息或修改会话标题均返回 403 拒绝。
 
 #### Scenario: 再次共享未解散私密群或切换回团队公开后历史私聊自动恢复
 - **GIVEN** 上述一对一私聊因助手 X 处于「私有」或无共同私密群而只读封禁，且 A 与 B 仍为有效团队成员
@@ -1074,3 +1075,51 @@ IM 消息协议与中心存储 SHALL 同时支持可选局部引用摘录 `reply
 - **THEN** 响应返回精确的 `first_unread_message_id`（主时间线在水位线非空时取水位线后最早合格主消息，水位线为空时按合格主消息倒序取第 `main_unread_count` 条；话题按 `thread_deliveries.unread=1` 最早一条计算）及 `viewer_last_read_message_id`
 - **AND** 当查看者无主未读（即便存在未读话题）、未关注该群话题、或为只读观察者/非成员时，`first_unread_message_id` 返回 `null`
 - **AND** 客户端调用 `POST /conversations/:id/read` 显式传入 `receipt_message_ids: []` 时仅推进个人未读水位线而不更新 `message_receipts`；旧客户端省略该字段时保持既有行为
+
+### Requirement: 侧边话题维护三层优先级常驻标题并按四类会话与 PA 隐私边界一次性自动提炼
+
+原生单聊与群聊的侧边话题 SHALL 统一遵循「用户手动改名（永久锁定） > 一次性自动提炼短标题 > 0ms 根消息首句兜底」三层优先级对外投影标题（`title` 与 `title_source`），支持任何有写权限的会话成员手动改名，并在标题变更时经 `thread.title_updated` 实时同步至会话成员；外部影子会话不适用本契约。
+
+#### Scenario: 0ms 根消息首句兜底覆盖普通文本、Markdown、前导提及与纯媒体根消息
+- **GIVEN** 某原生单聊或群聊中存在尚未手动改名且尚未完成自动提炼的侧边话题
+- **WHEN** 客户端读取话题详情、主时间线消息摘要、未读话题清单，或在无网络时基于本地根消息展示话题
+- **THEN** 标题立即呈现由根消息派生的纯净单行首句（去除 Markdown 语法与多余前导 `@提及` 前缀并按完整字素安全截断）；纯图片、纯视频、纯文件、贴纸、交互卡片或附件批注展示对应可读标签；空或不可访问根消息在界面回退为本地化默认词「话题 / Thread」
+
+#### Scenario: 四类会话按参与方当前 Harness 与 LLM 或经授权在线 PA 一次性提炼短标题
+- **GIVEN** 某原生单聊或群聊话题尚未手动改名且尚无已就绪自动标题
+- **WHEN** 人↔Agent 单聊、Agent↔Agent 单聊或有 Agent 参与的群聊话题收到首个实质性 Agent 回复；或人↔人单聊、纯真人群聊话题（未实际触发任何 Agent 路由）收到首条实质性真人回复且话题真人参与者存在在线、启用且对该会话及消息具备合法 PA 观察资格（遵循既有排除会话与联系人屏蔽边界）的 Personal Agent
+- **THEN** 服务端通过所选 Agent 或授权 PA 所在节点以无工具只读隔离方式使用其自身当前 Harness 与 LLM 提炼简明短标题（携带头尾保留裁剪的根消息与近期回复、发送者角色及用于避重的会话名称），持久化后经 `thread.title_updated` 实时广播至具备会话阅读权限的在线用户（含只读观察者）
+- **AND** 若首轮信息仍不足以辨识主题且模型显式返回 `needs_refinement`，服务端在下一条实质性回复到达时允许携带暂定标题执行至多一次有界精炼（不覆盖用户手动标题，失败时保留暂定标题）；最终就绪后后续回复均不再覆写该标题；同节点后台提炼受有界并发与有限重试约束，不阻塞聊天主流程
+
+#### Scenario: PA 排除或屏蔽会话、无可用摘要方或提炼失败时静默保持根消息兜底
+- **GIVEN** 某人↔人单聊或纯真人群聊话题中，所有真人参与方均无在线 PA 或该会话/联系人均被其 PA 排除/屏蔽；或参与 Agent 节点离线、超时、调用失败
+- **WHEN** 该话题收到新回复
+- **THEN** 被 PA 排除或屏蔽的会话不向该 PA 下发任何模型调用请求；离线或调用失败时不向用户返回错误，话题稳定展示 0ms 根消息首句兜底标题
+
+#### Scenario: 手动改名永久锁定并跨端实时同步，只读与非法输入被拒绝
+- **GIVEN** 用户对某原生会话拥有写权限（非只读观察者、非已解散会话、非 gateway 身份）
+- **WHEN** 用户提交合法单行话题标题（修剪空白后 1 至 60 字素）至 `PATCH /im/v1/conversations/:conversation_id/threads/:root_id/title`
+- **THEN** 服务端立即将其持久化为 `manual` 来源并广播 `thread.title_updated`，此后任何在途或后续自动提炼结果均不得覆盖该手动标题
+- **AND** 空白、含换行控制符或超长输入返回 400；无写权限或外部影子会话返回 403/422 且不修改原状态
+
+### Requirement: 真人用户可将非活跃 PA 主私聊的会话从个人列表移除并按可见动态自动重现
+
+真人用户 SHALL 可通过 `POST /im/v1/conversations/:conversation_id/hide` 将除活跃/创建中个人助手（PA）固定主私聊之外的任意有读权会话从本人聊天列表移出，不破坏成员资格、历史消息、任务、Work、Agent 记忆、PA 旁观/排除或他人视角，并仅在新的可见动态或主动重开时自动重现；同时既有 `DELETE /im/v1/conversations/:conversation_id` SHALL 拒绝单方销毁活跃/创建中 PA 主私聊及任何他人可见的共享直聊。
+
+#### Scenario: 幂等移出列表、清未读不伪造回执、多端收敛且保护活跃 PA 主私聊
+- **GIVEN** 真人用户对某私聊（含只读历史、分支、外部影子）、群聊或「AI 协作」只读观察会话具备读取资格
+- **WHEN** 用户调用 `POST /im/v1/conversations/:conversation_id/hide`
+- **THEN** 若目标命中 `personal_agent_bindings.status IN ('active', 'pending')` 返回 `403 personal_assistant_chat_protected`，非真人身份调用返回 `403 human_viewer_required`，无读权会话返回 `404`
+- **AND** 其余受支持会话幂等返回 `204`，写入 `conversation_user_hidden` 个人隐藏态，不删改 `conversation_participants`、消息、附件、任务、Work、Agent 记忆或 PA 旁观/排除策略；若当前用户为成员则取消本人置顶并清零本人主未读与话题未读（`last_read_message_id` 仅推进至最新非 `running` 消息，绝不推进 `message_receipts`），并在事务提交后向本人多设备（含 `conversation_historical_readers`）广播 `conversation.hidden`
+- **AND** `GET /im/v1/conversations`（真人 `joined` 视图）与 `/im/v1/sync` 排除已隐藏会话；`GET /im/v1/conversations/:id`（返回 `is_hidden: true`）、`POST /im/v1/conversations/:id/read-history/reconcile`（返回 `is_hidden: true`）、消息搜索、消息引用预览、任务与 Agent/PA 内部查询（`work.ts`、`personal-agent.ts`）保持原有访问资格且只读打开不解除隐藏
+
+#### Scenario: 仅因可见动态或主动重开精准唤醒并补算终态未读，隐藏态压制角标与提醒
+- **GIVEN** 用户已将某会话移出个人列表（含助手回复 `running` 期间移出、静音会话或群聊）
+- **WHEN** 该会话出现不同后台或交互事件
+- **THEN** 仅当新的可见普通消息到达、运行中回复结算为 `completed`/`failed`、外部影子终态调和、群内已关注话题收到新回复、从联系人重开同一私聊（仅唤醒发起者）或在已隐藏会话中主动发消息时，服务端在事务内解除对应读者的隐藏记录并在事务提交后广播 `conversation.unhidden`（对 `running` 期间隐藏并在终态被唤醒的读者补算主时间线或话题未读，静音偏好保持不变）
+- **AND** `running` 空占位（`turn_start`）、`message_discarded`（`NO_REPLY`）、系统维护行、外部 `context_only` 记录与未关注群话题回复绝不误唤醒；会话仍处于隐藏态期间，`notification-projector` 强制抑制提醒资格且不输出非零 `conversation_unread`
+
+#### Scenario: 历史硬删除端点禁止单方销毁活跃 PA 或共享直聊
+- **GIVEN** 调用方请求历史 `DELETE /im/v1/conversations/:conversation_id`
+- **WHEN** 目标为 `active`/`pending` PA 固定主私聊，或存在除调用方外其他真人成员、非调用方名下普通/全局 Agent、其他历史读者或直聊观察者的直聊
+- **THEN** 分别返回 `403 personal_assistant_chat_protected` 或 `403 direct_conversation_delete_forbidden` 且保留全部会话与消息记录；群聊维持仅群主软解散语义，单主人独占非 PA 直聊维持既有删除语义

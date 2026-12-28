@@ -20,6 +20,7 @@ use crate::local_node::{
     open_external_url, open_or_reveal_workspace_path, reconcile_ready_seed_bundle,
     reconcile_webview_ui_cache, resolve_active_bundle, resolve_active_ui_bundle,
     run_local_admin_sync, seed_error_guidance, stop_managed_node_for_storage_key,
+    StopManagedNodeOutcome,
     sync_seed_desktop_defaults, ActiveBundlePaths, LocalAdminResult,
 };
 use crate::network_proxy;
@@ -64,6 +65,7 @@ mod asset_cache;
 mod auth_routes;
 mod boot_context;
 mod diagnostics;
+mod directory_picker;
 mod history;
 mod host_control;
 mod html_preview;
@@ -95,8 +97,8 @@ pub use host_control::handle_deep_link_url;
 pub(crate) use identity::verify_capability_guard;
 pub(crate) use local_bridge::{ping_local_bridge_with_timeout, ping_local_bridge};
 pub(crate) use node_lifecycle::{
-    stop_managed_node_for_storage_key_async, stop_solo_node_only, register_login,
-    set_managed_login,
+    register_login, set_managed_login, should_supervise_workspace_now,
+    stop_managed_node_for_storage_key_async, stop_solo_node_only,
 };
 pub use server_switch::apply_server_switch;
 pub use sessions::refresh_stored_session_serialized;
@@ -248,6 +250,7 @@ pub struct HostSharedState {
     pub(crate) sidebar_events_tickets: Mutex<HashMap<String, crate::sidebar_state::SidebarEventsTicket>>,
     pub(crate) sidebar_terminal_tickets: Mutex<HashMap<String, crate::sidebar_state::SidebarTerminalTicket>>,
     pub(crate) image_viewer_store: Mutex<image_viewer::ImageViewerStore>,
+    pub(crate) directory_picker_active: Arc<std::sync::atomic::AtomicBool>,
     pub session_tx: watch::Sender<Option<ActiveDaemonSession>>,
     pub session_epoch_tx: watch::Sender<u64>,
     pub notification_center: Arc<NotificationCenterState>,
@@ -467,6 +470,7 @@ pub async fn start_host_server_full(
         sidebar_events_tickets: Mutex::new(HashMap::new()),
         sidebar_terminal_tickets: Mutex::new(HashMap::new()),
         image_viewer_store: Mutex::new(image_viewer::ImageViewerStore::default()),
+        directory_picker_active: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         session_tx,
         session_epoch_tx,
         notification_center: notification_center.clone(),
@@ -594,6 +598,10 @@ async fn checked_json_response(response: Response, valid: fn(&Value) -> bool) ->
 
 fn json_error(status: StatusCode, detail: impl Into<String>) -> Response {
     (status, Json(json!({ "detail": detail.into() }))).into_response()
+}
+
+fn json_error_code(status: StatusCode, code: &str, detail: impl Into<String>) -> Response {
+    (status, Json(json!({ "code": code, "detail": detail.into() }))).into_response()
 }
 
 fn urlencoding_segment(raw: &str) -> String {

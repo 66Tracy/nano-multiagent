@@ -17,6 +17,8 @@ async fn real_im_register_login_refresh_and_logout() {
     let mut im = Command::new("node")
         .arg(fixture)
         .arg(tmp.path())
+        // Authentication and clean shutdown must not depend on GitHub release discovery.
+        .env("IM_OFFICIAL_RELEASE_FALLBACK", "0")
         .kill_on_drop(true)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

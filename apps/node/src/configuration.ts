@@ -95,20 +95,7 @@ export async function writeAcpWorkerSecrets(ownerRoot: string, secrets: AcpWorke
 }
 
 /** Compute a deterministic SHA-256 fingerprint for a resolved ACP worker launch configuration. */
-export function acpWorkerConfigFingerprint(launch: ResolvedAcpWorkerLaunchConfig): string {
-  const sortedEnv = Object.entries(launch.env).sort(([a], [b]) => a.localeCompare(b));
-  return createHash('sha256')
-    .update(
-      JSON.stringify({
-        id: launch.id,
-        command: launch.command,
-        args: launch.args,
-        mode: launch.mode ?? null,
-        env: sortedEnv,
-      }),
-    )
-    .digest('hex');
-}
+export { acpWorkerConfigFingerprint } from '@nano/cli-runtime';
 
 export interface LocalAgent extends Record<string, unknown> {
   agent_id: string; workspace_root: string; work_mode?: 'single_thread' | 'global';
@@ -449,6 +436,7 @@ export class NodeConfiguration {
     candidate: CanonicalAgentConfiguration,
     creating: boolean,
     workerCatalog?: readonly WorkerRuntimeCatalogItem[],
+    options?: { confirmExistingWorkspace?: boolean },
   ): Promise<CanonicalAgentConfiguration> {
     if (!candidate.agent_id || !/^[a-zA-Z0-9_.-]+$/.test(candidate.agent_id)) throw new Error('Invalid Agent identity');
     if (!['single_thread', 'global'].includes(candidate.work_mode)) throw new Error('Invalid work mode');
@@ -585,11 +573,30 @@ export class NodeConfiguration {
     const candidateMode = candidate.work_mode === 'global' ? 'global' : 'single_thread';
     const invalid = validateCapabilities(candidate, {features: definitionsForRole(Boolean(candidate.personal_agent), undefined, candidateMode, mainRuntime).filter(feature => feature.key !== 'dreaming' || !legacy)});
     if (invalid.length) throw Object.assign(new Error('Invalid capability dependencies'), {error_code: 'invalid_capability_dependencies', blocks: invalid});
+    const explicitWorkspace = Boolean(candidate.workspace_root?.trim());
     const resolved = { ...candidate, workspace_root: resolve(workspace) };
     this.runtime(resolved);
     // Runtime preparation mounts this directory before the configuration is committed.
     await this.serialize(async()=>{
       const path = resolved.workspace_root;
+      if (creating && explicitWorkspace && options?.confirmExistingWorkspace !== undefined) {
+        const existingStat = await lstat(path).catch((err: NodeJS.ErrnoException) =>
+          err.code === 'ENOENT' ? null : Promise.reject(err),
+        );
+        if (existingStat) {
+          const existingReal = await realpath(path);
+          if (!(await lstat(existingReal)).isDirectory()) {
+            throw Object.assign(new Error('Workspace target exists but is not a directory.'), {
+              error_code: 'workspace_target_not_directory',
+            });
+          }
+          if (options.confirmExistingWorkspace !== true) {
+            throw Object.assign(new Error('Workspace target requires confirmation.'), {
+              error_code: 'workspace_confirmation_required',
+            });
+          }
+        }
+      }
       await mkdir(dirname(path),{recursive:true});
       const created = await mkdir(path).then(()=>true,error=>{
         if (error.code!=='EEXIST') throw error;
@@ -716,10 +723,29 @@ export class NodeConfiguration {
       const entry = await lstat(stash).catch(error => { if (error.code === 'ENOENT') return; throw error; });
       if (entry) {
         if ((await workspaceIdentity(stash))?.witness !== workspace.witness) throw new Error('Unexpected workspace cleanup directory');
-        await rm(stash, {recursive:true, force:true});
+        await rm(stash, { recursive: true, force: true, maxRetries: 6, retryDelay: 50 });
       }
     }
-    await rm(homeStash, { recursive: true, force: true });
+    await rm(homeStash, { recursive: true, force: true, maxRetries: 6, retryDelay: 50 });
+  }
+
+  /** Stash and recursively remove an isolated directory (such as a retired PA partition home) with Windows NTFS retry. */
+  async removeDirectorySafely(dirPath: string, operationId: string, label = 'dir'): Promise<void> {
+    const stash = join(dirname(dirPath), `.nano-delete-${label}-${operationId}`);
+    const exists = (target: string) =>
+      lstat(target).then(
+        () => true,
+        (error) => {
+          if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
+          throw error;
+        },
+      );
+    if ((await exists(dirPath)) && !(await exists(stash))) {
+      await renameWithRetry(dirPath, stash);
+    }
+    if (await exists(stash)) {
+      await rm(stash, { recursive: true, force: true, maxRetries: 6, retryDelay: 50 });
+    }
   }
 
   /** A persistent version also fences key-only edits and survives node restarts. */

@@ -143,7 +143,7 @@ pub(crate) fn persist_auth_session_from_im(
                     .sidebar_store
                     .lock()
                     .unwrap()
-                    .forget_identity(storage_key, &old.user_id),
+                    .retire_identity(storage_key, &old.user_id),
             );
         }
         // A fresh login cannot inherit a previously interrupted logout for this principal.
@@ -279,7 +279,7 @@ fn clear_auth_session_for_origin_with_outcome(
             .sidebar_store
             .lock()
             .unwrap()
-            .forget_identity(storage_key, &old.user_id)
+            .retire_identity(storage_key, &old.user_id)
     } else {
         Vec::new()
     };

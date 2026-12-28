@@ -157,7 +157,7 @@ export function MessagePane({
   uploadAttachment,
   onReadMessage,
   configLabel,
-  onPreferenceChange,
+  onPreferenceChange, onHide, hideDisabled,
   globalAgentIds = [],
   manageableWorkAgentIds = [],
   agentNodeNames = {},
@@ -428,7 +428,7 @@ export function MessagePane({
         )}
         onRename={onRename}
         configLabel={configLabel}
-        onPreferenceChange={onPreferenceChange}
+        onPreferenceChange={onPreferenceChange} onHide={onHide} hideDisabled={hideDisabled}
         header={header}
       />
       {returnNavigation && <div className="pa-source-return">{returnNavigation}</div>}
@@ -724,6 +724,7 @@ export function MessagePane({
         <>
         {!slot3Superseded && <WorkspaceSplitter kind="s2" />}
         <ThreadColumn key={openThreadId} composerStore={composerSnapshots} conversation={conversation} rootId={openThreadId}
+          initialRootMessage={mainMessagesById.get(openThreadId) ?? null}
           visitKey={threadVisitKey} slot3Superseded={slot3Superseded}
           targetId={openThreadId === initialThreadId ? threadMessageId : null} selfUserId={selfUserId}
           mentionCandidates={mentionCandidates} slashSkills={slashSkills} slashCommands={slashCommands}

@@ -246,8 +246,26 @@ export function NodeRuntimeSettingsSection({
     onSuccess: (res, variables) => {
       setAcpModalError(null);
       setSaveError(null);
+      const prevEditing = editingAcpItem?.runtime === variables.runtimeId ? editingAcpItem : null;
+      const isRenameOnly = Boolean(
+        prevEditing?.acp &&
+          variables.payload.display_name !== (prevEditing.display_name ?? prevEditing.runtime.slice(4)) &&
+          variables.payload.command === prevEditing.acp.command &&
+          variables.payload.args.length === prevEditing.acp.args.length &&
+          variables.payload.args.every((arg, index) => arg === prevEditing.acp!.args[index]) &&
+          (variables.payload.mode ?? null) === (prevEditing.acp.mode ?? null) &&
+          !(variables.payload.env_updates && variables.payload.env_updates.length > 0),
+      );
       setEditingAcpItem((prev) => (prev?.runtime === variables.runtimeId ? res.catalog_item : prev));
-      if (res.catalog_item.available || variables.payload.skip_probe) {
+      if (isRenameOnly) {
+        setSyncTarget("engines");
+        setSyncNotice(
+          text(
+            `已更新「${res.catalog_item.display_name ?? variables.runtimeId}」的显示名称。`,
+            `Updated display name for "${res.catalog_item.display_name ?? variables.runtimeId}".`,
+          ),
+        );
+      } else if (res.catalog_item.available || variables.payload.skip_probe) {
         setSyncTarget("engines");
         setSyncNotice(
           res.catalog_item.available
@@ -259,6 +277,14 @@ export function NodeRuntimeSettingsSection({
                 `已暂存「${res.catalog_item.display_name ?? variables.runtimeId}」草稿`,
                 `Saved draft for "${res.catalog_item.display_name ?? variables.runtimeId}"`,
               ),
+        );
+      } else {
+        setSyncTarget("engines");
+        setSyncNotice(
+          text(
+            `已更新「${res.catalog_item.display_name ?? variables.runtimeId}」的显示名称。`,
+            `Updated display name for "${res.catalog_item.display_name ?? variables.runtimeId}".`,
+          ),
         );
       }
       setSelectedRuntimes((prev) =>
@@ -655,6 +681,7 @@ export function NodeRuntimeSettingsSection({
         existingIds={existingCustomIds}
         submitting={upsertAcpMutation.isPending}
         errorMessage={acpModalError}
+        onClearError={() => setAcpModalError(null)}
         onClose={() => {
           setAcpModalOpen(false);
           setEditingAcpItem(null);

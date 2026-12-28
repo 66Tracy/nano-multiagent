@@ -190,7 +190,7 @@ def test_real_entrypoints_with_local_toolchain_doubles(tmp_path, task, flag, cod
         "sw_vers": "echo 26.5.2",
         "xcodebuild": "echo Xcode 26.4.1",
         "xcrun": "echo 26.4",
-        "curl": 'tar czf - -C "$NANO_SLOT" fixture',
+        "curl": 'tar czf ../source.tar -C "$NANO_SLOT" fixture',
         "rustc": "echo 'rustc 1.95.0 (stub)'",
         "cargo": 'if [[ $1 == test ]]; then echo "$CREWDEN_NODE_BIN $SHELL $CARGO_BUILD_JOBS $RUST_TEST_THREADS" >> "$TRACE"; exit "$CODE"; fi',
         "npm": "true",
@@ -384,3 +384,72 @@ def test_live_volume_matches_diskutil():
         assert bool(flags & 0x00200000) == (not info["GlobalPermissionsEnabled"])
     finally:
         os.close(fd)
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="Darwin sandbox")
+def test_desktop_sandboxes_cannot_read_or_clean_other_slot(monkeypatch):
+    import tempfile
+
+    # The deployed sandbox restricts /Users and /Volumes, not a generic /tmp.
+    with tempfile.TemporaryDirectory(dir=Path.home()) as folder:
+        top = Path(folder).resolve()
+        monkeypatch.setattr(worker, "MOUNT", top)
+        slots = []
+        for second in (False, True):
+            monkeypatch.setattr(worker, "SECOND", second)
+            slot = worker.external_slot("desktop")
+            (slot / "work/home").mkdir(parents=True)
+            (slot / "target").mkdir()
+            (slot / "target/cache").write_text("other build")
+            slots.append(slot)
+        for slot, peer in (slots, slots[::-1]):
+            subprocess.run(
+                [
+                    "/usr/bin/sandbox-exec",
+                    "-D",
+                    f"HOME={slot}/work/home",
+                    "-D",
+                    f"TOOLS={top}/tools",
+                    "-D",
+                    f"STATE={top}/state",
+                    "-D",
+                    f"SLOT={slot}",
+                    "-D",
+                    f"TEMP_USER={slot}",
+                    "-f",
+                    worker.ROOT / "worker.sb",
+                    "/bin/bash",
+                    "-ec",
+                    'echo ok > "$1/work/home/config"; cat "$1/target/cache"; '
+                    'if cat "$2/target/cache" || touch "$2/work/new" || unlink "$2/target/cache"; then exit 1; fi',
+                    "check",
+                    slot,
+                    peer,
+                ],
+                check=True,
+            )
+            assert (peer / "target/cache").read_text() == "other build"
+
+
+@pytest.mark.parametrize(
+    "task,second,floor",
+    [
+        ("ios", False, 28),
+        ("desktop", False, 28),
+        ("desktop", True, 28),
+        ("archive", False, 32),
+    ],
+)
+def test_external_slot_system_disk_limits(slot, monkeypatch, task, second, floor):
+    monkeypatch.setattr(worker, "TASK", task)
+    monkeypatch.setattr(worker, "SECOND", second)
+    monkeypatch.setattr(worker, "BASE", worker.external_slot(task))
+    monkeypatch.setattr(worker, "storage_reason", lambda *_: "")
+    monkeypatch.setattr(worker.subprocess, "check_output", lambda *a, **kw: b"1")
+    disk = Mock()
+    monkeypatch.setattr(worker.shutil, "disk_usage", lambda _: disk)
+    for active, threshold in [(False, floor), (True, 25)]:
+        disk.free = threshold * 2**30
+        assert worker.pressure_reason(active) == "disk"
+        disk.free += 1
+        assert worker.pressure_reason(active) == ""

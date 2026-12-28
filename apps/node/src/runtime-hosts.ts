@@ -266,7 +266,7 @@ export function createRuntimeHosts(options: HostOptions) {
             options.recovery.installPartitionConsumers(partition);
             await options.workers.syncPartitionWorkerCatalog(partition.key, 0).catch(reportError);
             for (const agent of partition.agents) {
-              if (options.agentLifecycle.allowed(agent.agentId)) {
+              if (!deletionLedger.read(agent.agentId) && options.agentLifecycle.allowed(agent.agentId)) {
                 await options.agentLifecycle.launching(agent.agentId, cliMainInstanceId);
                 await options.agentLifecycle.ready(agent.agentId, cliMainInstanceId);
               }
@@ -306,8 +306,9 @@ export function createRuntimeHosts(options: HostOptions) {
         initialize: async (rpc) => {
           await writeFile(join(partitionHome, 'runtime.pid'), String(supervisor.process!.pid));
           await runtime.waitForStartup(partition);
+          const activeAgents = partition.agents.filter((agent) => !deletionLedger.read(agent.agentId));
           await Promise.all(
-            partition.agents
+            activeAgents
               .filter((agent) => options.agentLifecycle.allowed(agent.agentId))
               .map((agent) => options.agentLifecycle.launching(agent.agentId, supervisor.processInstanceId!)),
           );
@@ -317,7 +318,7 @@ export function createRuntimeHosts(options: HostOptions) {
           }
           const { relay } = options.connection;
           const frozen = await Promise.all(
-            partition.agents.map((agent) =>
+            activeAgents.map((agent) =>
               relay.request(
                 'task.execution.frozen_schedules',
                 { node_id: config.node.node_id, agent_id: agent.agentId },
@@ -326,16 +327,17 @@ export function createRuntimeHosts(options: HostOptions) {
             ),
           );
           const states = Object.fromEntries(
-            partition.agents.map((agent) => {
-              const state = store.lifecycle.snapshot(agent.agentId)!;
-              return [
+            partition.agents.flatMap((agent) => {
+              const state = store.lifecycle.snapshot(agent.agentId);
+              if (!state) return [];
+              return [[
                 agent.agentId,
                 {
                   revision: state.revision,
-                  disabled: state.desired === 'disabled',
+                  disabled: state.desired === 'disabled' || Boolean(deletionLedger.read(agent.agentId)),
                   disabledThroughRevision: state.disabled_through_revision,
                 },
-              ];
+              ]];
             }),
           );
           const stops = store
@@ -438,11 +440,15 @@ export function createRuntimeHosts(options: HostOptions) {
                   });
               }
             });
+          const activeAgents = partition.agents.filter((agent) => !deletionLedger.read(agent.agentId));
           for (const agent of partition.agents)
-            if (store.lifecycle.snapshot(agent.agentId)?.desired === 'disabled')
+            if (
+              !deletionLedger.read(agent.agentId)?.runtimePurged &&
+              store.lifecycle.snapshot(agent.agentId)?.desired === 'disabled'
+            )
               void options.agentLifecycle.recoverStop(agent.agentId).catch(reportError);
           await Promise.all(
-            partition.agents
+            activeAgents
               .filter((agent) => options.agentLifecycle.allowed(agent.agentId))
               .map((agent) => options.agentLifecycle.ready(agent.agentId, supervisor.processInstanceId!)),
           );
@@ -501,7 +507,7 @@ export function createRuntimeHosts(options: HostOptions) {
         } else if (method === 'runtime.workers.models.observed') {
           if (value.models.length > 0) {
             void workerModelCatalog
-              .observe(value.runtime, value.models, value.defaultModel, value.resolvedPath)
+              .observe(value.runtime, value.models, value.defaultModel, value.resolvedPath, value.configFingerprint)
               .then(async (changed) => {
                 if (changed) {
                   await options.workers.fanOutWorkerCatalog();

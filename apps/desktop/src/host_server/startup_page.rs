@@ -66,7 +66,7 @@ pub(super) fn render_seed_preparation_html(state: &HostSharedState) -> String {
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8" />
-<title>Crewden Desktop</title>
+<title>Crewden</title>
 <style>
   * { box-sizing: border-box; }
   html, body {
