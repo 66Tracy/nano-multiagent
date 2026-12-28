@@ -10,6 +10,8 @@ param(
     [switch]$UsageAllowPrivateHttp,
     [string]$OutDir = 'dist\desktop-windows-release',
     [string]$ExtraAppNote = '',
+    [string]$CuaDriverArchive = '',
+    [switch]$SkipCuaDriver,
     [switch]$VersionedReleaseBase,
     [switch]$SkipHostTests
 )
@@ -116,6 +118,8 @@ if ($DefaultImOrigin) { $pyArgs += @('--default-im-origin', $DefaultImOrigin) }
 if ($UsageReceiverUrl) { $pyArgs += @('--usage-receiver-url', $UsageReceiverUrl, '--usage-channel', $UsageChannel) }
 if ($UsageAllowPrivateHttp) { $pyArgs += '--usage-allow-private-http' }
 if ($ExtraAppNote) { $pyArgs += @('--extra-app-note', $ExtraAppNote) }
+if ($CuaDriverArchive) { $pyArgs += @('--cua-driver-archive', $CuaDriverArchive) }
+if ($SkipCuaDriver) { $pyArgs += '--skip-cua-driver' }
 $previousUsageToken = $env:CREWDEN_USAGE_WRITE_TOKEN
 try {
     $env:CREWDEN_USAGE_WRITE_TOKEN = $UsageWriteToken
@@ -140,6 +144,11 @@ if (!(Test-Path $finalExe)) {
 
 foreach ($assetName in @('desktop-runtime-win32-x64.tar.gz', 'desktop-app-win32-x64.tar.gz', 'desktop-win32-x64.json')) {
     Copy-Item (Join-Path $seedDir $assetName) (Join-Path $resolvedOut $assetName) -Force
+}
+foreach ($cuaAsset in @('desktop-cua-driver-win32-x64.zip', 'desktop-cua-driver-win32-x64.json')) {
+    if (Test-Path (Join-Path $seedDir $cuaAsset)) {
+        Copy-Item (Join-Path $seedDir $cuaAsset) (Join-Path $resolvedOut $cuaAsset) -Force
+    }
 }
 if (Test-Path (Join-Path $seedDir 'desktop-defaults.json')) {
     Copy-Item (Join-Path $seedDir 'desktop-defaults.json') (Join-Path $resolvedOut 'desktop-defaults.json') -Force
