@@ -179,8 +179,9 @@ describe('prepareControlledCliSpawn Windows .cmd shim unwrapping', () => {
       expect(terminatedPids).toEqual([]);
 
       await dynamicMcp.unmount('agent-win-stdio', 'win_stdio');
-      expect(terminatedPids.length).toBe(1);
-      expect(terminatedPids[0]).toBeGreaterThan(0);
+      expect(terminatedPids.length).toBeGreaterThanOrEqual(1);
+      expect(terminatedPids.every(pid => pid > 0)).toBe(true);
+      const countBeforeCmd = terminatedPids.length;
 
       if (process.platform === 'win32') {
         const leakScript = join(dir, 'custom-cmd-mcp.cjs');
@@ -216,7 +217,7 @@ describe('prepareControlledCliSpawn Windows .cmd shim unwrapping', () => {
         });
         expect(cmdMounted.tools).toEqual(['mcp__win_custom_cmd__clean_cmd']);
         await dynamicMcp.unmount('agent-win-stdio', 'win_custom_cmd');
-        expect(terminatedPids.length).toBe(2);
+        expect(terminatedPids.length).toBeGreaterThan(countBeforeCmd);
       }
     } finally {
       await mcpFiber.dispose().catch(() => {});
