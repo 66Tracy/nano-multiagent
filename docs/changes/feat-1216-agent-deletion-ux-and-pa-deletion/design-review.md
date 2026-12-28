@@ -193,3 +193,9 @@
 ### Recommendations
 
 - **`R2-R1`**：在 M1 实现 Node 端 PA 分区清理时，考虑“节点在 `purge` 标记 `runtimePurged = true` 之后、`finalize` 删除 `join(home, 'pa', base64url(key))` 目录之前意外崩溃并重启”的极端恢复窗口：建议让 `RuntimePartitions.start()` 跳过 `retired` 状态的 `personal:` 分区（或由 `finalize` 在 `renameWithRetry` 回收目录前幂等确保对应分区已 `shutdown()`），避免重启后 `runtime.start()` 抢先拉起已退出的 PA 分区导致 Windows 下的重试遇到文件句柄占用。
+
+
+### Post-Approval Copy Cleanup (Retained)
+
+- **Diff**: 按用户复查反馈精简 `prototype.html` 中「管理 ▾」下拉菜单（移除「示例静态项」与正常态下多余副标题，统一单行「图标 + 文案」，仅在禁用态保留不可用原因提示），并将 `prototype.html`、`design.md`、`specs/im/agents-nodes.md` 中菜单项文案 `删除助手…` 统一去掉省略号为 `删除助手`。
+- **Retained 依据**: 仅涉及菜单文案去冗余与原型演示杂项清理，未改变任何架构、协议、状态机、功能范围或验收契约；`./scripts/docs-check` 与刷新后的桌面/离线/窄屏原型截图均已复验通过，Round 2 `Approved` 裁决继续有效。

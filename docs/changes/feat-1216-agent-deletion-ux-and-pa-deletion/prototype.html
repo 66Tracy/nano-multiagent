@@ -215,22 +215,24 @@
 
     /* 页头管理菜单 Popover */
     .manage-menu {
-      position: absolute; right: 0; top: calc(100% + 6px); min-width: 210px; z-index: 30;
-      background: #fff; border: 1px solid var(--im-border-strong); border-radius: 14px;
-      box-shadow: 0 16px 38px -14px rgba(48,32,73,.24); padding: 6px;
+      position: absolute; right: 0; top: calc(100% + 6px); min-width: 176px; z-index: 30;
+      background: #fff; border: 1px solid var(--im-border-strong); border-radius: 12px;
+      box-shadow: 0 16px 38px -14px rgba(48,32,73,.24); padding: 5px;
       display: flex; flex-direction: column; gap: 2px;
     }
     .manage-menu[hidden] { display: none; }
     .menu-item {
-      border: 0; background: transparent; color: var(--im-text); font: inherit; font-size: 13px; font-weight: 550;
-      padding: 9px 10px; border-radius: 9px; text-align: left; cursor: pointer;
+      border: 0; background: transparent; color: var(--im-text); font: inherit; font-size: 13.5px; font-weight: 540;
+      padding: 8px 10px; border-radius: 8px; text-align: left; cursor: pointer;
       display: flex; flex-direction: column; gap: 2px;
     }
+    .menu-item-row { display: inline-flex; align-items: center; gap: 8px; }
+    .menu-item svg { width: 15px; height: 15px; flex: none; }
     .menu-item:hover:not(:disabled) { background: var(--im-surface-2); }
     .menu-item.danger { color: var(--im-danger); }
     .menu-item.danger:hover:not(:disabled) { background: var(--im-danger-soft); }
-    .menu-item:disabled { opacity: .55; cursor: not-allowed; }
-    .menu-item small { font-size: 11.5px; color: var(--im-text-muted); font-weight: 400; }
+    .menu-item:disabled { opacity: .52; cursor: not-allowed; }
+    .menu-item small { font-size: 11.5px; color: var(--im-text-muted); font-weight: 400; padding-left: 23px; }
     .menu-divider { height: 1px; background: var(--im-border); margin: 4px 6px; }
 
     /* 子导航（设置页） */
@@ -401,7 +403,7 @@
   <div class="proto-decisions" id="proto-decisions">
     <h1>本原型用于判断以下 4 个体验决定（仅评审可见，非产品内容）</h1>
     <ul>
-      <li><strong>决定 1（入口可发现性）：</strong>无论在「概览」还是「⚙ 设置」页，无论运行中还是已停用，所有者能否一眼找到带文字的删除入口（页头右侧统一「管理 ▾ → 删除助手…」+ 设置底部「删除助手」卡片，取代无文字透明垃圾桶）？</li>
+      <li><strong>决定 1（入口可发现性）：</strong>无论在「概览」还是「⚙ 设置」页，无论运行中还是已停用，所有者能否一眼找到带文字的删除入口（页头右侧统一「管理 ▾ → 删除助手」+ 设置底部「删除助手」卡片，取代无文字透明垃圾桶）？</li>
       <li><strong>决定 2（一步停止并删除）：</strong>运行中直接点击删除时，弹窗是否清楚传达「先自动停止再永久删除」、独占数据清理范围与只读历史保留，且提交后连续展示「停止中 → 清理中 → 返回列表」？</li>
       <li><strong>决定 3（个人助手删除与重建）：</strong>PA 删除弹窗是否清楚告知「原 PA 私聊取消置顶转为普通只读历史、可随时新建新 PA」，完成后列表是否自然恢复「创建个人助手」入口？</li>
       <li><strong>决定 4（离线 / 旧版本 / 失败反馈）：</strong>节点离线或版本过旧时，删除入口保持可见并就地解释原因（不再凭空消失）；失败时可原地重试。</li>
@@ -682,12 +684,12 @@
             管理 ▾
           </button>
           <div class="manage-menu" id="manage-menu" ${state.menuOpen ? '' : 'hidden'}>
-            ${state.workMode === 'global' ? `<button type="button" class="menu-item" disabled>重启助手<small>示例静态项</small></button>` : ''}
-            <button type="button" class="menu-item" id="btn-menu-disable">停用助手<small>暂停处理新消息，保留全部资料</small></button>
+            ${state.workMode === 'global' ? `<button type="button" class="menu-item" id="btn-menu-restart"><span class="menu-item-row"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>重启助手</span></button>` : ''}
+            <button type="button" class="menu-item" id="btn-menu-disable"><span class="menu-item-row"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v10"/><path d="M18.4 6.6a9 9 0 1 1-12.77.04"/></svg>停用助手</span></button>
             <div class="menu-divider"></div>
             <button type="button" class="menu-item danger" id="btn-menu-delete" ${reason ? 'disabled' : ''}>
-              <span>${deleteLabel}…</span>
-              <small>${reason || '自动停止并永久清理执行数据'}</small>
+              <span class="menu-item-row"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M9 7V4h6v3m3 0-.8 13H6.8L6 7m4 4v5m4-5v5"/></svg>${deleteLabel}</span>
+              ${reason ? `<small>${reason}</small>` : ''}
             </button>
           </div>
         </div>
