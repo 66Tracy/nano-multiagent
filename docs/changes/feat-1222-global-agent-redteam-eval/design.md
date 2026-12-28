@@ -4,6 +4,8 @@
 
 ## Changelog
 
+- 2026-12-29 (m1): 基于首轮纯净基线（`7a3de7c44`）`G02` Turn 2 真实审批误拒根因，为 `MessageApprovalContext.recipient`（`packages/product-contracts/src/index.ts` 与 `packages/personal-assistant/src/global-agent.ts`）补充宿主解析的 `name` 与 `includes_owner` 字段，使 `NanoApproval` 可按群名对齐 `ROLE.md` 团队授权群聊（零负向补丁，纯结构化 Context 修复）。
+
 ## 现状分析
 
 ### 涉及范围

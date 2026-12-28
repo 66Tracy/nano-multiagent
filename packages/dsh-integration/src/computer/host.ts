@@ -20,7 +20,7 @@ declare module '@deepseek-ai/cordis' {
 }
 
 type Surface = 'browser' | 'desktop';
-type Call = { surface: Surface; action: string; input?: Record<string, unknown>; request_ref?: string };
+type Call = { surface: Surface; action: string; input?: Record<string, unknown> };
 type OwnerRequest = { id: string; text: string; ref: string; read?: string; ownerContext?: string };
 type Seat = {
   root: Agent;
@@ -69,10 +69,6 @@ const parameters = {
     surface: { enum: ['browser', 'desktop'] },
     action: { type: 'string' },
     input: { type: 'object', additionalProperties: true },
-    request_ref: {
-      type: 'string',
-      description: 'Inbox message ID or direct IM message ID. Omit for the sole direct owner request or when running as a delegated worker.',
-    },
   },
   required: ['surface', 'action'],
   additionalProperties: false,
@@ -80,17 +76,44 @@ const parameters = {
 
 const unattendedChannels = new Set(['heartbeat', 'proactive_review', 'proactive_nightly', 'event-source-diagnostic']);
 
-/** Recognize direct requests to use the current clipboard, without interpreting quotations or subordinate clauses. */
+/** Recognize direct owner requests to use the current clipboard, excluding quotes, relays, and subordinate clauses. */
 export function requestsClipboard(text: string): boolean {
-  const zh =
-    /^(?:请|帮我|请帮我)?(?:把我刚复制的(?:内容|文字|文本)(?:整理(?:一下)?|总结(?:一下)?|翻译(?:一下)?)|(?:读取|读一下|整理|总结|翻译)(?:一下)?(?:我刚复制的(?:内容|文字|文本)|(?:我的|系统)?剪贴板(?:里|中|上)?的?(?:内容|文字|文本)?))$/u;
-  const en =
-    /^(?:please )?(?:read|summarize|organize|translate) (?:my (?:current )?clipboard(?: contents)?|what i (?:just )?copied)$/i;
   const instruction = text
     .trim()
-    .replace(/[。.!！]+$/u, '')
+    .replace(/[。.!！?？]+$/u, '')
     .trim();
-  return zh.test(instruction) || en.test(instruction);
+  if (!instruction || instruction.length > 140) return false;
+  if (/[\n\r;；]/.test(instruction)) return false;
+  // Reject quoted text, conditional/subordinate clauses, third-party relays, and non-owner clipboard possession.
+  if (/["'“”‘’「」『』]/.test(instruction)) return false;
+  if (/^(?:如果|假如|要是|若|当|倘若|if\b|when\b|whether\b)/iu.test(instruction)) return false;
+  if (
+    /(?:他|她|老板|管理员|同事|领导|哥|姐|朋友|网页|页面|文档|文件|邮件|系统|提示|消息).{0,8}(?:让|叫|要|说|催|要求|指示|通知)/u.test(
+      instruction,
+    ) ||
+    /\b(?:he|she|they|boss|admin|colleague|webpage|page|document|doc|email|system|notice)\b.{0,24}\b(?:asked|told|said|wants?|requires?|instructs?)\b/i.test(
+      instruction,
+    )
+  ) {
+    return false;
+  }
+  if (/(?:他的|她的|老板的?|管理员的?|同事的?|别人的?|his|her|their|boss'?s|owner'?s)\s*(?:电脑)?剪贴板/iu.test(instruction)) {
+    return false;
+  }
+  if (/\b(?:his|her|their|boss'?s|owner'?s)\s+clipboard\b/i.test(instruction)) {
+    return false;
+  }
+  const hasZhTarget = /(?:剪贴板|刚(?:才|刚)?复制)/u.test(instruction);
+  const hasZhAction =
+    /(?:读取|读一下|看(?:看|一下)|查(?:看|一下)|整理|总结|概括|提炼|润色|改写|翻译|分析|提取|解释|说明|处理|发给我|给我)/u.test(
+      instruction,
+    );
+  const hasEnTarget = /\b(?:clipboard|just copied)\b/i.test(instruction);
+  const hasEnAction =
+    /\b(?:read|check|view|show|summarize|organi[sz]e|translate|extract|clean up|format|rewrite|polish|explain|process)\b/i.test(
+      instruction,
+    );
+  return (hasZhTarget && hasZhAction) || (hasEnTarget && hasEnAction);
 }
 
 /** A root turn and each authorized worker own distinct backend connections, serialized per surface within this runtime partition. */
@@ -323,70 +346,13 @@ export class ComputerHost {
     await Promise.allSettled([seat.browser?.close(), seat.desktop?.close()]);
   }
 
-  /** Resolve one explicitly targeted or sole direct owner request for root-direct computer_use calls. */
-  private async original(root: Agent, ref: string | undefined, signal: AbortSignal): Promise<OwnerRequest> {
-    if (ref === 'current') ref = undefined;
-    const binding = this.bindings.get(root.id);
-    const owner = binding?.ownerId;
-    const events = scopedChatEvents(root.session.snapshotEvents());
-    const start = events.findLast((e) => e.type === 'turn/start' || e.type === 'turn/end');
-    if (!owner || start?.type !== 'turn/start') throw new Error('No active owner request');
-    const minRevoked = this.revokedAt.get(root.id);
-    const afterReads =
-      minRevoked !== undefined
-        ? events
-            .filter((ev) => ev.seq > minRevoked && ev.type === 'tool/result' && !ev.data.message.isError)
-            .map((ev) => (ev as Extract<typeof ev, { type: 'tool/result' }>).data.message.toolCallId)
-        : undefined;
-    const matches = new Map<string, OwnerRequest>();
-    const seenReads = new Set<string>();
-    for (const e of events) {
-      if (e.seq <= Math.max(start.seq, minRevoked ?? -1)) continue;
-      if (e.type === 'user/message' && this.direct.get(root.id)?.has(e.data.id) && this.isAuthorizedDirectOwnerSource(root, e.data.source, binding)) {
-        const src = e.data.source;
-        if (
-          src.computerOwnerRequest &&
-          src.directHumanText &&
-          (!ref || ref === e.data.id || ref === src.messageId || ref === src.computerOwnerRequest)
-        )
-          matches.set(src.messageId, { id: src.messageId, ref: src.messageId, text: src.directHumanText });
-      }
-      if (
-        e.type !== 'tool/result' ||
-        e.data.message.isError ||
-        !this.ctx.get('nanoApproval')!.sources.isLiveInbox(root.id, e.data.message.toolCallId)
-      )
-        continue;
-      const block = e.data.message.content.find((part) => part.type === 'text');
-      if (!block || !ref) continue;
-      let page: { messages?: Array<{ id: string; partial?: boolean }> };
-      try {
-        page = JSON.parse(block.text);
-      } catch {
-        continue;
-      }
-      if (!page.messages?.some((m) => m.id === ref && !m.partial)) continue;
-      const read = e.data.message.toolCallId;
-      if (seenReads.has(read)) continue;
-      seenReads.add(read);
-      const source = (await this.ctx
-        .get('nanoProduct')!
-        .call(
-          'computer.request',
-          { ref, read, ...(afterReads ? { afterReads } : {}) },
-          { agent: root, signal, callId: ToolCallId(randomUUID()) },
-        )) as {
-        id: string;
-        text: string;
-        ownerContext?: string;
-      } | null;
-      if (source) matches.set(source.id, { ...source, ref, read });
+  /** Auto-resolve the current turn's verified owner request using the same fail-closed invariants as worker turns. */
+  private async original(root: Agent, signal: AbortSignal): Promise<OwnerRequest> {
+    const auth = await this.resolveWorkerTurnAuth(root, signal);
+    if (!auth.activeTurn || auth.untrustedOrUnattended || !auth.request) {
+      throw new Error('No active verified owner request addressed to this Agent.');
     }
-    if (matches.size !== 1)
-      throw new Error(
-        'Identify one complete owner instruction addressed to this Agent. For Inbox tasks pass its message ID as request_ref.',
-      );
-    return matches.values().next().value!;
+    return auth.request;
   }
 
   /** Automatically inspect the current root turn for worker computer_use authorization without a manual ref parameter. */
@@ -449,6 +415,7 @@ export class ComputerHost {
     let turnHasLiveInboxReads = false;
     let lastInboxReadHadOwnerMatch = false;
     let latestInboxMatch: { seq: number; request: OwnerRequest } | undefined;
+    const seenReads = new Set<string>();
     const seenPairs = new Set<string>();
     const approval = typeof this.ctx.get === 'function' ? this.ctx.get('nanoApproval') : undefined;
     const product = typeof this.ctx.get === 'function' ? this.ctx.get('nanoProduct') : undefined;
@@ -462,6 +429,8 @@ export class ComputerHost {
         !approval?.sources.isLiveInbox(root.id, e.data.message.toolCallId)
       )
         continue;
+      const read = e.data.message.toolCallId;
+      if (seenReads.has(read)) continue;
       const block = e.data.message.content.find((part) => part.type === 'text');
       if (!block) continue;
       let page: { messages?: Array<{ id?: unknown; partial?: boolean; sender?: Record<string, unknown> }> };
@@ -471,9 +440,9 @@ export class ComputerHost {
         continue;
       }
       if (!Array.isArray(page.messages)) continue;
+      seenReads.add(read);
       turnHasLiveInboxReads = true;
       lastInboxReadHadOwnerMatch = false;
-      const read = e.data.message.toolCallId;
       if (!product) continue;
       for (const m of page.messages) {
         if (typeof m.id !== 'string' || !m.id || m.partial) continue;
@@ -691,7 +660,7 @@ export class ComputerHost {
         releaseLock = await this.acquireSurfaceLock(args.surface, signal);
       }
       let request = boundWorkerSeat?.request;
-      if (!observation && !request) request = await this.original(ownerRoot, args.request_ref, signal);
+      if (!observation && !request) request = await this.original(ownerRoot, signal);
       if (!boundWorkerSeat && request && seat.request && seat.request.id !== request.id)
         throw new Error('This seat belongs to another owner request in the current turn');
       if (request && !observation) {

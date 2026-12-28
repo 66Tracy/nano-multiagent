@@ -111,7 +111,11 @@ export type DeliveryState = 'prepared' | 'sending' | 'completing' | 'confirmed' 
 export interface MessageApprovalContext {
   target: string;
   sender: { type: 'agent'; agent_id: string };
-  recipient: { kind: 'owner' | 'user' | 'agent' | 'group' | 'unknown' };
+  recipient: {
+    kind: 'owner' | 'user' | 'agent' | 'group' | 'unknown';
+    name?: string;
+    includes_owner?: boolean;
+  };
   channel?: string;
 }
 
