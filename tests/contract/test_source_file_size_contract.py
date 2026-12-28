@@ -62,10 +62,21 @@ def action(monkeypatch, event, **payload):
     return gate.main([])
 
 
-def test_ci_always_runs_check_in_full_checkout():
+def test_ci_checks_source_size_in_full_checkout_on_both_tooling_routes():
     jobs = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())["jobs"]
     job = jobs["tooling"]
-    assert not {"needs", "if", "continue-on-error"}.intersection(job)
+    assert (
+        job["if"] == "github.event_name != 'push' || github.ref != 'refs/heads/develop'"
+    )
+    assert not {"needs", "continue-on-error"}.intersection(job)
+    develop = jobs["develop-tooling"]
+    assert develop["needs"] == "changes"
+    assert develop["if"] == (
+        "github.event_name == 'push' && github.ref == 'refs/heads/develop' "
+        "&& needs.changes.outputs.tooling == 'true'"
+    )
+    assert "continue-on-error" not in develop
+    assert develop["steps"] == job["steps"]
     assert job["steps"][0]["with"]["fetch-depth"] == 0
     assert {"name": "生产源码行数与职责拆分", "run": f"python3 {CHECK}"} in job["steps"]
 

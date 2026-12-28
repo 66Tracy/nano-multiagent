@@ -116,7 +116,9 @@ def test_release_and_route_gates():
         key = task + "-mini"
         job = ci[key]
         assert job["name"].startswith(
-            "Mini " + task + " #${{ github.event.number }} ${{ github.sha }} "
+            "Mini "
+            + task
+            + " #${{ github.event.number || 'develop' }} ${{ github.sha }} "
         )
         assert job["permissions"] == {
             "actions": "read",
@@ -128,7 +130,9 @@ def test_release_and_route_gates():
             and f"vars.MINI_{task.upper()}_ENABLED == 'true'" in job["if"]
         )
         checkout = job["steps"][0]["with"]
-        assert checkout["ref"] == "${{ github.event.pull_request.base.sha }}"
+        assert (
+            checkout["ref"] == "${{ github.event.pull_request.base.sha || github.sha }}"
+        )
         assert checkout["persist-credentials"] is False
         assert job["steps"][-2]["run"] == f"bash .github/scripts/mini-wait.sh {task}"
         assert key in ci[hosted]["needs"]

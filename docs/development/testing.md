@@ -71,7 +71,11 @@ CI 由 [`scripts/ci_pr_diff.py`](../../scripts/ci_pr_diff.py)、[`scripts/ci_cha
 
 归档门禁成功后同一作业计算影响面。仅同仓、目标 develop、只涉及普通 iOS Tests Swift 文件和可选 docs/changes Markdown 的 PR，可复用 [类型检查成功记录](../../scripts/ci_typecheck.py)。必须匹配合并树其他全部条目及运行镜像、架构和工具版本，核验本仓 develop push 对应 CI 的类型检查步骤和作业成功。查不到时照常执行。构建、契约与适用测试仍在本次运行中执行。
 
-develop 在同一并发组串行验证，等待中的旧批次可由更新提交替代。用最近一次成功的同工作流 develop push 到当前提交的累计净差异分流，跨越每 10 个第一父提交的边界、基线缺失或不在第一父链、无法取得差异时全量。main 和 merge_group 始终全量。非 PR 没有候选包，因此由原生契约任务承担安装包任务中的平台检查。iOS test 保留真实 im-server，Xcode 工程、配置、构建脚本等发行输入并行运行 Release archive。当前 iOS UI 测试覆盖仍以合同测试与模拟器校验为主，完整真实服务端体验需按需单独验收。
+develop 在同一并发组串行验证，等待中的旧批次可由更新提交替代。[合入检查](../../scripts/ci_develop.py) 从当前提交沿第一父链回溯至上次成功的 develop push，逐项保留尚未通过的检查。取消固定每十次提交全量验证的规则。基线缺失、历史不连续或范围无法确定时执行全量检查。main 和 merge_group 仍全量。
+
+PR 沿用原有检查和六个测试分片。已有的变更清单步骤在名称中显示受测合并提交。合入后核实同仓 CI、PR 头提交、受测合并提交的两个有序父提交与最终 Git 文件树，按作业、执行环境和实际步骤复用成功结果。无法证实时重新验证受影响范围，主干已前进时还要包含共同祖先以来主干侧的变化。直接推送没有 PR 成绩可用。后续成功的同项检查可以覆盖之前遗留的缺项，旧成功不能覆盖新改动。安装包仍只在 PR 和发行流程生成，普通 push 的原生契约承接相应平台检查。
+
+develop 运行独立的自托管 IM 启动、会话恢复及注册冒烟测试。仅剩文档工具检查的纯文档直推可跳过冒烟。查看 Change unit is archived 的摘要和 Compute affected CI scopes 日志，按提交核对 required、verified 和 outstanding。iOS 保留真实 im-server 和按需旅程、Archive。
 
 每日全量检查由 Mini 主账号的 [launchd 配置](../../scripts/mini_ios/io.nano.daily-ci.plist) 于当地 03:17（东京 04:17）调用 GitHub 的 `ci.yml`，固定 `develop`。与 push 分组独立，执行完整主干测试及 iOS Release archive，不触发 PR 候选包、Mini 接单或发布。默认分支为 main，单在 develop 添加 schedule 不会生效。安装到主账号 ~/Library/LaunchAgents 并用 launchctl bootstrap 加载，依赖主账号登录、联网和 gh 授权。按 workflow_dispatch 事件检查当天的运行记录，缺失时用 `gh workflow run ci.yml --repo Mrchen116/nano-multiagent --ref develop` 补跑。
 
@@ -188,6 +192,8 @@ Mini 收到失败回执后，在调度器本机的 `/Users/Shared/nano-ios-live/
 [版本选择](../../scripts/ci_mac.py) 在 PR、合并队列和主干 push 上统一使用 macOS 26 执行所需桌面契约，包含原生、安装、依赖及 CI 变更。PR Mac 候选包也运行在 26。开启 MINI_DESKTOP_ENABLED 时，符合信任条件且不修改 CI 控制路径的 PR 可由 Mini 接单，其他任务由 GitHub 26 执行。测试失败仍阻断。正式发行保留 macOS 15 候选包兜底和固定提交的 15 兼容性门禁。最低支持版本仍为 15.0。
 
 每日 03:17 和手动补跑的 develop 全量 dispatch 同时验证 15 和 26。检查单独的 Desktop wire contracts (macos-15) 及 Mac CI coverage 摘要，其他平台失败不改变 15 的测试结论。15 真实失败在 Actions 标红，排查最后成功至当前提交的变更。独立的 [巡检工作流](../../.github/workflows/mac-nightly-watch.yml) 需要在默认分支注册后才能定时运行，不能仅凭 develop 上存在文件认定已启用。
+
+在 Mini 的 iOS 控制根创建 `develop-enabled` 后，可信主账号的 develop push 可用剩余的外盘槽位补测 iOS、Archive 和 Desktop。发行先取空位，其次处理 PR，最后处理主干。主干不进入 PR 候补队列，未及时获得槽位时直接交还 GitHub。控制脚本变更或历史无法核实的全量批次留在云端。删除开关后不再接新主干任务。已更新的 develop 仅对仍为最新提交的零步骤 Mac 容量取消作有界补跑。
 
 Mini 每 3 分钟检查一次[托管容量](../../scripts/mini_ios/capacity_retry.py)。最新 develop 全量 dispatch 结束后，仅当 15 作业被取消、没有执行步骤、没有分配机器且 GitHub 明确标注未获机时，才重排该作业和依赖它的汇总。等待时间依次为 2 分钟、5 分钟，随后每次至少 15 分钟，不设本地次数上限。沿用原提交，新一轮 develop 全量 dispatch 取代旧轮。真实失败、人工取消、未核验的工作流不自动重排。修改 CI 或候选包工作流时，复核下游权限并同步更新 WORKFLOWS 中的 Git blob ID 和 Mini 上的脚本。
 

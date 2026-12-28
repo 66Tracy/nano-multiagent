@@ -16,7 +16,7 @@ RUNS = f"actions/workflows/{CI}/runs"
 # the only downstream job is Mac CI coverage (permissions: {}). Never retry
 # node-release.yml, whose downstream jobs can sign or publish.
 WORKFLOWS = {
-    "ci.yml": "230d4433b9ff17041e6b9ce1ff4d6a6acb1fb879",
+    "ci.yml": "3be4ad603088e990b561a56f878d79fe4b0aee05",
     "desktop-candidate.yml": "dc8d8e435b973760e6de4b8bd7aaf1292f8a0c86",
 }
 DAILY = "Desktop wire contracts (macos-15)"
@@ -59,7 +59,10 @@ def eligible(run):
         and run["conclusion"] in ("failure", "cancelled")
         and (
             run["event"] == "pull_request"
-            or (run["event"] == "workflow_dispatch" and run["head_branch"] == "develop")
+            or (
+                run["event"] in ("workflow_dispatch", "push")
+                and run["head_branch"] == "develop"
+            )
         )
     )
 
@@ -85,7 +88,7 @@ def capacity(job):
 
 
 def original_source(run, jobs):
-    if run["event"] == "workflow_dispatch":
+    if run["event"] in ("workflow_dispatch", "push"):
         return run["head_sha"]
     # Run metadata gives the PR head, not the merge commit actually checked out.
     checkout = next(
@@ -93,7 +96,13 @@ def original_source(run, jobs):
         for j in jobs
         if j["name"] == "Change unit is archived" and j["conclusion"] == "success"
     )
-    # Capture ANSI job logs only in memory, never print them to the terminal.
+    for step in checkout["steps"]:
+        match = re.fullmatch(
+            r"Resolve immutable PR change manifest ([a-f0-9]{40})", step["name"]
+        )
+        if match and step["conclusion"] == "success":
+            return match[1]
+    # Older runs only provide a checkout log.
     log = gh(f"actions/jobs/{checkout['id']}/logs", "--allow-escape-sequences").decode(
         errors="replace"
     )
@@ -104,7 +113,7 @@ def original_source(run, jobs):
 
 
 def still_current(run, source, pr_number):
-    if run["event"] == "workflow_dispatch":
+    if run["event"] in ("workflow_dispatch", "push"):
         return pr_number is None and api("branches/develop")["commit"]["sha"] == source
     pr = api(f"pulls/{pr_number}")
     return (
@@ -161,6 +170,12 @@ def retry(run, pr_number, history, now):
         target = next((j for j in cancelled if j["run_attempt"] == attempt), None)
         if not target:
             return
+    if run["event"] == "push" and target["name"] not in (
+        "iOS test",
+        "iOS archive",
+        "Desktop wire contracts (macos-26)",
+    ):
+        return
     if target["name"] in (
         "iOS archive",
         "Desktop wire contracts (macos-15)",
@@ -204,7 +219,7 @@ def main():
     with STATE.with_suffix(".lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         history = json.loads(STATE.read_bytes()) if STATE.exists() else {}
-        branches = [("workflow_dispatch", "develop", None)]
+        branches = [("workflow_dispatch", "develop", None), ("push", "develop", None)]
         branches.extend(
             ("pull_request", p["head"]["ref"], p["number"])
             for p in api("pulls?base=develop&state=open&per_page=100")
