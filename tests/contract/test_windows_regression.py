@@ -61,19 +61,22 @@ def test_windows_workflows():
     assert win["backend"]["if"] == "inputs.suite == 'nightly'"
     # Only develop pushes can supply a subset after reusing verified PR shards.
     assert ci["changes"]["outputs"]["shards"] == "${{ steps.scope.outputs.shards }}"
-    assert ci["backend-tests"]["strategy"] == {
-        "fail-fast": "false",
-        "matrix": {
-            "shard": "${{ fromJSON(needs.changes.outputs.shards || '[1,2,3,4,5,6]') }}"
-        },
-    }
+    import json
+
+    strategy = ci["backend-tests"]["strategy"]
+    assert strategy["fail-fast"] == "false"
+    pairs = json.loads(strategy["matrix"]["include"].split("'")[1])
+    assert sorted(i for pair in pairs for i in pair.values()) == list(range(1, 7))
     assert (
         win["backend"]["steps"][-2]["run"]
         == "./tests/integration/windows/build-helpers.ps1"
     )
     # Only Windows nightly limits contention inside a shard. Both use the same six-way split.
     command = "pnpm test --shard=${{ matrix.shard }}/6"
-    assert ci["backend-tests"]["steps"][-1]["run"] == command
+    first, partner = ci["backend-tests"]["steps"][-2:]
+    assert first["run"] == command
+    assert partner["run"] == command.replace("matrix.shard", "matrix.partner")
+    assert "steps.first.outcome == 'failure'" in partner["if"]
     assert win["backend"]["steps"][-1] == {"run": command + " --maxWorkers=1"}
     assert win["backend"]["timeout-minutes"] == "45"
     assert win["backend"]["strategy"] == {

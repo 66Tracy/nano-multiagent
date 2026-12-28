@@ -64,6 +64,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
+          save-if: ${{ github.event_name != 'pull_request' }}
           workspaces: apps/desktop
       - name: Use the product deployment target for native code
         run: echo "MACOSX_DEPLOYMENT_TARGET=$(jq -r '.bundle.macOS.minimumSystemVersion' apps/desktop/tauri.conf.json)" >> "$GITHUB_ENV"
@@ -139,6 +140,8 @@ jobs:
       - &win-cache
         uses: Swatinem/rust-cache@v2
         with:
+          save-if: ${{ github.event_name != 'pull_request' }}
+          shared-key: windows-x64
           workspaces: src/apps/desktop
       - &win-workspace
         name: Install and build workspace and frontend

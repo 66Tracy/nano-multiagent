@@ -117,6 +117,10 @@ jobs:
     with:
       suite: smoke
 
+  desktop-cache:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/develop'
+    uses: ./.github/workflows/desktop-rust-cache.yml
+
   windows-nightly:
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/develop'
     uses: ./.github/workflows/windows-regression.yml
@@ -320,13 +324,14 @@ jobs:
           overwrite: true
 
   backend-tests:
-    name: TypeScript backend tests (${{ matrix.shard }}/6)
+    name: TypeScript backend tests (${{ matrix.shard }}/6)${{ matrix.partner && format(' + ({0}/6)', matrix.partner) || '' }}
     needs: changes
     if: needs.changes.outputs.backend_tests == 'true'
     strategy:
       fail-fast: false
       matrix:
-        shard: ${{ fromJSON(needs.changes.outputs.shards || '[1,2,3,4,5,6]') }}
+        # Pair slow and fast shards. Keep the same six Vitest partitions.
+        include: ${{ fromJSON(needs.changes.outputs.shards || '[{"shard":2,"partner":4},{"shard":3,"partner":5},{"shard":1,"partner":6}]') }}
     # Keep native runtime regression tests on the validated runner image.
     runs-on: ubuntu-24.04
     steps:
@@ -363,7 +368,11 @@ jobs:
       - name: Build workspace
         run: pnpm build
       - name: Native runtime and IM regressions
+        id: first
         run: pnpm test --shard=${{ matrix.shard }}/6
+      - name: Companion shard ${{ matrix.partner }}/6
+        if: ${{ !cancelled() && matrix.partner && (steps.first.outcome == 'success' || steps.first.outcome == 'failure') }}
+        run: pnpm test --shard=${{ matrix.partner }}/6
 
   ios-mini:
     name: "Mini iOS #${{ github.event.number || 'develop' }} ${{ github.sha }} ${{ needs.changes.outputs.ios_journey }}"
@@ -669,6 +678,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
+          save-if: ${{ github.event_name != 'pull_request' }}
           workspaces: apps/desktop
       - name: Run Mac wire contracts
         env:
@@ -745,6 +755,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
+          save-if: ${{ github.event_name != 'pull_request' }}
           workspaces: apps/desktop
       - name: Build matching IM and Node
         # Windows may resolve a pnpm hardlink to its extensionless store object during TS type lookup.
