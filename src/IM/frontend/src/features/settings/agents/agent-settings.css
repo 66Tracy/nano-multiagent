@@ -889,11 +889,11 @@
 }
 .signature-help-trigger:is(:hover, :focus-visible, [aria-expanded=true]) { color: var(--im-action); }
 .signature-info {
-  position: absolute;
-  z-index: 10;
-  inset-inline-start: 0;
-  top: 100%;
-  width: min(100%, 290px);
+  position: fixed;
+  z-index: 100;
+  width: min(290px, calc(100vw - 16px));
+  max-height: calc(100dvh - 16px);
+  overflow: auto;
   padding: 12px 14px;
   background: var(--im-surface);
   color: var(--im-text-muted);

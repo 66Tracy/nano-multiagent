@@ -410,7 +410,7 @@ export function useDesktopLocalNode(nodes: NodeSettingsProfile[]) {
         next.restarted === true
           ? text("已保存并重启本机服务生效。", "Saved and restarted the local service.")
           : next.running
-            ? text("已免重启热更新生效。", "Saved and applied immediately without restart.")
+            ? text("已生效。", "Saved and applied immediately.")
             : text("已保存本机设置，下次启动即生效。", "Saved local settings for the next start."),
       );
       client.setQueryData(["desktop", "local-node", userId], next);
@@ -456,7 +456,7 @@ export function useDesktopLocalNode(nodes: NodeSettingsProfile[]) {
     },
     onSuccess: (next) => {
       setInstantRuntimeError(null);
-      setInstantRuntimeNotice(text("已免重启热更新生效", "Synced live without restart"));
+      setInstantRuntimeNotice(text("已生效", "Applied"));
       client.setQueryData(["desktop", "local-node", userId], next);
       syncDraftFromInspect(next);
       void client.invalidateQueries({ queryKey: ["settings", "nodes"] });

@@ -7,6 +7,7 @@ import { setLanguage } from '../../../i18n';
 import { TEST_AUTH_USER } from '../../../test/render-router';
 import { useAuthStore } from '../../auth/auth-store';
 import { getOnboarding, setupNode, type SetupStatus } from '../../onboarding/onboarding-api';
+import { resolveProviderBrand } from '../shared/brand-logo';
 import { humanizeModelLabel } from './humanize-model-label';
 import { ModelsPage } from './models-page';
 
@@ -175,5 +176,24 @@ describe('consumer models UX (feat-1202)', () => {
     expect(within(rows[1]!).getByLabelText('模型 ID')).toHaveValue('gpt-5.4');
     // Once filled, the collapse button becomes available
     expect(within(rows[1]!).getByTestId('model-compact-toggle')).toBeEnabled();
+  });
+
+  it('maps extended built-in DSH providers to authentic official vector logos', () => {
+    const cases: Array<[string, string]> = [
+      ['nvidia', 'nvidia'],
+      ['meta', 'llama'],
+      ['baseten', 'baseten'],
+      ['cerebras', 'cerebras'],
+      ['cloudflare-workers-ai', 'cloudflare-workers-ai'],
+      ['cloudflare-ai-gateway', 'cloudflare-workers-ai'],
+      ['fireworks', 'fireworks-ai'],
+      ['huggingface', 'huggingface'],
+      ['vercel-ai-gateway', 'vercel'],
+      ['xiaomi', 'xiaomi'],
+      ['xiaomi-token-plan-cn', 'xiaomi'],
+    ];
+    for (const [providerId, expectedSvgKey] of cases) {
+      expect(resolveProviderBrand(providerId)?.svgKey).toBe(expectedSvgKey);
+    }
   });
 });

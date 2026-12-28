@@ -1,6 +1,8 @@
 import { useId, type ReactElement, type SVGProps } from "react";
+import { EXTRA_PROVIDER_BRAND_SVGS, type ExtraProviderSvgKey } from "./brand-extra-provider-svgs";
 
 export type BrandSvgKey =
+  | ExtraProviderSvgKey
   | "crewden"
   | "openai"
   | "claude"
@@ -48,6 +50,7 @@ function AntigravityBrandSvg(props: SVGProps<SVGSVGElement>): ReactElement {
  * (Icons.tsx, antigravity.svg, provider-* client definitions), and OpenCode provider-icons/sprite.svg.
  */
 export const OFFICIAL_BRAND_SVGS: Record<BrandSvgKey, SvgRenderer> = {
+  ...EXTRA_PROVIDER_BRAND_SVGS,
   crewden: (props) => (
     <svg viewBox="4 6 92 90" fill="none" aria-hidden="true" {...props}>
       <g transform="translate(51 49) rotate(-9) translate(-50 -50)">

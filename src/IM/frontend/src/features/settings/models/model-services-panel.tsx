@@ -441,16 +441,22 @@ export function ModelServicesPanel({ node, initialAdd = false, proxyContainer, f
         setProxyOpen(false);
         setError(null);
         setDiscoverError(null);
-        setNotice(text('代理设置已免重启立即生效，请直接再次验证模型连接。', 'Network proxy updated and applied immediately. Test the model connection again.'));
+        setNotice(text('代理设置已生效，请直接再次验证模型连接。', 'Network proxy updated and applied immediately. Test the model connection again.'));
         void cache.invalidateQueries({queryKey:['desktop','network-proxy']});
         void cache.invalidateQueries({queryKey:['desktop','local-node',userId]});
       }}
     />}
-    {heading && <header className="model-settings-heading"><div><h1>{heading}</h1><p>{t('settings.models.subtitle')}</p></div>{!draft && addButton}</header>}
+    {heading && !draft && <header className="model-settings-heading"><div><h1>{heading}</h1><p>{t('settings.models.subtitle')}</p></div>{addButton}</header>}
+    {heading && draft && !(initialAdd && !data?.services.length) && (
+      <header className="model-subpage-heading">
+        <button type="button" className="model-link model-back" disabled={busy} onClick={() => { setDraft(null); resetFeedback(); }}>{t('settings.models.backToModels')}</button>
+        <h1>{draft.provider ? text('编辑模型服务', 'Edit model service') : text('添加模型服务', 'Add model service')}</h1>
+      </header>
+    )}
     {children}
     {firstConnection && codex && !codexConnected && <div className="model-access-options" role="group" aria-label={text('模型接入方式', 'Model access method')}><button disabled={busy} aria-pressed={accessMethod === 'api'} onClick={() => { setAccessMethod('api'); setSubscriptionFeedback(false); setError(null); setNotice(''); }}><KeyRound size={14} aria-hidden="true" /><span>{text('使用 API 服务', 'Use an API service')}</span></button><button disabled={busy} aria-pressed={accessMethod === 'subscription'} onClick={() => setAccessMethod('subscription')}><ProviderBrandTile provider="codexOAuth" size="xs" /><span>{text('使用 ChatGPT 订阅', 'Use ChatGPT subscription')}</span></button></div>}
     {firstConnection && accessMethod === 'subscription' && codex ? <div className="model-first-subscription">{renderSubscriptionFields(false)}</div> : draft ? <form id={liftPrimaryAction ? formId : undefined} className="model-card model-editor" onSubmit={e => { e.preventDefault(); save(); }}>
-      {!(initialAdd && !data?.services.length) && <><button type="button" className="model-link model-back" disabled={busy} onClick={() => { setDraft(null); resetFeedback(); }}>{t('settings.models.backToModels')}</button>
+      {!heading && !(initialAdd && !data?.services.length) && <><button type="button" className="model-link model-back" disabled={busy} onClick={() => { setDraft(null); resetFeedback(); }}>{t('settings.models.backToModels')}</button>
       <h2>{draft.provider ? text('编辑模型服务', 'Edit model service') : text('添加模型服务', 'Add model service')}</h2>
       </>}
       {!catalog.length && <p className="model-hint">{text('服务商目录暂不可用。可继续使用自定义 API，或重新检查连接。', 'The provider catalog is unavailable. You can use a custom API or check the connection again.')}</p>}
@@ -478,9 +484,7 @@ export function ModelServicesPanel({ node, initialAdd = false, proxyContainer, f
           {typeof discoverError !== 'string' && isProxyRecoverableError(discoverError) && proxyAction}
         </>}
       />
-      {!busy && <p className="model-hint">{draft.provider
-        ? text("只改名称无需测试。新增或修改模型时只测试相关模型，更改连接设置时测试全部模型。测试可能使用少量额度。", "Renaming needs no test. Only new or changed models are tested unless connection settings change, which tests all models. Testing may use a small amount of credit.")
-        : text("先验证所选模型能否回复，可能使用少量额度。","Verifying replies from the selected models may use a small amount of credit.")}</p>}
+      {firstConnection && !busy && <p className="model-hint">{text("先验证所选模型能否回复，可能使用少量额度。","Verifying replies from the selected models may use a small amount of credit.")}</p>}
       {feedback}
       {conflict && !offline && (() => {
         const reviewTitle = hasRevisionConflict
@@ -501,7 +505,19 @@ export function ModelServicesPanel({ node, initialAdd = false, proxyContainer, f
             <button type="button" disabled={!!draft.provider && !latestService} onClick={() => { setDraft({ ...draft, revision: comparison.revision }); resetFeedback(); setNotice(text('已核对最新版本。保存即可重新应用草稿。', 'Latest version reviewed. Save to reapply your draft.')); }}>{text('核对后重新应用我的修改', 'Reapply my changes after review')}</button></div>
         </>}</div>;
       })()}
-      {!liftPrimaryAction && <div className={`model-footer${firstConnection ? ' model-footer-first' : ''}`}>{!firstConnection && <button type="button" disabled={busy} onClick={() => { setDraft(null); resetFeedback(); }}>{text('取消', 'Cancel')}</button>}<button className="model-primary" disabled={primaryDisabled}>{primaryLabel}</button></div>}
+      {!liftPrimaryAction && <div className={`model-footer${firstConnection ? ' model-footer-first' : ''}`}>
+        {!firstConnection && !busy && (
+          <p className="model-footer-note">
+            {draft.provider
+              ? text("只改名称无需测试；更改模型或连接设置时会先验证可用性，可能消耗少量额度。", "Renaming needs no test; model or connection changes are verified on save and may use a small amount of credit.")
+              : text("保存前会验证所选模型能否回复，可能消耗少量额度。", "Selected models are verified before saving, which may use a small amount of credit.")}
+          </p>
+        )}
+        <div className="model-footer-actions">
+          {!firstConnection && <button type="button" disabled={busy} onClick={() => { setDraft(null); resetFeedback(); }}>{text('取消', 'Cancel')}</button>}
+          <button className="model-primary" disabled={primaryDisabled}>{primaryLabel}</button>
+        </div>
+      </div>}
       {discoveredModels && (
         <ModelDiscoveryModal
           candidates={discoveredModels}

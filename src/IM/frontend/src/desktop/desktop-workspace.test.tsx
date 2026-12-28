@@ -389,7 +389,7 @@ describe("Crewden Desktop local computer admin, direct trajectory, and path safe
     expect(codexSwitch).toHaveAttribute("aria-checked", "true");
     expect(dshSwitch).toBeEnabled();
     expect(within(localCard).queryByRole("button", { name: "确认立即保存并重启" })).toBeNull();
-    expect(await within(localCard).findByText(/已免重启热更新生效/)).toBeInTheDocument();
+    expect(await within(localCard).findByText(/已生效/)).toBeInTheDocument();
     expect(savedConfigPayloads[0]).toMatchObject({
       worker_runtimes: ["dsh", "codex"],
       worker_runtime: "dsh",

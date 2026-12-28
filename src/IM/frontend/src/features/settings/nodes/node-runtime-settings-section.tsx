@@ -179,7 +179,7 @@ export function NodeRuntimeSettingsSection({
       }),
     onSuccess: (res) => {
       setSaveError(null);
-      setSyncNotice(text("已免重启热更新生效", "Synced live without restart"));
+      setSyncNotice(text("已生效", "Applied"));
       const nextEnabled = res.worker_runtimes
         .filter((item) => item.enabled)
         .map((item) => item.runtime)

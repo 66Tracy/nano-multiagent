@@ -142,7 +142,7 @@ describe("NodeRuntimeSettingsSection", () => {
     );
     expect(codexSwitch).toHaveAttribute("aria-checked", "true");
     expect(dshSwitch).toBeEnabled();
-    expect(await within(section).findByRole("status")).toHaveTextContent(/已免重启热更新生效/);
+    expect(await within(section).findByRole("status")).toHaveTextContent(/已生效/);
 
     // Changing AI safety guardrail dropdown immediately hot-saves without manual save button
     const select = within(section).getByLabelText("安全审核模型");

@@ -1,5 +1,7 @@
-import { useEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { CircleHelp, Sparkles } from "lucide-react";
+import { bindAnchoredPopover } from "../../chat/components/bind-anchored-popover";
 import { useTranslation } from "../../../i18n";
 import type { AgentConfig } from "./im-agent-config-api";
 
@@ -30,27 +32,37 @@ export function AgentSignatureField({ saved, intent, canGenerate, disabled, onCh
   const manual = (text: string) => onChange({ mode: "manual", text });
   const invalid = invalidSignature(value);
   const help = useRef<HTMLDivElement>(null);
+  const panel = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const closeTimer = useRef<number | undefined>(undefined);
   const [open, setOpen] = useState<"hover" | "pinned" | null>(null);
-  useEffect(() => {
-    if (!open) return;
-    function outside(event: PointerEvent) {
-      if (!help.current?.contains(event.target as Node)) setOpen(null);
-    }
-    function escape(event: KeyboardEvent) {
-      if (event.key !== "Escape") return;
-      if (help.current?.contains(document.activeElement)) trigger.current?.focus();
-      setOpen(null);
-    }
-    document.addEventListener("pointerdown", outside);
-    document.addEventListener("keydown", escape);
+  useLayoutEffect(() => {
+    if (!open || !trigger.current) return;
+    const unbind = bindAnchoredPopover(
+      panel,
+      trigger.current,
+      (event) => {
+        if (event instanceof KeyboardEvent) trigger.current?.focus();
+        setOpen(null);
+      },
+      undefined,
+      undefined,
+      "below-start",
+    );
     return () => {
       window.clearTimeout(closeTimer.current);
-      document.removeEventListener("pointerdown", outside);
-      document.removeEventListener("keydown", escape);
+      unbind();
     };
   }, [open]);
+  const scheduleHoverClose = () => {
+    // Allow diagonal travel from the small icon to the portaled action row.
+    if (open === "hover") closeTimer.current = window.setTimeout(() => setOpen(null), 220);
+  };
+  const closeIfFocusLeft = (relatedTarget: EventTarget | null) => {
+    const next = relatedTarget as Node | null;
+    if (next && (help.current?.contains(next) || panel.current?.contains(next))) return;
+    setOpen(null);
+  };
   return (
     <div className="im-agent-field">
       <div className="relative flex flex-wrap items-center justify-between gap-1">
@@ -61,30 +73,39 @@ export function AgentSignatureField({ saved, intent, canGenerate, disabled, onCh
               window.clearTimeout(closeTimer.current);
               setOpen(current => current ?? "hover");
             }}
-            onMouseLeave={() => {
-              // Allow diagonal travel from the small icon to the wider action row.
-              if (open === "hover") closeTimer.current = window.setTimeout(() => setOpen(null), 220);
-            }}
-            onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setOpen(null); }}>
+            onMouseLeave={scheduleHoverClose}
+            onBlur={event => closeIfFocusLeft(event.relatedTarget)}>
             <button ref={trigger} type="button" className="signature-help-trigger"
               aria-label={zh ? "关于个性签名" : "About signatures"} aria-expanded={!!open}
               aria-controls={open ? "signature-info" : undefined} aria-haspopup="dialog"
               onClick={() => setOpen(current => current === "pinned" ? null : "pinned")}>
               <CircleHelp size={15} aria-hidden="true" />
             </button>
-            {open && <div id="signature-info" role="dialog" aria-label={zh ? "个性签名说明" : "Signature help"} className="signature-info">
-              <p>{zh ? "能看到这位助手的人都能看到签名。" : "Anyone who can see this assistant can see its signature."}</p>
-              {canGenerate && <p>{zh ? "AI 根据名字和角色约定自动更新签名。手写或清空后，自动更新会停止。" : "AI updates it from the name and role. Writing or clearing it turns updates off."}</p>}
-              {auto && <div className="flex flex-wrap items-center justify-between gap-1">
-                <span>{intent ? (zh ? "待开启自动更新" : "Automatic updates pending") :
-                  !value && (!status || status === "empty") ? (zh ? "写下角色约定后自动生成。" : "Add a role to generate a signature.") :
-                  (zh ? "自动更新已开启" : "Automatic updates are on")}</span>
-                <button type="button" disabled={disabled} className="text-im-action"
-                  onClick={() => { manual(""); setOpen(null); trigger.current?.focus(); }}>
-                  {zh ? "清空并关闭" : "Clear and turn off"}
-                </button>
-              </div>}
-            </div>}
+            {open && createPortal(
+              <div
+                ref={panel}
+                id="signature-info"
+                role="dialog"
+                aria-label={zh ? "个性签名说明" : "Signature help"}
+                className="signature-info"
+                onMouseEnter={() => window.clearTimeout(closeTimer.current)}
+                onMouseLeave={scheduleHoverClose}
+                onBlur={event => closeIfFocusLeft(event.relatedTarget)}
+              >
+                <p>{zh ? "能看到这位助手的人都能看到签名。" : "Anyone who can see this assistant can see its signature."}</p>
+                {canGenerate && <p>{zh ? "AI 根据名字和角色约定自动更新签名。手写或清空后，自动更新会停止。" : "AI updates it from the name and role. Writing or clearing it turns updates off."}</p>}
+                {auto && <div className="flex flex-wrap items-center justify-between gap-1">
+                  <span>{intent ? (zh ? "待开启自动更新" : "Automatic updates pending") :
+                    !value && (!status || status === "empty") ? (zh ? "写下角色约定后自动生成。" : "Add a role to generate a signature.") :
+                    (zh ? "自动更新已开启" : "Automatic updates are on")}</span>
+                  <button type="button" disabled={disabled} className="text-im-action"
+                    onClick={() => { manual(""); setOpen(null); trigger.current?.focus(); }}>
+                    {zh ? "清空并关闭" : "Clear and turn off"}
+                  </button>
+                </div>}
+              </div>,
+              document.body,
+            )}
           </div>
         </div>
         {canGenerate && (
