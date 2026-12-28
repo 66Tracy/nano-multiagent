@@ -269,3 +269,18 @@ def test_reviewed_workflow_hashes():
             ).strip()
             == expected
         )
+
+
+def test_develop_push_retries_capacity_only_at_current_head(case):
+    case.run.update(event="push")
+    case.job.update(name="Desktop wire contracts (macos-26)", labels=["macos-26"])
+    case.head = "b" * 40
+    case.poll()
+    assert not case.posts
+    case.head = case.run["head_sha"]
+    case.job["steps"] = [dict(conclusion="failure")]
+    case.poll()
+    assert not case.posts
+    case.job["steps"] = []
+    case.poll()
+    assert len(case.posts) == 1

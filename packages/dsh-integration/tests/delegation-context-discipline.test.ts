@@ -73,7 +73,7 @@ export function apply(ctx) {
       step: n,
       system: systemText,
       delegateProps: Object.keys(delegateTool?.parameters?.properties || {}).sort(),
-      computerRefDesc: computerTool?.parameters?.properties?.request_ref?.description || null,
+      computerProps: Object.keys(computerTool?.parameters?.properties || {}).sort(),
     }) + '\\n');
     if (o.sessionId === 'root-global') {
       if (n === 0) {
@@ -168,11 +168,12 @@ export function apply(ctx) {
     expect(rootOut.system).not.toContain('personal_sources');
     expect(rootOut.system).not.toContain('agent_creation');
 
-    // 2. DSH first-level worker: end-to-end ownership + internal helpers/independent review + user checkpoint safeguard + worker request_ref hint
+    // 2. DSH first-level worker: end-to-end ownership + internal helpers/independent review + user checkpoint safeguard + zero request_ref on computer_use
+    expect(rootOut.computerProps).not.toContain('request_ref');
     expect(dshWorkerOut.system).toContain('You own the complete delegated matter end-to-end');
     expect(dshWorkerOut.system).toContain('independent reviews or parallel checks');
     expect(dshWorkerOut.system).toContain('pause and ask your parent to confirm with the user rather than assuming or skipping ahead');
-    expect(dshWorkerOut.computerRefDesc).toContain('or when running as a delegated worker');
+    expect(dshWorkerOut.computerProps).not.toContain('request_ref');
 
     // 3. External CLI worker: aligned end-to-end ownership & internal helpers/independent review + user checkpoint safeguard, no specialized sandbox patch
     expect(cliPrompt).toContain('own the complete assigned matter end-to-end');

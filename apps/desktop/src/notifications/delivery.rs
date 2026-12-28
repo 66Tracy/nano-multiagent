@@ -101,6 +101,13 @@ pub(super) fn deliver_os_notification(
 ) {
     #[cfg(test)]
     host.notification_center.record_delivered_notification(item.clone());
+    let is_zero_unread_alert = !host
+        .notification_center
+        .has_unread_for_route(&item.target_route);
+    host.with_notification_session(active, || {
+        host.ui_bridge
+            .request_taskbar_attention(Some(item.target_route.as_str()), is_zero_unread_alert);
+    });
     if !os_notification_center_allowed(&host.paths, true) {
         return;
     }

@@ -97,7 +97,7 @@ internal static class DesktopGatewayHost {
                     if ((url.Scheme != "https" && url.Scheme != "http") || url.UserInfo != "") throw new Exception("Invalid account confirmation URL");
                     Process.Start(new ProcessStartInfo(url.AbsoluteUri) {UseShellExecute = true}); return 0;
                 case WindowsHostCall.ConfirmTransfer:
-                    var answer = MessageBox.Show(call.ArgMessage, "Crewden Desktop", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2);
+                    var answer = MessageBox.Show(call.ArgMessage, "Crewden", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2);
                     call.Write(answer == DialogResult.Yes ? "yes" : "no"); return 0;
                 case WindowsHostCall.PrepareInstall:
                 case WindowsHostCall.PrivateDirectory:
@@ -561,7 +561,7 @@ internal static class DesktopGatewayHost {
         CleanupFinishedUpdateTasks(folder, taskKey, name);
         dynamic task = FindTask(folder, name);
         if (task != null && task.GetInstances(0).Count > 0) return;
-        task = Register(service, folder, name, false, WindowsHostCall.WorkerArguments(config: Quote(config), operation: opId.ToString(), package: Quote(package)), "Crewden Desktop update coordinator", BackgroundTaskPriority);
+        task = Register(service, folder, name, false, WindowsHostCall.WorkerArguments(config: Quote(config), operation: opId.ToString(), package: Quote(package)), "Crewden update coordinator", BackgroundTaskPriority);
         task.Run(null);
     }
     static readonly string[] DesktopProxyEnvKeys = new[] {

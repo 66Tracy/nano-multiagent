@@ -33,6 +33,7 @@ mod directory_picker;
 mod history;
 mod http_contract;
 mod im_fixture;
+mod local_bridge_fast_path;
 #[cfg(unix)]
 mod local_work;
 mod media_proxy;

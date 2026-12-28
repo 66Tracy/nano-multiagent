@@ -151,7 +151,7 @@
 .im-agent-settings .im-work-latest { border: 0; border-radius: 0; border-bottom: 1px solid var(--im-border); padding: 8px 0; }
 .im-agent-settings .im-work-trace { border: 0; border-radius: 0; padding: 0; }
 .im-agent-settings .im-work-state { text-align: left; padding: 24px 0; }
-.im-agent-settings-rail { flex: 0 0 232px; min-width: 0; }
+.im-agent-settings-rail { flex: 0 0 auto; min-width: 0; }
 .im-agent-settings-rail > header { display: flex; align-items: center; justify-content: space-between; padding: 18px 14px 12px; }
 .im-agent-settings-rail > header > span { font-size: 13px; font-weight: 650; }
 .im-agent-settings-rail .im-settings-create { color: var(--im-text-muted); background: transparent; border: 1px solid var(--im-border); border-radius: 5px; padding: 4px 7px; font-size: 12px; font-weight: 500; }

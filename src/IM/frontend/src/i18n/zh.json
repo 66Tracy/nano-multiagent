@@ -204,6 +204,7 @@
     "loadedCount": "已显示 {{count}} 人",
     "loadMore": "加载更多",
     "title": "同事",
+    "resizeList": "拖拽调整同事列表宽度（双击恢复默认）",
     "subtitle": "查看团队成员、公开个人助手与负责的数字员工，直接发起沟通。",
     "search": "按姓名或 @用户名搜索同事…",
     "count": "{{count}} 位成员",
@@ -565,6 +566,7 @@
     }
   },
   "agents": {
+    "resizeList": "拖拽调整智能体列表宽度（双击恢复默认）",
     "capabilityFeedback": {
       "requiredByOne": "请先关闭「{{feature}}」",
       "requiredByMany": "请先关闭使用此项的功能，再调整此项",
