@@ -116,7 +116,7 @@ flowchart LR
 
 ### 3. **双入口可见 + 统一中性文案「删除助手」+ 助手列表补齐「创建个人助手」入口**
 - **理由**：
-  - **Web / Desktop 页头导航右侧**：所有本人拥有的 Agent（普通 / Global / PA）运行中统一收纳为 **「管理 ▾」**（含重启[支持时] / 停用助手 / 分割线 / 红色「删除助手…」）；已停用态保留品牌色一键 **「启用」** 并紧邻提供带文字 **「删除助手」**；任意管理子页直达，不因未停用隐藏。
+  - **Web / Desktop 页头导航右侧**：所有本人拥有的 Agent（普通 / Global / PA）运行中统一收纳为 **「管理 ▾」**（含重启[支持时] / 停用助手 / 分割线 / 红色「删除助手」）；已停用态保留品牌色一键 **「启用」** 并紧邻提供带文字 **「删除助手」**；任意管理子页直达，不因未停用隐藏。
   - **Web / Desktop 设置页底部**：在「设备与路径」卡片下方放置常规柔和边框（`#ede9f5`）、深色标题的 **「删除助手」** 卡片（左侧配置锚点同步增加中性项 **「删除助手」**，不用「危险操作」翻译腔），按钮全域统一为 **「删除助手」**（不为 PA 单独改按钮名）。
   - **不可用态保持可见**：节点离线或旧版本时，页头菜单与底部卡片均保持可见且禁用按钮，就地明确提示原因；配置报错或能力刷新超时不阻塞删除。
   - **保留页内连续进度**：修复 `agent-profile-page.tsx:93` 仅在 `!agent` 时接管渲染，确保点击删除后页面不跳白、留在原页头展示阶段进度与重试。
@@ -216,7 +216,7 @@ sequenceDiagram
   - `agent-detail-page.tsx` 与 `agent-profile-page.tsx` 对所有 `canManageOwner` 启用 `useAgentDeletion(agentId, canManageOwner, true)`（含 PA 与未停用态）。
   - 修复 `agent-profile-page.tsx:93-97`：仅在 `returnToList || (!workRequested && !agent && deletionState && deletionState !== "deleted")` 时由外层接管渲染状态页；当 `agent` 仍在时保持 `AgentDetailPage` 挂载，页头连续展示 `stopping` / `waiting_node` / `deleting` / `failed` 进度与原地重试按钮。
   - 页头与设置页底部入口：
-    - 页头导航右侧（覆盖 `AgentDetailPage` 全部子页及 `AgentProfilePage` 的 `work` 子页）：运行中统一渲染 **「管理 ▾」**（重启助手[支持时] / 停用助手 / 分割线 / 红色「删除助手…」）；已确认停用态渲染品牌色 **「启用」** + 紧邻带文字 **「删除助手」**；不可用时禁用并就地显示原因；
+    - 页头导航右侧（覆盖 `AgentDetailPage` 全部子页及 `AgentProfilePage` 的 `work` 子页）：运行中统一渲染 **「管理 ▾」**（重启助手[支持时] / 停用助手 / 分割线 / 红色「删除助手」）；已确认停用态渲染品牌色 **「启用」** + 紧邻带文字 **「删除助手」**；不可用时禁用并就地显示原因；
     - 设置页底部（`activeSection === 'config'`）：在「设备与路径」下方常驻同风格常规白卡片 **「删除助手」** + 克制红字描边按钮 **「删除助手」**，左侧 `SettingsIndex` 增加中性锚点 **「删除助手」**；设备状态短语增加 `white-space: nowrap` 避免 410px 窄屏折行。
   - 助手列表恢复创建入口（`personal-agent-entry.tsx`、`agent-directory.tsx`、`agents-list-page.tsx`、`agents-rail-desktop.tsx`）：当 `!failed && state !== undefined && !binding && !state.creation && !search.trim()` 时渲染紧凑的「尚未创建个人助手 / 创建个人助手」卡片，点击打开 `PersonalAgentDialog`；创建成功后导航至新 PA 置顶私聊并刷新列表。
   - 删除完成与实时事件缓存收敛：
@@ -237,7 +237,7 @@ sequenceDiagram
 - **Context Lifecycle**：仅在模型按需加载下列随包文档/Skill 时进入上下文；本次不新增、修改或放开任何工具 schema，PA 仍禁止通过工具自助删除自己或其他 Agent。
 - **受影响文件与 Before / After**：
   1. `packages/personal-assistant/assets/skills/nanoassistant-docs/references/web-im-and-agents.md:74`：由“已停用的独立 Agent 永久删除仍在设置页底部受控执行”更新为“所有由主人拥有的助手（普通、全局与个人助手）均可在助手详情页头管理菜单或设置页底部点击「删除助手」，运行中自动先停止再永久清理；个人助手删除后原私聊取消置顶并保留为只读历史，可随时重新创建新个人助手”。
-  2. `packages/personal-assistant/assets/personal-skills/nano-agent-management/SKILL.md:77` 与 `packages/personal-assistant/assets/personal-skills/nano-agent-creation/SKILL.md:43`：移除过时的“跨机迁移请前往设置页”暗示，明确说明“删除助手（含个人助手）不通过对话工具执行，请引导主人前往客户端助手详情页头「管理 ▾ → 删除助手…」或设置页底部「删除助手」操作；如需更换个人助手的运行电脑，可先删除旧个人助手再重新选择电脑创建”。
+  2. `packages/personal-assistant/assets/personal-skills/nano-agent-management/SKILL.md:77` 与 `packages/personal-assistant/assets/personal-skills/nano-agent-creation/SKILL.md:43`：移除过时的“跨机迁移请前往设置页”暗示，明确说明“删除助手（含个人助手）不通过对话工具执行，请引导主人前往客户端助手详情页头「管理 ▾ → 删除助手」或设置页底部「删除助手」操作；如需更换个人助手的运行电脑，可先删除旧个人助手再重新选择电脑创建”。
 - **Validation**：在编组 1 审查中合并 `agent-context-review`，核对上述 3 份文件正文与新 UI/后端契约完全一致且维持“PA 不可代删”边界。
 
 ## 五端对齐矩阵
@@ -253,7 +253,7 @@ sequenceDiagram
 ## 前端原型
 
 - **要通过原型判断的设计决定**：
-  1. 页头右侧统一「管理 ▾（含删除助手…）」/ 已停用「启用 + 删除助手」与设置页底部中性「删除助手」卡片的双入口信息组织与克制视觉权重；
+  1. 页头右侧统一「管理 ▾（含删除助手）」/ 已停用「启用 + 删除助手」与设置页底部中性「删除助手」卡片的双入口信息组织与克制视觉权重；
   2. 运行中直接删除的确认弹窗文案、专属工作区可选路径展示及页内「停止中 → 清理中 → 返回列表」连续进度反馈；
   3. 个人助手（PA）删除弹窗说明及删除完成后左侧助手列表与聊天列表同步恢复「创建个人助手」+ 原 PA 私聊取消置顶转为普通只读历史；
   4. 电脑离线与版本过旧时保持入口可见、置灰并就地说明原因，以及窄屏（410px）无裁切无折行。
@@ -270,7 +270,7 @@ sequenceDiagram
 
 | 当前产品入口 | 画面与操作基线 | 沿用或改善的体验及原因 | 本次设计 |
 |---|---|---|---|
-| `/settings/agents/:id?view=overview`（[agent-detail-page.tsx](../../../src/IM/frontend/src/features/settings/agents/agent-detail-page.tsx)） | 页头两行布局：第一行身份 + ⚙设置 + 发消息；第二行 Tab + 最右侧「停用」或「管理 ▾」；默认无删除入口 | 沿用两行紧凑页头与品牌紫/中性纸面配色；改善无法从概览或运行态直接发现删除入口的问题 | 运行中统一为「管理 ▾（含删除助手…）」；已停用态保留一键「启用」并紧邻「删除助手」 |
+| `/settings/agents/:id?view=overview`（[agent-detail-page.tsx](../../../src/IM/frontend/src/features/settings/agents/agent-detail-page.tsx)） | 页头两行布局：第一行身份 + ⚙设置 + 发消息；第二行 Tab + 最右侧「停用」或「管理 ▾」；默认无删除入口 | 沿用两行紧凑页头与品牌紫/中性纸面配色；改善无法从概览或运行态直接发现删除入口的问题 | 运行中统一为「管理 ▾（含删除助手）」；已停用态保留一键「启用」并紧邻「删除助手」 |
 | `/settings/agents/:id?view=config`（[agent-detail-page.tsx](../../../src/IM/frontend/src/features/settings/agents/agent-detail-page.tsx#L2358-L2362)） | 仅在已确认停用且非 PA 时，于「设备与路径」下方渲染 `32×32` 无文字透明垃圾桶；未停用或离线时整块消失 | 沿用左侧 142px 锚点目录 + `20px` 圆角白卡片结构；彻底改善入口隐身与无文字难辨认问题 | 左侧目录追加中性「删除助手」锚点；底部常驻同风格白卡片「删除助手」+ 简明后果 + 克制红字描边按钮「删除助手」；离线/旧版置灰并就地说明原因 |
 | 删除确认弹窗与进行中状态（[agent-deletion.tsx](../../../src/IM/frontend/src/features/settings/agents/agent-deletion.tsx)、[agent-profile-page.tsx](../../../src/IM/frontend/src/features/settings/agents/agent-profile-page.tsx#L93-L97)） | 仅支持已停用非 PA Agent，提交后外层会卸载整个 `AgentDetailPage` 只剩孤立状态文字 | 沿用默认聚焦取消与专属工作区默认不勾选的安全机制；修复进行中跳白并补充运行中先停后删与 PA 重建说明 | 保留 `AgentDetailPage` 挂载并在页头连续展示停止→清理进度与重试；弹窗按运行中与 PA 给出清晰说明 |
 | 助手列表与聊天列表（[personal-agent-entry.tsx](../../../src/IM/frontend/src/features/settings/agents/personal-agent-entry.tsx#L67-L93)、`chat-workspace-page.tsx`） | 聊天列表在 `binding === null` 时恢复创建引导，但**助手列表当前返回空片段、无创建入口** | 补齐助手列表在无 PA 时的「创建个人助手」卡片，消除删除 PA 返回助手列表后找不到重建入口的断层 | PA 删除完成后即时刷新 `personal-agent` 缓存并清除离线快照，助手列表与聊天列表双双恢复「创建个人助手」，原 PA 私聊取消置顶转为普通只读历史 |
@@ -279,7 +279,7 @@ sequenceDiagram
 
 | 原型区域 / 状态 | 对齐级别 | 产品入口 | 必验 viewport / 状态 | 下游验收投影 |
 |---|---|---|---|---|
-| `P1` 页头右侧统一管理菜单（运行中「管理 ▾ → 删除助手…」；已停用「启用 + 删除助手」） | `must-match` | Web / Desktop Agent 详情页头（概览、工作、设置等全部子页） | `1440×900`、`410×840`；运行中、已停用、离线、旧节点 | `M2 [reviewer] P1`、`M2 [worker] P1` |
+| `P1` 页头右侧统一管理菜单（运行中「管理 ▾ → 删除助手」；已停用「启用 + 删除助手」） | `must-match` | Web / Desktop Agent 详情页头（概览、工作、设置等全部子页） | `1440×900`、`410×840`；运行中、已停用、离线、旧节点 | `M2 [reviewer] P1`、`M2 [worker] P1` |
 | `P2` 设置页底部「删除助手」卡片（柔和常规卡片边框、中性标题与目录锚点、统一按钮文案「删除助手」、离线/旧版就地显示原因） | `must-match` | Web / Desktop `/settings/agents/:id?view=config` 底部 | `1440×900`、`410×840`；普通/Global/PA、运行中/已停用/离线/旧节点 | `M2 [reviewer] P2`、`M2 [worker] P2` |
 | `P3` 运行中一键「停止并永久删除」与 PA 确认弹窗 + 页内连续阶段进度/失败重试横幅（不卸载详情页） | `must-match` | Web / Desktop 删除弹窗与页头进度横幅 | `1440×900`、`410×840`；运行中普通、运行中 PA、已停用、勾选专属工作区、停止/清理失败重试 | `M2 [reviewer] P3`、`M2 [worker] P3` |
 | `P4` 删除完成后返回助手列表、助手列表与聊天列表同步恢复「创建个人助手」且原 PA 私聊取消置顶转为只读历史 | `must-match` | Web / Desktop `/settings/agents` 与 `/chat` | `1440×900`；PA 删除后与普通 Agent 删除后 | `M2 [reviewer] P4`、`M2 [worker] P4` |
@@ -348,4 +348,4 @@ sequenceDiagram
 | ID | 标题 | 依赖 | 并行组 | 范围 | 退出标准 |
 |---|---|---|---|---|---|
 | M1 | 共享契约、服务端一键停删编排、Node PA 分区整区卸载与随包 Skills 同步 | 无 | 1 | `packages/product-contracts/src/{agent-deletion,im-settings-http,im-chat-frames}.ts` 及生成契约（`GeneratedContracts.swift`、`NativeHTTPValidation.js`）；`apps/im-server/src/{agent-deletion,agent-lifecycle,gateway,gateway-registration,evaluation}.ts` 及单测；`apps/node/src/{agent-lifecycle-host,runtime-partitions,runtime-hosts,runtime-recovery,relay-session}.ts` 及单测；`packages/personal-assistant/assets/skills/nanoassistant-docs/references/web-im-and-agents.md`、`packages/personal-assistant/assets/personal-skills/{nano-agent-management,nano-agent-creation}/SKILL.md` | **[reviewer]** ① 对运行中的普通、Global 与个人助手发起一次删除请求，IM 服务端自动驱动先停后删直至确认完成，同节点其他 Agent 不受影响；② 节点离线、旧版本（无 `pa_deletion_v1`）或未完成创建的 `pending` PA 返回明确状态/拒绝原因，停止或清理失败均可通过 `/deletion/retry` 原地重试且重连过滤遵循能力位；③ 个人助手删除完成后解除账号绑定、取消原私聊置顶、按外键顺序清理全部附属表（含 `pa_reply_drafts` 与未引用 `pa_operations`）并保留原私聊历史与 `pa_delegated_messages`，Node 端完整 `shutdown()` 并回收 `personal` 分区目录及 `runtime-recovery` 消费者，重建全新 PA 不串用旧状态；④ 3 份随包文档/Skills 口径与新行为一致且维持“PA 不可代删”边界。<br>**[worker]** ① `pnpm inventory:contracts`、`pnpm build`、`pnpm typecheck` 通过；② 新增并跑通 IM Server 单测（运行中一键停删、停止失败重试+重置 `agent_lifecycle.observed`、清理失败重试、旧节点无 `pa_deletion_v1` 拒绝与重连过滤、`pending` PA 门禁、PA 全表清理含外键/`pa_reply_drafts`/`is_pinned=0`/历史代发保留+重建新 PA、非所有者/Agent 拒绝）；③ 新增并跑通 Node 集成测试（DSH PA 1:1 独占分区 `shutdown()` 卸载与目录回收、`runtime-recovery` 消费者注销、CLI 与混合历史 PA 清理且不启动多余 DSH 进程、同节点 sibling Agent 持续工作）。 |
-| M2 | Web/Desktop 删除交互重构、助手列表创建恢复、iOS 原生同步与跨端闭环验收 | M1 | 2 | `src/IM/frontend/src/features/settings/agents/{agent-deletion,agent-lifecycle,agent-detail-page,agent-profile-page,agent-detail-navigation,personal-agent-entry,agent-directory,agents-list-page,agents-rail-desktop}.tsx`、`agent-settings.css`、`agent-details.css`、`src/IM/frontend/src/i18n/{zh,en}.json`、`src/IM/frontend/src/features/chat/{use-membership-cache,use-chat-list,chat-list-cache}.ts` 及前端测试；`src/IM/ios/NanoIM/Features/Agents/{AgentLifecycleView,AgentConfigView,AgentsView,PersonalAgentManagementView,AgentActivityView}.swift`、`Features/Chat/{ChatListView,ChatEventProcessor,ChatWorkNavigation}.swift` 及 iOS 测试 | **[reviewer]** ① `P1`：Web/Desktop 任意管理子页页头右侧均提供统一「管理 ▾ → 删除助手…」（已停用为「启用 + 删除助手」），不再因未停用隐藏；② `P2`：设置页底部提供常规风格「删除助手」卡片与中性目录锚点（无“危险操作”字样、全域统一按钮名「删除助手」、无透明无字垃圾桶），电脑离线/版本过旧时保持可见并就地解释原因，配置异常/能力超时不阻塞删除；③ `P3`：运行中点击删除弹出「停止并永久删除」确认框（PA 补充原私聊取消置顶并可重建说明，取消保留原状态与草稿），提交后不卸载详情页、在页内连续展示阶段进度并在失败时原地重试；④ `P4`：删除完成自动返回助手列表，目标立即消失；PA 删除后原私聊取消置顶保留为只读历史（含只读副文案），助手列表与聊天列表双双恢复「创建个人助手」并可成功重建全新 PA；⑤ 真实 Web 桌面（`1440×900`）与窄屏（`410×840`，设备状态不折行）画面兑现原型体验且无溢出裁切，并按 `journey-recording.md` 交付关键旅程录屏。<br>**[worker]** ① 前端 Vitest 全量相关用例（含新增运行中直删、页内进度不跳白、PA 删除后助手列表与聊天列表缓存/`contacts.changed` delta/`clearPersonalAgentCache` 收敛、离线/旧版可见提示、能力目录超时不阻塞删除、取消保留草稿）通过且 `npm --prefix src/IM/frontend run build` 通过；② 保存 Web 宽屏/窄屏真实截图、原型 `P1-P4` 对照记录及 `~/.cache/nano-evidence/journeys/feat-1216-agent-deletion-ux-and-pa-deletion/` 录屏证据；③ `iOS` 原生代码同步支持未停用直删、统一「删除助手」文案、全部 PA 入口传 `onDeleted` 与两层退栈、`AgentsView` 恢复「创建个人助手」、`ChatListView` 订阅 `.crewdenContactsInvalidated` 实时刷新及离线提示，通过 iOS 编译与契约/回归测试；④ `scripts/docs-check`、`scripts/check_platform_parity.py` 与 `python3 scripts/check_source_size.py` 通过。 |
+| M2 | Web/Desktop 删除交互重构、助手列表创建恢复、iOS 原生同步与跨端闭环验收 | M1 | 2 | `src/IM/frontend/src/features/settings/agents/{agent-deletion,agent-lifecycle,agent-detail-page,agent-profile-page,agent-detail-navigation,personal-agent-entry,agent-directory,agents-list-page,agents-rail-desktop}.tsx`、`agent-settings.css`、`agent-details.css`、`src/IM/frontend/src/i18n/{zh,en}.json`、`src/IM/frontend/src/features/chat/{use-membership-cache,use-chat-list,chat-list-cache}.ts` 及前端测试；`src/IM/ios/NanoIM/Features/Agents/{AgentLifecycleView,AgentConfigView,AgentsView,PersonalAgentManagementView,AgentActivityView}.swift`、`Features/Chat/{ChatListView,ChatEventProcessor,ChatWorkNavigation}.swift` 及 iOS 测试 | **[reviewer]** ① `P1`：Web/Desktop 任意管理子页页头右侧均提供统一「管理 ▾ → 删除助手」（已停用为「启用 + 删除助手」），不再因未停用隐藏；② `P2`：设置页底部提供常规风格「删除助手」卡片与中性目录锚点（无“危险操作”字样、全域统一按钮名「删除助手」、无透明无字垃圾桶），电脑离线/版本过旧时保持可见并就地解释原因，配置异常/能力超时不阻塞删除；③ `P3`：运行中点击删除弹出「停止并永久删除」确认框（PA 补充原私聊取消置顶并可重建说明，取消保留原状态与草稿），提交后不卸载详情页、在页内连续展示阶段进度并在失败时原地重试；④ `P4`：删除完成自动返回助手列表，目标立即消失；PA 删除后原私聊取消置顶保留为只读历史（含只读副文案），助手列表与聊天列表双双恢复「创建个人助手」并可成功重建全新 PA；⑤ 真实 Web 桌面（`1440×900`）与窄屏（`410×840`，设备状态不折行）画面兑现原型体验且无溢出裁切，并按 `journey-recording.md` 交付关键旅程录屏。<br>**[worker]** ① 前端 Vitest 全量相关用例（含新增运行中直删、页内进度不跳白、PA 删除后助手列表与聊天列表缓存/`contacts.changed` delta/`clearPersonalAgentCache` 收敛、离线/旧版可见提示、能力目录超时不阻塞删除、取消保留草稿）通过且 `npm --prefix src/IM/frontend run build` 通过；② 保存 Web 宽屏/窄屏真实截图、原型 `P1-P4` 对照记录及 `~/.cache/nano-evidence/journeys/feat-1216-agent-deletion-ux-and-pa-deletion/` 录屏证据；③ `iOS` 原生代码同步支持未停用直删、统一「删除助手」文案、全部 PA 入口传 `onDeleted` 与两层退栈、`AgentsView` 恢复「创建个人助手」、`ChatListView` 订阅 `.crewdenContactsInvalidated` 实时刷新及离线提示，通过 iOS 编译与契约/回归测试；④ `scripts/docs-check`、`scripts/check_platform_parity.py` 与 `python3 scripts/check_source_size.py` 通过。 |
