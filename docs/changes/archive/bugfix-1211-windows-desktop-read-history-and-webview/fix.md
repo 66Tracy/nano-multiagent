@@ -43,6 +43,8 @@
 
 ## 验证
 
+Platform-Parity-Exempt: `src/IM/frontend/src/desktop/desktop-sidebar-stream.ts` 仅属于桌面端原生侧边栏 WebView 几何边界上报（补充 `window.devicePixelRatio` 键以修复 Windows 混合 DPI 布局错位），原生 iOS 客户端无桌面侧边栏 WebView。
+
 - `cargo test --locked --manifest-path apps/desktop/Cargo.toml --test attachment_transfer --test im_auth --test instance_lock`：10 passed, 0 failed（1 ignored）。
 - `cargo test --locked --manifest-path apps/desktop/Cargo.toml --lib` 对应模块（`read_history` 13 passed、`webview_cache` 1 passed、`sidebar_browser` 11 passed、`sidebar_state` 3 passed、`system_actions` 5 passed、`tray::tests` 5 passed、`host_server::tests::sidebar` 1 passed、`host_server::tests::history` 3 passed；全量 `--lib` 211 passed，仅 3 项未安装根 pnpm / 未构建 `im-server` 的跨进程环境依赖测试失败）。
 - 前端：`npx vitest run src/features/chat/artifacts/sidebar-browser.test.tsx src/features/chat/artifacts/sidebar-shell.test.tsx`（14 passed）及 `npm run build`（`tsc -b && vite build`）通过。
