@@ -26,7 +26,7 @@ declare module '@deepseek-ai/cordis' {
 }
 
 type Surface = 'browser' | 'desktop';
-type Call = { surface: Surface; action: string; input?: Record<string, unknown>; request_ref?: string };
+type Call = { surface: Surface; action: string; input?: Record<string, unknown> };
 type OwnerRequest = { id: string; text: string; ref: string; read?: string; ownerContext?: string };
 type Seat = {
   root: Agent;
@@ -75,10 +75,6 @@ const parameters = {
     surface: { enum: ['browser', 'desktop'] },
     action: { type: 'string' },
     input: { type: 'object', additionalProperties: true },
-    request_ref: {
-      type: 'string',
-      description: 'Inbox message ID or direct IM message ID. Omit for the sole direct owner request or when running as a delegated worker.',
-    },
   },
   required: ['surface', 'action'],
   additionalProperties: false,
@@ -329,70 +325,105 @@ export class ComputerHost {
     await Promise.allSettled([seat.browser?.close(), seat.desktop?.close()]);
   }
 
-  /** Resolve one explicitly targeted or sole direct owner request for root-direct computer_use calls. */
-  private async original(root: Agent, ref: string | undefined, signal: AbortSignal): Promise<OwnerRequest> {
-    if (ref === 'current') ref = undefined;
+  /** Automatically resolve the active verified owner instruction for root-direct computer_use calls. */
+  private async original(root: Agent, signal: AbortSignal): Promise<OwnerRequest> {
     const binding = this.bindings.get(root.id);
     const owner = binding?.ownerId;
     const events = scopedChatEvents(root.session.snapshotEvents());
     const start = events.findLast((e) => e.type === 'turn/start' || e.type === 'turn/end');
     if (!owner || start?.type !== 'turn/start') throw new Error('No active owner request');
     const minRevoked = this.revokedAt.get(root.id);
+    const minSeq = Math.max(start.seq, minRevoked ?? -1);
     const afterReads =
       minRevoked !== undefined
         ? events
             .filter((ev) => ev.seq > minRevoked && ev.type === 'tool/result' && !ev.data.message.isError)
             .map((ev) => (ev as Extract<typeof ev, { type: 'tool/result' }>).data.message.toolCallId)
         : undefined;
-    const matches = new Map<string, OwnerRequest>();
-    const seenReads = new Set<string>();
+
+    let latestDirectMatch: { seq: number; request: OwnerRequest } | undefined;
     for (const e of events) {
-      if (e.seq <= Math.max(start.seq, minRevoked ?? -1)) continue;
-      if (e.type === 'user/message' && this.direct.get(root.id)?.has(e.data.id) && this.isAuthorizedDirectOwnerSource(root, e.data.source, binding)) {
-        const src = e.data.source;
-        if (
-          src.computerOwnerRequest &&
-          src.directHumanText &&
-          (!ref || ref === e.data.id || ref === src.messageId || ref === src.computerOwnerRequest)
-        )
-          matches.set(src.messageId, { id: src.messageId, ref: src.messageId, text: src.directHumanText });
+      if (e.seq <= start.seq || e.type !== 'user/message') continue;
+      const source = (e.data as UserMessage).source;
+      if (
+        isRestartContinuation(source) ||
+        source?.kind === 'schedule' ||
+        (source?.kind === 'nano-system' &&
+          (String(source.channel) === 'external_event' || unattendedChannels.has(String(source.channel))))
+      ) {
+        throw new Error('Computer use requires an active instruction from the node owner.');
       }
+      if (
+        e.seq > minSeq &&
+        this.direct.get(root.id)?.has(e.data.id) &&
+        this.isAuthorizedDirectOwnerSource(root, source, binding) &&
+        source.computerOwnerRequest &&
+        source.directHumanText
+      ) {
+        latestDirectMatch = {
+          seq: e.seq,
+          request: { id: source.messageId, ref: source.messageId, text: source.directHumanText },
+        };
+      }
+    }
+
+    let latestInboxMatch: { seq: number; request: OwnerRequest } | undefined;
+    const seenPairs = new Set<string>();
+    const approval = typeof this.ctx.get === 'function' ? this.ctx.get('nanoApproval') : undefined;
+    const product = typeof this.ctx.get === 'function' ? this.ctx.get('nanoProduct') : undefined;
+    const isPersonalRoot = Boolean(this.config(root)?.personal);
+
+    for (const e of events) {
+      if (e.seq <= minSeq) continue;
       if (
         e.type !== 'tool/result' ||
         e.data.message.isError ||
-        !this.ctx.get('nanoApproval')!.sources.isLiveInbox(root.id, e.data.message.toolCallId)
+        !approval?.sources.isLiveInbox(root.id, e.data.message.toolCallId)
       )
         continue;
       const block = e.data.message.content.find((part) => part.type === 'text');
-      if (!block || !ref) continue;
-      let page: { messages?: Array<{ id: string; partial?: boolean }> };
+      if (!block || !product) continue;
+      let page: { messages?: Array<{ id?: unknown; partial?: boolean; sender?: Record<string, unknown> }> };
       try {
         page = JSON.parse(block.text);
       } catch {
         continue;
       }
-      if (!page.messages?.some((m) => m.id === ref && !m.partial)) continue;
+      if (!Array.isArray(page.messages)) continue;
       const read = e.data.message.toolCallId;
-      if (seenReads.has(read)) continue;
-      seenReads.add(read);
-      const source = (await this.ctx
-        .get('nanoProduct')!
-        .call(
+      for (const m of page.messages) {
+        if (typeof m.id !== 'string' || !m.id || m.partial) continue;
+        if (m.sender?.type === 'system') continue;
+        if (m.sender?.type === 'agent' && (isPersonalRoot || !representedPrincipal(m.sender))) continue;
+        const pairKey = `${read}\0${m.id}`;
+        if (seenPairs.has(pairKey)) continue;
+        seenPairs.add(pairKey);
+        const source = (await product.call(
           'computer.request',
-          { ref, read, ...(afterReads ? { afterReads } : {}) },
+          { ref: m.id, read, ...(afterReads ? { afterReads } : {}) },
           { agent: root, signal, callId: ToolCallId(randomUUID()) },
         )) as {
-        id: string;
-        text: string;
-        ownerContext?: string;
-      } | null;
-      if (source) matches.set(source.id, { ...source, ref, read });
+          id: string;
+          text: string;
+          ownerContext?: string;
+        } | null;
+        if (source) {
+          latestInboxMatch = { seq: e.seq, request: { ...source, ref: m.id, read } };
+        }
+      }
     }
-    if (matches.size !== 1)
-      throw new Error(
-        'Identify one complete owner instruction addressed to this Agent. For Inbox tasks pass its message ID as request_ref.',
-      );
-    return matches.values().next().value!;
+
+    const chosen =
+      latestInboxMatch && latestDirectMatch
+        ? latestInboxMatch.seq >= latestDirectMatch.seq
+          ? latestInboxMatch.request
+          : latestDirectMatch.request
+        : latestInboxMatch?.request ?? latestDirectMatch?.request;
+
+    if (!chosen) {
+      throw new Error('Computer use requires an active instruction from the node owner.');
+    }
+    return chosen;
   }
 
   /** Automatically inspect the current root turn for worker computer_use authorization without a manual ref parameter. */
@@ -697,7 +728,7 @@ export class ComputerHost {
         releaseLock = await this.acquireSurfaceLock(args.surface, signal);
       }
       let request = boundWorkerSeat?.request;
-      if (!observation && !request) request = await this.original(ownerRoot, args.request_ref, signal);
+      if (!observation && !request) request = await this.original(ownerRoot, signal);
       if (!boundWorkerSeat && request && seat.request && seat.request.id !== request.id)
         throw new Error('This seat belongs to another owner request in the current turn');
       if (request && !observation) {

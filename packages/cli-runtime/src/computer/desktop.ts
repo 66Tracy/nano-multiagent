@@ -989,15 +989,22 @@ export class DesktopBackend implements ComputerBackend {
           if (this.platform === 'darwin' && !screenRecording)
             throw new Error('Screen Recording permission is required for a window screenshot.');
           const client = await this.client(runSignal);
-          const result = await client.call(
+          const preserveTree = bound.refs.size > 0;
+          const { content: result, structured } = await client.callWithStructured(
             'get_window_state',
             {
               ...identity,
-              include_accessibility_tree: false,
+              include_screenshot: true,
+              include_accessibility_tree: preserveTree,
+              ...(preserveTree ? { tree_format: 'elements', max_elements: 150 } : {}),
               max_image_dimension: args.max_image_dimension ?? 1400,
             },
             runSignal,
           );
+          if (preserveTree && structured) {
+            // Preserve element_token continuity across screenshots because cua-driver mints a new snapshot_id.
+            updateBoundRefsFromState(bound, structured, 'latest');
+          }
           const image = result.find((block) => block.type === 'image');
           if (!image)
             throw new Error(
@@ -1032,11 +1039,13 @@ export class DesktopBackend implements ComputerBackend {
       const compiledSteps: Array<{ tool: string; args: Record<string, unknown>; token?: string; control?: string }> = [];
 
       for (const step of parsed.steps) {
+        // cua-driver 0.87.0 run_steps binds the window via top-level pid/window_id and rejects
+        // per-step `target` combined with top-level pid/window_id.
         if (step.action === 'move') {
           if (!bound.pixels) throw new Error('Take a fresh window screenshot before moving the cursor.');
           compiledSteps.push({
             tool: 'hover',
-            args: { x: step.x, y: step.y, target, delivery_mode: 'background' },
+            args: { x: step.x, y: step.y, delivery_mode: 'background' },
           });
           continue;
         }
@@ -1067,7 +1076,6 @@ export class DesktopBackend implements ComputerBackend {
               ...(resolvedToken ? { element_token: resolvedToken } : { x: valid.x, y: valid.y }),
               ...(valid.button ? { button: valid.button } : {}),
               ...(valid.count ? { count: valid.count } : {}),
-              target,
               delivery_mode: stepMode,
             },
             token: resolvedToken,
@@ -1096,7 +1104,7 @@ export class DesktopBackend implements ComputerBackend {
           if (valid.replace && resolvedToken) {
             compiledSteps.push({
               tool: 'set_value',
-              args: { pid: bound.pid, element_token: resolvedToken, value: valid.text },
+              args: { element_token: resolvedToken, value: valid.text },
               token: resolvedToken,
               control,
             });
@@ -1106,7 +1114,6 @@ export class DesktopBackend implements ComputerBackend {
               args: {
                 ...(resolvedToken ? { element_token: resolvedToken } : { x: valid.x, y: valid.y }),
                 text: valid.text,
-                target,
                 delivery_mode: stepMode,
               },
               token: resolvedToken,
@@ -1132,7 +1139,6 @@ export class DesktopBackend implements ComputerBackend {
               direction: valid.direction,
               ...(valid.amount !== undefined ? { amount: valid.amount } : {}),
               ...(valid.x !== undefined ? { x: valid.x, y: valid.y } : {}),
-              target,
               delivery_mode: stepMode,
             },
           });
@@ -1145,7 +1151,6 @@ export class DesktopBackend implements ComputerBackend {
             args: {
               key: validated.key,
               ...(validated.modifiers.length > 0 ? { modifiers: validated.modifiers } : {}),
-              target,
               delivery_mode: stepMode,
             },
           });
@@ -1185,6 +1190,9 @@ export class DesktopBackend implements ComputerBackend {
           try {
             const client = await this.client(runSignal);
             const moveTool = client.tools?.has('hover') === false && client.tools?.has('move_cursor') ? 'move_cursor' : 'hover';
+            // Execute run_steps strictly once without cua-driver's internal `observe` option
+            // (cua-driver 0.87.0's internal run_steps observer errors with typed output mismatch
+            // on `returned_element_count`); instead fetch a clean post-batch get_window_state when requested.
             const payload: Record<string, unknown> = {
               pid: bound.pid,
               window_id: bound.window_id,
@@ -1194,22 +1202,32 @@ export class DesktopBackend implements ComputerBackend {
                 tool: s.tool === 'hover' ? moveTool : s.tool,
                 args: s.args,
               })),
-              ...(observeConfig ? { observe: observeConfig } : {}),
             };
-            // Invoke run_steps strictly once so an error on step N never double-executes steps 1..N-1.
             const { content, structured } = await client.callWithStructured('run_steps', payload, runSignal);
             this.navigation = undefined;
+            let observationState: Record<string, unknown> | undefined;
+            if (observeConfig) {
+              const obsResult = await client.callStructured(
+                'get_window_state',
+                { ...identity, ...observeConfig },
+                runSignal,
+              );
+              const elements = updateBoundRefsFromState(bound, obsResult, observeConfig.since);
+              observationState = {
+                snapshot_id: bound.snapshotId ?? obsResult.snapshot_id,
+                ...(typeof obsResult.since_status === 'string' ? { since_status: obsResult.since_status } : {}),
+                elements,
+                truncated: obsResult.truncated === true,
+              };
+            }
             if (structured) {
-              const rawObs = structured.observation ?? structured.window_state;
-              if (rawObs && typeof rawObs === 'object' && !Array.isArray(rawObs)) {
-                const rawObsRecord = rawObs as Record<string, unknown>;
-                const stateObj =
-                  rawObsRecord.state && typeof rawObsRecord.state === 'object' && !Array.isArray(rawObsRecord.state)
-                    ? (rawObsRecord.state as Record<string, unknown>)
-                    : rawObsRecord;
-                updateBoundRefsFromState(bound, stateObj, observeConfig?.since);
-              }
-              return text(structured);
+              return text({
+                ...structured,
+                ...(observationState ? { observation: { ok: true, state: observationState } } : {}),
+              });
+            }
+            if (observationState) {
+              return [...content, ...text({ observation: { ok: true, state: observationState } })];
             }
             return content;
           } catch (error) {

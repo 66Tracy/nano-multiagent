@@ -88,7 +88,7 @@ export class HostComputerGateExecutor {
   constructor(private readonly options: HostComputerGateExecutorOptions) {}
 
   private async prepareAction(
-    args: { surface: ComputerSurface; action: string; input?: Record<string, unknown>; request_ref?: string },
+    args: { surface: ComputerSurface; action: string; input?: Record<string, unknown> },
     signal: AbortSignal,
   ): Promise<PreparedAction> {
     if (this.options.computer.prepare) {
@@ -111,7 +111,7 @@ export class HostComputerGateExecutor {
 
   /** Execute one `computer_use` action under the unified deterministic + LLM Gate contract. */
   async execute(
-    args: { surface: ComputerSurface; action: string; input?: Record<string, unknown>; request_ref?: string },
+    args: { surface: ComputerSurface; action: string; input?: Record<string, unknown> },
     ctx: ComputerGateExecutionContext,
     signal: AbortSignal,
   ): Promise<ComputerContent[]> {

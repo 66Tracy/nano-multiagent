@@ -38,6 +38,17 @@ describe('feat-1218: DesktopBackend 0.87.0 extended actions, safety boundaries, 
   beforeEach(() => {
     vi.clearAllMocks();
     callWithStructured.mockImplementation(async (tool: string, args: Record<string, unknown>, sig: AbortSignal) => {
+      if (tool === 'get_window_state' && args.include_screenshot === true) {
+        const image = { type: 'image', data: Buffer.from('png').toString('base64'), mimeType: 'image/png' };
+        const st = args.include_accessibility_tree
+          ? {
+              snapshot_id: 's00000002b',
+              since_status: 'no_change',
+              elements: [],
+            }
+          : undefined;
+        return { content: [image], structured: st };
+      }
       const res = await structured(tool, args, sig);
       return { content: [{ type: 'text', text: JSON.stringify(res) }], structured: res };
     });
@@ -161,28 +172,35 @@ describe('feat-1218: DesktopBackend 0.87.0 extended actions, safety boundaries, 
             elements: [{ element_token: 's00000002:3', role: 'Button', label: 'Confirm' }],
           };
         }
-        // Live 0.87.0 returns since_status: 'no_change' with elements: [] when unchanged!
+        if (snapshotCallCount === 3) {
+          // Live 0.87.0 returns since_status: 'no_change' with elements: [] when unchanged!
+          return {
+            snapshot_id: 's00000002',
+            since_status: 'no_change',
+            elements: [],
+          };
+        }
+        // Post-batch observation from run_steps calls get_window_state cleanly.
+        expect(args.since).toBe('latest');
+        expect(args.tree_format).toBe('elements');
         return {
-          snapshot_id: 's00000002',
-          since_status: 'no_change',
-          elements: [],
+          snapshot_id: 's00000003',
+          since_status: 'diff',
+          elements: [{ element_token: 's00000003:4', role: 'Button', label: 'Done' }],
         };
       }
       if (tool === 'run_steps') {
         expect(args.foreground_fallback).toBe(false);
-        expect((args.observe as Record<string, unknown>).tree_format).toBe('elements');
-        // Match real cua-driver 0.87.0 nested `{ observation: { ok: true, state: { ... } } }` shape.
+        // cua-driver 0.87.0 forbids per-step `target` combined with top-level pid/window_id,
+        // and its internal run_steps observe errors on returned_element_count.
+        expect(args.observe).toBeUndefined();
+        for (const step of args.steps as Array<{ args: Record<string, unknown> }>) {
+          expect(step.args.target).toBeUndefined();
+        }
         return {
           executed: 2,
           failed_step: null,
-          observation: {
-            ok: true,
-            state: {
-              snapshot_id: 's00000003',
-              since_status: 'diff',
-              elements: [{ element_token: 's00000003:4', role: 'Button', label: 'Done' }],
-            },
-          },
+          ok: true,
         };
       }
       throw new Error(`Unexpected structured call: ${tool}`);
@@ -229,13 +247,13 @@ describe('feat-1218: DesktopBackend 0.87.0 extended actions, safety boundaries, 
       signal,
     );
 
-    // type with replace:true calls set_value.
+    // type with replace:true calls set_value and still accepts s00000002:1 after screenshot minted s00000002b!
     await (
       await backend.prepare('type', { element_token: 's00000002:1', text: 'hello', replace: true }, signal)
     ).run(signal);
     expect(call).toHaveBeenCalledWith(
       'set_value',
-      expect.objectContaining({ pid: 101, element_token: 's00000002:1', value: 'hello' }),
+      expect.objectContaining({ pid: 101, element_token: 's00000002b:1', value: 'hello' }),
       signal,
     );
 

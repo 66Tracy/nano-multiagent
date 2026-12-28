@@ -49,11 +49,11 @@ export interface HostWorkerBridge {
 
 export interface HostComputerExecutor {
   prepare?(
-    args: { surface: ComputerSurface; action: string; input?: Record<string, unknown>; request_ref?: string },
+    args: { surface: ComputerSurface; action: string; input?: Record<string, unknown> },
     signal: AbortSignal,
   ): Promise<PreparedAction>;
   execute(
-    args: { surface: ComputerSurface; action: string; input?: Record<string, unknown>; request_ref?: string },
+    args: { surface: ComputerSurface; action: string; input?: Record<string, unknown> },
     signal: AbortSignal,
   ): Promise<ComputerContent[]>;
 }
@@ -603,7 +603,6 @@ const COMPUTER_TOOL_SCHEMA: HostMcpToolSchema = {
       surface: { type: 'string', enum: ['browser', 'desktop'] },
       action: { type: 'string' },
       input: { type: 'object', additionalProperties: true },
-      request_ref: { type: 'string' },
     },
     required: ['surface', 'action'],
     additionalProperties: false,
@@ -960,7 +959,6 @@ export class HostMcpGateway {
           surface,
           action: String(args.action ?? ''),
           input: args.input && typeof args.input === 'object' ? (args.input as Record<string, unknown>) : undefined,
-          request_ref: typeof args.request_ref === 'string' ? args.request_ref : undefined,
         },
         {
           agentId: this.options.agentId,

@@ -159,6 +159,10 @@ export function apply(ctx){
     const globalSteps = requests.filter((r) => r.session === 'global' && !r.system);
     const delegationSchema = (row: any) =>
       row.tools.find((t: any) => t.name === 'delegate_worker').parameters.properties;
+    // computer_use schema must NOT expose internal request_ref parameter to models.
+    const computerToolSchema = (row: any) =>
+      row.tools.find((t: any) => t.name === 'computer_use')?.parameters?.properties;
+    expect(computerToolSchema(globalSteps[0])).not.toHaveProperty('request_ref');
     // delegate_worker exposes zero capability-switch parameters regardless of computer_use state
     expect(delegationSchema(globalSteps[0])).not.toHaveProperty('computer_request_ref');
     expect(delegationSchema(globalSteps.at(-1))).not.toHaveProperty('computer_request_ref');
@@ -341,7 +345,7 @@ it('threads same-conversation Global Inbox ownerContext into multi-turn window d
       token: Symbol('tok') as any,
       name: 'computer_use',
       signal: new AbortController().signal,
-      arguments: { surface: 'desktop', action: 'bind', input: { app: 'com.apple.TextEdit' }, request_ref: 'm_turn2' },
+      arguments: { surface: 'desktop', action: 'bind', input: { app: 'com.apple.TextEdit' } },
     });
     expect(obs.ownerRequest).toBe('截个图发给我');
     expect(obs.ownerContext).toBe('先看看 TextEdit 的「草稿 A」窗口\n截个图发给我');
