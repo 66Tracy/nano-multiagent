@@ -75,12 +75,14 @@ New-Item -ItemType Directory -Force 'packages\cli-runtime\lib' | Out-Null
 Checked $csc ($jobRunnerRef + @("/out:$build\WindowsJobRunner.exe", 'packaging\windows-host\WindowsJobRunner.cs'))
 Copy-Item "$build\WindowsJobRunner.exe" 'packages\cli-runtime\lib\WindowsJobRunner.exe' -Force
 
+# The overwrite/uninstall test registers a standalone task on the packaging runner.
+if (!$SkipHostTests -or $PrivateInstallerPath) {
+    New-Item -ItemType Directory -Force 'dist\windows-build' | Out-Null
+    Checked $csc ($ref + @('/target:winexe', '/out:dist\windows-build\GatewayHost.exe', 'packaging\windows-host\GatewayHost.cs', 'packaging\windows-host\WindowsHostContract.generated.cs'))
+    Copy-Item 'packaging\windows-host\GatewayHost.exe.config' 'dist\windows-build\GatewayHost.exe.config' -Force
+}
+
 if (!$SkipHostTests) {
-    if (Test-Path 'packaging\windows-host\GatewayHost.cs') {
-        New-Item -ItemType Directory -Force 'dist\windows-build' | Out-Null
-        Checked $csc ($ref + @('/target:winexe', '/out:dist\windows-build\GatewayHost.exe', 'packaging\windows-host\GatewayHost.cs', 'packaging\windows-host\WindowsHostContract.generated.cs'))
-        Copy-Item 'packaging\windows-host\GatewayHost.exe.config' 'dist\windows-build\GatewayHost.exe.config' -Force
-    }
     Checked 'node' @('--test', 'apps/node/tests/desktop-windows-host.test.mjs')
     Checked 'node' @('--test', 'tests/integration/windows-job-runner.test.mjs')
     Checked 'cargo' @('test', '--manifest-path', 'apps/desktop/Cargo.toml')

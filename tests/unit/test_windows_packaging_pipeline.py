@@ -272,3 +272,16 @@ def test_windows_pr_build_and_host_checks_run_in_parallel():
     assert "verify-usage.py" in body and "smoke.ps1" in body
     assert "installer-lifecycle.ps1" in body
     assert "compile_error!" not in body
+
+
+def test_private_overwrite_runner_builds_standalone_gateway_even_when_host_tests_move():
+    build = (ROOT / "scripts/build-desktop-windows.ps1").read_text()
+    lifecycle = (ROOT / "packaging/desktop/windows/installer-lifecycle.ps1").read_text()
+    assert "Resolve-Path 'dist/windows-build/GatewayHost.exe'" in lifecycle
+    setup, tests = build.split("if (!$SkipHostTests) {")
+    fixture = setup.split("if (!$SkipHostTests -or $PrivateInstallerPath) {")[1].split(
+        "}"
+    )[0]
+    assert r"/out:dist\windows-build\GatewayHost.exe'" in fixture
+    assert r"dist\windows-build\GatewayHost.exe.config" in fixture
+    assert "desktop-windows-host.test.mjs" in tests
