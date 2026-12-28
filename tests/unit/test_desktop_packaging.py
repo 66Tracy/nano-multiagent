@@ -660,9 +660,14 @@ def test_cua_driver_087_macos_and_windows_bundling_contracts(tmp_path: Path) -> 
     assert resolved == fake_zip.resolve()
     assert len(sha) == 64
 
-    iss = (ROOT / "packaging/desktop/windows/CrewdenDesktop.iss").read_text(encoding="utf-8")
-    assert 'desktop-cua-driver-win32-x64.json' in iss
-    assert 'desktop-cua-driver-win32-x64.zip"; DestDir: "{app}\\seed-archives"; Flags: ignoreversion nocompression skipifsourcedoesntexist' in iss
+    iss = (ROOT / "packaging/desktop/windows/CrewdenDesktop.iss").read_text(
+        encoding="utf-8"
+    )
+    assert "desktop-cua-driver-win32-x64.json" in iss
+    assert (
+        'desktop-cua-driver-win32-x64.zip"; DestDir: "{app}\\seed-archives"; Flags: ignoreversion nocompression skipifsourcedoesntexist'
+        in iss
+    )
 
     ps1 = (ROOT / "scripts/build-desktop-windows.ps1").read_text(encoding="utf-8")
     assert "desktop-cua-driver-win32-x64.zip" in ps1

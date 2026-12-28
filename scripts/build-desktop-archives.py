@@ -455,7 +455,9 @@ def ensure_official_cua_driver(
         return resolved, digest_file(resolved)
     cache_dir.mkdir(parents=True, exist_ok=True)
     if platform == "desktop-win32-x64":
-        archive_path = cache_dir / f"cua-driver-rs-{CUA_DRIVER_VERSION}-windows-x86_64-cli.zip"
+        archive_path = (
+            cache_dir / f"cua-driver-rs-{CUA_DRIVER_VERSION}-windows-x86_64-cli.zip"
+        )
         if (
             not archive_path.is_file()
             or digest_file(archive_path) != CUA_DRIVER_WIN32_X64_SHA256
