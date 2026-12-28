@@ -22,10 +22,10 @@
 3. **前端流层、运行时与视图（`desktop-api.ts`, `desktop-terminal-stream.ts`, `sidebar-terminal-runtime.ts`, `sidebar-terminal-view.tsx`）**：
    - **`DesktopTerminalStream`**：`try/catch` 仅包裹 `JSON.parse(event.data)`；`onResync(data, skipped)` 透传 `skipped`；提供幂等 `pause()` / `resume()` 控制方法并支持连接建立期排队与断连重置。
    - **`sidebar-terminal-runtime.ts`**：
-     - 维护分片写入（`64 KiB` 单片，避免切裂 UTF-16 代理对）、高/低水位背压（`2 MiB` / `512 KiB`）与有界前端暂存上限（`8 MiB`）；超限或 `terminal.write` 抛错时递增 `meta.truncatedCount` 而不静默丢弃。
-     - `onResync(data, skipped)` 重置写入代次与缓冲、清屏重放并在 `skipped > 0` 时累加 `truncatedCount`、自动恢复流控水位。
+     - 维护分片写入（`64 KiB` 单片，避免切裂 UTF-16 代理对）、高/低水位背压（`2 MiB` / `512 KiB`）与有界前端暂存上限（`8 MiB`）；极端队列溢出或 `terminal.write` 抛错时递增 `meta.truncatedCount` 并在流内合并写入单行暗色 ANSI 分隔提示（`\r\n\x1b[2m── Output omitted due to high throughput ──\x1b[0m\r\n`）而不静默丢弃。
+     - `onResync(data, skipped)` 重置写入代次与缓冲、清屏并在 `skipped > 0` 时在重放 `data` 前写入暗色 ANSI 分隔行（`\x1b[2m── Earlier output omitted due to high throughput ──\x1b[0m\r\n`，`data` 为空时不附多余空行）、累加 `truncatedCount` 并自动恢复流控水位。
      - `connectSession` 按单调 `attemptSeq` 判定过时响应，仅在 `!adoptedByCurrent && (!created.reattached || !current)` 时回收后端会话；新增 `entry.restart()` 与 `restartPooledTerminal(tabId)` 以 `force_new: true` 原子重建。
-   - **`SidebarTerminalView`**：`handleRestart` 优先调用原子 `restart()` / `restartPooledTerminal()` 并加装 `mountedRef` + `activeTabIdRef` 守卫；当 `meta.truncatedCount > 0` 时展示可手动关闭的轻量截断提示条。
+   - **`SidebarTerminalView`**：`handleRestart` 优先调用原子 `restart()` / `restartPooledTerminal()` 并加装 `mountedRef` + `activeTabIdRef` 守卫；不增加顶部截断横幅，保持终端视口高度完整。
 
 4. **规格增量（delta-spec）**：
    - 更新 `docs/specs/im/desktop-client.md` 中 `#### Scenario: 终端运行内保活、活跃子进程防误关、进程退出留存与优雅回收`，补充高速输出流控/显式截断提示与同标签单飞建连/原子重启/代次防复活要求。

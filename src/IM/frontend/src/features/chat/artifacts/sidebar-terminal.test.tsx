@@ -65,10 +65,6 @@ function makeFakePooledTerminal(
     }),
     reconnect: vi.fn(),
     restart: vi.fn(),
-    dismissTruncationNotice: vi.fn(() => {
-      entry.meta = { ...entry.meta, truncatedCount: 0 };
-      listeners.forEach(fn => fn(entry.meta));
-    }),
   };
   return entry;
 }
@@ -153,14 +149,10 @@ describe("feat-1031 M3: SidebarTerminalView & active-child close guard", () => {
     await waitFor(() => expect(screen.getByTestId("sidebar-terminal-exit-banner")).toBeTruthy());
     expect(screen.getByTestId("sidebar-terminal-exit-banner").textContent).toContain("130");
 
-    // High-output truncation notice renders clearly and can be dismissed.
+    // High-output omissions are shown inline inside the terminal stream without adding a top banner.
     fakeEntry.meta = { ...fakeEntry.meta, truncatedCount: 4 };
     fakeEntry.listeners.forEach(fn => fn(fakeEntry.meta));
-    await waitFor(() => expect(screen.getByTestId("sidebar-terminal-truncated-banner")).toBeTruthy());
-    expect(screen.getByTestId("sidebar-terminal-truncated-banner").textContent).toContain("4");
-    fireEvent.click(screen.getByTestId("sidebar-terminal-truncated-dismiss"));
-    expect(fakeEntry.dismissTruncationNotice).toHaveBeenCalledTimes(1);
-    await waitFor(() => expect(screen.queryByTestId("sidebar-terminal-truncated-banner")).toBeNull());
+    expect(screen.queryByTestId("sidebar-terminal-truncated-banner")).toBeNull();
 
     fireEvent.click(screen.getByTestId("sidebar-terminal-banner-restart"));
     await waitFor(() => expect(fakeEntry.restart).toHaveBeenCalledTimes(1));

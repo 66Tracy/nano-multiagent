@@ -41,7 +41,6 @@ export interface PooledTerminalInstance {
   clearFind(): void;
   reconnect(): void;
   restart(): void;
-  dismissTruncationNotice(): void;
 }
 
 const MAX_AUTO_RECONNECT_ATTEMPTS = 2;
@@ -53,8 +52,12 @@ export const TERMINAL_WRITE_CHUNK_CHARS = 64 * 1024;
 export const TERMINAL_HIGH_WATERMARK_CHARS = 2 * 1024 * 1024;
 /** Resume backend PTY reads once xterm write callbacks drain below this watermark. */
 export const TERMINAL_LOW_WATERMARK_CHARS = 512 * 1024;
-/** Upper bound on frontend staging buffer during pause RTT; older chunks are visibly truncated. */
+/** Upper bound on frontend staging buffer during pause RTT; older chunks are visibly omitted. */
 export const TERMINAL_MAX_QUEUE_CHARS = 8 * 1024 * 1024;
+/** Dim inline ANSI separator written before replayed output when server resync skipped frames. */
+export const TERMINAL_RESYNC_OMITTED_LINE = "\x1b[2m── Earlier output omitted due to high throughput ──\x1b[0m";
+/** Dim inline ANSI separator written once per frontend queue overflow discontinuity. */
+export const TERMINAL_QUEUE_OMITTED_LINE = "\r\n\x1b[2m── Output omitted due to high throughput ──\x1b[0m\r\n";
 
 function sliceTerminalChunks(data: string, chunkChars: number): string[] {
   if (data.length <= chunkChars) return [data];
@@ -189,6 +192,7 @@ export function ensurePooledTerminal(options: {
   let pendingXtermChars = 0;
   let queuedChars = 0;
   let flowPaused = false;
+  let overflowNoticeQueued = false;
   const queuedChunks: string[] = [];
 
   const resetWritePipeline = () => {
@@ -196,6 +200,7 @@ export function ensurePooledTerminal(options: {
     queuedChunks.length = 0;
     queuedChars = 0;
     pendingXtermChars = 0;
+    overflowNoticeQueued = false;
     if (flowPaused) {
       flowPaused = false;
       entry.stream?.resume();
@@ -218,25 +223,44 @@ export function ensurePooledTerminal(options: {
     }
   };
 
+  const writeChunkToXterm = (chunk: string, isSystemNotice = false): boolean => {
+    pendingXtermChars += chunk.length;
+    const gen = writeGeneration;
+    const chunkLen = chunk.length;
+    try {
+      terminal.write(chunk, () => {
+        if (gen !== writeGeneration || pool.get(options.tabId) !== entry) return;
+        pendingXtermChars = Math.max(0, pendingXtermChars - chunkLen);
+        pumpWriteQueue();
+        updateFlowControl();
+      });
+      return true;
+    } catch {
+      // Guard against xterm WriteBuffer overflow: surface inline omission notice instead of silent loss.
+      pendingXtermChars = Math.max(0, pendingXtermChars - chunkLen);
+      if (!isSystemNotice) {
+        recordTruncation(1);
+        overflowNoticeQueued = true;
+      }
+      return false;
+    }
+  };
+
   const pumpWriteQueue = () => {
-    while (queuedChunks.length > 0 && pendingXtermChars < TERMINAL_HIGH_WATERMARK_CHARS) {
+    while (
+      (overflowNoticeQueued || queuedChunks.length > 0) &&
+      pendingXtermChars < TERMINAL_HIGH_WATERMARK_CHARS
+    ) {
+      if (overflowNoticeQueued) {
+        overflowNoticeQueued = false;
+        if (!writeChunkToXterm(TERMINAL_QUEUE_OMITTED_LINE, true)) {
+          break;
+        }
+        continue;
+      }
       const chunk = queuedChunks.shift()!;
       queuedChars = Math.max(0, queuedChars - chunk.length);
-      pendingXtermChars += chunk.length;
-      const gen = writeGeneration;
-      const chunkLen = chunk.length;
-      try {
-        terminal.write(chunk, () => {
-          if (gen !== writeGeneration || pool.get(options.tabId) !== entry) return;
-          pendingXtermChars = Math.max(0, pendingXtermChars - chunkLen);
-          pumpWriteQueue();
-          updateFlowControl();
-        });
-      } catch {
-        // Guard against xterm WriteBuffer overflow: surface visible truncation instead of silent loss.
-        pendingXtermChars = Math.max(0, pendingXtermChars - chunkLen);
-        recordTruncation(1);
-      }
+      writeChunkToXterm(chunk, false);
     }
     updateFlowControl();
   };
@@ -256,6 +280,7 @@ export function ensurePooledTerminal(options: {
     }
     if (dropped > 0) {
       recordTruncation(dropped);
+      overflowNoticeQueued = true;
     }
     pumpWriteQueue();
   };
@@ -326,11 +351,6 @@ export function ensurePooledTerminal(options: {
       });
       connectSession({ isReconnect: false, forceNew: true });
     },
-    dismissTruncationNotice() {
-      if (entry.meta.truncatedCount > 0) {
-        emitMeta(entry, { truncatedCount: 0 });
-      }
-    },
   };
 
   const connectSession = ({ isReconnect, forceNew }: { isReconnect: boolean; forceNew: boolean }) => {
@@ -394,12 +414,14 @@ export function ensurePooledTerminal(options: {
             if (pool.get(options.tabId) !== entry || entry.stream !== stream) return;
             resetWritePipeline();
             terminal.reset();
-            if (typeof skipped === "number" && skipped > 0) {
+            const hasSkipped = typeof skipped === "number" && skipped > 0;
+            if (hasSkipped) {
               recordTruncation(skipped);
+              enqueueOutput(data ? `${TERMINAL_RESYNC_OMITTED_LINE}\r\n` : TERMINAL_RESYNC_OMITTED_LINE);
             }
             if (data) {
               enqueueOutput(data);
-            } else {
+            } else if (!hasSkipped) {
               updateFlowControl();
             }
           },

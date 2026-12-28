@@ -146,10 +146,13 @@ describe("sidebar-terminal-runtime reconnect, resync, and orphan teardown", () =
     FakeWebSocket.instances[0]!.emitOpen();
     expect(entry.meta.status).toBe("running");
 
-    // Server resync frame resets xterm and replays snapshot cleanly.
+    // Server resync frame resets xterm, writes inline dim omission line before replayed snapshot.
     FakeWebSocket.instances[0]!.emitMessage({ type: "resync", data: "replayed-buffer", skipped: 4 });
     expect(mockTerminalReset).toHaveBeenCalledTimes(1);
-    expect(mockTerminalWrites).toEqual(["replayed-buffer"]);
+    expect(mockTerminalWrites).toEqual([
+      `${runtime.TERMINAL_RESYNC_OMITTED_LINE}\r\n`,
+      "replayed-buffer",
+    ]);
 
     // Clean disconnect enters disconnected state and schedules auto-reconnect #1 at 350ms.
     FakeWebSocket.instances[0]!.emitClose(1000, true);
@@ -219,7 +222,7 @@ describe("sidebar-terminal-runtime reconnect, resync, and orphan teardown", () =
     await vi.waitFor(() => expect(closeSpy).toHaveBeenCalledWith("term-orphaned-new"));
   });
 
-  it("applies xterm write-callback high/low watermarks for pause/resume and surfaces resync/write truncation", async () => {
+  it("applies xterm write-callback high/low watermarks and writes inline dim omission markers without banners", async () => {
     const runtime = await import("./sidebar-terminal-runtime");
     holdWriteCallbacks = true;
     vi.spyOn(desktopApi, "createDesktopSidebarTerminal").mockResolvedValue({
@@ -239,28 +242,47 @@ describe("sidebar-terminal-runtime reconnect, resync, and orphan teardown", () =
     const ws = FakeWebSocket.instances[0]!;
     ws.emitOpen();
 
-    // Burst output above high watermark triggers pause and chunks writes to <= TERMINAL_WRITE_CHUNK_CHARS.
+    // Burst output above high watermark triggers pause, slices chunks, and writes no omission line under normal backpressure.
     const burst = "A".repeat(runtime.TERMINAL_HIGH_WATERMARK_CHARS + 128 * 1024);
     ws.emitMessage({ type: "output", data: burst });
     expect(ws.sent).toContain(JSON.stringify({ type: "pause" }));
     expect(mockTerminalWrites.every(chunk => chunk.length <= runtime.TERMINAL_WRITE_CHUNK_CHARS)).toBe(true);
+    expect(mockTerminalWrites).not.toContain(runtime.TERMINAL_QUEUE_OMITTED_LINE);
 
-    // Draining pending callbacks down to low watermark triggers resume.
+    // Overflowing frontend staging queue beyond TERMINAL_MAX_QUEUE_CHARS coalesces into one dim inline separator.
+    const overflowChunk = "B".repeat(runtime.TERMINAL_MAX_QUEUE_CHARS);
+    ws.emitMessage({ type: "output", data: overflowChunk });
+    ws.emitMessage({ type: "output", data: "tail-after-overflow" });
     while (pendingWriteCallbacks.length > 0) {
       pendingWriteCallbacks.shift()!();
     }
     expect(ws.sent).toContain(JSON.stringify({ type: "resume" }));
+    expect(entry.meta.truncatedCount).toBeGreaterThan(0);
+    expect(mockTerminalWrites.filter(w => w === runtime.TERMINAL_QUEUE_OMITTED_LINE)).toHaveLength(1);
 
-    // Server resync with skipped > 0 surfaces truncatedCount and can be dismissed.
+    // Server resync with skipped > 0 writes dim inline separator before replayed data (and no extra blank line if empty).
+    mockTerminalWrites.length = 0;
     ws.emitMessage({ type: "resync", data: "replayed", skipped: 6 });
-    expect(entry.meta.truncatedCount).toBe(6);
-    entry.dismissTruncationNotice();
-    expect(entry.meta.truncatedCount).toBe(0);
+    while (pendingWriteCallbacks.length > 0) {
+      pendingWriteCallbacks.shift()!();
+    }
+    expect(mockTerminalWrites).toEqual([
+      `${runtime.TERMINAL_RESYNC_OMITTED_LINE}\r\n`,
+      "replayed",
+    ]);
 
-    // Defensive guard: if xterm ever throws on write, record truncation instead of crashing or silent loss.
+    mockTerminalWrites.length = 0;
+    ws.emitMessage({ type: "resync", data: "", skipped: 2 });
+    while (pendingWriteCallbacks.length > 0) {
+      pendingWriteCallbacks.shift()!();
+    }
+    expect(mockTerminalWrites).toEqual([runtime.TERMINAL_RESYNC_OMITTED_LINE]);
+
+    // Defensive guard: if xterm ever throws on write, record truncation and emit inline notice on next write.
+    const prevCount = entry.meta.truncatedCount;
     throwOnNextWrite = true;
     ws.emitMessage({ type: "output", data: "overflow-chunk" });
-    expect(entry.meta.truncatedCount).toBe(1);
+    expect(entry.meta.truncatedCount).toBe(prevCount + 1);
   });
 
   it("protects shared sessions on stale reattached responses while closing leaked stale new sessions", async () => {

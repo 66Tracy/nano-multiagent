@@ -13,7 +13,7 @@ Desktop 侧边栏本机交互式终端存在两类高风险稳定性与生命周
 
 ## 产品决策（既定决策 D3）
 
-- **D3（混合背压 + 显式截断提示）**：在前后端引入基于 xterm 写入完成回调的高/低水位背压（`pause` / `resume` 上行控制帧 + 后端 RAII 订阅者计数），同时保留服务端 256 KiB 追赶重同步能力；当仍发生流滞后 `skipped > 0` 或前端缓冲上限截断时，通过轻量可关闭提示条向用户明确告知已省略部分高速输出，绝不静默丢弃日志或卡死后台子进程。
+- **D3（混合背压 + 终端流内暗色分隔提示）**：在前后端引入基于 xterm 写入完成回调的高/低水位背压（`pause` / `resume` 上行控制帧 + 后端 RAII 订阅者计数），同时保留服务端 256 KiB 追赶重同步能力；仅当真正发生流滞后 `skipped > 0` 或极端前端队列溢出丢弃时，在终端正文流内写入一行暗色 ANSI 系统分隔提示（不渲染顶部横幅、不占终端高度、无需手动关闭），绝不静默丢弃日志或卡死后台子进程。
 
 ## 用户可观察行为要求
 
@@ -21,7 +21,7 @@ Desktop 侧边栏本机交互式终端存在两类高风险稳定性与生命周
 - 前端仅对 `JSON.parse` 捕获畸形帧错误，绝不静默吞掉 `onOutput` / `onResync` 业务异常。
 - 前端以安全分片大小写入 xterm 并跟踪待解析字符水位；超过高水位时向宿主发送 `{ type: "pause" }`，消费回落至低水位时发送 `{ type: "resume" }`。
 - 宿主 PTY reader 仅在存在活跃 WS 订阅且至少一个订阅处于暂停状态时做有界短暂等待；一旦收到 `resume`、订阅者断开或会话关闭立即唤醒恢复，绝不卡死无订阅的后台子进程。
-- 若仍触发服务端 `RecvError::Lagged(skipped)` 或前端写入保护，前端透传 `skipped` 并在终端顶部展示轻量、非侵入且可手动关闭的截断提示条。
+- 若仍触发服务端 `RecvError::Lagged(skipped)`（`skipped > 0`）或极端前端缓冲队列溢出，前端透传 `skipped` 并在终端正文流内写入一行暗色 ANSI 系统分隔提示（连续溢出合并为单行），不额外占用终端顶部横幅空间。
 
 ### 2. 终端创建、重启与切换工作区的代次所有权（R2-P06）
 - 宿主按 `(storage_key, user_id, conversation_id, tab_id)` 对创建、复用与重启操作单飞串行化，并在响应中返回 `reattached?: boolean` 区分复用与新建；支持可选请求字段 `force_new?: boolean` 用于重启时原子替换旧会话。
@@ -31,5 +31,5 @@ Desktop 侧边栏本机交互式终端存在两类高风险稳定性与生命周
 ## 验收标准
 
 1. Rust 单测与宿主集成测试覆盖 `pause`/`resume`/断连 RAII 释放、`Lagged` 下发非零 `skipped` `resync`、并发同标签创建单飞只 spawn 1 个会话、`force_new: true` 原子替换、以及 `teardown`/epoch 变更后拒绝复活返回 `409`。
-2. 前端 Vitest 覆盖 `DesktopTerminalStream` 不吞回调异常/透传 `skipped`/幂等 `pause`/`resume`、xterm 水位流控与截断提示渲染、迟到 `reattached` 与新建会话回收语义以及 `handleRestart` 卸载守卫。
+2. 前端 Vitest 覆盖 `DesktopTerminalStream` 不吞回调异常/透传 `skipped`/幂等 `pause`/`resume`、xterm 水位流控与终端流内暗色省略分隔行（且界面无顶部截断横幅）、迟到 `reattached` 与新建会话回收语义以及 `handleRestart` 卸载守卫。
 3. 契约生成、类型检查、打包测试与文档/五端对齐门禁全部通过。

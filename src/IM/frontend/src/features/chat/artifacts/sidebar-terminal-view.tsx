@@ -201,10 +201,6 @@ export function SidebarTerminalView({
       });
   }, []);
 
-  const handleDismissTruncation = useCallback(() => {
-    instanceRef.current?.dismissTruncationNotice();
-  }, []);
-
   const handleReconnect = useCallback(() => {
     instanceRef.current?.reconnect();
   }, []);
@@ -317,30 +313,6 @@ export function SidebarTerminalView({
             onClick={handleCloseFind}
           >
             <X size={14} />
-          </button>
-        </div>
-      )}
-
-      {/* Lightweight non-intrusive truncation notice when high-rate output skipped frames */}
-      {meta.truncatedCount > 0 && (
-        <div
-          className="sidebar-browser-banner is-info"
-          role="status"
-          data-testid="sidebar-terminal-truncated-banner"
-        >
-          <span className="sidebar-browser-banner-text">
-            {zh
-              ? `高速输出已省略部分日志（跳过 ${meta.truncatedCount} 段）`
-              : `High output rate — omitted earlier logs (${meta.truncatedCount} chunk${meta.truncatedCount === 1 ? "" : "s"} skipped)`}
-          </span>
-          <button
-            type="button"
-            className="sidebar-browser-banner-close"
-            aria-label={zh ? "关闭提示" : "Dismiss notice"}
-            data-testid="sidebar-terminal-truncated-dismiss"
-            onClick={handleDismissTruncation}
-          >
-            <X size={13} />
           </button>
         </div>
       )}
