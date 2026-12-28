@@ -35,6 +35,7 @@ import { type RuntimeHosts } from './runtime-hosts.js';
 
 const AUTOSTART_STATUS_CACHE_TTL_MS = 60_000;
 const CHROME_RUNNING_CACHE_TTL_MS = 20_000;
+const WORKER_PROBE_CACHE_TTL_MS = 30_000;
 
 function sameEnvironmentMap(
   left: Record<string, string> | undefined,
@@ -76,6 +77,11 @@ interface LocalOptions {
   resumeChange(operationId: string): Promise<void>;
   reportError(error: unknown): void;
   activeProductTasks(): number;
+  inspectDeps?: {
+    probeDesktopWorkers?: typeof probeDesktopWorkers;
+    inspectDailyBrowserStatus?: typeof inspectDailyBrowserStatus;
+    readLogTail?: typeof readLogTail;
+  };
 }
 
 /** Serve local IPC from the live Node configuration, journal and admission barrier. */
@@ -124,6 +130,16 @@ export function createLocalNodeService(options: LocalOptions) {
   let scheduledAtLoginInFlight: Promise<boolean> | undefined;
   let chromeRunningCache: { value: { running: boolean; versionOk: boolean }; checkedAtMs: number } | undefined;
   let chromeProbeInFlight: Promise<void> | undefined;
+  let workerProbeCache:
+    | {
+        key: string;
+        value: Awaited<ReturnType<typeof probeDesktopWorkers>>;
+        checkedAtMs: number;
+      }
+    | undefined;
+  const probeWorkers = options.inspectDeps?.probeDesktopWorkers ?? probeDesktopWorkers;
+  const inspectBrowser = options.inspectDeps?.inspectDailyBrowserStatus ?? inspectDailyBrowserStatus;
+  const readLogs = options.inspectDeps?.readLogTail ?? readLogTail;
 
   async function recordOwnConfigMtime(): Promise<void> {
     const info = await stat(configPath).catch(() => undefined);
@@ -149,6 +165,7 @@ export function createLocalNodeService(options: LocalOptions) {
       scheduledAtLoginEpoch += 1;
       scheduledAtLoginCache = undefined;
       scheduledAtLoginInFlight = undefined;
+      workerProbeCache = undefined;
     } catch {
       // Keep live in-memory config and retry mtime sync on the next call.
     }
@@ -189,7 +206,7 @@ export function createLocalNodeService(options: LocalOptions) {
     if (process.platform !== 'darwin' && process.platform !== 'win32') return;
     if (options.stopping() || chromeProbeInFlight) return;
     const pairingFile = browserPairingFile(configPath, config.node);
-    const run = inspectDailyBrowserStatus(pairingFile)
+    const run = inspectBrowser(pairingFile)
       .then((status) => {
         if (!options.stopping()) {
           chromeRunningCache = {
@@ -205,13 +222,42 @@ export function createLocalNodeService(options: LocalOptions) {
     chromeProbeInFlight = run;
   }
 
+  async function resolveLiveWorkerProbes(
+    workerPath: string | undefined,
+    acpLaunches: Awaited<ReturnType<NodeConfiguration['resolveAcpWorkerLaunchConfigs']>>,
+    force = false,
+  ) {
+    const key = JSON.stringify([
+      workerPath ?? '',
+      acpLaunches.map((item) => [item.id, item.command, item.env ?? null]),
+    ]);
+    if (
+      !force &&
+      workerProbeCache &&
+      workerProbeCache.key === key &&
+      Date.now() - workerProbeCache.checkedAtMs < WORKER_PROBE_CACHE_TTL_MS
+    ) {
+      return workerProbeCache.value;
+    }
+    const probed = await probeWorkers(workerPath, acpLaunches);
+    workerProbeCache = { key, value: probed, checkedAtMs: Date.now() };
+    return probed;
+  }
+
   async function annotateLiveWorkers(workerRuntimes: Awaited<ReturnType<typeof workerModelCatalog.snapshot>>) {
     const workerPath = configuredWorkerPath(config.gateway?.environment);
-    const localProbes = await probeDesktopWorkers(workerPath, await configuration.resolveAcpWorkerLaunchConfigs());
+    const acpLaunches = await configuration.resolveAcpWorkerLaunchConfigs();
+    const localProbes = await resolveLiveWorkerProbes(workerPath, acpLaunches, true);
     return annotateRestartRequiredWorkers(workerRuntimes, localProbes);
   }
 
-  async function inspectLiveLocalNode(input: { logQuery?: string }): Promise<DesktopLocalInspectResponse> {
+  async function inspectLiveLocalNode(input: {
+    logQuery?: string;
+    includeLogs?: boolean;
+    includeBrowser?: boolean;
+    probeChrome?: boolean;
+    includeWorkers?: boolean;
+  }): Promise<DesktopLocalInspectResponse> {
     const desktopManaged = existsSync(desktopActiveFilePath(configPath));
     if (!desktopManaged) {
       throw Object.assign(new Error('Local node is not desktop-managed'), { error_code: 'not_desktop_managed' });
@@ -227,27 +273,42 @@ export function createLocalNodeService(options: LocalOptions) {
         error_code: 'state_mismatch',
       });
     }
+    const includeLogs = input.includeLogs !== false;
+    const includeBrowser = input.includeBrowser !== false;
+    const probeChrome = includeBrowser && input.probeChrome !== false;
+    const includeWorkers = input.includeWorkers !== false;
+
     await syncExternalAutostartFromDisk();
-    if (!chromeRunningCache || Date.now() - chromeRunningCache.checkedAtMs >= CHROME_RUNNING_CACHE_TTL_MS) {
+    if (
+      probeChrome &&
+      (!chromeRunningCache || Date.now() - chromeRunningCache.checkedAtMs >= CHROME_RUNNING_CACHE_TTL_MS)
+    ) {
       triggerChromeRunningProbe();
     }
     const workerPath = configuredWorkerPath(config.gateway?.environment);
-    const acpLaunches = await configuration.resolveAcpWorkerLaunchConfigs();
+    const acpLaunches = includeWorkers ? await configuration.resolveAcpWorkerLaunchConfigs() : [];
     const { proxy, userEnvironment } = extractDesktopProxySettings(config.gateway?.environment);
     const [scheduledAtLogin, liveCatalog, rawWorkers, cache, browser, logs] = await Promise.all([
       resolveScheduledAtLogin(),
-      workerModelCatalog.cachedSnapshot().catch(() => undefined),
-      probeDesktopWorkers(workerPath, acpLaunches),
-      readWorkerModelsCache(configuration.ownerRoot),
-      inspectDailyBrowserStatus(browserPairingFile(configPath, config.node), undefined, {
-        chromeRunning: chromeRunningCache?.value ?? { running: false, versionOk: false },
-      }),
-      readLogTail(configPath, input.logQuery),
+      includeWorkers ? workerModelCatalog.cachedSnapshot().catch(() => undefined) : Promise.resolve(undefined),
+      includeWorkers ? resolveLiveWorkerProbes(workerPath, acpLaunches) : Promise.resolve(undefined),
+      includeWorkers ? readWorkerModelsCache(configuration.ownerRoot) : Promise.resolve(undefined),
+      includeBrowser
+        ? inspectBrowser(browserPairingFile(configPath, config.node), undefined, {
+            chromeRunning: chromeRunningCache?.value ?? { running: false, versionOk: false },
+          })
+        : Promise.resolve(undefined),
+      includeLogs ? readLogs(configPath, input.logQuery) : Promise.resolve([]),
     ]);
     const workerRuntimesList = configuration.enabledWorkerRuntimes();
-    const workers = liveCatalog
-      ? annotateRestartRequiredWorkers(liveCatalog, rawWorkers)
-      : catalogToDesktopProbeItems(buildWorkerRuntimeCatalog(config, rawWorkers, cache, new Set(), new Set(), acpLaunches));
+    const workers =
+      includeWorkers && rawWorkers && cache
+        ? liveCatalog
+          ? annotateRestartRequiredWorkers(liveCatalog, rawWorkers)
+          : catalogToDesktopProbeItems(
+              buildWorkerRuntimeCatalog(config, rawWorkers, cache, new Set(), new Set(), acpLaunches),
+            )
+        : undefined;
     return {
       ownership: 'managed_online',
       node_name: config.node.node_name ?? config.node.node_id ?? hostname(),
@@ -267,8 +328,8 @@ export function createLocalNodeService(options: LocalOptions) {
       ...(rawState?.runtime_pid ? { runtime_pid: rawState.runtime_pid } : {}),
       worker_runtime: workerRuntimesList[0] ?? 'dsh',
       worker_runtimes: workerRuntimesList,
-      workers,
-      browser,
+      ...(workers !== undefined ? { workers } : {}),
+      ...(browser !== undefined ? { browser } : {}),
       proxy,
       tool_approval_model: config.llm.tool_approval_model ?? null,
       guardrail: configuration.guardrailStatus(),
@@ -336,6 +397,7 @@ export function createLocalNodeService(options: LocalOptions) {
         ...(patch.worker_runtimes !== undefined ? { worker_runtimes: patch.worker_runtimes } : {}),
         ...(patch.tool_approval_model !== undefined ? { tool_approval_model: patch.tool_approval_model } : {}),
       });
+      workerProbeCache = undefined;
       await recordOwnConfigMtime();
       return result;
     },
@@ -519,13 +581,13 @@ export function createLocalNodeService(options: LocalOptions) {
   const origStart = localBridge.start.bind(localBridge);
   localBridge.start = async () => {
     await origStart();
-    // Warm mtime, Windows autostart-status, and Chrome process status asynchronously after the bridge starts.
+    // Warm mtime and Windows autostart-status asynchronously after the bridge starts.
+    // Chrome running status is probed lazily only when an inspect explicitly requests probeChrome.
     if (!options.stopping()) {
       void recordOwnConfigMtime();
       if (process.platform === 'win32' && existsSync(desktopActiveFilePath(configPath))) {
         void refreshScheduledAtLogin();
       }
-      triggerChromeRunningProbe();
     }
   };
   return localBridge;

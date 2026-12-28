@@ -67,6 +67,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
+          save-if: ${{ github.event_name != 'pull_request' }}
           workspaces: ${{ env.CHECKOUT }}/apps/desktop
       - run: pnpm install --frozen-lockfile --config.package-import-method=copy
       - run: pnpm --filter "@nano/node..." --filter "@nano/im-server..." -r --if-present build

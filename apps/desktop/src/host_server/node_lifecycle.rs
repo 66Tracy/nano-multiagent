@@ -460,6 +460,7 @@ pub(super) async fn handle_local_config(
                                     &endpoint,
                                     &owner_id,
                                     None,
+                                    crate::local_node::LocalInspectOptions::default(),
                                     Duration::from_secs(5),
                                 ))
                             {

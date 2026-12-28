@@ -20,7 +20,7 @@
    - `LiveBrowserTab` 新增不可变 `creation_gen: u64`（仅在新建插入 `live_tabs` 时赋值，永不被 `show` 或再次激活修改），`last_used_seq` 专职服务 LRU 淘汰。
    - 将 `rollback_pending_tab` 与 `is_tab_live_with_creation_gen`（替代 `is_tab_live_with_seq`）统一绑定 `creation_gen`，彻底消除创建期间 `show`/二次激活导致的误关新 WebView 与超时漏回滚。
 2. **为 `/desktop/v1/sidebar/browser/open` 增加向后兼容的可选 `force_navigate` 字段**（`packages/product-contracts/src/desktop-http.ts`、`desktop-shell-protocol.json`、`node-update.ts`、`apps/desktop/src/generated_desktop_local.rs`、`apps/desktop/src/host_server/sidebar.rs`、`apps/desktop/src/sidebar_browser/mod.rs`）：
-   - 契约 `Bodies.sidebarBrowserOpen` 增加 `force_navigate?: boolean`，Rust DTO `SidebarBrowserOpenBody` 使用 `#[serde(default)] force_navigate: bool`，同步推进桌面壳协议版本（macOS `11 -> 12`、Windows `12 -> 13`）并重新生成 `generated_desktop_local.rs`。
+   - 契约 `Bodies.sidebarBrowserOpen` 增加 `force_navigate?: boolean`，Rust DTO `SidebarBrowserOpenBody` 使用 `#[serde(default)] force_navigate: bool`，同步推进桌面壳协议版本（macOS `13 -> 14`、Windows `14 -> 15`）并重新生成 `generated_desktop_local.rs`。
    - `open_or_activate_tab` 在 `existing` 命中时：
      - `force_navigate == false`（默认，供 `ensureLive` 切回/重新挂载使用）：维持既有行为，仅 `last_nav_failed` 时重导航，完整保留健康标签的 SPA `pushState`、滚动与表单状态。
      - `force_navigate == true`（供 `openOrNavigateUrl` 用户显式打开/提交/重试使用）：若目标 URL 与当前 `existing.url` 不同（或处于 `last_nav_failed`），立即更新 `existing.url`/`title`/`favicon_url`，在主线程 FIFO 队列中（排在首次创建之后）发送新 `nav_state(is_loading: true)` 并调用 `wv.navigate(parsed_url)`；若视图尚未创建成功/已回滚，则不广播伪加载快照。

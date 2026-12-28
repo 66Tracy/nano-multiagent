@@ -19,15 +19,20 @@ import { useTranslation } from "../i18n";
 import {
   controlDesktopLocalNode,
   deleteDesktopAcpWorker,
+  DETAIL_LOCAL_INSPECT_OPTIONS,
   DesktopApiError,
   getDesktopContext,
   inspectDesktopLocalNode,
   localInspectionScope,
+  LOGS_ONLY_LOCAL_INSPECT_OPTIONS,
+  mergeDesktopLocalInspect,
   probeDesktopWorkers,
   refreshDesktopWorkers,
   saveDesktopLocalNodeConfig,
+  STATUS_ONLY_LOCAL_INSPECT_OPTIONS,
   upsertDesktopAcpWorker,
   type DesktopHostContextResponse,
+  type ScopedDesktopLocalInspect,
 } from "./desktop-api";
 import { getDesktopBootContext, getDesktopStorageKey, isDesktopClient, subscribeDesktopBootContext } from "./desktop-context";
 import { hasLocalIssues } from "./desktop-node-diagnostics";
@@ -130,8 +135,31 @@ export function desktopWorkerLabel(
   return probe?.display_name?.trim() || (isCustomAcpWorkerRuntime(rt) ? rt.slice(4) : rt);
 }
 
+export const LOCAL_NODE_ONLINE_POLL_MS = 10_000;
+export const LOCAL_NODE_IDLE_POLL_MS = 60_000;
+
+export type DesktopLocalNodeInspectScope = "status" | "detail";
+
+export interface UseDesktopLocalNodeOptions {
+  /** `"status"` skips workers/browser/logs on every fetch; `"detail"` loads workers/browser on mount/explicit refresh and uses lightweight status-only ticks for background polling. */
+  scope?: DesktopLocalNodeInspectScope;
+}
+
+/** Choose background polling cadence: 10s while running/online, 60s fallback while stopped/unbound/foreign. */
+export function localNodePollIntervalMs(data: DesktopLocalInspectResponse | undefined): number {
+  if (!data) return LOCAL_NODE_ONLINE_POLL_MS;
+  if (data.ownership === "managed_online" || data.running) {
+    return LOCAL_NODE_ONLINE_POLL_MS;
+  }
+  return LOCAL_NODE_IDLE_POLL_MS;
+}
+
 /** Shared state, mutations, conflict supervision, and draft management for the Desktop local node. */
-export function useDesktopLocalNode(nodes: NodeSettingsProfile[]) {
+export function useDesktopLocalNode(
+  nodes: NodeSettingsProfile[],
+  options?: UseDesktopLocalNodeOptions,
+) {
+  const scope: DesktopLocalNodeInspectScope = options?.scope ?? "detail";
   const { t, i18n } = useTranslation();
   const zh = i18n.language.startsWith("zh");
   const text = (cn: string, en: string) => (zh ? cn : en);
@@ -141,12 +169,32 @@ export function useDesktopLocalNode(nodes: NodeSettingsProfile[]) {
   const sessionMode = useAuthStore((s) => s.sessionMode);
   const revision = useAuthStore((s) => s.revision);
   const client = useQueryClient();
+  const nextFetchModeRef = useRef<"full" | "poll">(scope === "detail" ? "full" : "poll");
+  const [logsOpen, setLogsOpen] = useState(false);
 
   const inspectQuery = useQuery({
     queryKey: ["desktop", "local-node", userId],
-    queryFn: () => inspectDesktopLocalNode(),
+    queryFn: async () => {
+      const requestFullDetail = scope === "detail" && nextFetchModeRef.current === "full";
+      const next = await inspectDesktopLocalNode(
+        requestFullDetail ? DETAIL_LOCAL_INSPECT_OPTIONS : STATUS_ONLY_LOCAL_INSPECT_OPTIONS,
+      );
+      if (requestFullDetail) {
+        nextFetchModeRef.current = "poll";
+      }
+      if (requestFullDetail) return next;
+      const prev = client.getQueryData<ScopedDesktopLocalInspect>(["desktop", "local-node", userId]);
+      return mergeDesktopLocalInspect(prev, next);
+    },
     enabled: isDesktopClient() && Boolean(userId),
-    refetchInterval: 10_000,
+    refetchInterval: (query) => localNodePollIntervalMs(query.state.data),
+  });
+
+  const logsQuery = useQuery({
+    queryKey: ["desktop", "local-node", userId, "logs"],
+    queryFn: () => inspectDesktopLocalNode(LOGS_ONLY_LOCAL_INSPECT_OPTIONS),
+    enabled: isDesktopClient() && Boolean(userId) && logsOpen,
+    refetchInterval: false,
   });
 
   const inspectionScope = useSyncExternalStore(subscribeDesktopBootContext, localInspectionScope);
@@ -155,6 +203,7 @@ export function useDesktopLocalNode(nodes: NodeSettingsProfile[]) {
   const [contextError, setContextError] = useState<NonNullable<DesktopHostContextResponse["local_node_error"]> | null>(null);
 
   useEffect(() => {
+    nextFetchModeRef.current = scope === "detail" ? "full" : "poll";
     setContextError(null);
     if (!isDesktopClient() || !userId) return;
     let cancelled = false;
@@ -179,6 +228,7 @@ export function useDesktopLocalNode(nodes: NodeSettingsProfile[]) {
     };
     const refresh = () => {
       syncContextError();
+      if (scope === "detail") nextFetchModeRef.current = "full";
       void client.invalidateQueries({ queryKey: ["desktop", "local-node", userId] });
     };
     syncContextError();
@@ -189,7 +239,7 @@ export function useDesktopLocalNode(nodes: NodeSettingsProfile[]) {
       window.removeEventListener(desktopWindowEvents.autostart, refresh);
       window.removeEventListener(desktopWindowEvents.context, refresh);
     };
-  }, [client, userId, inspectionScope, revision]);
+  }, [client, userId, inspectionScope, revision, scope]);
 
   const rawInspect = inspectQuery.data;
   const scopeMatches = Boolean(
@@ -482,15 +532,16 @@ export function useDesktopLocalNode(nodes: NodeSettingsProfile[]) {
   const conflictLocked = isConfigMismatch || isMutationConflict;
 
   const recheck = async () => {
-    const scope = localInspectionScope();
+    const currentScope = localInspectionScope();
     const sequence = contextSequence.current;
+    if (scope === "detail") nextFetchModeRef.current = "full";
     const { data, isSuccess } = await inspectQuery.refetch();
     if (
       !isSuccess ||
       !data ||
       !inspect ||
-      data.inspectionScope !== scope ||
-      localInspectionScope() !== scope ||
+      data.inspectionScope !== currentScope ||
+      localInspectionScope() !== currentScope ||
       sequence !== contextSequence.current ||
       data.state_conflict ||
       (data.owner_id && data.owner_id !== ownerId) ||
@@ -559,6 +610,9 @@ export function useDesktopLocalNode(nodes: NodeSettingsProfile[]) {
     text,
     sessionMode,
     inspectQuery,
+    logsQuery,
+    logsOpen,
+    setLogsOpen,
     inspect,
     isManagedLocal,
     matchedNode,

@@ -369,6 +369,7 @@ const sidebarTerminalCreateReply = z.object({
   cwd: z.string(),
   cwd_label: z.string(),
   shell_name: z.string(),
+  reattached: z.boolean().optional(),
 });
 const sidebarTerminalStatusReply = z.object({
   running: z.boolean(),
@@ -528,7 +529,7 @@ export const desktopHttp = {
 /** All local query consumers; wildcard proxies forward the IM request unchanged. */
 export const desktopQueries = {
   bootstrap: {required:['nonce'], optional:['next','_cb']},
-  localInspect: {required:[], optional:['log_query']},
+  localInspect: {required:[], optional:['log_query','include_logs','include_browser','probe_chrome','include_workers']},
   imageViewerState: {required:['viewer'], optional:[]},
   workspaceHtmlPreview: {required:['preview_token'], optional:['bridge_nonce','bridge_parent_origin']},
   trajectorySocket: {required:['ticket','agent_id','session_id'], optional:[]},
@@ -654,7 +655,7 @@ interface Bodies {
   sidebarBrowserDownloadAction: {context_epoch: number; download_id: string; action: 'reveal' | 'cancel' | 'retry'};
   sidebarRecentDelete: {context_epoch: number; url: string};
   sidebarConversationClose: {context_epoch: number; conversation_id: string; reason: 'revoked' | 'closed'};
-  sidebarTerminalCreate: {context_epoch: number; tab_id: string; conversation_id: string; agent_id?: string; cols: number; rows: number};
+  sidebarTerminalCreate: {context_epoch: number; tab_id: string; conversation_id: string; agent_id?: string; cols: number; rows: number; force_new?: boolean};
   sidebarTerminalClose: {context_epoch: number; session_id: string};
   authLogin: LoginInput;
   authRegister: RegisterInput;

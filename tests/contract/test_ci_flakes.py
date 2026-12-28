@@ -46,3 +46,22 @@ def test_recovery_and_capacity_are_distinct(monkeypatch):
             job(2, "success", name="Mac CI coverage"),
         ]
     ) == (set(), False)
+
+
+def test_latency_includes_queue_and_reruns_without_counting_failures_as_fast():
+    def run(end, attempt=1, result="success"):
+        return dict(
+            created_at="2026-12-28T12:00:00Z",
+            updated_at=f"2026-12-28T12:{end}Z",
+            run_attempt=attempt,
+            conclusion=result,
+        )
+
+    assert list(
+        f.latency_summary(
+            [run("15:00"), run("31:01", 2), run("02:00", result="failure")]
+        )
+    ) == [
+        "- 最终全绿 2 次，15 分钟内 1/2（50.0%），P50 900 秒，P90 1861 秒",
+        "- 首轮全绿 1 次，15 分钟内 1/1（100.0%），P50 900 秒，P90 900 秒",
+    ]

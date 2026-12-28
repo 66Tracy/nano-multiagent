@@ -130,6 +130,10 @@ impl BootstrapQuery {
 #[serde(deny_unknown_fields)]
 pub(crate) struct LocalInspectQuery {
     pub(crate) log_query: Option<String>,
+    pub(crate) include_logs: Option<String>,
+    pub(crate) include_browser: Option<String>,
+    pub(crate) probe_chrome: Option<String>,
+    pub(crate) include_workers: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -1577,7 +1581,8 @@ pub(super) fn valid_sidebar_terminal_create_reply(v: &Value) -> bool {
         && obj.get("ticket").is_some_and(|v| v.as_str().is_some_and(|s| !s.is_empty()))
         && obj.get("cwd").is_some_and(|v| v.is_string())
         && obj.get("cwd_label").is_some_and(|v| v.is_string())
-        && obj.get("shell_name").is_some_and(|v| v.is_string()))
+        && obj.get("shell_name").is_some_and(|v| v.is_string())
+        && obj.get("reattached").is_none_or(|v| v.is_boolean()))
 }
 
 pub(super) fn valid_sidebar_terminal_status_reply(v: &Value) -> bool {
