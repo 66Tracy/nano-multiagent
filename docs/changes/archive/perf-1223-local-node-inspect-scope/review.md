@@ -1,5 +1,6 @@
 # perf-1223 Gate 4 审查结论与验收证据
 
+- **受审版本**：`8516deb43`
 - **总体结论**：`Approved`
 - **Findings**：`0 CRITICAL / 0 WARNING / 0 NOTE`（无阻断项）
 
