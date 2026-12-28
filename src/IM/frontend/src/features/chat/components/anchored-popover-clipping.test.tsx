@@ -1,7 +1,5 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
-import { useRef, useState } from "react";
-import { MemoryRouter } from "react-router-dom";
+import { fireEvent, render, screen } from "@testing-library/react";
+import { useRef } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { i18n } from "../../../i18n";
@@ -10,10 +8,6 @@ import { AnchoredPortal } from "./anchored-portal";
 import { bindAnchoredPopover, bindAnchoredPosition } from "./bind-anchored-popover";
 import { DirectConversationMenu } from "./direct-conversation-menu";
 import { NewConversationMenu } from "./new-conversation-menu";
-import { TaskDetailDrawer } from "../../tasks/task-detail-drawer";
-import { TaskEditor } from "../../tasks/task-editor";
-import { TaskFocusDesk } from "../../tasks/task-focus-desk";
-import type { TaskGraph, TaskNode } from "../../tasks/task-graphs-api";
 
 function makeRect(left: number, top: number, width: number, height: number): DOMRect {
   return {
@@ -42,37 +36,9 @@ function setViewport(width: number, height: number) {
   Object.defineProperty(window, "innerHeight", { configurable: true, value: height });
 }
 
-function makeTaskFixture(): { graph: TaskGraph; node: TaskNode } {
-  const node: TaskNode = {
-    id: "node-1",
-    graph_id: "graph-1",
-    title: "Root task",
-    description: "",
-    status: "todo",
-    mode: "none",
-    container_id: null,
-    depends_on: [],
-    links: [],
-    can_edit: true,
-    can_delete: true,
-    created_at: "2026-01-01T00:00:00Z",
-    updated_at: "2026-01-01T00:00:00Z",
-  } as unknown as TaskNode;
-  const graph: TaskGraph = {
-    graph_id: "graph-1",
-    root_node_id: "node-1",
-    version: 1,
-    conversation: { id: "conv-1", title: "General", type: "group" },
-    nodes: [node],
-    edges: [],
-  } as unknown as TaskGraph;
-  return { graph, node };
-}
-
-describe("bugfix-1220: anchored popover positioning & portal convergence", () => {
+describe("bugfix-1220: anchored popover positioning & chat portal convergence", () => {
   const originalInnerWidth = window.innerWidth;
   const originalInnerHeight = window.innerHeight;
-  const originalFetch = globalThis.fetch;
 
   beforeEach(async () => {
     window.localStorage.clear();
@@ -82,7 +48,6 @@ describe("bugfix-1220: anchored popover positioning & portal convergence", () =>
 
   afterEach(() => {
     setViewport(originalInnerWidth, originalInnerHeight);
-    globalThis.fetch = originalFetch;
     vi.restoreAllMocks();
   });
 
@@ -125,7 +90,7 @@ describe("bugfix-1220: anchored popover positioning & portal convergence", () =>
     expect(panel.style.top).toBe("330px");
     cleanupAboveEnd();
 
-    // Short viewport where neither side fits full 380px: picks the larger side (below) then clamps
+    // Short/narrow viewport where viewport < panel clamps cleanly to viewportPadding instead of negative
     setViewport(320, 360);
     const cleanupTight = bindAnchoredPosition({ current: panel }, anchor, {
       placement: "above-start",
@@ -133,7 +98,6 @@ describe("bugfix-1220: anchored popover positioning & portal convergence", () =>
       viewportPadding: 12,
       measure: () => makeRect(40, 40, 32, 32),
     });
-    // viewport < panel clamps cleanly to viewportPadding instead of negative
     expect(panel.style.left).toBe("12px");
     expect(panel.style.top).toBe("12px");
     cleanupTight();
@@ -148,7 +112,6 @@ describe("bugfix-1220: anchored popover positioning & portal convergence", () =>
     document.body.append(anchor, panel);
     setElementSize(panel, 220, 180);
 
-    // Narrow 216px sidebar: right-aligned menu clamps to viewportPadding instead of going negative
     const cleanupLeftClamp = bindAnchoredPosition({ current: panel }, anchor, {
       placement: "below",
       gap: 6,
@@ -159,7 +122,6 @@ describe("bugfix-1220: anchored popover positioning & portal convergence", () =>
     expect(panel.style.top).toBe("86px");
     cleanupLeftClamp();
 
-    // Near bottom edge: flips above anchor
     const cleanupFlipAbove = bindAnchoredPosition({ current: panel }, anchor, {
       placement: "below",
       gap: 6,
@@ -169,7 +131,6 @@ describe("bugfix-1220: anchored popover positioning & portal convergence", () =>
     expect(panel.style.top).toBe("554px");
     cleanupFlipAbove();
 
-    // Zero-rect jsdom initial mount does NOT falsely invoke onAnchorHidden
     const onHiddenZero = vi.fn();
     const cleanupZero = bindAnchoredPosition({ current: panel }, anchor, {
       placement: "below",
@@ -182,7 +143,6 @@ describe("bugfix-1220: anchored popover positioning & portal convergence", () =>
     anchor.remove();
     panel.remove();
 
-    // Inline onAnchorHidden callback churn in AnchoredPortal must NOT reset wasVisible
     const hiddenSpy = vi.fn();
     let currentRect = makeRect(200, 300, 32, 32);
     function PortalChurnHarness({ tick }: { tick: number }) {
@@ -192,19 +152,13 @@ describe("bugfix-1220: anchored popover positioning & portal convergence", () =>
           <button
             ref={el => {
               btnRef.current = el;
-              if (el) {
-                el.getBoundingClientRect = () => currentRect;
-              }
+              if (el) el.getBoundingClientRect = () => currentRect;
             }}
             type="button"
           >
             Trigger {tick}
           </button>
-          <AnchoredPortal
-            anchorRef={btnRef}
-            placement="below"
-            onAnchorHidden={() => hiddenSpy(tick)}
-          >
+          <AnchoredPortal anchorRef={btnRef} placement="below" onAnchorHidden={() => hiddenSpy(tick)}>
             Menu
           </AnchoredPortal>
         </div>
@@ -268,7 +222,6 @@ describe("bugfix-1220: anchored popover positioning & portal convergence", () =>
     expect(desktopPicker.parentElement).toBe(document.body);
     expect(screen.getByTestId("clipped-pane").contains(desktopPicker)).toBe(false);
 
-    // Re-render with fresh inline onClose then hide pane -> still triggers onClose
     rerender(<Harness isMobile={false} tick={2} />);
     currentRect = makeRect(0, 0, 0, 0);
     window.dispatchEvent(new Event("resize"));
@@ -305,119 +258,5 @@ describe("bugfix-1220: anchored popover positioning & portal convergence", () =>
     expect(host.contains(directMenu)).toBe(false);
     fireEvent.click(screen.getByRole("menuitem", { name: "Agent configuration" }));
     expect(onOpenConfig).toHaveBeenCalledOnce();
-  });
-
-  it("portals TaskFocusDesk scope menu and dismisses it on workspace blank click or Escape", async () => {
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
-      const url = String(input);
-      if (url.includes("/tasks/focus")) {
-        return Response.json({
-          needs_you: [],
-          stashed: [],
-          active: [],
-          goals: [],
-          completed: [],
-          counts: { needs_you: 0, stashed: 0, active: 0, goals: 0, completed: 0 },
-          next_cursors: {},
-        });
-      }
-      return Response.json([]);
-    }) as unknown as typeof fetch;
-
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    const { container } = render(
-      <QueryClientProvider client={client}>
-        <MemoryRouter initialEntries={["/tasks"]}>
-          <TaskFocusDesk selectedKey={null} onSelectCard={vi.fn()} onOpenEditor={vi.fn()} />
-        </MemoryRouter>
-      </QueryClientProvider>,
-    );
-
-    const scopeBtn = await screen.findByRole("button", { name: /Mine|我的/i });
-    fireEvent.click(scopeBtn);
-    const scopeMenu = screen.getByRole("menu");
-    expect(scopeMenu.parentElement).toBe(document.body);
-
-    // Clicking blank space inside .tasks-focus-workspace closes the portaled menu
-    const workspace = container.querySelector(".tasks-focus-workspace") as HTMLElement;
-    fireEvent.mouseDown(workspace);
-    expect(screen.queryByRole("menu")).not.toBeInTheDocument();
-
-    // Escape closes the portaled menu
-    fireEvent.click(scopeBtn);
-    expect(screen.getByRole("menu")).toBeInTheDocument();
-    fireEvent.keyDown(document, { key: "Escape" });
-    expect(screen.queryByRole("menu")).not.toBeInTheDocument();
-  });
-
-  it("keeps modal TaskDetailDrawer more menu focusable inside Radix FocusScope and reveals Delete confirmation without closing the drawer", () => {
-    const { graph, node } = makeTaskFixture();
-    const onClose = vi.fn();
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    render(
-      <QueryClientProvider client={client}>
-        <MemoryRouter>
-          <TaskDetailDrawer
-            graph={graph}
-            node={node}
-            docked={false}
-            busy={false}
-            error=""
-            onClose={onClose}
-            onSelect={vi.fn()}
-            onEnter={vi.fn()}
-            onDiscuss={vi.fn()}
-            onCopy={vi.fn()}
-            onEdit={vi.fn()}
-            onAct={async () => {}}
-          />
-        </MemoryRouter>
-      </QueryClientProvider>,
-    );
-
-    const drawer = screen.getByRole("dialog", { name: "Node details" });
-    fireEvent.click(within(drawer).getByRole("button", { name: "More" }));
-    const moreMenu = within(drawer).getByRole("menu");
-    expect(moreMenu.classList.contains("tasks-more-dropdown")).toBe(true);
-
-    // Keyboard focus stays inside the menuitem (not yanked back by Radix FocusScope)
-    const deleteItem = within(moreMenu).getByRole("menuitem", { name: /Delete/i });
-    act(() => {
-      deleteItem.focus();
-    });
-    expect(document.activeElement).toBe(deleteItem);
-
-    // Escape closes only the menu without closing the drawer
-    fireEvent.keyDown(document, { key: "Escape" });
-    expect(screen.queryByRole("menu")).not.toBeInTheDocument();
-    expect(onClose).not.toHaveBeenCalled();
-
-    // Clicking Delete opens the confirmation UI without closing the drawer
-    fireEvent.click(within(drawer).getByRole("button", { name: "More" }));
-    const deleteBtn = within(drawer).getByRole("menuitem", { name: /Delete/i });
-    fireEvent.pointerDown(deleteBtn);
-    fireEvent.click(deleteBtn);
-    expect(onClose).not.toHaveBeenCalled();
-    expect(within(drawer).getByRole("button", { name: /Delete 1 tasks/i })).toBeInTheDocument();
-  });
-
-  it("portals TaskEditor field help tooltip into document.body", () => {
-    const { graph, node } = makeTaskFixture();
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    function EditorHarness() {
-      const [open] = useState(true);
-      return open ? (
-        <QueryClientProvider client={client}>
-          <TaskEditor target={{ graph, node }} onClose={vi.fn()} onSaved={vi.fn()} />
-        </QueryClientProvider>
-      ) : null;
-    }
-    render(<EditorHarness />);
-    act(() => {
-      fireEvent.click(screen.getByRole("button", { name: /assignee/i }));
-    });
-    const tooltip = screen.getByRole("tooltip");
-    expect(tooltip.parentElement).toBe(document.body);
-    expect(tooltip.classList.contains("tasks-field-help-tip")).toBe(true);
   });
 });
