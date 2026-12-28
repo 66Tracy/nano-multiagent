@@ -43,6 +43,8 @@
 
 ## 3. 验证记录
 
+Platform-Parity-Exempt: `apps/im-server/src/static-range.ts` 仅修复 Windows 大小写不敏感磁盘上的服务端静态文件安全路径比对，不涉及 Web / Desktop (macOS) / Desktop (Windows) / iOS 任何客户端交互或跨端协议变更。
+
 - 回归测试：
   - `packages/dsh-integration/tests/windows-controlled-cli-shim.test.ts`（尾部反斜杠转义、可操作拒绝提示、Windows stdio MCP 进程树清理）
   - `packages/cli-runtime/tests/windows-runtime-sqlite-and-cleanup.test.ts`（4 个 SQLite WAL 库 `PRAGMA busy_timeout = 5000`、`resolveBrowserUploadFile` 8.3 短路径拦截、`MemoryDocuments.close()` 立即删除无 `EBUSY`、`recordCheck` 原子更新）
