@@ -43,9 +43,17 @@ export function useAgentLifecycle(agentId: string) {
   });
   useEffect(() => subscribeUserStream({
     onEvent: event => {
-      if (event.eventType === 'agent.lifecycle.changed' && event.payload.agent_id === agentId) void client.invalidateQueries({queryKey: ['agent-lifecycle', self, agentId]});
+      if (event.eventType === 'agent.lifecycle.changed' && event.payload.agent_id === agentId) {
+        void client.invalidateQueries({queryKey: ['agent-lifecycle', self, agentId]});
+        void client.invalidateQueries({queryKey: ['agent-deletion', self, agentId]});
+      }
     },
-    onRecovery: async () => { await client.invalidateQueries({queryKey: ['agent-lifecycle', self, agentId]}); }
+    onRecovery: async () => {
+      await Promise.all([
+        client.invalidateQueries({queryKey: ['agent-lifecycle', self, agentId]}),
+        client.invalidateQueries({queryKey: ['agent-deletion', self, agentId]}),
+      ]);
+    }
   }), [agentId, self, client]);
   const mutation = useMutation({
     onMutate: () => client.cancelQueries({queryKey: key}),
@@ -75,6 +83,7 @@ export function useAgentLifecycle(agentId: string) {
       if (state) {
         updateLifecycleCaches(client, self, agentId, lifecycleFlagsFromSnapshot(state));
       }
+      void client.invalidateQueries({queryKey: ['agent-deletion', self, agentId]});
     },
     onError: () => { void client.invalidateQueries({queryKey: key}); }
   });

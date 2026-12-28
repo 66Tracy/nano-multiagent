@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { useIsMobile } from "../../../hooks/use-is-mobile";
 import { useTranslation } from "../../../i18n";
+import { subscribeUserStream } from "../../../realtime/user-stream";
 import { settingsHttp, type AgentDeletionRequest as DeleteRequest, type AgentDeletionView as DeletionView } from '@nano/product-contracts/im-settings-http';
 import { sendImJson } from "../../auth/auth-fetch";
 import { useAuthStore } from "../../auth/auth-store";
@@ -17,9 +18,29 @@ export function useAgentDeletion(agentId: string, enabled: boolean, followOperat
     queryFn: ({ signal }) => sendImJson(settingsHttp.deletion.request({params:{agent_id:agentId}}),signal,"Agent deletion"),
     // The deletion receipt can outlive the profile and lifecycle resources.
     enabled: query => !!agentId && (enabled || followOperation && !!query.state.data?.operation),
-    refetchInterval: query => query.state.data?.operation?.state === "deleted" ? false : 3000,
+    refetchInterval: query => {
+      const state = query.state.data?.operation?.state;
+      if (state === "deleted") return false;
+      if (state === "stopping" || state === "waiting_node" || state === "deleting") return 1000;
+      return 3000;
+    },
     retry: false,
   });
+  useEffect(() => {
+    if (!agentId || (!enabled && !followOperation)) return;
+    return subscribeUserStream({
+      onEvent: event => {
+        if (event.eventType === "agent.lifecycle.changed" && event.payload.agent_id === agentId) {
+          void client.invalidateQueries({ queryKey: ["agent-deletion", self, agentId] });
+        } else if (event.eventType === "contacts.changed") {
+          void client.invalidateQueries({ queryKey: ["agent-deletion", self, agentId] });
+        }
+      },
+      onRecovery: async () => {
+        await client.invalidateQueries({ queryKey: ["agent-deletion", self, agentId] });
+      },
+    });
+  }, [agentId, enabled, followOperation, self, client]);
   const mutation = useMutation({
     mutationFn: async (request: DeleteRequest | { operation_id: string }) => sendImJson("operation_id" in request
       ? settingsHttp.retryDeletion.request({params:{agent_id:agentId},body:request})
@@ -140,21 +161,34 @@ export function AgentDeletionDialog({
   const [deleteWorkspace, setDeleteWorkspace] = useState(false);
   const [requestId, setRequestId] = useState("");
   const cancelButton = useRef<HTMLButtonElement>(null);
+  const syncingInitial = useRef(false);
   const view = deletion.query.data;
   const mutation = deletion.mutation;
 
   useEffect(() => {
-    if (open && view && !view.operation && view.eligible) {
+    if (open) {
       mutation.reset();
       setDeleteWorkspace(false);
       setRequestId(randomUuid());
-      setConfirmation(view);
-    } else if (!open) {
+      syncingInitial.current = true;
+      setConfirmation(view && !view.operation && view.eligible ? view : null);
+      void deletion.query.refetch().finally(() => {
+        syncingInitial.current = false;
+      });
+    } else {
+      syncingInitial.current = false;
       setConfirmation(null);
     }
-    // Only capture snapshot when dialog transitions open/closed.
+    // Only initialize and trigger open-time refresh when dialog transitions open/closed.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
+
+  useEffect(() => {
+    // If lifecycle just changed before the dialog opened, absorb the initial fresh refetch into the snapshot.
+    if (open && syncingInitial.current && view && !view.operation && view.eligible && !deleteWorkspace && !mutation.isPending) {
+      setConfirmation(view);
+    }
+  }, [open, view, deleteWorkspace, mutation.isPending]);
 
   const activeScope = confirmation ?? (open && view?.eligible ? view : null);
   const requiresStop = Boolean(activeScope?.requires_stop);

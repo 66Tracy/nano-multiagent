@@ -68,23 +68,25 @@ export function AgentProfilePage() {
     stopped?.desired === "disabled" && !closed
   );
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
-  const deletion = useAgentDeletion(agentId ?? "", query.data !== undefined && (!!agent
-    ? isOwner
-    : !workRequested && !!self), !workRequested);
-  const deletionState = deletion.query.data?.operation?.state;
   const managing = useRef<string | undefined>(undefined);
   const retainedAgent = useRef<Contact | undefined>(undefined);
   useEffect(() => {
-    if (agent && isOwner && !workRequested) managing.current = agentId;
+    if (agent && isOwner) managing.current = agentId;
     if (agent && agent.agent_id === agentId) retainedAgent.current = agent;
-  }, [agent, isOwner, agentId, self, workRequested]);
+  }, [agent, isOwner, agentId, self]);
+  const ownedSession = managing.current === agentId || Boolean(agent && isOwner);
+  const followDeletion = !workRequested || ownedSession;
+  const deletion = useAgentDeletion(agentId ?? "", query.data !== undefined && (!!agent
+    ? isOwner
+    : followDeletion && !!self), followDeletion);
+  const deletionState = deletion.query.data?.operation?.state;
   const activeAgent = agent ?? (
-    !workRequested && deletionState && deletionState !== "deleted" && retainedAgent.current?.agent_id === agentId
+    followDeletion && deletionState && deletionState !== "deleted" && retainedAgent.current?.agent_id === agentId
       ? retainedAgent.current
       : undefined
   );
   const activeIsOwner = Boolean(activeAgent && isOwnedAgentContact(activeAgent, user));
-  const returnToList = !!agentId && !workRequested && deletionState === "deleted"
+  const returnToList = !!agentId && followDeletion && deletionState === "deleted"
     && (managing.current === agentId || !!activeAgent && activeIsOwner);
   useEffect(() => {
     if (!returnToList) return;
@@ -103,7 +105,7 @@ export function AgentProfilePage() {
   });
   // Keep detail mounted while an already-open agent is stopping/deleting so progress stays in-page;
   // only show standalone state on deep-link without an agent contact or while redirecting after delete.
-  if (returnToList || (!workRequested && !activeAgent && deletionState && deletionState !== "deleted")) {
+  if (returnToList || (followDeletion && !activeAgent && deletionState && deletionState !== "deleted")) {
     return <section className="im-agent-panel im-agent-settings im-create-state">
       <AgentDeletionStatus deletion={deletion} online={activeAgent?.status === "online"} />
     </section>;
@@ -150,7 +152,7 @@ export function AgentProfilePage() {
             </button>
         </AgentIdentity>
         {!work && signature && <OverviewSignature key={signature} text={signature} />}
-        {showLifecycleNotice && <AgentLifecycleStatus lifecycle={lifecycle} online={activeAgent.status === "online"} />}
+        {showLifecycleNotice && !deletionState && <AgentLifecycleStatus lifecycle={lifecycle} online={activeAgent.status === "online"} />}
         {activeIsOwner && deletionState && <AgentDeletionStatus deletion={deletion} online={activeAgent.status === "online"} />}
         {query.isError && <p role="status" className="im-agent-footer-status">{t("computers.stale")} <button type="button" className="im-settings-action" onClick={() => void query.refetch()}>{t("agents.retry")}</button></p>}
         {(send.isError || messageOwner.isError) && <p role="alert" className="im-agent-footer-status error">{t("chat.contacts.failed")}</p>}

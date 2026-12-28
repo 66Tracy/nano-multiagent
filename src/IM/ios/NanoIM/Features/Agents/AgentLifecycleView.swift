@@ -710,7 +710,7 @@ struct AgentLifecycleControls: View {
     }
 }
 
-private struct AgentDeletionSnapshot: Decodable, Sendable, IMHTTPReply {
+struct AgentDeletionSnapshot: Decodable, Sendable, IMHTTPReply {
     static let imReplies: Set<IMNativeOperation> = [.settingsDeleteAgent, .settingsDeletion, .settingsRetryDeletion]
     struct Workspace: Decodable, Sendable { let path: String; let witness: String }
     struct Operation: Decodable, Sendable {

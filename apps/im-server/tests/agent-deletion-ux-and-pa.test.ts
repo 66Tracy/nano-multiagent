@@ -57,7 +57,7 @@ function seedActivePa(f: ReturnType<typeof setup>, status: 'active' | 'pending' 
     )
     .run();
   f.db
-    .prepare("INSERT INTO users(id,username,display_name,owner_id,created_at) VALUES('u-pa','agent:pa','My PA','o1',datetime('now'))")
+    .prepare("INSERT INTO users(id,username,display_name,owner_id,created_at,membership_status) VALUES('u-pa','agent:pa','My PA','o1',datetime('now'),'active')")
     .run();
   f.db
     .prepare("INSERT INTO conversations(id,title,type,owner_id,config_agent_id,created_at) VALUES('pa-chat','My PA','direct','o1','pa',datetime('now'))")
@@ -357,5 +357,52 @@ describe('feat-1216 one-step stop-and-delete and PA deletion', () => {
         )
         .run(),
     ).not.toThrow();
+  });
+
+  it('rejects agent:* principals even with matching owner_id and allows deletion when preview times out', async () => {
+    const f = setup({ paDeletion: true });
+    f.ctx.identity.authenticateRequest = (req: any) => f.ctx.identity.user(String(req.headers['x-user'] ?? 'u1'))!;
+    seedActivePa(f, 'active');
+    await f.reportLifecycle('a', 1, 'enabled');
+    await f.reportLifecycle('pa', 1, 'enabled');
+
+    // Agent account (username starts with agent:) cannot inspect or delete itself or sibling agents.
+    for (const target of ['pa', 'a']) {
+      const getAsAgent = await f.app.inject({
+        method: 'GET',
+        url: `/im/v1/agents/${target}/deletion`,
+        headers: { 'x-user': 'u-pa' },
+      });
+      expect(getAsAgent.statusCode).toBe(403);
+      expect(getAsAgent.body).toContain('agent_owner_required');
+
+      const postAsAgent = await f.app.inject({
+        method: 'POST',
+        url: `/im/v1/agents/${target}/deletion`,
+        headers: { 'x-user': 'u-pa' },
+        payload: { request_id: `agent-self-${target}`, expected_revision: 1, expected_profile_version: 1 },
+      });
+      expect(postAsAgent.statusCode).toBe(403);
+      expect(postAsAgent.body).toContain('agent_owner_required');
+    }
+
+    // Preview/capability timeout on an online node does not block GET or POST /deletion.
+    vi.spyOn(f.ctx.gateway, 'request').mockRejectedValue(new Error('agent.deletion.preview timed out'));
+    const previewDegraded = await f.app.inject({
+      method: 'GET',
+      url: '/im/v1/agents/a/deletion',
+      headers: { 'x-user': 'u1' },
+    });
+    expect(previewDegraded.statusCode).toBe(200);
+    expect(previewDegraded.json()).toMatchObject({ eligible: true, requires_stop: true });
+
+    const submitDegraded = await f.app.inject({
+      method: 'POST',
+      url: '/im/v1/agents/a/deletion',
+      headers: { 'x-user': 'u1' },
+      payload: { request_id: 'del-preview-timeout', expected_revision: 1, expected_profile_version: 1 },
+    });
+    expect(submitDegraded.statusCode, submitDegraded.body).toBe(202);
+    expect(submitDegraded.json().operation.state).toBe('stopping');
   });
 });
