@@ -156,6 +156,7 @@
   .agent-tabs-row .im-agent-lifecycle-action { padding:6px 8px; font-size:12px; min-height:36px; }
   .agent-home .im-settings-config .agent-settings-fields .im-agent-card { padding:18px; }
   .agent-home .im-settings-config .agent-settings-fields .im-agent-card.im-agent-delete-card { flex-direction:column; align-items:flex-start; }
+  .agent-home .im-settings-config .agent-settings-fields .im-agent-card.im-agent-delete-card .im-agent-delete-card-copy { flex:0 1 auto; width:100%; }
   .agent-home .agent-settings-fields :is(.im-input,.im-agent-textarea) { font-size:16px; }
   .agent-home .im-settings-search { width:100%; }
 }
