@@ -21,6 +21,7 @@ import "./agent-details.css";
 import "./agent-create.css";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import * as Label from "@radix-ui/react-label";
+import { FolderOpen, LoaderCircle } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useBlocker, useNavigate, useParams } from "react-router-dom";
 
@@ -60,6 +61,13 @@ import {
   nodePromptPreview,
   refreshNodeWorkers,
 } from "./im-agent-config-api";
+
+function basenameOfWorkspacePath(path: string | null | undefined): string {
+  const trimmed = path?.trim().replace(/[\\/]+$/, "") ?? "";
+  if (!trimmed) return "";
+  const parts = trimmed.split(/[\\/]/).filter(Boolean);
+  return parts[parts.length - 1] ?? trimmed;
+}
 
 type CreateAgentFormState = NodeAgentCreateRequest;
 type WorkspaceMode = "default" | "custom";
@@ -1004,12 +1012,20 @@ export function AgentCreatePage() {
                   {canUseLocalFolderPicker ? (
                     <button
                       type="button"
+                      className="create-workspace-picker-btn"
                       disabled={pickingDirectory}
                       onClick={() => void handlePickLocalDirectory("default")}
                     >
-                      {pickingDirectory
-                        ? t("agents.form.workspaceCreate.choosingFolder")
-                        : t("agents.form.workspaceCreate.chooseFolder")}
+                      {pickingDirectory ? (
+                        <LoaderCircle size={14} className="animate-spin" aria-hidden="true" />
+                      ) : (
+                        <FolderOpen size={14} aria-hidden="true" />
+                      )}
+                      <span>
+                        {pickingDirectory
+                          ? t("agents.form.workspaceCreate.choosingFolder")
+                          : t("agents.form.workspaceCreate.chooseFolder")}
+                      </span>
                     </button>
                   ) : (
                     <button
@@ -1046,6 +1062,7 @@ export function AgentCreatePage() {
                       className="im-input im-agent-input-mono"
                       autoFocus={!canUseLocalFolderPicker}
                       value={draft.workspace_root ?? ""}
+                      title={draft.workspace_root ?? undefined}
                       placeholder={t("agents.form.workspaceCreate.pathPlaceholder")}
                       aria-describedby={
                         isNativePickedPath
@@ -1068,9 +1085,16 @@ export function AgentCreatePage() {
                         disabled={pickingDirectory}
                         onClick={() => void handlePickLocalDirectory("custom")}
                       >
-                        {pickingDirectory
-                          ? t("agents.form.workspaceCreate.choosingFolder")
-                          : t("agents.form.workspaceCreate.reselectFolder")}
+                        {pickingDirectory ? (
+                          <LoaderCircle size={14} className="animate-spin" aria-hidden="true" />
+                        ) : (
+                          <FolderOpen size={14} aria-hidden="true" />
+                        )}
+                        <span>
+                          {pickingDirectory
+                            ? t("agents.form.workspaceCreate.choosingFolder")
+                            : t("agents.form.workspaceCreate.reselectFolder")}
+                        </span>
                       </button>
                     ) : null}
                   </div>
@@ -1085,7 +1109,11 @@ export function AgentCreatePage() {
                       role="status"
                       data-testid="workspace-native-picked-notice"
                     >
-                      <p>{t("agents.form.workspaceCreate.nativePickedNotice")}</p>
+                      <p>
+                        {t("agents.form.workspaceCreate.nativePickedNotice", {
+                          name: basenameOfWorkspacePath(nativePickedWorkspacePath),
+                        })}
+                      </p>
                     </div>
                   ) : (
                     <p id="workspace-create-help" className="im-agent-field-help">

@@ -287,7 +287,7 @@ IM 进程**绝不**直读 gateway 侧 workspace 文件（IM 与 gateway 可跨�
 
 前端在节点下创建 Agent(`POST /im/v1/nodes/{node_id}/agents`):IM 校验该节点已绑定、归属当前
 owner；经网关 `agent.create` 由节点分配或校验 workspace root，成功回传 canonical
-`workspace_root` 与 `workspace_is_default` 后 IM 才持久化 `AgentProfile`。创建页初态告知默认自动分配，有模板和非空 Agent ID 时直接展示目标 Gateway 返回的真实默认路径，无需展开；用户不修改时不发送该展示路径。在 Web、iOS、Desktop 远端节点或不支持原生目录选择的旧版 Desktop 壳中，用户点击「自定义路径」后页面原地显示预填该默认路径的自定义输入框，只有编辑态的非空输入才作为 custom root 原样发给 Gateway；在支持 `directoryPicker` 能力的 Crewden Desktop 且目标节点为本机节点时，默认态提供「选择文件夹…」一键呼出操作系统原生目录选择窗口（取消保留默认态），选定后进入自定义态回填规范化绝对路径并保留可编辑输入框与「重新选择…」「使用默认路径」，未手动改写前原地展示温和提示并直接携带 `confirm_existing_workspace: true` 一次提交完成创建，手动改写后则恢复既有已有目录二次确认，切换节点时自动重置自定义路径与确认态。未知节点在 owner 门禁处 404，重复 `agent_id` 409。
+`workspace_root` 与 `workspace_is_default` 后 IM 才持久化 `AgentProfile`。创建页初态告知默认自动分配，有模板和非空 Agent ID 时直接展示目标 Gateway 返回的真实默认路径，无需展开；用户不修改时不发送该展示路径。在 Web、iOS、Desktop 远端节点或不支持原生目录选择的旧版 Desktop 壳中，用户点击「自定义路径」后页面原地显示预填该默认路径的自定义输入框，只有编辑态的非空输入才作为 custom root 原样发给 Gateway；在支持 `directoryPicker` 能力的 Crewden Desktop 且目标节点为本机节点时，默认态提供「选择文件夹」一键呼出操作系统原生目录选择窗口（取消保留默认态），选定后进入自定义态回填规范化绝对路径并保留可编辑输入框与「更换」「使用默认路径」，未手动改写前原地展示温和提示并直接携带 `confirm_existing_workspace: true` 一次提交完成创建，手动改写后则恢复既有已有目录二次确认，切换节点时自动重置自定义路径与确认态。未知节点在 owner 门禁处 404，重复 `agent_id` 409。
 
 IM 为每个尚未落 profile 的创建请求先持久化一个仅限该请求的 `create_operation_id`，并把它随
 `agent.create` 发送给目标 Gateway。Gateway 仅把已持久化的 operation id 写入新 Agent 本地配置，
@@ -318,10 +318,10 @@ operation-id 广告都不是可认领证据；任意一次正常 profile 更新�
 
 #### Scenario: Desktop 为本机节点一键唤起原生目录选择器并一次创建已有目录
 - **GIVEN** 用户在支持 `directoryPicker` 能力的 Crewden Desktop（macOS 或 Windows）打开新建 Agent 页面，且当前选中的目标节点为本机节点
-- **WHEN** 用户在默认态点击「选择文件夹…」并在系统原生目录选择窗口中取消
+- **WHEN** 用户在默认态点击「选择文件夹」并在系统原生目录选择窗口中取消
 - **THEN** 工作区保持默认自动创建态且不显示错误提示，已填身份信息保留
-- **WHEN** 用户点击「选择文件夹…」并在系统原生窗口选定本机文件夹 P 后直接点击「创建 Agent」
-- **THEN** 页面切入自定义态并回填规范化路径 P，保留可编辑输入框及「重新选择…」「使用默认路径」，原地展示温和提示（不覆盖已有文件、助手后续可读写此目录文件）而不要求先拦截勾选，一次提交即完成创建
+- **WHEN** 用户点击「选择文件夹」并在系统原生窗口选定本机文件夹 P 后直接点击「创建 Agent」
+- **THEN** 页面切入自定义态并回填规范化路径 P，保留可编辑输入框及「更换」「使用默认路径」，原地展示温和提示（不覆盖已有文件、助手后续可读写此目录文件）而不要求先拦截勾选，一次提交即完成创建
 - **WHEN** 用户在原生选定 P 后手动改写输入框内容，或将目标节点切换为另一台电脑
 - **THEN** 手动改写立即撤销原生免拦截确认（指向已有目录时按既有流程触发二次勾选确认）；切换节点时工作区自动重置为目标节点的默认自动分配，不将本机路径带入远端节点
 

@@ -301,16 +301,20 @@ describe("agent create Desktop native folder picker", () => {
     await fillIdentity("desktop-picker-agent");
     expect(screen.queryByRole("button", { name: /^Change path$/i })).toBeNull();
 
-    await user.click(await screen.findByRole("button", { name: /Choose folder/i }));
+    const chooseButton = await screen.findByRole("button", { name: /^Choose folder$/i });
+    expect(chooseButton.textContent).not.toMatch(/…|\.\.\./);
+    await user.click(chooseButton);
 
     expect(apiMocks.pickDesktopDirectoryMock).toHaveBeenCalledWith({
       initial_path: "/srv/agents/desktop-picker-agent",
       title: "Choose workspace folder",
     });
     expect(await screen.findByLabelText(/^Custom path/)).toHaveValue("/Users/alice/projects/repo-a");
-    expect(screen.getByRole("button", { name: /Browse/i })).toBeVisible();
+    const changeButton = screen.getByRole("button", { name: /^Change$/i });
+    expect(changeButton).toBeVisible();
+    expect(changeButton.textContent).not.toMatch(/…|\.\.\./);
     expect(screen.getByRole("button", { name: /Use default/i })).toBeVisible();
-    expect(screen.getByTestId("workspace-native-picked-notice")).toBeVisible();
+    expect(screen.getByTestId("workspace-native-picked-notice")).toHaveTextContent(/Selected folder repo-a/i);
     expect(screen.queryByText(/Enter the full folder path on the selected node/i)).toBeNull();
     expect(screen.queryByRole("checkbox", { name: /understand/i })).toBeNull();
 
@@ -394,16 +398,16 @@ describe("agent create Desktop native folder picker", () => {
     resolvePending({ ok: true, cancelled: false, path: "/Users/alice/projects/repo-a" });
     expect(await screen.findByLabelText(/^Custom path/)).toHaveValue("/Users/alice/projects/repo-a");
 
-    await user.click(screen.getByRole("button", { name: /Browse/i }));
+    await user.click(screen.getByRole("button", { name: /^Change$/i }));
     expect(apiMocks.pickDesktopDirectoryMock).toHaveBeenLastCalledWith({
       initial_path: "/Users/alice/projects/repo-a",
       title: "Choose workspace folder",
     });
     expect(await screen.findByLabelText(/^Custom path/)).toHaveValue("/Users/alice/projects/repo-b");
 
-    await user.click(screen.getByRole("button", { name: /Browse/i }));
+    await user.click(screen.getByRole("button", { name: /^Change$/i }));
     expect(screen.getByLabelText(/^Custom path/)).toHaveValue("/Users/alice/projects/repo-b");
-    expect(screen.getByTestId("workspace-native-picked-notice")).toBeVisible();
+    expect(screen.getByTestId("workspace-native-picked-notice")).toHaveTextContent(/Selected folder repo-b/i);
 
     await user.click(screen.getByRole("button", { name: /Use default/i }));
     expect(screen.queryByLabelText(/^Custom path/)).toBeNull();
@@ -444,7 +448,7 @@ describe("agent create Desktop native folder picker", () => {
     await fillIdentity("edited-after-pick");
     await user.click(await screen.findByRole("button", { name: /Choose folder/i }));
     const input = await screen.findByLabelText(/^Custom path/);
-    expect(screen.getByTestId("workspace-native-picked-notice")).toBeVisible();
+    expect(screen.getByTestId("workspace-native-picked-notice")).toHaveTextContent(/Selected folder repo-a/i);
 
     fireEvent.change(input, { target: { value: "/Users/alice/projects/repo-b" } });
     expect(screen.queryByTestId("workspace-native-picked-notice")).toBeNull();
@@ -549,9 +553,9 @@ describe("agent create Desktop native folder picker", () => {
 
     // 404 on re-pick -> silently disables picker button for this session
     apiMocks.pickDesktopDirectoryMock.mockRejectedValueOnce(new DesktopApiError(404, "Not Found"));
-    await user.click(screen.getByRole("button", { name: /Browse/i }));
+    await user.click(screen.getByRole("button", { name: /^Change$/i }));
     await waitFor(() => {
-      expect(screen.queryByRole("button", { name: /Browse/i })).toBeNull();
+      expect(screen.queryByRole("button", { name: /^Change$/i })).toBeNull();
     });
   });
 });

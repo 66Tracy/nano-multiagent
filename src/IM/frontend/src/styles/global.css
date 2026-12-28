@@ -681,8 +681,13 @@ body {
 }
 
 .im-workspace-browse-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   flex-shrink: 0;
   white-space: nowrap;
+  padding-inline: 12px;
+  border-radius: 10px;
 }
 
 .im-workspace-picked-notice {

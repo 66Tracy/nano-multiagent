@@ -638,7 +638,7 @@ Crewden Desktop（macOS 与 Windows）SHALL 在 boot context 中声明可选宿�
 
 #### Scenario: 本机节点通过原生系统目录选择窗口选定或取消目录
 - **GIVEN** Crewden Desktop（macOS 或 Windows）已登录并加载新建 Agent 页面，宿主声明 `capabilities.directoryPicker: true`
-- **WHEN** 用户在默认态点击「选择文件夹…」或在自定义态点击「重新选择…」，在系统原生窗口中选定目录（或在窗口内新建文件夹后选定）或点击取消
+- **WHEN** 用户在默认态点击「选择文件夹」或在自定义态点击「更换」，在系统原生窗口中选定目录（或在窗口内新建文件夹后选定）或点击取消
 - **THEN** 宿主按 `initial_path` 最近存在目录定位弹窗，选定时返回 `{ ok: true, cancelled: false, path }`，取消时返回 `{ ok: true, cancelled: true, path: null }`，且始终不修改磁盘、不授予额外本地文件读取令牌
 
 #### Scenario: 并发防重入、跨会话隔离与旧壳/不可用降级
