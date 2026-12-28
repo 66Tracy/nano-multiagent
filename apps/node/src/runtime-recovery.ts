@@ -184,10 +184,26 @@ export function createRuntimeRecovery(options: RecoveryOptions) {
     });
   }
 
+  async function disposePartition(partitionKey: string): Promise<void> {
+    const prefix = `partition:${partitionKey}`;
+    for (const [key, entry] of readyRecovery) {
+      if (key === prefix || key.startsWith(`${prefix}:`)) {
+        entry.retry.cancel();
+        readyRecovery.delete(key);
+      }
+    }
+    const partitionKnowledge = knowledgeByPartition.get(partitionKey);
+    knowledgeByPartition.delete(partitionKey);
+    const partitionWorkflows = workflowsByPartition.get(partitionKey);
+    workflowsByPartition.delete(partitionKey);
+    await Promise.allSettled([partitionKnowledge?.stop(), partitionWorkflows?.stop()]);
+  }
+
   return {
     knowledge,
     workflows,
     installPartitionConsumers,
+    disposePartition,
     reportPersonalAvailability,
     recoverAfterReady,
     schedulePartitionRecovery,

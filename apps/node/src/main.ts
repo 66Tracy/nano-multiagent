@@ -553,12 +553,14 @@ const updater = new NodeUpdater(configuration, {
 });
 const lifecycleHost = createAgentLifecycle({
   configuration,
+  home,
   agents,
   store,
   inbox,
   eventInbox,
   machineBoot,
   hosts,
+  recovery,
   tools,
   hostScheduler,
   connection,

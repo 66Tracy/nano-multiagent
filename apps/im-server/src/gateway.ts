@@ -55,6 +55,7 @@ export type Connection = {
   managedWindows?: boolean;
   agent_lifecycle_v1?: boolean;
   agent_deletion_v1?: boolean;
+  pa_deletion_v1?: boolean;
   workEdgeRelay?: boolean;
 };
 export { closeUserStream } from './gateway-user-stream.js';

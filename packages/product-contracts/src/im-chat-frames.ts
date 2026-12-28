@@ -202,7 +202,7 @@ export const nodeRegistration = z.looseObject({
   credential_key_id:text.optional(),credential_public_key:text.optional(),
   capabilities:z.looseObject({model_setup:z.boolean().optional(),channel_bootstrap:z.boolean().optional(),
     agent_lifecycle_v1:z.boolean().optional(),agent_deletion_v1:z.boolean().optional(),
-    work_edge_relay:z.boolean().optional()}).optional(),
+    pa_deletion_v1:z.boolean().optional(),work_edge_relay:z.boolean().optional()}).optional(),
 });
 const registerAck = z.looseObject({
   message_type:z.literal('node.register'),node_id:text.min(1),gateway_access_token:text.min(1),node_epoch:z.int().nonnegative(),

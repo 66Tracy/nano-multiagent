@@ -238,6 +238,7 @@ export class NodeRegistration {
       (p.release.platform === 'win32-x64' || p.release.platform === 'desktop-win32-x64');
     c.agent_lifecycle_v1 = p.capabilities?.agent_lifecycle_v1 === true;
     c.agent_deletion_v1 = p.capabilities?.agent_deletion_v1 === true;
+    c.pa_deletion_v1 = p.capabilities?.pa_deletion_v1 === true;
     c.workEdgeRelay = p.capabilities?.work_edge_relay === true;
     this.gateway.nodes.set(c.node_id, c);
     if (old && old !== c) this.gateway.work.disconnect(old);
@@ -256,7 +257,11 @@ export class NodeRegistration {
       agent_lifecycle_v1: 1,
       agent_lifecycles: p.agents.map((id: string) => lifecycle(db, id)),
       ...(c.agent_deletion_v1
-        ? { agent_deletions: resumableAgentDeletions(this.ctx, c.node_id, c.owner_id, c.node_epoch) }
+        ? {
+            agent_deletions: resumableAgentDeletions(this.ctx, c.node_id, c.owner_id, c.node_epoch, {
+              allowPersonal: c.pa_deletion_v1 === true,
+            }),
+          }
         : {}),
       im_user_url: this.ctx.publicUrl,
       node_id: c.node_id,
@@ -344,7 +349,9 @@ export class NodeRegistration {
     }
     // A durable Node receipt may outlive a failed IM commit on this same connection.
     if (c.agent_deletion_v1) {
-      for (const intent of resumableAgentDeletions(this.ctx, c.node_id, c.owner_id, c.node_epoch))
+      for (const intent of resumableAgentDeletions(this.ctx, c.node_id, c.owner_id, c.node_epoch, {
+        allowPersonal: c.pa_deletion_v1 === true,
+      }))
         this.gateway.send(c.node_id, { type: 'agent.deletion.apply', payload: intent });
     }
   }
