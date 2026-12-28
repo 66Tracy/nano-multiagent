@@ -157,7 +157,7 @@ export function MessagePane({
   uploadAttachment,
   onReadMessage,
   configLabel,
-  onPreferenceChange,
+  onPreferenceChange, onHide, hideDisabled,
   globalAgentIds = [],
   manageableWorkAgentIds = [],
   agentNodeNames = {},
@@ -428,7 +428,7 @@ export function MessagePane({
         )}
         onRename={onRename}
         configLabel={configLabel}
-        onPreferenceChange={onPreferenceChange}
+        onPreferenceChange={onPreferenceChange} onHide={onHide} hideDisabled={hideDisabled}
         header={header}
       />
       {returnNavigation && <div className="pa-source-return">{returnNavigation}</div>}

@@ -163,3 +163,29 @@ fn matches_shared_unread_badge_golden_vectors_and_syncs_read_and_mute_frames() {
     assert_eq!(center.unread(), 3);
     assert_eq!(*ui.badge_count.lock().unwrap(), 3);
 }
+
+#[test]
+fn remove_conversation_drops_entry_and_updates_unread_badge() {
+    let center = NotificationCenterState::default();
+    let ui = NoopUiBridge::default();
+    center.replace_conversations(
+        &[
+            json!({ "id": "c-a", "unread_count": 3, "is_muted": false, "title": "Alice" }),
+            json!({ "id": "c-b", "unread_count": 2, "is_muted": false, "title": "Bob" }),
+        ],
+        &ui,
+    );
+    assert_eq!(center.unread(), 5);
+    assert_eq!(*ui.badge_count.lock().unwrap(), 5);
+
+    center.remove_conversation("c-a", &ui);
+    assert_eq!(center.unread(), 2);
+    assert_eq!(*ui.badge_count.lock().unwrap(), 2);
+    let (muted, titles) = center.snapshot_maps();
+    assert!(!muted.contains_key("c-a"));
+    assert!(!titles.contains_key("c-a"));
+    assert!(titles.contains_key("c-b"));
+
+    center.remove_conversation("missing", &ui);
+    assert_eq!(center.unread(), 2);
+}

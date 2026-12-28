@@ -12,6 +12,7 @@ import { all, fail, now, transaction } from './context.js';
 import { chatAllowed, type ProviderFacts } from './collaboration.js';
 import { isExternalPeerInboundMessage } from './notification-projector.js';
 import { discardThreadUnread, listUnread, recordThreadDelivery, threadAddressesAgent } from './threads.js';
+import { unhideAndRestoreUnreadOnTerminalInTx, unhideForMessageInsertInTx } from './conversation-hidden.js';
 import { readStoredThreadTitle, resolveThreadTitle } from './thread-titles.js';
 import { syncMessageFts } from './lexical-search.js';
 
@@ -71,6 +72,7 @@ interface Ports {
   messageWait?(id:string, hasRelay?:boolean):ChatMessage['update_wait'];
   sanitizePreview?(text:string):string;
   publish(frame:MessageEventFrame, enabled:boolean):void;
+  publishUnhidden?(conversationId:string, userIds:string[]):void;
 }
 export interface StreamMessageIdentity {id:string; conversation_id:string; sender_user_id:string; sender_type:string; lifecycle_revision:number|null; delivery_status:string; sender:{id:string}}
 
@@ -109,8 +111,15 @@ function ordinaryClientIdempotencyKey(m: {
 
 /** Own message SQL/JSON and projection; authorization and relay policy belong to callers. */
 export class MessageRecords {
+  private readonly deferredUnhidden = new Map<string, { conversationId: string; userIds: string[] }>();
   /** Bind persistence to the existing interaction owner and event delivery hooks. */
   constructor(private readonly db:DatabaseSync,private readonly ports:Ports) {}
+  /** Take and clear any post-commit unhide recipients recorded during a deferred-publish insert. */
+  takeDeferredUnhidden(messageId: string): { conversationId: string; userIds: string[] } | undefined {
+    const entry = this.deferredUnhidden.get(messageId);
+    if (entry) this.deferredUnhidden.delete(messageId);
+    return entry;
+  }
   /** Read the fixed storage row; return undefined when the identity is absent. */
   find(id:string):MessageRecord|undefined {return this.db.prepare('SELECT * FROM messages WHERE id=?').get(id) as unknown as MessageRecord|undefined;}
   /** Read a scoped send attempt without comparing or normalizing its immutable payload. */
@@ -168,8 +177,8 @@ export class MessageRecords {
     // Avoid O(L^2) per-delta FTS rebuilds; terminal paths (complete/fail/watchdog) sync FTS once.
     return offset;
   }
-  /** Store the producer's final text/statistics and release its permission wait. */
-  complete(m:ChatMessage,p:Extract<ChatStreamFact,{kind:'message_completed'}>):void {
+  /** Store the producer's final text/statistics, release permission wait, and unhide eligible readers. */
+  complete(m:ChatMessage,p:Extract<ChatStreamFact,{kind:'message_completed'}>):string[] {
     let attachmentsJson: string | undefined;
     if (p.attachments?.length) {
       if (p.attachments.length > MAX_MESSAGE_ATTACHMENTS) fail(422, 'too many attachments');
@@ -193,6 +202,15 @@ export class MessageRecords {
     }
     syncMessageFts(this.db, m.id);
     if(m.thread_root_message_id) recordThreadDelivery(this.db,m.id);
+    return unhideAndRestoreUnreadOnTerminalInTx(
+      this.db,
+      m.conversation_id,
+      m.id,
+      m.sender_user_id,
+      m.sender_type,
+      null,
+      m.thread_root_message_id,
+    );
   }
   private markDirectMessagesReplied(conversationId: string, agentId: string, replyRowId: number): void {
     // Any completed main-timeline DM reply settles prior pending turns in that DM regardless of reply_to.
@@ -775,6 +793,10 @@ export class MessageRecords {
         AND
         (c.type='group' OR (c.type='direct' AND (a.agent_id IS NULL OR a.work_mode='global')))
     `).run(id,cId,sender,id,id,id,extra.thread_root_id ?? null,extra.thread_root_id ?? null);
+    const unhiddenUserIds =
+      status !== 'running' && type !== 'system' && extra.provider_facts?.context_only !== true
+        ? unhideForMessageInsertInTx(this.db, cId, id, convRow, sender, extra.thread_root_id)
+        : [];
     const m = this.message(id);
     const clientKey = ordinaryClientIdempotencyKey(m);
     // Shadow messages store under the local owner even when the provider has no display name.
@@ -784,6 +806,17 @@ export class MessageRecords {
         ? {sender_display_name:extra.sender_display_name?.trim() || extra.sender_source_id}
         : {})};
     this.chatEvent(cId, id, {type:"message.created", data}, status, extra.publish !== false);
+    if (unhiddenUserIds.length) {
+      if (extra.publish !== false) {
+        this.ports.publishUnhidden?.(cId, unhiddenUserIds);
+      } else {
+        if (this.deferredUnhidden.size >= 1024) {
+          const oldest = this.deferredUnhidden.keys().next().value;
+          if (oldest) this.deferredUnhidden.delete(oldest);
+        }
+        this.deferredUnhidden.set(id, { conversationId: cId, userIds: unhiddenUserIds });
+      }
+    }
     return m;
   }
 }

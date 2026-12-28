@@ -432,7 +432,12 @@ struct ConversationView: View {
                         .accessibilityLabel(L("本会话任务", "Conversation tasks"))
                 }
                 NavigationLink {
-                    ChatInfoView(store: store, conversationID: conversationID, openChat: openChat, openInbox: openInbox)
+                    let personalConversationID = store.inbox.conversations.first {
+                        $0.type == "direct"
+                            && $0.peerAgent?.role == "personal"
+                            && $0.participants.contains { $0.type == "user" && $0.id == store.user.id }
+                    }?.id
+                    ChatInfoView(store: store, conversationID: conversationID, personalConversationID: personalConversationID, openChat: openChat, openInbox: openInbox)
                 } label: { Image(systemName: "ellipsis") }.tint(NanoTheme.ink).accessibilityLabel(L("聊天详情", "Conversation details"))
             }
         }

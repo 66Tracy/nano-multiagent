@@ -22,7 +22,6 @@ import { useTranslation } from "../../i18n";
 import { AvatarIdentities, contactPresenceStatus } from "./components/avatar";
 import { avatarDotForStatus, isAgentUnavailableForHandling, resolveContactStatus } from "./agent-presence";
 import {
-  createConversation,
   getMessageDetail,
   joinConversation,
   listPublicConversations,
@@ -56,7 +55,7 @@ import { useChatArtifacts } from "./use-chat-artifacts";
 import { useChatGroups } from "./use-chat-groups";
 import { useChatDrafts } from "./use-chat-drafts";
 import { useChatSidebar } from "./use-chat-sidebar";
-import { listContacts } from "./contacts-api";
+import { useOpenAgentHandoff } from "./use-open-agent-handoff";
 import { openSoloTeamInviteDialog } from "../team-invite/solo-team-invite-store";
 
 export { mergeMessageWithExisting } from "./workspace-timeline";
@@ -92,7 +91,6 @@ export function ChatWorkspacePage() {
   const [showWorkspaceSwitch, setShowWorkspaceSwitch] = useState(false);
   const [showGroupSettings, setShowGroupSettings] = useState(false);
   const [workspaceError, setWorkspaceError] = useState<ChatWorkspaceError | null>(null);
-  const openAgentHandledRef = useRef<string | null>(null);
   const [draftSeed, setDraftSeed] = useState<{ id: string; conversationId: string; text: string; focusOnly?: boolean } | null>(null);
   // feat-445-M1: fork success toast (top-left, auto-fade); null = hidden.
   const [forkToast, setForkToast] = useState<boolean>(false);
@@ -111,50 +109,7 @@ export function ChatWorkspacePage() {
   const membershipStatus = useAuthStore((s) => s.user?.membership_status);
   const isSingleMemberOwner = useAuthStore((s) => s.user?.team_role === "owner" && s.user.team?.active_member_count === 1 && !s.user.team.invite_enabled && !s.user.team.public_application_enabled && s.user.team.pending_request_count === 0);
 
-  // Consume `/chat?openAgent=<agent_id>` once (used by OAuth invite registration handoff).
-  useEffect(() => {
-    if (!isOnlineAuth || membershipStatus !== "active") return;
-    const params = new URLSearchParams(location.search);
-    const targetAgentId = (params.get("openAgent") ?? "").trim();
-    if (!targetAgentId || openAgentHandledRef.current === targetAgentId) return;
-    openAgentHandledRef.current = targetAgentId;
-    let active = true;
-    let settled = false;
-    const controller = new AbortController();
-    void (async () => {
-      try {
-        const agents = await listContacts("", "agent", controller.signal);
-        const matched = agents.find((item) => item.agent_id === targetAgentId);
-        if (!active) return;
-        if (!matched) {
-          settled = true;
-          navigate("/chat", { replace: true });
-          return;
-        }
-        const chat = await createConversation({
-          type: "direct",
-          title: matched.display_name || matched.agent_id || targetAgentId,
-          participants: [{ type: "agent", id: matched.agent_id ?? targetAgentId }],
-        });
-        if (!active) return;
-        await queryClient.invalidateQueries({ queryKey: ["chat", "conversations"] });
-        settled = true;
-        navigate(`/chat/${encodeURIComponent(chat.id)}`, { replace: true });
-      } catch {
-        if (active) {
-          settled = true;
-          navigate("/chat", { replace: true });
-        }
-      }
-    })();
-    return () => {
-      active = false;
-      controller.abort();
-      if (!settled && openAgentHandledRef.current === targetAgentId) {
-        openAgentHandledRef.current = null;
-      }
-    };
-  }, [isOnlineAuth, location.search, membershipStatus, navigate, queryClient]);
+  useOpenAgentHandoff(isOnlineAuth, membershipStatus, location.search);
   const {
     personalAgent, showPersonalAgentError, rawPersonalBinding, personalSetupPending,
     personalBinding, isPersonalConversation, listCacheCheckedFor, conversationsQuery,
@@ -419,9 +374,9 @@ export function ChatWorkspacePage() {
   });
   const {
     personalConversationId, handleSidebarTogglePin, handleSidebarToggleMute,
-    handleSidebarMarkRead, savedOnlyChats, handleSidebarTabClosed
+    handleSidebarMarkRead, handleHideConversation, hideToast, savedOnlyChats, handleSidebarTabClosed
   } = useChatSidebar({
-    setUnreadThreads, selfUserId, isOnlineAuth, personalBinding, listCacheCheckedFor,
+    setUnreadThreads, setShowGroupSettings, selfUserId, isOnlineAuth, personalBinding, listCacheCheckedFor,
     conversationsQuery, localConversations, desktopHistory, historyDirectory,
     conversationIdRef, syncConversationDetailCache
   });
@@ -463,6 +418,11 @@ export function ChatWorkspacePage() {
             <p className="t-title">{t("chat.messagePane.forkToastTitle")}</p>
             <p className="t-sub">{t("chat.messagePane.forkToastSub")}</p>
           </div>
+        </div>
+      )}
+      {hideToast && (
+        <div className={`chat-hide-toast${hideToast.kind === "error" ? " chat-hide-toast--error" : ""}`} role={hideToast.kind === "error" ? "alert" : "status"} aria-live="polite" data-testid="chat-hide-toast">
+          {hideToast.text}
         </div>
       )}
       {visibleWorkspaceError && (
@@ -571,6 +531,8 @@ export function ChatWorkspacePage() {
           onTogglePin={isOnlineAuth ? handleSidebarTogglePin : undefined}
           onToggleMute={isOnlineAuth ? handleSidebarToggleMute : undefined}
           onMarkRead={isOnlineAuth ? handleSidebarMarkRead : undefined}
+          onHide={handleHideConversation}
+          hideDisabled={!isOnlineAuth}
           agents={publicAgents.map(a => ({
             agent_id: a.agent_id!,
             display_name: a.display_name,
@@ -671,10 +633,12 @@ export function ChatWorkspacePage() {
                 return false;
               }
             }}
-            onPreferenceChange={activeConversation && isOnlineAuth ? patch => updateConversation(activeConversation.id, patch).then(updated => {
+            onPreferenceChange={activeConversation && isOnlineAuth && !activeConversation.is_observer && activeConversation.is_member !== false ? patch => updateConversation(activeConversation.id, patch).then(updated => {
               queryClient.setQueryData(["chat", "conversation-detail", activeConversation.id, selfUserId], updated);
               return queryClient.invalidateQueries({ queryKey: ["chat", "conversations"] });
             }) : undefined}
+            onHide={displayConversation.type === "direct" && displayConversation.id !== personalConversationId && !displayConversation.is_hidden ? () => handleHideConversation(displayConversation) : undefined}
+            hideDisabled={!isOnlineAuth}
             onCredentialConverged={(messageId, credentialRequest) => {
               const cid = displayConversation.id;
               dispatch({ type: "converge_credential_request", conversationId: cid, messageId, credentialRequest });

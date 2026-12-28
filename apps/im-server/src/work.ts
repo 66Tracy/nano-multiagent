@@ -718,7 +718,7 @@ export class Work {
     if (!["joined", "public"].includes(scope)) fail(400, "invalid scope");
     // Targeted reads validate their own access; only discovery needs every chat.
     let listedConversations: Row[] | undefined;
-    const conversations = () => listedConversations ??= personal ? this.ctx.personal!.sourceConversations(personal,scope,readerId).filter(r=>!r.excluded) : s.conversations(uid,scope);
+    const conversations = () => listedConversations ??= personal ? this.ctx.personal!.sourceConversations(personal,scope,readerId).filter(r=>!r.excluded) : s.conversations(uid,scope,{includeHidden:true});
     const viewerFor=(id:string)=>personal
       ? (conversationAccess(this.db,id,readerId)?.is_member || !conversationAccess(this.db,id,uid) ? readerId : uid)
       : uid;
