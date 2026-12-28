@@ -209,11 +209,15 @@ export function registerIdentityRoutes(app: FastifyInstance, ctx: ImContext) {
   const capabilities = () => {
     const base = publicAuthCapabilities(authConfig, Boolean(ctx.mailer));
     const team = identity.teamSettings();
+    const admission = identity.publicAdmissionState();
     return {
       ...base,
       registration_mode: (team.public_application_enabled ? 'open' : 'invite') as 'open' | 'invite',
       team_name: team.name,
+      team_welcome_note: team.welcome_note,
       public_application_enabled: team.public_application_enabled,
+      admission_mode: admission.admission_mode,
+      open_join_capacity_reached: admission.open_join_capacity_reached,
       oauth_providers: oauthClient.enabledProviders(),
       setup_required: identity.isSetupRequired(),
       solo_mode: Boolean(ctx.soloMode),
