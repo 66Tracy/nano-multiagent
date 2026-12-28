@@ -1,4 +1,6 @@
+use std::path::PathBuf;
 use std::sync::{Mutex, RwLock};
+use tokio::sync::oneshot;
 
 #[derive(Debug, Clone, Default)]
 pub struct WindowAttentionState {
@@ -25,7 +27,27 @@ pub trait DesktopUiBridge: Send + Sync {
     fn close_image_viewer_window(&self) {}
     fn set_locale(&self, _locale: &str) {}
     fn apply_display_zoom(&self, _zoom_percent: u16) {}
+    fn pick_directory(
+        &self,
+        _initial_dir: Option<PathBuf>,
+        _title: Option<String>,
+        guard: crate::directory_picker::PickerGuard,
+    ) -> oneshot::Receiver<Result<Option<PathBuf>, String>> {
+        drop(guard);
+        let (tx, rx) = oneshot::channel();
+        let _ = tx.send(Err("Directory picker is not available in this host".to_string()));
+        rx
+    }
 }
+
+pub type DirectoryPickerHook = Box<
+    dyn FnMut(
+            Option<PathBuf>,
+            Option<String>,
+            crate::directory_picker::PickerGuard,
+        ) -> oneshot::Receiver<Result<Option<PathBuf>, String>>
+        + Send,
+>;
 
 #[derive(Default)]
 pub struct NoopUiBridge {
@@ -39,6 +61,7 @@ pub struct NoopUiBridge {
     pub pending_route: Mutex<Option<String>>,
     pub display_zoom_percent: Mutex<Option<u16>>,
     pub locale: Mutex<Option<String>>,
+    pub directory_picker_hook: Mutex<Option<DirectoryPickerHook>>,
 }
 
 impl NoopUiBridge {
@@ -122,5 +145,20 @@ impl DesktopUiBridge for NoopUiBridge {
 
     fn close_image_viewer_window(&self) {
         *self.closed_image_viewers.lock().unwrap() += 1;
+    }
+
+    fn pick_directory(
+        &self,
+        initial_dir: Option<PathBuf>,
+        title: Option<String>,
+        guard: crate::directory_picker::PickerGuard,
+    ) -> oneshot::Receiver<Result<Option<PathBuf>, String>> {
+        if let Some(hook) = self.directory_picker_hook.lock().unwrap().as_mut() {
+            return hook(initial_dir, title, guard);
+        }
+        drop(guard);
+        let (tx, rx) = oneshot::channel();
+        let _ = tx.send(Err("Directory picker hook not configured".to_string()));
+        rx
     }
 }

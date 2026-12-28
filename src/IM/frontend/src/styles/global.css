@@ -669,6 +669,47 @@ body {
   cursor: pointer;
 }
 
+.im-workspace-path-row {
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+}
+
+.im-workspace-path-row .im-input {
+  flex: 1;
+  min-width: 0;
+}
+
+.im-workspace-browse-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  white-space: nowrap;
+  padding-inline: 12px;
+  border-radius: 10px;
+}
+
+.im-workspace-picked-notice {
+  padding: 10px 12px;
+  border: 1px solid #d9d2f4;
+  border-radius: 9px;
+  background: #f8f6ff;
+  color: var(--im-text-muted);
+}
+
+.im-workspace-picked-notice p {
+  margin: 0;
+  font-size: 0.75rem;
+  line-height: 1.5;
+}
+
+.im-workspace-picker-fallback {
+  margin: 4px 0 0;
+  font-size: 0.75rem;
+  color: #825800;
+}
+
 .im-workspace-existing-notice {
   display: grid;
   gap: 10px;

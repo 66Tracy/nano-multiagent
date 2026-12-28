@@ -49,6 +49,7 @@ import { useAuthStore } from "../features/auth/auth-store";
 import { readHttpError } from "../features/auth/http-error";
 
 export type DesktopHostContextResponse = DesktopReply<'context'>;
+export type DesktopPickDirectoryReply = DesktopReply<'workspacePickDirectory'>;
 export type DesktopConnectResponse = DesktopReply<'localConnect'>;
 export type DesktopTrajectoryPrepareResponse = DesktopReply<'trajectoryPrepare'>;
 export type DesktopWorkPrepareResponse = DesktopReply<'workPrepare'>;
@@ -463,6 +464,20 @@ export function openDesktopWorkspacePath(input: {
   action: "open" | "reveal";
 }) {
   return authedDesktopJson(desktopRequest('workspaceOpen', input));
+}
+
+/** Open the OS-native directory picker on the local Desktop host for selecting an Agent workspace. */
+export async function pickDesktopDirectory(input?: {
+  initial_path?: string | null;
+  title?: string | null;
+}): Promise<DesktopPickDirectoryReply> {
+  return systemAction((context_epoch) =>
+    desktopRequest("workspacePickDirectory", {
+      context_epoch,
+      ...(input?.initial_path ? { initial_path: input.initial_path } : {}),
+      ...(input?.title ? { title: input.title } : {}),
+    }),
+  );
 }
 
 /** Read metadata (and optional sandboxed HTML preview URL) for an authorized local workspace file. */

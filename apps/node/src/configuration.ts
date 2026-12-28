@@ -436,6 +436,7 @@ export class NodeConfiguration {
     candidate: CanonicalAgentConfiguration,
     creating: boolean,
     workerCatalog?: readonly WorkerRuntimeCatalogItem[],
+    options?: { confirmExistingWorkspace?: boolean },
   ): Promise<CanonicalAgentConfiguration> {
     if (!candidate.agent_id || !/^[a-zA-Z0-9_.-]+$/.test(candidate.agent_id)) throw new Error('Invalid Agent identity');
     if (!['single_thread', 'global'].includes(candidate.work_mode)) throw new Error('Invalid work mode');
@@ -572,11 +573,30 @@ export class NodeConfiguration {
     const candidateMode = candidate.work_mode === 'global' ? 'global' : 'single_thread';
     const invalid = validateCapabilities(candidate, {features: definitionsForRole(Boolean(candidate.personal_agent), undefined, candidateMode, mainRuntime).filter(feature => feature.key !== 'dreaming' || !legacy)});
     if (invalid.length) throw Object.assign(new Error('Invalid capability dependencies'), {error_code: 'invalid_capability_dependencies', blocks: invalid});
+    const explicitWorkspace = Boolean(candidate.workspace_root?.trim());
     const resolved = { ...candidate, workspace_root: resolve(workspace) };
     this.runtime(resolved);
     // Runtime preparation mounts this directory before the configuration is committed.
     await this.serialize(async()=>{
       const path = resolved.workspace_root;
+      if (creating && explicitWorkspace && options?.confirmExistingWorkspace !== undefined) {
+        const existingStat = await lstat(path).catch((err: NodeJS.ErrnoException) =>
+          err.code === 'ENOENT' ? null : Promise.reject(err),
+        );
+        if (existingStat) {
+          const existingReal = await realpath(path);
+          if (!(await lstat(existingReal)).isDirectory()) {
+            throw Object.assign(new Error('Workspace target exists but is not a directory.'), {
+              error_code: 'workspace_target_not_directory',
+            });
+          }
+          if (options.confirmExistingWorkspace !== true) {
+            throw Object.assign(new Error('Workspace target requires confirmation.'), {
+              error_code: 'workspace_confirmation_required',
+            });
+          }
+        }
+      }
       await mkdir(dirname(path),{recursive:true});
       const created = await mkdir(path).then(()=>true,error=>{
         if (error.code!=='EEXIST') throw error;

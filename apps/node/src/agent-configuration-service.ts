@@ -244,10 +244,13 @@ export function createAgentConfiguration(options: AgentConfigurationOptions) {
         `${JSON.stringify({ component: 'configuration_operations', event: 'operation_conflict', node_id: config.node.node_id, agent_id: diagnostic.agent_id, operation_id: diagnostic.operation_id, differing_fields: diagnostic.differing_fields })}\n`,
       );
     },
-    resolve: async (candidate, creating) => {
+    resolve: async (candidate, creating, intent) => {
       if (deletionLedger.read(candidate.agent_id)) throw new Error('Agent deletion requested');
       const workerCatalog = await workerModelCatalog.snapshot().catch(() => undefined);
-      return configuration.resolve(candidate, creating, workerCatalog);
+      const confirmExistingWorkspace = creating
+        ? (intent?.agent as { confirm_existing_workspace?: boolean } | undefined)?.confirm_existing_workspace === true
+        : undefined;
+      return configuration.resolve(candidate, creating, workerCatalog, { confirmExistingWorkspace });
     },
     verify: async (candidate, intent) => {
       if (candidate.work_mode !== 'global') return;

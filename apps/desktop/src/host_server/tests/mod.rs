@@ -29,6 +29,7 @@ mod bundle_switch;
 mod client_deadlines;
 mod cold_start;
 mod deep_links;
+mod directory_picker;
 mod history;
 mod http_contract;
 mod im_fixture;
