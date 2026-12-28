@@ -132,23 +132,18 @@ describe('consumer settings shell consistency & zero native disclosures (feat-12
 
     expect(await screen.findByRole('heading', { level: 1, name: '团队与成员' })).toBeInTheDocument();
     const nameInput = await screen.findByLabelText('团队名称');
-    const saveBtn = screen.getByRole('button', { name: '保存' });
+    const saveBtn = screen.getByRole('button', { name: '保存设置' });
+    expect(saveBtn).toBeEnabled();
 
-    // Untouched team name does not highlight Save or allow redundant submits.
-    expect(saveBtn).toBeDisabled();
-    expect(saveBtn).not.toHaveClass('im-btn-primary');
-
-    // Public application switch is immediately visible and operable without clicking a <details> summary.
-    const applySwitch = screen.getByRole('checkbox', { name: '允许公开申请' });
-    expect(applySwitch).toBeVisible();
+    // Join policy radios from feat-1221 are immediately visible without clicking a <details> summary.
+    const approvalRadio = screen.getByRole('radio', { name: /公开申请（需审批）/ });
+    expect(approvalRadio).toBeVisible();
     expect(container.querySelectorAll('details')).toHaveLength(0);
 
     await user.clear(nameInput);
     await user.type(nameInput, 'Crewden Studio');
-    expect(saveBtn).toBeEnabled();
-    expect(saveBtn).toHaveClass('im-btn-primary');
-
-    await user.click(applySwitch);
+    await user.click(approvalRadio);
+    await user.click(saveBtn);
     await waitFor(() => expect(teamSettings.public_application_enabled).toBe(true));
   });
 });

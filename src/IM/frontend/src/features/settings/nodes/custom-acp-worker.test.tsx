@@ -615,6 +615,7 @@ describe("Custom ACP worker UI (2-stage Create, Single-page Edit + Rich Dropdown
         onSubmit={step2Submit}
       />,
     );
+    await user.click(screen.getByTestId("acp-preset-card-custom"));
     await user.type(screen.getByLabelText("显示名称"), "Step2 ACP");
     await user.type(screen.getByLabelText("可执行命令"), "step2-acp");
     await user.click(screen.getByTestId("acp-probe-connect-btn"));
