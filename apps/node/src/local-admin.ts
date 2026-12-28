@@ -19,6 +19,7 @@ import {
   type DesktopWorkerProbeItem,
 } from '@nano/product-contracts/desktop-local';
 import {
+  normalizeCustomAcpWorkerUpsert,
   normalizeNodeWorkerRuntimes,
   type CustomAcpWorkerProbeInput,
   type CustomAcpWorkerProbeResult,
@@ -37,7 +38,12 @@ import {
   inspectDailyBrowserStatus,
   type BrowserPairingDeps,
 } from './browser-pairing.js';
-import { NodeConfiguration, type NodeConfigurationFile, type StoredAcpWorkerConfig } from './configuration.js';
+import {
+  acpWorkerConfigFingerprint,
+  NodeConfiguration,
+  type NodeConfigurationFile,
+  type StoredAcpWorkerConfig,
+} from './configuration.js';
 import { bindDevice } from './device-binding.js';
 import {
   applyGatewayEnvironment,
@@ -56,8 +62,10 @@ import { buildServicePath, buildWorkerProbeEnv, configuredWorkerPath, splitServi
 import { windowsHost } from './windows-platform.js';
 import {
   buildWorkerRuntimeCatalog,
+  computeCandidateAcpFingerprint,
   probeAcpWorkerDraft,
   readWorkerModelsCache,
+  shouldSkipAcpSaveProbe,
   WorkerModelCatalogManager,
   type WorkerModelProberDeps,
 } from './worker-models.js';
@@ -520,7 +528,8 @@ function mapAcpBridgeErrorStatus(code: string): number {
   if (
     code === 'invalid_acp_worker' ||
     code === 'invalid_worker_runtimes' ||
-    code === 'invalid_node_runtime_settings'
+    code === 'invalid_node_runtime_settings' ||
+    code === 'acp_worker_probe_failed'
   ) {
     return 422;
   }
@@ -944,9 +953,66 @@ export async function upsertLocalNodeAcpWorker(input: {
       '本机节点守护进程桥接暂不可达，为避免配置与运行态不一致未写入磁盘，请检查节点状态后重试',
     );
   }
+  let normalized: ReturnType<typeof normalizeCustomAcpWorkerUpsert>;
+  try {
+    normalized = normalizeCustomAcpWorkerUpsert(input.runtimeId, input.input);
+  } catch (error) {
+    throw new LocalAdminHttpError(
+      422,
+      'invalid_acp_worker',
+      error instanceof Error ? error.message : 'Invalid custom ACP worker configuration',
+    );
+  }
+  const id = normalized.runtimeId;
+  const body = normalized.input;
+  const existing = config.configuredAcpWorkers().find(item => item.id === id);
+  const currentlyEnabled = config.enabledWorkerRuntimes().includes(id);
+  const isDraft = Boolean(body.skip_probe);
+  const metadataOnly = !isDraft && shouldSkipAcpSaveProbe(existing, currentlyEnabled, body);
+
+  let verifiedProbe: CustomAcpWorkerProbeResult | undefined;
+  let probedFingerprint: string | undefined;
+  if (!isDraft && !metadataOnly) {
+    const existingLaunches = await config.resolveAcpWorkerLaunchConfigs();
+    probedFingerprint = computeCandidateAcpFingerprint(id, body, existingLaunches);
+    let probe: CustomAcpWorkerProbeResult;
+    try {
+      probe = await probeAcpWorkerDraft({
+        input: {
+          runtime_id: id,
+          command: body.command,
+          args: body.args,
+          mode: body.mode ?? null,
+          ...(body.env_updates && body.env_updates.length > 0 ? { env_updates: body.env_updates } : {}),
+        },
+        existingLaunches,
+        workerPath,
+        baseEnv: buildWorkerProbeEnv(environment),
+        timeoutMs: input.proberDeps?.timeoutMs,
+        signal: input.proberDeps?.signal,
+        now: input.proberDeps?.now,
+        probeCustomAcp: input.proberDeps?.probeCustomAcp,
+      });
+    } catch (error) {
+      const code =
+        error && typeof error === 'object' && 'error_code' in error && typeof (error as { error_code?: unknown }).error_code === 'string'
+          ? (error as { error_code: string }).error_code
+          : 'acp_worker_probe_failed';
+      throw new LocalAdminHttpError(
+        mapAcpBridgeErrorStatus(code),
+        code,
+        error instanceof Error ? error.message : String(error),
+      );
+    }
+    if (!probe.available) {
+      throw new LocalAdminHttpError(422, 'acp_worker_probe_failed', probe.detail || 'ACP v1 探测失败');
+    }
+    verifiedProbe = probe;
+  }
+
   let applied: Awaited<ReturnType<NodeConfiguration['upsertAcpWorker']>>;
   try {
-    applied = await config.upsertAcpWorker(input.runtimeId, input.input);
+    applied = await config.upsertAcpWorker(id, body);
   } catch (error) {
     const code =
       error && typeof error === 'object' && 'error_code' in error && typeof (error as { error_code?: unknown }).error_code === 'string'
@@ -961,12 +1027,16 @@ export async function upsertLocalNodeAcpWorker(input: {
     () => buildWorkerProbeEnv(environment),
     { ...input.proberDeps, resolveAcpLaunches: () => config.resolveAcpWorkerLaunchConfigs() },
   );
-  const catalog = input.input.skip_probe
+  const catalog = isDraft
     ? await manager.recordDraftProbe(applied.runtimeId, applied.launchConfig, {
-        outcome: input.input.draft_probe_outcome,
-        detail: input.input.draft_probe_detail,
+        outcome: body.draft_probe_outcome,
+        detail: body.draft_probe_detail,
       })
-    : await manager.refresh(undefined, [applied.runtimeId]);
+    : metadataOnly
+      ? await manager.syncAfterMetadataEdit()
+      : verifiedProbe && acpWorkerConfigFingerprint(applied.launchConfig) === probedFingerprint
+        ? await manager.recordVerifiedProbe(applied.runtimeId, applied.launchConfig, verifiedProbe)
+        : await manager.refresh(undefined, [applied.runtimeId]);
   const catalogItem = catalog.find(item => item.runtime === applied.runtimeId);
   if (!catalogItem) {
     throw new LocalAdminHttpError(500, 'acp_worker_upsert_failed', 'Saved custom ACP worker missing from catalog');

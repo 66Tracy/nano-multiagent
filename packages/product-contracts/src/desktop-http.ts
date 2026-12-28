@@ -183,12 +183,13 @@ const workspaceItem = z.object({
 export const desktopWorkspacesSnapshot = z.object({
   active_storage_key: z.string(),
   items: z.array(workspaceItem),
+  notice: z.string().nullable().optional(),
 });
 export type DesktopWorkspaceItem = z.output<typeof workspaceItem>;
 export type DesktopWorkspacesSnapshot = z.output<typeof desktopWorkspacesSnapshot>;
 export type DesktopManageWorkspaceInput =
   | {action: 'update'; storage_key: string; keep_alive_in_background?: boolean}
-  | {action: 'remove'; storage_key: string};
+  | {action: 'remove'; storage_key: string; force?: boolean};
 const cloneSoloAgentResult = z.object({
   ok: z.literal(true),
   agent_id: z.string(),

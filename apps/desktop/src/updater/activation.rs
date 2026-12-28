@@ -186,7 +186,9 @@ pub fn finish_ui_boot(state: &Arc<HostSharedState>, storage_key: &str, sha: &str
                     return;
                 }
                 let _pause = SoloUpdatePauseGuard::new(&state_rb);
-                crate::host_server::stop_solo_node_only(&state_rb).await;
+                crate::host_server::stop_solo_node_only(&state_rb)
+                    .await
+                    .log_if_not_stopped(&state_rb.paths, "solo_update_rollback", crate::config::SOLO_STORAGE_KEY);
                 crate::local_im::stop_active_solo_im(&state_rb).await;
                 if let Ok(prev_bundle) = resolve_active_ui_bundle(
                     &state_rb.paths,

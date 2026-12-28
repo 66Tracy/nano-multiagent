@@ -2,10 +2,11 @@ use super::identity::local_node_caller;
 use super::node_admin::local_admin_task;
 use super::*;
 
+#[must_use]
 pub(crate) async fn stop_managed_node_for_storage_key_async(
     state: &HostSharedState,
     storage_key: &str,
-) {
+) -> StopManagedNodeOutcome {
     let owner_hint = state
         .sessions
         .read()
@@ -22,7 +23,7 @@ pub(crate) async fn stop_managed_node_for_storage_key_async(
     let dev = state.dev_repo_root.clone();
     let lock = state.node_lifecycle_lock(storage_key);
     let key = storage_key.to_string();
-    let _ = tokio::task::spawn_blocking(move || {
+    match tokio::task::spawn_blocking(move || {
         stop_managed_node_for_storage_key(
             &paths,
             dev.as_deref(),
@@ -30,13 +31,22 @@ pub(crate) async fn stop_managed_node_for_storage_key_async(
             &key,
             Some(&runtime_origin_hint),
             owner_hint.as_deref(),
-        );
+        )
     })
-    .await;
+    .await
+    {
+        Ok(outcome) => outcome,
+        Err(err) => StopManagedNodeOutcome::Failed {
+            status: 500,
+            code: "node_stop_failed".to_string(),
+            message: format!("Failed joining local-admin stop task: {err}"),
+        },
+    }
 }
 
-pub(crate) async fn stop_solo_node_only(state: &HostSharedState) {
-    stop_managed_node_for_storage_key_async(state, SOLO_STORAGE_KEY).await;
+#[must_use]
+pub(crate) async fn stop_solo_node_only(state: &HostSharedState) -> StopManagedNodeOutcome {
+    stop_managed_node_for_storage_key_async(state, SOLO_STORAGE_KEY).await
 }
 
 /// Re-verify under `node_lifecycle_lock` whether `storage_key` is still eligible for supervision/startup.

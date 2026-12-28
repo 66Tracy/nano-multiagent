@@ -894,8 +894,22 @@ export async function manageGateway(
         (await processBirth(state.pid)) === state.process_start
       )
         await delay(poll * 1000);
-      if ((await processBirth(state.pid)) === state.process_start)
-        process.kill(state.pid, "SIGKILL");
+      if ((await processBirth(state.pid)) === state.process_start) {
+        const { terminateRuntimeTree } = await import("@nano/cli-runtime");
+        try {
+          await terminateRuntimeTree(state.pid);
+        } catch {
+          // Fall through to single-process SIGKILL so non-PGID-leader gateways never stay SIGSTOPped.
+        } finally {
+          if ((await processBirth(state.pid)) === state.process_start) {
+            try {
+              process.kill(state.pid, "SIGKILL");
+            } catch {
+              // Process already exited.
+            }
+          }
+        }
+      }
       for (
         let i = 0;
         i < 50 && (await processBirth(state.pid)) === state.process_start;

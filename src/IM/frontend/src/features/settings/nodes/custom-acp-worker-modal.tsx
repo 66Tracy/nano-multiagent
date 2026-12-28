@@ -55,6 +55,7 @@ export interface CustomAcpWorkerModalProps {
   existingIds: readonly string[];
   submitting: boolean;
   errorMessage: string | null;
+  onClearError?: () => void;
   onClose: () => void;
   onProbe?: (
     payload: CustomAcpWorkerProbeInput,
@@ -73,6 +74,7 @@ export function CustomAcpWorkerModal({
   existingIds,
   submitting,
   errorMessage,
+  onClearError,
   onClose,
   onProbe,
   onSubmit,
@@ -242,12 +244,18 @@ export function CustomAcpWorkerModal({
   );
   const looksLikeCliFlag = trimmedMode.startsWith("-");
 
+  function clearErrors() {
+    setLocalError(null);
+    setSaveFailureDetail(null);
+    onClearError?.();
+  }
+
   function handleDisplayNameChange(next: string) {
     setDisplayName(next);
     if (!isEdit && !slugTouched) {
       setSlug(slugifyDisplayName(next));
     }
-    setLocalError(null);
+    clearErrors();
   }
 
   function handleAddNewEnvRow() {
@@ -255,7 +263,7 @@ export function CustomAcpWorkerModal({
       ...prev,
       { id: `env-${Date.now()}-${prev.length}`, key: "", value: "" },
     ]);
-    setLocalError(null);
+    clearErrors();
   }
 
   function collectValidatedConnectionFields(): {
@@ -340,8 +348,7 @@ export function CustomAcpWorkerModal({
   }
 
   async function runProbe(options: { advanceToStep2: boolean }) {
-    setLocalError(null);
-    setSaveFailureDetail(null);
+    clearErrors();
     const validated = collectValidatedConnectionFields();
     if (!validated) return;
     if (!onProbe) {
@@ -393,12 +400,24 @@ export function CustomAcpWorkerModal({
   }
 
   async function submitPayload(opts?: { skipProbe?: boolean; draftOutcome?: AcpDraftProbeOutcome; draftDetail?: string }) {
-    setLocalError(null);
-    setSaveFailureDetail(null);
+    clearErrors();
     const validated = collectValidatedConnectionFields();
     if (!validated) return;
 
     const isSkipProbe = Boolean(opts?.skipProbe);
+    const initialDisplayName = editingItem
+      ? editingItem.display_name ?? (editingItem.runtime.startsWith("acp:") ? editingItem.runtime.slice(4) : editingItem.runtime)
+      : "";
+    const isDisplayNameOnlyEdit = Boolean(
+      isEdit &&
+        editingItem?.acp &&
+        validated.displayName !== initialDisplayName &&
+        validated.command === editingItem.acp.command &&
+        validated.args.length === (editingItem.acp.args?.length ?? 0) &&
+        validated.args.every((arg, index) => arg === editingItem.acp!.args[index]) &&
+        (trimmedMode || null) === (editingItem.acp.mode ?? null) &&
+        validated.envUpdates.length === 0,
+    );
     const payload: CustomAcpWorkerUpsertInput = {
       display_name: validated.displayName,
       command: validated.command,
@@ -419,7 +438,7 @@ export function CustomAcpWorkerModal({
 
     try {
       const catalogItem = await onSubmit(validated.runtimeId, payload);
-      if (!catalogItem || catalogItem.available === true || isSkipProbe) {
+      if (!catalogItem || catalogItem.available === true || isSkipProbe || isDisplayNameOnlyEdit) {
         cancelInFlightProbe();
         onClose();
         return;
@@ -433,7 +452,7 @@ export function CustomAcpWorkerModal({
       }
       setSaveFailureDetail(
         catalogItem.detail ||
-          text("引擎配置已保存，但实时探测未通过，请修正后重试。", "Saved, but live verification did not pass. Please adjust and retry."),
+          text("实时探测未通过，请修正后重试。", "Live verification did not pass. Please adjust and retry."),
       );
     } catch {
       // Parent passes errorMessage prop so draft stays intact.
@@ -472,27 +491,32 @@ export function CustomAcpWorkerModal({
         busy={busy}
         text={text}
         onAddNewEnvRow={handleAddNewEnvRow}
-        onExistingValueChange={(idx, value) =>
+        onExistingValueChange={(idx, value) => {
           setExistingEnvRows((prev) =>
             prev.map((item, i) => (i === idx ? { ...item, overwriteValue: value } : item)),
-          )
-        }
-        onToggleExistingDelete={(idx) =>
+          );
+          clearErrors();
+        }}
+        onToggleExistingDelete={(idx) => {
           setExistingEnvRows((prev) =>
             prev.map((item, i) =>
               i === idx ? { ...item, markedDelete: !item.markedDelete, overwriteValue: "" } : item,
             ),
-          )
-        }
+          );
+          clearErrors();
+        }}
         onNewKeyChange={(idx, key) => {
           setNewEnvRows((prev) => prev.map((item, i) => (i === idx ? { ...item, key } : item)));
-          setLocalError(null);
+          clearErrors();
         }}
         onNewValueChange={(idx, value) => {
           setNewEnvRows((prev) => prev.map((item, i) => (i === idx ? { ...item, value } : item)));
-          setLocalError(null);
+          clearErrors();
         }}
-        onRemoveNewRow={(idx) => setNewEnvRows((prev) => prev.filter((_, i) => i !== idx))}
+        onRemoveNewRow={(idx) => {
+          setNewEnvRows((prev) => prev.filter((_, i) => i !== idx));
+          clearErrors();
+        }}
       />
     );
   }
@@ -515,15 +539,15 @@ export function CustomAcpWorkerModal({
           onSlugChange={(value) => {
             setSlugTouched(true);
             setSlug(value);
-            setLocalError(null);
+            clearErrors();
           }}
           onCommandChange={(value) => {
             setCommand(value);
-            setLocalError(null);
+            clearErrors();
           }}
           onArgsChange={(value) => {
             setArgsText(value);
-            setLocalError(null);
+            clearErrors();
           }}
         />
         {renderEnvSection()}
@@ -545,10 +569,13 @@ export function CustomAcpWorkerModal({
         looksLikeCliFlag={looksLikeCliFlag}
         busy={busy}
         text={text}
-        onSelectMode={(value) => setMode(value)}
+        onSelectMode={(value) => {
+          setMode(value);
+          clearErrors();
+        }}
         onManualModeChange={(value) => {
           setMode(value);
-          setLocalError(null);
+          clearErrors();
         }}
       />
     );
@@ -572,11 +599,11 @@ export function CustomAcpWorkerModal({
         onPickMode={(value) => {
           setMode(value);
           setModeMenuOpen(false);
-          setSaveFailureDetail(null);
+          clearErrors();
         }}
         onManualModeChange={(value) => {
           setMode(value);
-          setLocalError(null);
+          clearErrors();
         }}
       />
     );
@@ -594,11 +621,11 @@ export function CustomAcpWorkerModal({
           onDisplayNameChange={handleDisplayNameChange}
           onCommandChange={(value) => {
             setCommand(value);
-            setLocalError(null);
+            clearErrors();
           }}
           onArgsChange={(value) => {
             setArgsText(value);
-            setLocalError(null);
+            clearErrors();
           }}
         />
         {renderEditModeField()}
@@ -683,6 +710,7 @@ export function CustomAcpWorkerModal({
               probeFailed={probeFailed}
               probeResult={probeResult}
               canSaveDraftWithoutProbe={canSaveDraftWithoutProbe}
+              canSaveDraftOnError={!isEdit && createStep === 2 && Boolean(topErrorText)}
               topErrorText={topErrorText}
               isEdit={isEdit}
               launchDirty={launchDirty}
@@ -709,7 +737,7 @@ export function CustomAcpWorkerModal({
                   disabled={busy}
                   onClick={() => {
                     setCreateStep(1);
-                    setSaveFailureDetail(null);
+                    clearErrors();
                   }}
                 >
                   {text("← 上一步修改连接", "← Back to connection")}

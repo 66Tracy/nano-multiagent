@@ -20,6 +20,7 @@ use crate::local_node::{
     open_external_url, open_or_reveal_workspace_path, reconcile_ready_seed_bundle,
     reconcile_webview_ui_cache, resolve_active_bundle, resolve_active_ui_bundle,
     run_local_admin_sync, seed_error_guidance, stop_managed_node_for_storage_key,
+    StopManagedNodeOutcome,
     sync_seed_desktop_defaults, ActiveBundlePaths, LocalAdminResult,
 };
 use crate::network_proxy;
@@ -597,6 +598,10 @@ async fn checked_json_response(response: Response, valid: fn(&Value) -> bool) ->
 
 fn json_error(status: StatusCode, detail: impl Into<String>) -> Response {
     (status, Json(json!({ "detail": detail.into() }))).into_response()
+}
+
+fn json_error_code(status: StatusCode, code: &str, detail: impl Into<String>) -> Response {
+    (status, Json(json!({ "code": code, "detail": detail.into() }))).into_response()
 }
 
 fn urlencoding_segment(raw: &str) -> String {
