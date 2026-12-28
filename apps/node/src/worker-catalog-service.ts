@@ -82,7 +82,17 @@ interface WorkerOptions {
   trackAdmission<T>(action: () => Promise<T>): Promise<T>;
   isAgentDisabled?: (agentId: string) => boolean;
   reportError(error: unknown): void;
+  /** Optional per-partition timeout (ms) for runtime settings push RPCs (default 5_000). */
+  partitionRpcTimeoutMs?: number;
+  /** Optional bounded wait (ms) before returning from `applyNodeRuntimeSettings` while slow partitions finish asynchronously (default 1_500). */
+  propagationWaitMs?: number;
+  /** Optional retry delay (ms) after a failed/timed-out partition settings RPC (default 1_500). */
+  partitionRetryDelayMs?: number;
 }
+
+const DEFAULT_PARTITION_SETTINGS_RPC_TIMEOUT_MS = 5_000;
+const DEFAULT_HOT_APPLY_PROPAGATION_WAIT_MS = 1_500;
+const DEFAULT_PARTITION_RETRY_DELAY_MS = 1_500;
 
 /** Share live settings mutations, probes and invalidation between IPC and IM. */
 export function installWorkerCatalog(options: WorkerOptions) {
@@ -97,11 +107,16 @@ export function installWorkerCatalog(options: WorkerOptions) {
     nodeRedaction,
     reportError,
   } = options;
+  const partitionRpcTimeoutMs = options.partitionRpcTimeoutMs ?? DEFAULT_PARTITION_SETTINGS_RPC_TIMEOUT_MS;
+  const propagationWaitMs = options.propagationWaitMs ?? DEFAULT_HOT_APPLY_PROPAGATION_WAIT_MS;
+  const partitionRetryDelayMs = options.partitionRetryDelayMs ?? DEFAULT_PARTITION_RETRY_DELAY_MS;
   const config = configuration.value;
   const workerModelCatalog = catalogState.manager;
   let catalogRevision = 0;
+  let approvalRevision = 0;
   const partitionSyncedRevision = new Map<string, number>();
   const partitionRetryTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  const partitionApprovalRetryTimers = new Map<string, ReturnType<typeof setTimeout>>();
   const acpRuntimeQueues = new Map<string, Promise<unknown>>();
   // Serialize upsert/delete per custom ACP runtime so a 30s live probe cannot race with concurrent edits or deletion.
   function serializeAcpRuntime<T>(runtimeId: string, action: () => Promise<T>): Promise<T> {
@@ -132,11 +147,93 @@ export function installWorkerCatalog(options: WorkerOptions) {
 
   function markPartitionWorkerCatalogStale(partitionKey: string) {
     clearPartitionRetry(partitionKey);
+    clearPartitionApprovalRetry(partitionKey);
     partitionSyncedRevision.delete(partitionKey);
   }
 
   function currentCatalogRevision(): number {
     return catalogRevision;
+  }
+
+  function clearPartitionApprovalRetry(partitionKey: string) {
+    const existing = partitionApprovalRetryTimers.get(partitionKey);
+    if (existing) {
+      clearTimeout(existing);
+      partitionApprovalRetryTimers.delete(partitionKey);
+    }
+  }
+
+  async function withPartitionTimeout(
+    partitionKey: string,
+    methodLabel: string,
+    call: Promise<unknown>,
+  ): Promise<void> {
+    // Prevent late rejections after a timeout wins Promise.race from becoming unhandled.
+    void call.then(
+      () => undefined,
+      () => undefined,
+    );
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await Promise.race([
+        call,
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => {
+            reject(new Error(`Partition ${partitionKey} ${methodLabel} timed out after ${partitionRpcTimeoutMs}ms`));
+          }, partitionRpcTimeoutMs);
+          timer.unref();
+        }),
+      ]);
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+
+  async function awaitBounded(promise: Promise<unknown>, maxWaitMs: number): Promise<void> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await Promise.race([
+        promise.then(
+          () => undefined,
+          () => undefined,
+        ),
+        new Promise<void>((resolve) => {
+          timer = setTimeout(resolve, maxWaitMs);
+          timer.unref();
+        }),
+      ]);
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+
+  async function pushApprovalReviewerToPartition(
+    partitionKey: string,
+    revision: number,
+    reviewer: { provider: string; model: string } | null,
+    attempt = 0,
+  ): Promise<void> {
+    if (approvalRevision !== revision) return;
+    clearPartitionApprovalRetry(partitionKey);
+    const partition = runtime.partitions.get(partitionKey);
+    if (!partition || !partition.runtime.available) return;
+    try {
+      await withPartitionTimeout(
+        partitionKey,
+        'runtime.approval.reviewer.updated',
+        partition.runtime.request('runtime.approval.reviewer.updated', { reviewer }),
+      );
+    } catch (error) {
+      reportError(error);
+      if (attempt < 1 && approvalRevision === revision && !partitionApprovalRetryTimers.has(partitionKey)) {
+        const timer = setTimeout(() => {
+          partitionApprovalRetryTimers.delete(partitionKey);
+          void pushApprovalReviewerToPartition(partitionKey, revision, reviewer, attempt + 1).catch(reportError);
+        }, partitionRetryDelayMs);
+        timer.unref();
+        partitionApprovalRetryTimers.set(partitionKey, timer);
+      }
+    }
   }
 
   async function pushCatalogToPartition(
@@ -153,7 +250,11 @@ export function installWorkerCatalog(options: WorkerOptions) {
     const partition = runtime.partitions.get(partitionKey);
     if (!partition || !partition.runtime.available) return;
     try {
-      await partition.runtime.request('runtime.workers.catalog.updated', payload);
+      await withPartitionTimeout(
+        partitionKey,
+        'runtime.workers.catalog.updated',
+        partition.runtime.request('runtime.workers.catalog.updated', payload),
+      );
       const prev = partitionSyncedRevision.get(partitionKey) ?? 0;
       if (revision > prev) partitionSyncedRevision.set(partitionKey, revision);
       clearPartitionRetry(partitionKey);
@@ -163,7 +264,7 @@ export function installWorkerCatalog(options: WorkerOptions) {
         const timer = setTimeout(() => {
           partitionRetryTimers.delete(partitionKey);
           void syncPartitionWorkerCatalog(partitionKey, undefined, attempt + 1).catch(reportError);
-        }, 1_500);
+        }, partitionRetryDelayMs);
         timer.unref();
         partitionRetryTimers.set(partitionKey, timer);
       }
@@ -254,12 +355,12 @@ export function installWorkerCatalog(options: WorkerOptions) {
   async function refreshWorkerCatalogAndBroadcast(
     notifyMode: 'always' | 'if-changed' | 'never' = 'never',
     previousCatalog?: Awaited<ReturnType<typeof workerModelCatalog.snapshot>>,
-    options?: { forceAuth?: boolean },
+    options?: { forceAuth?: boolean; workerRuntimes?: WorkerRuntime[] },
   ) {
     const beforeFingerprint =
       notifyMode === 'if-changed' && previousCatalog ? workerCatalogChangeFingerprint(previousCatalog) : null;
     const catalog = await workerModelCatalog.refresh(undefined, undefined, options);
-    await fanOutWorkerCatalog(catalog);
+    await fanOutWorkerCatalog(catalog, options?.workerRuntimes);
     if (
       notifyMode === 'always' ||
       (notifyMode === 'if-changed' && beforeFingerprint !== workerCatalogChangeFingerprint(catalog))
@@ -276,12 +377,15 @@ export function installWorkerCatalog(options: WorkerOptions) {
     }
     const cliPartition = runtime.partitions.get('cli-main');
     if (cliPartition?.runtime.available) {
-      await cliPartition.runtime
-        .request('runtime.guardrail.updated', { enabled: guardrail.enabled })
-        .catch(reportError);
+      await withPartitionTimeout(
+        'cli-main',
+        'runtime.guardrail.updated',
+        cliPartition.runtime.request('runtime.guardrail.updated', { enabled: guardrail.enabled }),
+      ).catch(reportError);
     }
     if (!guardrail.enabled) {
-      await options.reclaimDormantOrdinary?.().catch(reportError);
+      // Process teardown of a dormant DSH partition can take seconds on Windows; never block hot-apply IPC.
+      void options.reclaimDormantOrdinary?.().catch(reportError);
     } else if (
       runtime.isDormant('ordinary') &&
       [...projectedAgents()].some((a) => a.mainRuntime && a.mainRuntime !== 'dsh' && Boolean(a.personal))
@@ -312,32 +416,48 @@ export function installWorkerCatalog(options: WorkerOptions) {
         }
         agentCfg.guardrailEnabled = agentCfg.mainRuntime && agentCfg.mainRuntime !== 'dsh' ? guardrail.enabled : true;
       }
-      const catalog = await workerModelCatalog.snapshot();
-      await fanOutWorkerCatalog(catalog, applied.workerRuntimesChanged ? applied.workerRuntimes : undefined);
+      // Never block hot-apply on cold executable discovery or slow CLI auth probes.
+      const probesWarm = workerModelCatalog.hasCachedProbes();
+      const catalog = await workerModelCatalog.immediateSnapshot();
+      const propagationTasks: Promise<unknown>[] = [];
+      if (applied.workerRuntimesChanged && probesWarm) {
+        propagationTasks.push(fanOutWorkerCatalog(catalog, applied.workerRuntimes).catch(reportError));
+      }
       if (applied.approvalModelChanged) {
-        await Promise.all(
-          [...runtime.partitions.values()].map((partition) =>
-            partition.runtime.available
-              ? partition.runtime
-                  .request('runtime.approval.reviewer.updated', {
-                    reviewer: applied.approvalReviewer,
-                  })
-                  .catch(reportError)
-              : Promise.resolve(),
-          ),
+        const revision = ++approvalRevision;
+        propagationTasks.push(
+          Promise.all(
+            [...runtime.partitions.values()].map((partition) =>
+              partition.runtime.available
+                ? pushApprovalReviewerToPartition(partition.key, revision, applied.approvalReviewer)
+                : Promise.resolve(),
+            ),
+          ).catch(reportError),
         );
-        await syncGuardrailRuntimeState();
+        propagationTasks.push(syncGuardrailRuntimeState().catch(reportError));
+      }
+      if (propagationTasks.length > 0) {
+        await awaitBounded(Promise.allSettled(propagationTasks), propagationWaitMs);
       }
       if (applied.workerRuntimesChanged || applied.approvalModelChanged) {
-        publishCatalogChange();
+        // worker_runtimes and tool_approval_model are projected outside ConfigurationInspector;
+        // notify IM without invalidating the warm tool/skill inspector or aborting in-flight inspections.
+        notifyImCapabilitiesChanged();
       }
-      const needsBackgroundProbe = applied.newlyEnabledRuntimes.some((rt) => {
-        if (rt === 'dsh') return false;
-        const item = catalog.find((entry) => entry.runtime === rt);
-        return Boolean(item?.available && item.model_probe_status === 'unprobed');
-      });
+      const needsBackgroundProbe =
+        (applied.workerRuntimesChanged && !probesWarm) ||
+        applied.newlyEnabledRuntimes.some((rt) => {
+          if (rt === 'dsh') return false;
+          if (!probesWarm) return true;
+          const item = catalog.find((entry) => entry.runtime === rt);
+          return Boolean(item?.available && item.model_probe_status === 'unprobed');
+        });
       if (needsBackgroundProbe) {
-        void refreshWorkerCatalogAndBroadcast('always').catch(reportError);
+        void refreshWorkerCatalogAndBroadcast(
+          'always',
+          undefined,
+          applied.workerRuntimesChanged ? { workerRuntimes: applied.workerRuntimes } : undefined,
+        ).catch(reportError);
       }
       return {
         worker_runtimes: catalog,
@@ -468,6 +588,11 @@ export function installWorkerCatalog(options: WorkerOptions) {
     packageManager: installedPackageManager(release),
     workerCatalogSnapshot: () => workerModelCatalog.snapshot(),
     isAgentDisabled: options.isAgentDisabled,
+    waitForResidentPartition: async (config, signal) => {
+      const partition = runtime.partitions.get(RuntimePartitions.key(config));
+      if (!partition || partition.runtime.available || partition.state !== 'starting' || signal.aborted) return;
+      await runtime.waitForPartitionStart(partition.key).catch(() => {});
+    },
     residentCatalog: async (params) => {
       const partition = runtime.partitions.get(RuntimePartitions.key(params.config));
       if (!partition || !partition.runtime.available) return undefined;

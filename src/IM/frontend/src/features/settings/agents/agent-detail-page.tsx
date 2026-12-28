@@ -2,7 +2,7 @@ import { ExecutionModeField } from "./execution-mode-field";
 import { MessageCircle } from "lucide-react";
 import * as Dialog from "@radix-ui/react-dialog";
 import { AgentIdentity, AgentNavigation, AgentSettingsButton, OverviewSignature, SettingsIndex, overviewPath, type AgentDetailSection } from "./agent-detail-navigation";
-import { AgentDeletionControls, AgentDeletionStatus, useAgentDeletion } from "./agent-deletion";
+import { AgentDeletionCard, AgentDeletionDialog, AgentDeletionStatus, deletionUnavailableReason, useAgentDeletion } from "./agent-deletion";
 import { formatSchedule, isVisibleScheduleStatus, showsNextRun } from "./schedule-display";
 import { AgentLifecycleAction, AgentLifecycleStatus, useAgentLifecycle } from './agent-lifecycle';
 import { ownerIdForUser } from './agent-ownership';
@@ -1256,11 +1256,11 @@ function AgentDetailPageContent({agentId, personal=false}: EditorProps & {agentI
   const showLifecycleNotice = lifecycle.restartMessage || lifecycle.query.isError || lifecycle.mutation.isError || (
     lifecycleState?.desired === "disabled" && !closed
   );
+  const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
   const selfOwner = useAuthStore(s => ownerIdForUser(s.user));
   const settings = useAgentSettingsState(agentId);
   const canManageOwner = Boolean(selfOwner && settings.query.data?.config.owner_id === selfOwner);
-  const deletion = useAgentDeletion(agentId, closed && !personal && canManageOwner);
-  const currentDeletion = closed && deletion.query.data?.revision === lifecycleState?.revision;
+  const deletion = useAgentDeletion(agentId, canManageOwner, true);
   const deleting = Boolean(deletion.query.data?.operation);
   const detailQuery = settings.query;
   const syncedDesktopPerms = detailQuery.data?.capabilities?.desktop_permissions ?? null;
@@ -1860,6 +1860,12 @@ function AgentDetailPageContent({agentId, personal=false}: EditorProps & {agentI
     );
   }
 
+  if (deleting && !draft) {
+    return renderDetailState(
+      <AgentDeletionStatus deletion={deletion} online={settings.nodeState.toLowerCase() === "online"} />
+    );
+  }
+
   if (detailQuery.isLoading && !draft) {
     return renderLoadingState();
   }
@@ -2143,12 +2149,31 @@ function AgentDetailPageContent({agentId, personal=false}: EditorProps & {agentI
 
         </AgentIdentity>
         {overviewSignature && <OverviewSignature key={overviewSignature} text={overviewSignature} />}
-        {showLifecycleNotice && <AgentLifecycleStatus lifecycle={lifecycle} online={displayedNodeStatus === "online"} />}
-        {(currentDeletion || deleting) && !personal && canManageOwner && <AgentDeletionStatus deletion={deletion} online={displayedNodeStatus === "online"} />}
+        {showLifecycleNotice && !deleting && <AgentLifecycleStatus lifecycle={lifecycle} online={displayedNodeStatus === "online"} />}
+        {deleting && canManageOwner && <AgentDeletionStatus deletion={deletion} online={displayedNodeStatus === "online"} />}
         {chatError && <p data-testid="open-chat-error" role="alert" className="im-agent-footer-status error">{chatError}</p>}
         <AgentNavigation owner work={draft.work_mode==="global"} plugins={!isExternalCli}
           active={activeSection} select={section=>{if(section!=="profile")setActiveSection(section);}}
-          trailing={<AgentLifecycleAction lifecycle={lifecycle} supportsRestart={personal || savedConfig.work_mode === "global"} canManage={!deleting && canManageOwner} online={displayedNodeStatus === "online"} name={savedName} />} />
+          trailing={
+            <AgentLifecycleAction
+              lifecycle={lifecycle}
+              supportsRestart={personal || savedConfig.work_mode === "global"}
+              canManage={canManageOwner && !deleting}
+              online={displayedNodeStatus === "online"}
+              name={savedName}
+              deletion={canManageOwner ? {
+                canDelete: true,
+                deleting,
+                disabledReason: deletionUnavailableReason(
+                  deletion.query.data,
+                  displayedNodeStatus === "online",
+                  zh,
+                  deletion.query.isError,
+                ),
+                onDelete: () => setDeleteDialogOpen(true),
+              } : undefined}
+            />
+          } />
       </header>
 
       {!settings.streamReady ? <>
@@ -2360,10 +2385,13 @@ function AgentDetailPageContent({agentId, personal=false}: EditorProps & {agentI
             </dl>
           </details>
         </section>
-            {currentDeletion && !personal && canManageOwner && (
-              <div className="agent-management">
-                <AgentDeletionControls deletion={deletion} name={savedName} online={displayedNodeStatus === "online"} />
-              </div>
+            {canManageOwner && (
+              <AgentDeletionCard
+                deletion={deletion}
+                online={displayedNodeStatus === "online"}
+                personal={personal}
+                onOpenDelete={() => setDeleteDialogOpen(true)}
+              />
             )}
             </> : activeSection==="abilities" ? <>
         {capabilityInPlaceNotice}
@@ -2717,6 +2745,16 @@ function AgentDetailPageContent({agentId, personal=false}: EditorProps & {agentI
           </Dialog.Overlay>
         </Dialog.Portal>
       </Dialog.Root>
+      {canManageOwner && (
+        <AgentDeletionDialog
+          open={deleteDialogOpen}
+          onOpenChange={setDeleteDialogOpen}
+          deletion={deletion}
+          name={savedName}
+          online={displayedNodeStatus === "online"}
+          personal={personal}
+        />
+      )}
     </form>
   );
 

@@ -3,7 +3,7 @@ export interface AgentWorkspaceWitness {
   witness: string;
 }
 
-export const agentDeletionStates = ['waiting_node','deleting','failed','deleted'] as const;
+export const agentDeletionStates = ['stopping','waiting_node','deleting','failed','deleted'] as const;
 export type AgentDeletionState = (typeof agentDeletionStates)[number];
 
 export interface AgentDeletionIntent {
@@ -16,6 +16,7 @@ export interface AgentDeletionIntent {
 export interface AgentDeletionView {
   agent_id: string;
   eligible: boolean;
+  requires_stop?: boolean;
   reason?: string;
   revision: number;
   profile_version: number;
@@ -23,6 +24,7 @@ export interface AgentDeletionView {
   operation?: {
     operation_id: string;
     state: AgentDeletionState;
+    failure_stage?: 'stop' | 'cleanup';
     error_detail?: string;
     delete_workspace: boolean;
   };

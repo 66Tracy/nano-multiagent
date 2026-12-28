@@ -729,6 +729,25 @@ export class NodeConfiguration {
     await rm(homeStash, { recursive: true, force: true, maxRetries: 6, retryDelay: 50 });
   }
 
+  /** Stash and recursively remove an isolated directory (such as a retired PA partition home) with Windows NTFS retry. */
+  async removeDirectorySafely(dirPath: string, operationId: string, label = 'dir'): Promise<void> {
+    const stash = join(dirname(dirPath), `.nano-delete-${label}-${operationId}`);
+    const exists = (target: string) =>
+      lstat(target).then(
+        () => true,
+        (error) => {
+          if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
+          throw error;
+        },
+      );
+    if ((await exists(dirPath)) && !(await exists(stash))) {
+      await renameWithRetry(dirPath, stash);
+    }
+    if (await exists(stash)) {
+      await rm(stash, { recursive: true, force: true, maxRetries: 6, retryDelay: 50 });
+    }
+  }
+
   /** A persistent version also fences key-only edits and survives node restarts. */
   get modelRevision(): string {
     if (this.value.llm.revision) return this.value.llm.revision;

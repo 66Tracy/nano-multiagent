@@ -49,9 +49,42 @@ export interface HostApprovalRequest {
   action?: string;
   summary: string;
   input: Record<string, unknown>;
+  actionKind?: string;
+  actionTitle?: string;
+  locations?: string[];
+  reasonCode?: string;
+  requestReason?: string;
+  worker?: {
+    workerId: string;
+    label: string;
+    runtime: string;
+    runtimeDisplayName?: string;
+  };
 }
 
-export type HostApprovalDecision = 'allowed-once' | 'rejected';
+export type HostApprovalOutcome = 'allowed-once' | 'rejected' | 'timed-out';
+
+export type HostApprovalDecision =
+  | HostApprovalOutcome
+  | { outcome: HostApprovalOutcome; reason?: string };
+
+/**
+ * Normalize either a legacy string decision or a structured decision object carrying an optional reason.
+ *
+ * Args:
+ *   decision: Raw decision returned by `requestHumanApproval`.
+ * Returns:
+ *   Normalized `{ outcome, reason }` pair.
+ */
+export function normalizeHostApprovalDecision(
+  decision: HostApprovalDecision,
+): { outcome: HostApprovalOutcome; reason?: string } {
+  if (typeof decision === 'string') {
+    return { outcome: decision };
+  }
+  const trimmed = typeof decision.reason === 'string' && decision.reason.trim() ? decision.reason.trim() : undefined;
+  return { outcome: decision.outcome, ...(trimmed ? { reason: trimmed } : {}) };
+}
 
 export type GateDecision =
   | { allow: true; requiresHumanApproval: false }
@@ -390,17 +423,26 @@ export class HostToolSecurityGate {
         `[host-security-gate:fail_closed] ${decision.summary} requires direct confirmation from the represented user in person.`,
       );
     }
-    const outcome = await this.options.requestHumanApproval(
+    const rawDecision = await this.options.requestHumanApproval(
       {
         toolName,
         action: typeof args.action === 'string' ? args.action : undefined,
         summary: decision.summary,
         input: args,
+        requestReason: decision.summary,
       },
       signal,
     );
+    const { outcome, reason } = normalizeHostApprovalDecision(rawDecision);
     if (outcome !== 'allowed-once') {
-      throw new Error(`Owner rejected approval for ${decision.summary}.`);
+      if (outcome === 'timed-out') {
+        throw new Error(`Owner approval timed out for ${decision.summary}; the action was not executed.`);
+      }
+      throw new Error(
+        reason
+          ? `Owner rejected approval for ${decision.summary}: ${reason}`
+          : `Owner rejected approval for ${decision.summary}.`,
+      );
     }
   }
 }

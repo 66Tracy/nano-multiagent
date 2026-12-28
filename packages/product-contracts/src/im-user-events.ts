@@ -36,6 +36,8 @@ const stateEvents: Readonly<Record<string,z.ZodType>> = {
   'node.update_changed':z.object({node_id:id}),
   'node.update_wait_changed':conversation.extend({message_id:id,update_wait:z.enum(['updating','recovery_required']).nullable()}),
   'conversation.membership_changed':conversation,
+  'conversation.hidden':conversation,
+  'conversation.unhidden':conversation,
   'conversation.updated':conversation.extend({title:id}),
   'thread.title_updated':conversation.extend({root_message_id:id,title:id,title_source:z.enum(['manual','auto'])}),
   'conversation.execution_cleanup':conversation.extend({execution_cleanup_revision:z.int().nonnegative()}),

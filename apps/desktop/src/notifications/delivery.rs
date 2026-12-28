@@ -150,3 +150,42 @@ pub(super) fn dismiss_notifications(
         }
     });
 }
+
+/// Remove a hidden conversation from the unread badge total and withdraw all its OS banners.
+pub(super) fn handle_conversation_hidden(
+    host: &crate::host_server::HostSharedState,
+    active: &ActiveDaemonSession,
+    scope: &str,
+    cid: &str,
+) {
+    host.with_notification_session(active, || {
+        host.notification_center
+            .remove_conversation(cid, host.ui_bridge.as_ref());
+    });
+    dismiss_notifications(
+        host,
+        active,
+        DismissFilter::ConversationAll {
+            scope: scope.to_string(),
+            conversation_id: cid.to_string(),
+        },
+    );
+}
+
+/// Respect an explicit client-side language choice persisted on this machine so
+/// notification stream reconnects never overwrite the native menu language.
+pub(crate) fn apply_stream_locale_if_unset(
+    host_state: &crate::host_server::HostSharedState,
+    ui: &dyn super::DesktopUiBridge,
+    server_locale: &str,
+) {
+    let explicit_display_locale = host_state
+        .host_config
+        .read()
+        .unwrap()
+        .display_locale
+        .clone();
+    if explicit_display_locale.is_none() {
+        ui.set_locale(server_locale);
+    }
+}

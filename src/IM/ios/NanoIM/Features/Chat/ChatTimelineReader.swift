@@ -355,7 +355,7 @@ extension ChatStore {
                            request: ReadRequest, recordsHistory: Bool = true) async throws {
         let revision = page.execution_cleanup_revision ?? 0
         guard revision >= (history.executionCleanupRevisions[id] ?? 0) else { throw ChatRepositoryError.staleWrite }
-        if let repository = request.repository, let context = request.context {
+        if !inbox.isHiddenMemoryOnly(id), let repository = request.repository, let context = request.context {
             let result = try await repository.applyPage(id, items: page.items,
                                                         hasEarlierMessages: recordsHistory ? page.next_before_message_id != nil : nil,
                                                         executionCleanupRevision: revision,

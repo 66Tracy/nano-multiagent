@@ -437,8 +437,18 @@ export function createNodeCommands(services: CommandServices) {
     },
   };
   function dispatch(command: keyof NodeHandlers, payload: Record<string, unknown>): Promise<void> {
-    return dispatchNodeCommand(command, payload, handlers, config.node.node_id, (type, result) =>
-      relay.request(type, result),
+    return dispatchNodeCommand(
+      command,
+      payload,
+      handlers,
+      config.node.node_id,
+      (type, result) => relay.request(type, result),
+      {
+        clockSkewMs: relay.clockSkewMs,
+        onDiagnostic: (event) => {
+          process.stderr.write(`${JSON.stringify(event)}\n`);
+        },
+      },
     );
   }
 

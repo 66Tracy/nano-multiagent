@@ -611,7 +611,9 @@ describe('feat-1218: desktop 0.87.0 protocol, Windows support, and foreground se
         isGuardrailEnabled: () => false,
         requestHumanApproval: async (req) => {
           approvalCalls.push(req.summary);
-          return 'allowed-once';
+          expect(req.requestReason).toMatch(/foreground/i);
+          expect(req.input).toMatchObject({ surface: 'desktop', action: 'click', delivery_mode: 'foreground' });
+          return { outcome: 'allowed-once' };
         },
       });
       const result = await executorWithPrompt.execute(
@@ -622,6 +624,32 @@ describe('feat-1218: desktop 0.87.0 protocol, Windows support, and foreground se
       expect(approvalCalls).toHaveLength(1);
       expect(executed).toBe(1);
       expect(result).toEqual([{ type: 'text', text: 'ran' }]);
+
+      // Structured timeout and rejection with reason from feat-1208 also propagate cleanly on foreground takeover.
+      const executorTimeout = new HostComputerGateExecutor({
+        computer: {
+          prepare: async () => ({
+            access: 'foreground',
+            evidence: '{"foreground_takeover":true}',
+            run: async () => {
+              executed += 1;
+              return [{ type: 'text', text: 'ran' }];
+            },
+          }),
+          execute: async () => [],
+        },
+        isToolAllowed: () => true,
+        isGuardrailEnabled: () => false,
+        requestHumanApproval: async () => ({ outcome: 'timed-out' }),
+      });
+      await expect(
+        executorTimeout.execute(
+          { surface: 'desktop', action: 'click', input: { x: 10, y: 20, delivery_mode: 'foreground' } },
+          { agentId: 'a1', sessionId: 's1', mode: 'single_thread', personal: false, turn: interactiveTurn, isWorker: false },
+          signal,
+        ),
+      ).rejects.toThrow(/\[host-security-gate:timed_out\]/);
+      expect(executed).toBe(1);
     });
   });
 });
