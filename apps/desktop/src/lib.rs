@@ -744,7 +744,7 @@ fn acquire_instance_or_forward(
             return Ok(Some(lock));
         }
     }
-    Err("另一个 Crewden Desktop 实例正在启动中，请稍候片刻重试。".to_string())
+    Err("另一个 Crewden 实例正在启动中，请稍候片刻重试。".to_string())
 }
 
 /// Entrypoint for Crewden Desktop (`crewden-desktop`).
