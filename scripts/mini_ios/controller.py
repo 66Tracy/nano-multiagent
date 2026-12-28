@@ -45,7 +45,7 @@ def roots():
 
 REPO = "Mrchen116/nano-multiagent"
 OWNER, REPO_ID, WORKFLOW = 45305047, 1157761512, 286794183
-RUNS = f"actions/workflows/{WORKFLOW}/runs?event=pull_request&per_page=30"
+RUNS = f"actions/workflows/{WORKFLOW}/runs?per_page=60"
 
 
 def api(path, **fields):
@@ -59,21 +59,47 @@ def trusted(run):
     return (
         run["workflow_id"] == WORKFLOW
         and run["path"] == ".github/workflows/ci.yml"
-        and run["event"] == "pull_request"
         # Other jobs can keep the run queued after this job has started.
         and run["status"] in ("queued", "in_progress")
         and run["repository"]["id"] == run["head_repository"]["id"] == REPO_ID
         and run["actor"]["id"] == run["triggering_actor"]["id"] == OWNER
-        and len(run["pull_requests"]) == 1
-        and run["pull_requests"][0]["head"]["repo"]["id"] == REPO_ID
-        and run["pull_requests"][0]["head"]["sha"] == run["head_sha"]
-        and run["pull_requests"][0]["base"]["ref"] == "develop"
+        and (
+            (
+                run["event"] == "push"
+                and run.get("head_branch") == "develop"
+                and (ROOT / "develop-enabled").is_file()
+            )
+            or (
+                run["event"] == "pull_request"
+                and len(run["pull_requests"]) == 1
+                and run["pull_requests"][0]["head"]["repo"]["id"] == REPO_ID
+                and run["pull_requests"][0]["head"]["sha"] == run["head_sha"]
+                and run["pull_requests"][0]["base"]["ref"] == "develop"
+            )
+        )
     )
 
 
 def matches(run, pr, job, claimed_sha=None):
     # develop can advance while testing. A result belongs to the originally
     # verified merge tree, never to a replacement run or a new head.
+    if run["event"] == "push":
+        sha = run["head_sha"]
+        return (
+            trusted(run)
+            and (claimed_sha is None or claimed_sha == sha)
+            and re.fullmatch("[0-9a-f]{40}", sha) is not None
+            and job["run_id"] == run["id"]
+            and job["run_attempt"] == run["run_attempt"]
+            and job["status"] == "in_progress"
+            and job["name"]
+            in [
+                f"Mini {lane} #develop {sha} {flag}"
+                for lane in ("iOS", "archive", "desktop")
+                for flag in ("true", "false")
+                if lane != "archive" or flag == "false"
+            ]
+        )
     sha = claimed_sha or pr["merge_commit_sha"]
     return (
         trusted(run)
@@ -141,11 +167,14 @@ def current(run, job, claimed_sha=None):
         and actual["name"] == job["name"]
         and actual["started_at"] == job["started_at"]
         and live["run_attempt"] == run["run_attempt"]
+        and live["event"] == run["event"]
         and live["head_sha"] == run["head_sha"]
         and trusted(live)
         and matches(
             live,
-            api(f"pulls/{run['pull_requests'][0]['number']}"),
+            None
+            if run["event"] == "push"
+            else api(f"pulls/{run['pull_requests'][0]['number']}"),
             actual,
             claimed_sha,
         )
@@ -174,7 +203,9 @@ def safe_files(run):
 
 
 def supports_standby(job):
-    return any(
+    # The standby grant is PR-specific. Push jobs fall back to the ordinary
+    # hosted lane, and must never displace a waiting PR.
+    return " #develop " not in job["name"] and any(
         step["name"] == "Wait for authenticated Mini result v3"
         for step in job.get("steps", [])
     )
@@ -439,6 +470,7 @@ def candidates(seen, complete):
     return sorted(
         waiting,
         key=lambda pair: (
+            pair[0]["event"] == "push",
             TASKS.index(task_of(pair[1])),
             pair[1]["started_at"],
             pair[1]["id"],
@@ -672,6 +704,14 @@ class Dispatcher:
         task = task_of(job)
         slot = self.slots[task]
         pending = bool(slot.pending) and not supports_standby(job)
+        if run["event"] == "push":
+            if self.waiting or any(s.pending for s in self.slots.values()):
+                return
+            lane = self.available(task, self.running())
+            if lane and 0 <= age(job) < 35 and current(run, job) and 0 <= age(job) < 35:
+                self.remember(run, job)
+                self.start(run, job, 35, lane)
+            return
         key = run["pull_requests"][0]["number"], run["head_sha"]
         if task != "ios" and (ROOT / (task + "-enabled")).is_file():
             if key not in self.safe and safe_files(run):

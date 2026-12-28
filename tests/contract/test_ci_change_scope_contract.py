@@ -443,6 +443,10 @@ def test_ci_workflow_wiring_concurrency_tooling_shards_and_caches() -> None:
         "package_node",
         "windows_smoke",
         "mac15",
+        "mac_reused",
+        "smoke",
+        "shards",
+        "tooling",
         "mac26",
         "mini_safe",
     }
@@ -481,14 +485,10 @@ def test_ci_workflow_wiring_concurrency_tooling_shards_and_caches() -> None:
     assert jobs["backend-tests"]["name"] == (
         "TypeScript backend tests (${{ matrix.shard }}/6)"
     )
-    assert jobs["backend-tests"]["strategy"]["matrix"]["shard"] == [
-        "1",
-        "2",
-        "3",
-        "4",
-        "5",
-        "6",
-    ]
+    assert (
+        jobs["backend-tests"]["strategy"]["matrix"]["shard"]
+        == "${{ fromJSON(needs.changes.outputs.shards || '[1,2,3,4,5,6]') }}"
+    )
     hosted = jobs["ios-test"]["if"]
     assert "needs.changes.outputs.ios_test == 'true'" in hosted
     assert "needs.ios-mini.result == 'skipped'" in hosted
