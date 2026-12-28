@@ -246,3 +246,108 @@
 ### Recommendations
 
 无。
+
+
+## Round 4
+
+- **Reviewer**: independent Gate 2 design-reviewer (`subagent: e845e899-e00d-42ba-8a49-7c9f93e75464`, same reviewer as Rounds 1–3)
+- **Target**: `docs/changes/feat-1217-chat-deletion/{spec.md,design.md,prototype.html,milestones/M1/.gitkeep}`
+- **review_mode**: `full`
+- **mode_reason**: 用户反馈（Q4/A4）触发需求变更（从确认弹窗改为无弹窗一键「移出列表」）、新增独立交互原型 `prototype.html`、`design.md` 新增 `## 前端原型`（含 `must-match` 契约与 Playwright 走查）并更新 §决策 5 / §3 / §5.1 / §5.3 / §5.4 / delta-spec / Runbook / M1 退出标准；未受本次交互精简影响的后端存储、安全护栏、Desktop Rust 与 iOS SQLite 外键防御沿用前序已核证据（`retained_from: Round 1–3`）。
+- **started_at**: `2026-12-28T16:42:21+09:00`
+- **completed_at**: `2026-12-28T16:46:26+09:00`
+- **duration**: `4m 05s` (`245s`)
+
+### Verdict
+
+**Issues Found** — `0 CRITICAL` / `2 WARNING`
+
+### Coverage 与证据
+
+- **需求与跨文档一致性（`spec.md` ↔ `design.md` ↔ delta-specs ↔ M1）**：
+  - 已核对 `spec.md` Q4/A4 原话记录、4 个场景、3 条 Requirement 与非目标，以及 `design.md` 全文（含 §决策 5、§3、§5.1、§5.3、§5.4、delta-specs、Runbook、M1）：均已统一收口为无阻塞确认弹窗的一键「移出列表 / Remove from list」（Web/Desktop 轻 Toast，iOS trailing swipe `allowsFullSwipe: false` 防误滑），未残留旧的确认弹窗条款或过时文案。
+  - 已核对 `docs/specs/im/{conversations-messages,web-chat-ux,desktop-client,ios-client,spec}.md` 锚点与计数变更（`57 -> 58`、`71 -> 72`、`31`、`51 -> 52`）及 `M1` 录屏与三编组审查安排（`change-code-review` + `product-journey-review` + `frontend-experience-review` + 30–45s Web 关键旅程录屏）：均与本次影响相称。
+- **架构与既有代码复用判断（`retained_from: Round 1–3` + Round 4 增量核实）**：
+  - 后端独立表 `conversation_user_hidden`、`POST /hide`、`DELETE` 共享直聊与 `active`/`pending` PA 护栏、事务后 `conversation.unhidden` 广播、运行中隐藏未读结算、`notification-projector.ts` 隐藏态角标压制、`gateway-user-events.ts` 历史读者放行、`work.ts`/`personal-agent.ts` `includeHidden: true`、Desktop `DesktopHistorySession.forget` 与 Rust `UnreadCenter::remove_conversation` + `DismissFilter::ConversationAll`、Web `clearComposerConversationDraft`/`restoreComposerMembership`、iOS `ChatRepository` 五处 FK 守卫与内存只读旁路：均保持 Round 3 `Approved` 后的完整闭合状态，未被 Round 4 削弱。
+  - Round 4 增量核实了 `src/IM/frontend/src/features/chat/components/{conversation-sidebar.tsx,sidebar-context-menu.tsx,direct-conversation-menu.tsx,message-pane-header.tsx,in-app-toast.tsx}` 与 `chat-workspace-page.tsx`：Web 侧轻量非阻塞 Toast 可沿用现有 `chat-workspace-page.tsx` 的 `role="status"` / `aria-live="polite"` 轻提示模式；但核对真实 `conversation-sidebar.tsx:688-715` 发现其并无行内 `⋯` 按钮，由此定位 `R4-W1`。
+- **原型独立实操与走查证据核验（`prototype.html` + `~/.cache/nano-evidence/prototypes/feat-1217-chat-deletion/`）**：
+  - 逐张视觉检查了作者保存的 6 张截图（`01-dm-context-menu.png` 至 `06-mobile-viewport.png`），并核对文件修改时间；同时使用 Playwright Chromium 在 `1440×900` 与 `390×844` 视口下对当前 `prototype.html` 独立执行了全流程实操（开启/关闭「标出本次新增」无布局偏移 `frameSame: true, menuSame: true`、场景 1–5 切换、一键移出、未读扣减、群抽屉关闭、离线/失败切换、模拟新消息重现、搜索回看发消息、EN 切换、手机视口、重置）。
+  - 发现 2 项需修正的原型与设计对齐问题（`R4-W1`、`R4-W2`），其余体验决定（无弹窗一键移出节奏、群移出与群详情退群/解散分离、AI 协作只读观察仅显「移出列表」、活跃 PA 无移出项、离线禁用与失败保留、标注开关零位移、中英切换）均验证成立。
+
+### 历史问题闭环
+
+无新增历史未闭环问题（Rounds 1–2 全部问题已于 Round 3 `closed`，本轮抽检无回退）。
+
+### Issues
+
+- **`R4-W1` [WARNING]：`prototype.html` 在产品区内虚增了未纳入设计的侧栏行 `⋯` 按钮（`.conv-row-more`），与真实 `conversation-sidebar.tsx` 及 `design.md` §5.1 脱节，且 Web 移动端群聊/观察会话的移出方式未定稿**
+  - **位置**：`docs/changes/feat-1217-chat-deletion/prototype.html`（L173-L183、L804）、`docs/changes/feat-1217-chat-deletion/design.md`（§5.1、§前端原型、§原型走查），对照真实产品 `src/IM/frontend/src/features/chat/components/conversation-sidebar.tsx`（L688-L715）。
+  - **证据**：
+    1. 真实 `conversation-sidebar.tsx` 会话行仅通过桌面 `onContextMenu` 触发 `SidebarRowContextMenu`，不存在桌面悬浮或移动端常驻的行内 `⋯` 按钮；`design.md` §5.1 与 delta-spec（`web-chat-ux.md`）也仅定义了侧栏右键菜单与私聊顶栏 `DirectConversationMenu`，未规划为 `ConversationSidebar` 新增 `⋯` 按钮或触屏长按手势。
+    2. 然而 `prototype.html` 在产品区内为每条会话行（含活跃 PA 固定行）渲染了 `<button class="conv-row-more">⋯</button>`（桌面 hover 显示、`390×844` 移动端常驻，Playwright 实测 `mobileMoreCount: 5, mobilePaMoreVisible: true`，见 `02-after-one-click-remove.png`、`06-mobile-viewport.png`），且 `design.md` §原型走查将“修复侧栏行悬浮 `⋯` 按钮不重叠”当作产品布局修正记录。
+    3. 按 `prototype-and-runbook.md`：“不要为了串演示自行增加产品功能或入口”。同时这也暴露出真实缺口：在 Web 移动端（`390×844` 触屏，无鼠标右键）下，若产品不增加行内 `⋯` 或长按手势，用户对**群聊**（群详情刻意不含「移出列表」）和**「AI 协作」只读观察会话**在手机浏览器中将缺少明确的侧栏移出入口。
+  - **未修后果**：实施者面临原型与 `design.md` §5.1 直接矛盾——照原型做会擅自修改全站侧栏行控件并改变既有视觉密度；不照原型做则原型 `06-mobile-viewport.png` 与真实产品脱节，且 Web 移动端群聊移出路径悬空。
+  - **修订建议（二选一明确收口）**：
+    - 若保持既有 `ConversationSidebar` 不增行内 `⋯` 按钮：从 `prototype.html` 产品区移除 `.conv-row-more`（桌面直接演示右键），并在 `design.md` §5.1 与 §前端原型中明确 Web 移动端触屏侧栏移出方式（例如为移动端列表行补充触屏长按复用 `SidebarRowContextMenu`，或明确 `may-adapt` 范围中 Web 移动端仅私聊顶栏可达、移动端完整列表手势由原生 iOS 承接）。
+    - 若确实决定在真实 `ConversationSidebar` 新增悬浮/移动 `⋯` 按钮：将其显式写入 `design.md` §5.1、`web-chat-ux.md` delta-spec、`must-match` 与 `M1` 范围，并收口活跃 PA 行的展示门控。
+
+- **`R4-W2` [WARNING]：`prototype.html` 场景 5「重开隐藏会话后发消息自动回列表」交互损坏、切场景残留旧 Toast，且 `design.md` 引用的 6 张原型走查截图均早于最新 `prototype.html` 改稿（仍显示修复前的遮挡与缺菜单画面）**
+  - **位置**：`docs/changes/feat-1217-chat-deletion/prototype.html`（L898-L914、L933-L977、L1066-L1070）、`docs/changes/feat-1217-chat-deletion/design.md`（§原型走查）、证据目录 `~/.cache/nano-evidence/prototypes/feat-1217-chat-deletion/`。
+  - **证据**：
+    1. **场景 5 交互断裂（Playwright 独立实操复现）**：切到 `5. 回看与新消息重现` 时 `applyScene("reopen")` 置 `state.headerMenuOpen = true`。当用户点击输入框或点击「发送」提交表单时，全局 `window.addEventListener("click")` 调用 `closeMenus()` → `renderChatPane()` 整块重建 `#chat-pane` DOM，导致点击输入框后焦点丢失（`activeElementId: ""`）、点击「发送」按钮在 `submit` 派发前即销毁表单——消息未发出且林婉清**未重新回到左侧列表**（实测 `aliceBackAfterSend: 0`，消息列表仍只有初始 2 条），直接违反原型顶栏声明的判断目标（“输入发消息即自然回到列表”）与 `prototype-and-runbook.md` 第 4 条「交互完整」。
+    2. **场景切换遗留旧 Toast**：在场景 1 移出林婉清后切至场景 2，`applyScene()` 未清理 `state.toast` 与 `toastTimer`，导致 `已移出列表` 泄漏至场景 2（实测 `SCENE1_TO_2_TOAST_LEAK: "已移出列表"`）。
+    3. **留档走查截图全部过期**：`prototype.html` 最新修改时间为 `2026-12-28 16:41:18`，而 `~/.cache/nano-evidence/prototypes/feat-1217-chat-deletion/` 下全部 6 张截图的修改时间为 `16:38:35 – 16:39:19`（早于改稿 2 分钟）。逐张查看原图证实：`03-group-vs-drawer-clean.png` 与 `05-reopen-hidden-chat.png` 中底部 Toast 仍直接压盖输入框（与 `must-match`“不遮挡输入框”及 §原型走查声称已改 `bottom: 72px` 矛盾）；`04-network-observer-menu.png` 并未展开右键菜单且底部只读提示栏被裁切；`06-mobile-viewport.png` 底部裁切残留着场景 5 泄漏的旧 Toast。
+  - **未修后果**：评审者与用户按原型说明实测场景 5 时核心闭环走不通，且归档截图与 `design.md` 文字断言自相矛盾、不能作为有效的视觉复查证据。
+  - **修订建议**：修复 `prototype.html` 中 `closeMenus()`（仅切换菜单 `hidden` 状态或局部更新菜单，避免点击输入框/发送按钮时重建 `#chat-pane` DOM）与 `applyScene()`/`btn-reset` 清空 `toast`；在同轮一并修正 `R4-W1` 后，使用 Playwright 重新渲染并更新 `~/.cache/nano-evidence/prototypes/feat-1217-chat-deletion/` 下的代表性截图并确认画面与 `design.md` 走查记录一致。
+
+### Recommendations
+
+- **`R4-R1`**：`prototype.html` 切换「离线」时当前仅置灰了「移出列表」，同菜单的「置顶 / 静音 / 标为已读」仍可点击并修改本地状态；如需更贴近真实离线菜单行为，可在离线态同步禁用其余写操作菜单项或在说明中注明仅「移出列表」接入了离线模拟。
+
+### Author Resolutions
+
+- **`R4-W1`**：`accepted` — 已从 `prototype.html` 彻底移除行内 `.conv-row-more`（`⋯`）按钮（回归验证 `rowMoreCount === 0`），保持与真实 `conversation-sidebar.tsx` 一致的列表行布局；同时在 `design.md` §5.1、§前端原型（`may-adapt` 行）与 `web-chat-ux.md` delta-spec 中明确 Web 侧栏统一采用「桌面右键 + 触屏/移动 Web 单指长按约 500ms（期间无滑动）」打开同一 `SidebarRowContextMenu`（不增行内常驻按钮，私聊另保留顶栏 `···`），并在 `prototype.html` 同步实现触屏长按支持。
+- **`R4-W2`**：`accepted` — 已在 `prototype.html` 修复：① `closeMenus()` 改为直接切换 `#sidebar-ctx-menu` / `#header-ctx-menu` 的 `hidden` 状态、不再重建 `#chat-pane` DOM（Playwright 实测场景 5 点击 `#composer-input` 保持 `activeElementId === "composer-input"`、提交消息后 `aliceBackAfterSend === 1`）；② 新增 `clearToast()` 并在 `applyScene()` 与重置按钮中调用（实测场景 2 与移动端均无 Toast 泄漏）；③ 在最终改稿之后全量重新截取 `~/.cache/nano-evidence/prototypes/feat-1217-chat-deletion/01..06*.png` 并逐张视觉核验（确认无 Toast 遮挡输入框、`04-network-observer-menu.png` 完整呈现观察菜单与底部只读栏、`06-mobile-viewport.png` 无 `⋯` 按钮与残留 Toast），并同步更新 `design.md` §原型走查。
+- **`R4-R1`**：`accepted` — 已在 `prototype.html` 离线态同步禁用侧栏右键菜单的「置顶 / 静音 / 标为已读」，与真实离线行为保持一致。
+
+
+## Round 5
+
+- **Reviewer**: independent Gate 2 design-reviewer (`subagent: e845e899-e00d-42ba-8a49-7c9f93e75464`, same reviewer as Rounds 1–4)
+- **Target**: `docs/changes/feat-1217-chat-deletion/{spec.md,design.md,prototype.html,milestones/M1/.gitkeep}` & `~/.cache/nano-evidence/prototypes/feat-1217-chat-deletion/01..06*.png`
+- **review_mode**: `closure`
+- **mode_reason**: 针对 Round 4 的两项 WARNING（`R4-W1`、`R4-W2`）及一项 Recommendation（`R4-R1`）定向修订了 `prototype.html`、刷新了 6 张原型走查截图，并同步收口 `design.md` §5.1 / §前端原型 / `web-chat-ux.md` delta-spec；其余需求、后端契约、Desktop Rust、iOS SQLite 外键防御与 M1 退出标准未变动（`retained_from: Round 1–4`）。
+- **started_at**: `2026-12-28T16:49:19+09:00`
+- **completed_at**: `2026-12-28T16:49:35+09:00`
+- **duration**: `16s`
+
+### Verdict
+
+**Approved** — `0 CRITICAL` / `0 WARNING`
+
+### Coverage 与证据
+
+- 核对 `design.md` §5.1、§前端原型（`may-adapt` 行与 §原型走查）及 `web-chat-ux.md` delta-spec：已明确 Web 侧栏菜单采用「桌面右键 + 触屏/移动 Web 单指长按约 500ms（期间无滑动）」，不新增行内常驻 `⋯` 按钮，与真实 `conversation-sidebar.tsx` 布局一致且闭合了移动 Web 群聊/观察会话移出路径。
+- 独立使用 Playwright Chromium 对最新 `prototype.html`（mtime `16:47:40`）执行全量回归验证：
+  - `.conv-row-more` 彻底清除（`rg` 零命中，桌面与 `390×844` 移动模式均为 `0`），移动端触屏长按 500ms 正常在视口内打开 `SidebarRowContextMenu`（`mobileLongPressMenuVis: true, mobileLongPressInViewport: true`）；
+  - 标注开关零布局偏移（`frameShiftFree: true`）；
+  - 场景 5 点击输入框后 `#header-ctx-menu` 关闭且焦点保持在 `#composer-input`（`focusedId: "composer-input"`），常规填表发送与直接点提交均正常追加消息并使林婉清回到侧栏（`aliceBack: 1`, `aliceBackDirectSubmit: 1`, `toastAfterSend: "消息已发送，会话已回到列表"`），且 Toast 位于输入框上方无遮挡（`toastAboveComposerS5: true`）；
+  - 场景切换与重置均清空旧 Toast（`toastInScene2: ""`, `toastAfterReset: ""`）；
+  - 离线态侧栏菜单全部 4 项（置顶/静音/标为已读/移出列表）同步置灰禁用。
+- 核对 `~/.cache/nano-evidence/prototypes/feat-1217-chat-deletion/01..06*.png` 文件时间戳（`16:47:57 – 16:47:59`，严格晚于 `prototype.html` `16:47:40`）并逐张打开原图视觉核验：全部 6 张图均准确反映最新无遮挡、无行内 `⋯`、无 Toast 泄漏、观察菜单与只读底栏完整可见的最终状态。
+
+### 历史问题闭环
+
+| 原 Issue ID | Author Resolution | 本轮证据 | 状态 |
+|---|---|---|---|
+| `R4-W1` | `accepted` | `prototype.html` 已彻底移除 `.conv-row-more`（`moreBtns: 0`、`mobileMoreCount: 0`）并实现触屏长按打开菜单（`mobileLongPressMenuVis: true`）；`design.md` §5.1、§前端原型与 `web-chat-ux.md` delta-spec 已一致定稿为「桌面右键 + 触屏单指长按约 500ms，不新增行内常驻按钮」；`02`/`06` 刷新截图核验无行内 `⋯` 按钮。 | `closed` |
+| `R4-W2` | `accepted` | `prototype.html` 修复 `closeMenus()` 后 Playwright 实测场景 5 焦点保持、发消息正常回流侧栏（`aliceBack: 1`, `aliceBackDirectSubmit: 1`），切场景与重置清空旧 Toast（`toastInScene2: ""`, `toastAfterReset: ""`）；全部 6 张截图时间戳 `16:47:57–16:47:59` 晚于 `prototype.html`（`16:47:40`），逐张视觉核验确认 `03`/`05` 无 Toast 遮挡输入框、`04` 完整展开观察菜单与底部只读栏、`06` 无残留 Toast。 | `closed` |
+| `R4-R1` | `accepted` | Playwright 实测离线态侧栏菜单「取消置顶 / 静音 / 标为已读 / 移出列表」全部为 `disabled: true`。 | `closed` |
+
+### Issues
+
+无。
+
+### Recommendations
+
+无。
