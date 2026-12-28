@@ -90,6 +90,15 @@ jobs:
           PACKAGE_MAC: ${{ steps.scope.outputs.package_mac }}
         run: python3 scripts/ci_mac.py
 
+      - name: Summarize PR retries independently of test verdicts
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/develop'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ! python3 scripts/ci_flakes.py >> "$GITHUB_STEP_SUMMARY"; then
+            echo "::warning::PR retry history unavailable. Check Actions API access."
+          fi
+
   windows-smoke:
     needs: changes
     if: needs.changes.outputs.windows_smoke == 'true'
@@ -716,11 +725,14 @@ jobs:
         run: |
           $env:CREWDEN_TEST_UNC_PARENT = '\\127.0.0.1\' + $env:RUNNER_TEMP.Replace(':', '$')
           pnpm exec vitest run apps/node/tests/desktop-local-admin.test.ts -t 'resolves workspace file URLs'
+      - name: Exercise Windows device binding and native file permissions
+        if: runner.os == 'Windows' && needs.changes.outputs.package_node != 'true'
+        run: pnpm exec vitest run apps/node/tests/device-binding.test.ts
       - name: Exercise Windows update publication, workspace recovery and plugin paths
         if: runner.os == 'Windows' && needs.changes.outputs.package_node != 'true'
         run: >-
           pnpm exec vitest run apps/node/tests/desktop-update-publication.test.ts
-          apps/node/tests/windows-directory-recovery.test.ts apps/node/tests/device-binding.test.ts
+          apps/node/tests/windows-directory-recovery.test.ts
           apps/node/tests/event-plugin-host.test.ts
       - name: Exercise offline migrations on NTFS
         if: runner.os == 'Windows' && needs.changes.outputs.package_node != 'true'

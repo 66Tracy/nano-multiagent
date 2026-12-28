@@ -6,6 +6,7 @@ import { requireLifecycle } from './agent-lifecycle.js';
 import { canAgentAccessConversation } from "./collaboration.js";
 import { agentAvailable } from "./identity.js";
 import { attachHumanAvatars } from "./human-avatar-projection.js";
+import { unhideAndRestoreUnreadOnTerminalInTx } from "./conversation-hidden.js";
 import { syncMessageFts, syncMessagesFts } from "./lexical-search.js";
 import { createHmac, randomUUID } from "node:crypto";
 import type { FastifyInstance } from "fastify";
@@ -108,31 +109,60 @@ export function registerConversationActions(app: FastifyInstance, ctx: ImContext
       )
         fail(422, "terminal snapshot required");
       const key = r.shadow_message_id;
-      const m = s.insertMessage(
-        c.id,
-        s.agentUser(b.agent_id).id,
-        "agent",
-        b.content ?? "",
-        [],
-        key,
-        b.delivery_status,
-      );
-      requireLifecycle(db,b.agent_id,m.lifecycle_revision);
-      db.prepare(
-        "UPDATE messages SET content=?,thinking_json=?,tool_calls_json=?,token_usage_json=?,elapsed_ms=?,delivery_status=?,kernel_message_id=? WHERE id=?",
-      ).run(
-        b.content ?? "",
-        JSON.stringify(b.thinking ?? []),
-        JSON.stringify(b.tool_calls ?? []),
-        b.token_usage ? JSON.stringify(b.token_usage) : null,
-        b.elapsed_ms,
-        b.delivery_status,
-        b.kernel_message_id ?? null,
-        m.id,
-      );
-      syncMessageFts(db, m.id);
-      const result = s.message(m.id);
-      s.event(c.id, m.id, "message.reconciled", { ...result, message_id: m.id }, b.delivery_status);
+      const existed = Boolean(s.records.attempt(c.id, key));
+      const { result, frame, unhiddenUserIds, createdMessage } = transaction(db, () => {
+        const m = s.insertMessage(
+          c.id,
+          s.agentUser(b.agent_id).id,
+          "agent",
+          b.content ?? "",
+          [],
+          key,
+          b.delivery_status,
+          { publish: false },
+        );
+        requireLifecycle(db, b.agent_id, m.lifecycle_revision);
+        db.prepare(
+          "UPDATE messages SET content=?,thinking_json=?,tool_calls_json=?,token_usage_json=?,elapsed_ms=?,delivery_status=?,kernel_message_id=? WHERE id=?",
+        ).run(
+          b.content ?? "",
+          JSON.stringify(b.thinking ?? []),
+          JSON.stringify(b.tool_calls ?? []),
+          b.token_usage ? JSON.stringify(b.token_usage) : null,
+          b.elapsed_ms,
+          b.delivery_status,
+          b.kernel_message_id ?? null,
+          m.id,
+        );
+        syncMessageFts(db, m.id);
+        const unhidden = unhideAndRestoreUnreadOnTerminalInTx(
+          db,
+          c.id,
+          m.id,
+          m.sender_user_id,
+          "agent",
+          null,
+          m.thread_root_message_id,
+        );
+        const updated = s.message(m.id);
+        const reconciled = s.event(
+          c.id,
+          m.id,
+          "message.reconciled",
+          { ...updated, message_id: m.id },
+          b.delivery_status,
+          false,
+        );
+        return {
+          result: updated,
+          frame: reconciled,
+          unhiddenUserIds: unhidden,
+          createdMessage: existed ? null : m,
+        };
+      });
+      if (createdMessage) s.publishMessages([createdMessage]);
+      s.publishCommitted(frame);
+      if (unhiddenUserIds.length) s.publishUnhidden(c.id, unhiddenUserIds);
       return chatRelayHttp.externalTerminal.response.parse(result);
   } });
   app.route({ ...chatRoute('getConversationCommands'), handler: async (req) => {
