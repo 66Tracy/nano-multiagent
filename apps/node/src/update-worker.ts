@@ -3,7 +3,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { createHash, randomUUID } from 'node:crypto';
 import { createReadStream, existsSync } from 'node:fs';
-import { chmod, mkdir, mkdtemp, readFile, realpath, rename, rm, access, symlink, lstat } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, realpath, rename, rm, access, symlink, lstat, utimes } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import lockfile from 'proper-lockfile';
 import {
@@ -267,7 +267,17 @@ async function prepareSplitArchiveUpdate(
     }
   }
 
-  const descriptorPath = join(cacheDir, `descriptor-${target.sha256}.json`);
+  // Hold a unique preparation lease across downloads, runtime extraction, and version staging
+  // so Desktop background GC never prunes in-flight cache archives or freshly published runtimes.
+  const prepareLeasePath = join(cacheDir, `.prepare-${randomUUID()}.publish-lock`);
+  await mkdir(prepareLeasePath);
+  const prepareLeaseTimer = setInterval(() => {
+    const now = new Date();
+    void utimes(prepareLeasePath, now, now).catch(() => {});
+  }, 5000);
+  prepareLeaseTimer.unref();
+  try {
+    const descriptorPath = join(cacheDir, `descriptor-${target.sha256}.json`);
   await downloadVerifiedAsset(target.download_url, descriptorPath, target.sha256, signal, opts);
   const desc = JSON.parse(await readFile(descriptorPath, 'utf8')) as SplitArchiveDescriptor;
   const base = target.download_url.slice(0, target.download_url.lastIndexOf('/') + 1);
@@ -448,6 +458,10 @@ async function prepareSplitArchiveUpdate(
     }
   } finally {
     await unlock();
+  }
+  } finally {
+    clearInterval(prepareLeaseTimer);
+    await rm(prepareLeasePath, { recursive: true, force: true }).catch(() => {});
   }
 }
 

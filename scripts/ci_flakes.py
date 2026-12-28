@@ -2,7 +2,9 @@
 
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
 import json
+import math
 import os
 import subprocess
 
@@ -49,6 +51,32 @@ def inspect_run(run):
         page += 1
 
 
+def latency_summary(runs):
+    """Measure time to green from the original trigger, including any reruns."""
+    green = [r for r in runs if r["conclusion"] == "success"]
+    for title, sample in (
+        ("最终全绿", green),
+        ("首轮全绿", [r for r in green if r["run_attempt"] == 1]),
+    ):
+        if not sample:
+            continue
+        times = sorted(
+            int(
+                (
+                    datetime.fromisoformat(r["updated_at"])
+                    - datetime.fromisoformat(r["created_at"])
+                ).total_seconds()
+            )
+            for r in sample
+        )
+        count = len(times)
+        fast = sum(t <= 900 for t in times)
+        yield (
+            f"- {title} {count} 次，15 分钟内 {fast}/{count}（{fast / count:.1%}），"
+            f"P50 {times[(count - 1) // 2]} 秒，P90 {times[math.ceil(count * 0.9) - 1]} 秒"
+        )
+
+
 def report():
     """Use the latest 50 PR runs as a rolling window and keep cancellations separate."""
     runs = api("workflows/ci.yml/runs?event=pull_request&per_page=50")["workflow_runs"]
@@ -64,7 +92,10 @@ def report():
             if recovered:
                 counts.update(recovered)
                 links.append(f"[{run['id']}]({run['html_url']})")
-    print("## PR CI 重跑观察")
+    print("## PR CI 耗时与重跑")
+    print("按运行创建至最终更新时间统计，包含排队和同轮重跑等待。")
+    for line in latency_summary(closed):
+        print(line)
     print(
         f"最近 {len(runs)} 次运行，成功或失败 {len(closed)} 次，取消或未结束 {len(runs) - len(closed)} 次。"
     )
