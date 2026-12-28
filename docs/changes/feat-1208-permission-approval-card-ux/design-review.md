@@ -189,3 +189,43 @@
 ### Author Resolutions
 
 - **`R2-C1`**：`accepted` — 已将 `packages/cli-runtime/src/computer/computer-gate-executor.ts` 纳入 `design.md`（「现状分析 / 关键决策 2 / 接口与数据流 §2 / M1 范围」），并将 `HostApprovalDecision` 调整为兼容字符串与对象的联合类型 `HostApprovalOutcome | { outcome: HostApprovalOutcome; reason?: string }` + `normalizeHostApprovalDecision` 统一解包，覆盖 `HostToolSecurityGate.enforce`、`HostComputerGateExecutor` 全部三处人工确认点及既有测试桩兼容性。
+
+
+## Round 3
+
+### Metadata
+
+- **Reviewer**: independent `change-design-reviewer` (subagent `bb5c0ae2-6c0d-47d7-834f-ac465ec00d02`)
+- **Target**: `unit/feat-1208-permission-approval-card-ux` @ `b4e671ec0598339f588466508b04f580a5e20bb5`
+- **Worktree**: `/Users/czj/Repos/nano-multiagent/.worktrees/feat-1208-permission-approval-card-ux`
+- **review_mode**: `closure`
+- **mode_reason**: 本轮仅针对 Round 2 唯一的 `R2-C1` 修订 `design.md` 4 处局部文本（纳入 `computer-gate-executor.ts` 并将 `HostApprovalDecision` 调整为向后兼容联合类型 + `normalizeHostApprovalDecision`），未触及需求、其他共享接口、delta-spec 或里程碑结构。
+- **started_at**: `2026-12-28T11:24:10+09:00`
+- **completed_at**: `2026-12-28T11:24:34+09:00`
+- **duration**: `24s`
+
+### Verdict
+
+**Approved** — `0 CRITICAL / 0 WARNING`（`0 Recommendations`）
+
+### Coverage 与证据
+
+- **本轮 closure 核实**：
+  - 独立运行 `git diff c7aa491575c5b991c4fccc08a28f275eba61393c..HEAD` 确认仅修改 `design.md` 4 处与 `design-review.md`（仅在 Round 2 末尾追加 `Author Resolutions`，历史 Round 原文未改动）。
+  - 核实 `design.md` 第 12、98、213、339 行：已完整纳入 `packages/cli-runtime/src/computer/computer-gate-executor.ts`，定义 `HostApprovalOutcome = 'allowed-once' | 'rejected' | 'timed-out'`、`HostApprovalDecision = HostApprovalOutcome | { outcome: HostApprovalOutcome; reason?: string }` 与 `normalizeHostApprovalDecision(decision)`，同时覆盖 `HostToolSecurityGate.enforce`、`HostComputerGateExecutor` 三处人工确认分支及既有返回字符串测试桩的向后兼容，无新增波及风险。
+  - 独立复跑 `./scripts/docs-check`（通过：`265 maintained Markdown sources, 77 required routes`）与 `python3 scripts/check_platform_parity.py --base-ref origin/develop`（通过：`8 changed file(s) verified`）。
+- **未变化部分**：其余架构、数据流、delta-spec、五端对齐、原型边界、审查与录屏安排、Runbook 及 M1 退出标准均未再变动（`retained_from: Round 1 / Round 2`）。
+
+### 历史问题闭环
+
+| 原 Issue ID | Author Resolution | 本轮证据 | 状态 |
+|---|---|---|---|
+| `R2-C1` | `accepted` | `design.md`（现状分析 / 关键决策 2 / 接口与数据流 §2 / M1 范围）已纳入 `packages/cli-runtime/src/computer/computer-gate-executor.ts`，并将 `HostApprovalDecision` 定义为兼容字符串与对象的联合类型 + `normalizeHostApprovalDecision` 统一解包，完整覆盖 `HostToolSecurityGate.enforce`、`HostComputerGateExecutor` 三处人工确认分支及既有测试桩兼容性。 | `closed` |
+
+### Issues
+
+无。
+
+### Recommendations
+
+无。
