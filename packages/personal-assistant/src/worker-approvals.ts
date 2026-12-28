@@ -20,7 +20,7 @@ interface Approval {
     runtime_display_name?: string;
     isMainAgent?: boolean;
   };
-  isMainAgent?: boolean; expiresAt?: number;
+  isMainAgent?: boolean; runtimeDisplayName?: string; expiresAt?: number;
   toolInput?: {arguments: Record<string, unknown>}; input?: Record<string, unknown>; lifecycle_revision?: number;
 }
 interface Pending {
@@ -77,7 +77,11 @@ export class WorkerApprovals {
 
   private async publish(request: Approval, agentId: string, revision: number): Promise<string> {
     const agentCfg = this.options.agents.find(a => a.agentId === agentId);
-    const runtimeDisplayName = request.worker?.runtimeDisplayName ?? request.worker?.runtime_display_name;
+    const runtimeDisplayName =
+      request.worker?.runtimeDisplayName ??
+      request.worker?.runtime_display_name ??
+      request.runtimeDisplayName ??
+      agentCfg?.mainRuntimeDisplayName;
     const workerMeta: WorkerPermissionRequest['worker'] = request.worker
       ? {
           workerId: request.worker.workerId,
@@ -89,9 +93,15 @@ export class WorkerApprovals {
           workerId: request.sessionId,
           label: agentCfg?.displayName ?? agentId,
           runtime: (agentCfg?.mainRuntime && agentCfg.mainRuntime !== 'dsh' ? agentCfg.mainRuntime : 'codex'),
+          ...(runtimeDisplayName ? { runtime_display_name: runtimeDisplayName } : {}),
+          ...(request.isMainAgent ? { isMainAgent: true } : {}),
         };
     const toolInput = request.toolInput?.arguments ?? request.input ?? {};
-    const rawReason = request.requestReason ?? request.reason ?? request.summary;
+    const fallbackReason =
+      request.reason && request.reason !== request.summary && !/^(申请|Request to )/.test(request.reason)
+        ? request.reason
+        : undefined;
+    const rawReason = request.requestReason ?? fallbackReason;
     const cleanRequestReason = rawReason && !isMachinePlaceholderReason(rawReason, request.toolName) ? rawReason : undefined;
     const presentation = presentPermissionRequest(
       {
