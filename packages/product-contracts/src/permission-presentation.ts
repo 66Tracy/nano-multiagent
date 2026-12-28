@@ -475,11 +475,18 @@ function resolveContextReason(
   if (explicitRequestReason && !isMachinePlaceholderReason(explicitRequestReason, toolName)) {
     return explicitRequestReason;
   }
-  // When still pending or submitted, `reason` / `question` may carry a genuine reviewer explanation (e.g. DSH auto-gate).
-  const isTerminalDeny = input.status === 'resolved' && normalizePermissionDecision(input.decision) === 'deny';
-  if (!isTerminalDeny && input.status !== 'invalidated') {
+  // When still pending or submitted (non-deny), `reason` / `question` may carry a genuine reviewer explanation (e.g. DSH auto-gate).
+  const normalizedDecision = normalizePermissionDecision(input.decision);
+  const isDenyState =
+    (input.status === 'resolved' || input.status === 'submitted') && normalizedDecision === 'deny';
+  const explicitDecisionReason = isDenyState ? nonEmptyString(input.decision_reason) : null;
+  if (!isDenyState && input.status !== 'invalidated') {
     const fallbackReason = nonEmptyString(input.reason);
-    if (fallbackReason && !isMachinePlaceholderReason(fallbackReason, toolName)) {
+    if (
+      fallbackReason &&
+      fallbackReason !== explicitDecisionReason &&
+      !isMachinePlaceholderReason(fallbackReason, toolName)
+    ) {
       return fallbackReason;
     }
   }
@@ -497,11 +504,13 @@ function resolveDecisionReason(
   input: PermissionPresentationInput,
   toolName: string | null,
 ): string | null {
+  const outcome = normalizePermissionDecision(input.decision);
+  // Only denial decisions carry a user-facing denial note; allow decisions ignore any typed reason.
+  if (outcome !== 'deny') return null;
   const explicit = nonEmptyString(input.decision_reason);
   if (explicit) return explicit;
   // Backward compatibility: legacy cards stored user reject reason directly in `reason`.
-  const outcome = normalizePermissionDecision(input.decision);
-  if ((input.status === 'resolved' || input.status === 'submitted') && outcome === 'deny') {
+  if (input.status === 'resolved' || input.status === 'submitted') {
     const legacy = nonEmptyString(input.reason);
     if (legacy && !isMachinePlaceholderReason(legacy, toolName)) {
       return legacy;

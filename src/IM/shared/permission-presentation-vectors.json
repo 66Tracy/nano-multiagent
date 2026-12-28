@@ -264,6 +264,81 @@
           "previewText": "[Approval · Unavailable] Request to call github · create_issue: Mrchen116/nano-multiagent (not executed)"
         }
       }
+    },
+    {
+      "name": "allow_once_ignores_stale_decision_reason",
+      "input": {
+        "tool_name": "write_file",
+        "action_kind": "edit",
+        "locations": [
+          "/workspace/docs/plan.md"
+        ],
+        "status": "resolved",
+        "decision": "allow_once",
+        "decision_reason": "should be ignored on allow"
+      },
+      "expected": {
+        "zh": {
+          "category": "write_file",
+          "title": "申请写入文件",
+          "target": "/workspace/docs/plan.md",
+          "contextReason": null,
+          "decisionReason": null,
+          "terminalOutcome": "allow_once",
+          "statusLabel": "已允许",
+          "statusTone": "allowed",
+          "previewText": "[权限审批 · 已允许] 申请写入文件：/workspace/docs/plan.md"
+        },
+        "en": {
+          "category": "write_file",
+          "title": "Request to write file",
+          "target": "/workspace/docs/plan.md",
+          "contextReason": null,
+          "decisionReason": null,
+          "terminalOutcome": "allow_once",
+          "statusLabel": "Allowed",
+          "statusTone": "allowed",
+          "previewText": "[Approval · Allowed] Request to write file: /workspace/docs/plan.md"
+        }
+      }
+    },
+    {
+      "name": "submitted_deny_no_duplicate_context_reason",
+      "input": {
+        "tool_name": "run_command",
+        "action_kind": "execute",
+        "tool_input": {
+          "command": "rm -rf /tmp/old-logs"
+        },
+        "status": "submitted",
+        "decision": "deny",
+        "reason": "先保留旧日志",
+        "decision_reason": "先保留旧日志"
+      },
+      "expected": {
+        "zh": {
+          "category": "execute_command",
+          "title": "申请执行命令",
+          "target": "rm -rf /tmp/old-logs",
+          "contextReason": null,
+          "decisionReason": "先保留旧日志",
+          "terminalOutcome": null,
+          "statusLabel": "确认中",
+          "statusTone": "submitted",
+          "previewText": "[权限审批 · 确认中] 申请执行命令：rm -rf /tmp/old-logs"
+        },
+        "en": {
+          "category": "execute_command",
+          "title": "Request to run command",
+          "target": "rm -rf /tmp/old-logs",
+          "contextReason": null,
+          "decisionReason": "先保留旧日志",
+          "terminalOutcome": null,
+          "statusLabel": "Submitting",
+          "statusTone": "submitted",
+          "previewText": "[Approval · Confirming] Request to run command: rm -rf /tmp/old-logs"
+        }
+      }
     }
   ]
 }

@@ -87,7 +87,7 @@ it('binds worker approvals to the owner DM and original call across retries, rep
     .toBe('[权限审批 · 已超时] 申请执行命令：git status（未执行）');
   const convList = await http('GET', '/im/v1/conversations', undefined, tokens.alice);
   const dmSummary = (convList.body.items ?? convList.body).find((item: { id: string }) => item.id === cid);
-  expect(dmSummary?.last_message_preview).toBe('[权限审批 · 已超时] 申请执行命令：git status（未执行）');
+  expect(dmSummary?.last_message_preview).toBe('[Approval · Timed out] Request to run command: git status (not executed)');
   expect((await answer(cid,expired,'lost','allow_once')).status).toBe(409);
   expect((await stream(newRequest('already-expired', Date.now()-1))).type).toBe('error');
   expect(db.prepare("SELECT count(*) n FROM conversation_events WHERE event_type='permission.submitted'").get()?.n).toBe(1);
@@ -215,5 +215,61 @@ it('preserves decision_reason without overwriting request_reason, upgrades legac
 
   const convs = await http('GET', '/im/v1/conversations', undefined, tokens.alice);
   const dm = (convs.body.items ?? convs.body).find((item: { id: string }) => item.id === cid);
-  expect(dm?.last_message_preview).toBe('[权限审批 · 已超时] 申请写入文件：/Users/czj/.nanoassistant/design-council/brief.md（未执行）');
+  expect(dm?.last_message_preview).toBe('[Approval · Timed out] Request to write file: /Users/czj/.nanoassistant/design-council/brief.md (not executed)');
+
+  // CR-4: Search snippets on legacy raw-JSON permission cards must render readable text, never raw JSON.
+  const searchRes = await http('GET', `/im/v1/messages/search?q=${encodeURIComponent('brief.md')}`, undefined, tokens.alice);
+  expect(searchRes.status).toBe(200);
+  const hit = searchRes.body.messages.find((item: { message_id: string }) => item.message_id === mid);
+  expect(hit).toBeTruthy();
+  expect(hit.snippet).toContain('brief.md (not executed)');
+  expect(hit.snippet).not.toContain('{"kind"');
+
+  // UX-1: Chinese viewer locale gets localized Chinese conversation preview and search snippet.
+  db.prepare('UPDATE users SET locale=? WHERE username=?').run('zh', 'alice');
+  const zhConvs = await http('GET', '/im/v1/conversations', undefined, tokens.alice);
+  const zhDm = (zhConvs.body.items ?? zhConvs.body).find((item: { id: string }) => item.id === cid);
+  expect(zhDm?.last_message_preview).toBe('[权限审批 · 已超时] 申请写入文件：/Users/czj/.nanoassistant/design-council/brief.md（未执行）');
+  const zhSearchRes = await http('GET', `/im/v1/messages/search?q=${encodeURIComponent('brief.md')}`, undefined, tokens.alice);
+  const zhHit = zhSearchRes.body.messages.find((item: { message_id: string }) => item.message_id === mid);
+  expect(zhHit?.snippet).toContain('brief.md（未执行）');
+  expect(zhHit?.snippet).not.toContain('{"kind"');
+  db.prepare('UPDATE users SET locale=? WHERE username=?').run('en', 'alice');
+
+  // CR-1: Allow decisions must ignore any typed reason (never store decision_reason or forward reason).
+  const allowCreated = await node.frames.send('node.streaming_delta', {
+    node_id: node.node,
+    kind: 'worker_permission_request',
+    agent_id: 'global',
+    session_id: 's-allow-ignore',
+    run_id: 's-allow-ignore',
+    worker: { workerId: 'w-allow-ignore', runtime: 'antigravity', label: '设计主席' },
+    expires_at: Date.now() + 60_000,
+    permission_request: {
+      request_id: 'req-allow-ignore',
+      call_id: 'call-allow-ignore',
+      tool_name: 'write_file',
+      action_kind: 'edit',
+      locations: ['/workspace/plan.md'],
+      question: '申请写入文件：/workspace/plan.md',
+      tool_input: { Path: '/workspace/plan.md' },
+      options: [{ id: 'allow_once', label: 'Allow once' }, { id: 'deny', label: 'Deny' }],
+    },
+  });
+  expect(allowCreated.type, allowCreated).toBe('ack');
+  const allowMid = allowCreated.payload.message_id;
+  const allowResp = await http('POST', `/im/v1/conversations/${cid}/permissions/req-allow-ignore`, {
+    message_id: allowMid,
+    decision: 'allow_once',
+    reason: 'typed by mistake before allow',
+  }, tokens.alice);
+  expect(allowResp.status).toBe(200);
+  const allowSummary = await http('GET', `/im/v1/conversations/${cid}/messages?view=summary`, undefined, tokens.alice);
+  const allowMsg = allowSummary.body.items.find((item: { message?: { id: string } }) => item.message?.id === allowMid)?.message;
+  expect(allowMsg?.permission_requests[0]).toMatchObject({
+    request_id: 'req-allow-ignore',
+    status: 'submitted',
+    decision: 'allow_once',
+    decision_reason: null,
+  });
 }, 30_000);

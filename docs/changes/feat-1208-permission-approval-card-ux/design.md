@@ -85,9 +85,9 @@ flowchart LR
 
 ## 关键决策
 
-### 1. 采用“标准 ACP v1 优先 + 全运行时兼容”的共享语义呈现模块（经 `@nano/product-contracts` barrel 导出 + 共享向量）
-- **理由**：标准 ACP v1 的 `session/request_permission` 已提供 `toolCall.kind`（`edit` / `delete` / `move` / `execute` / `fetch` / `read` / `search` / `other`）、`toolCall.locations` 与 `toolCall.title`。以标准 ACP 字段为第一优先级，再结合 `tool_name` 与脱敏 `tool_input` 精细化，使内置 Antigravity、任意自定义 `acp:<slug>` harness 以及 Codex / Claude Code / DSH / MCP 工具免硬编码即可生成自然语言标题与关键目标。从 `@nano/product-contracts` barrel 统一导出既满足 `test_runtime_dependency_contract.py` 白名单红线，又让 `personal-assistant`、`im-server`、`src/IM/frontend` 共用唯一实现；iOS Swift 实现通过 `src/IM/shared/permission-presentation-vectors.json` 校验完全一致。
-- **拒绝备选**：(a) 在后端把中文文案拼死写入 `question` 字段——无法随客户端中英文切换，且无法自动改善历史旧卡；(b) 单独暴露新子路径 `@nano/product-contracts/permission-presentation`——需扩写多包依赖白名单，无额外收益。
+### 1. 采用“标准 ACP v1 优先 + 全运行时兼容”的共享语义呈现模块（`@nano/product-contracts` barrel + 浏览器安全子路径导出 + 共享向量）
+- **理由**：标准 ACP v1 的 `session/request_permission` 已提供 `toolCall.kind`（`edit` / `delete` / `move` / `execute` / `fetch` / `read` / `search` / `other`）、`toolCall.locations` 与 `toolCall.title`。以标准 ACP 字段为第一优先级，再结合 `tool_name` 与脱敏 `tool_input` 精细化，使内置 Antigravity、任意自定义 `acp:<slug>` harness 以及 Codex / Claude Code / DSH / MCP 工具免硬编码即可生成自然语言标题与关键目标。后端包经 `@nano/product-contracts` barrel 引用，浏览器前端经已登记在 `package.json` 与 `test_runtime_dependency_contract.py` 白名单中的纯浏览器安全子路径 `@nano/product-contracts/permission-presentation` 引用（避免将 barrel 中的 `node:crypto` 拉入 Vite 浏览器包）；iOS Swift 实现通过 `src/IM/shared/permission-presentation-vectors.json` 校验完全一致。
+- **拒绝备选**：(a) 在后端把中文文案拼死写入 `question` 字段——无法随客户端中英文切换，且无法自动改善历史旧卡；(b) 绕过白名单私下深链内部文件——违背依赖契约红线。
 - **风险**：部分第三方 ACP harness 可能传泛化 `kind: "other"` 或把长文本塞进 `title`。应对：`title` 做长度截断与去重检查（若与 `tool_name` 或裸 JSON 重复则忽略），并从 `locations` 与 `tool_input` 兜底提取单行关键目标。
 
 ### 2. 分离请求背景（`request_reason` / `reason_code`）与用户决策理由（`decision_reason`），并打通全链路理由与子 Worker 透传

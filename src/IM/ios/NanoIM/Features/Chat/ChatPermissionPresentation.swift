@@ -308,6 +308,9 @@ func presentPermissionRequest(permission: ChatPermission, locale: String = curre
     let normalizedDecision = normalizePermissionDecision(permission.decision)
     let statusLower = trimmedNonEmpty(permission.status)?.lowercased() ?? "pending"
 
+    let isDenyState = (statusLower == "resolved" || statusLower == "submitted") && normalizedDecision == "deny"
+    let explicitDecisionReason = isDenyState ? trimmedNonEmpty(permission.decision_reason) : nil
+
     let contextReason: String? = {
         if permission.reason_code == "outside_workspace" {
             return en ? "Target is outside the current workspace" : "目标位于当前工作区外"
@@ -316,9 +319,9 @@ func presentPermissionRequest(permission: ChatPermission, locale: String = curre
            !isMachinePlaceholderPermissionReason(reqReason, toolName: toolName) {
             return reqReason
         }
-        let isTerminalDeny = statusLower == "resolved" && normalizedDecision == "deny"
-        if !isTerminalDeny && statusLower != "invalidated",
+        if !isDenyState && statusLower != "invalidated",
            let fallbackReason = trimmedNonEmpty(permission.reason),
+           fallbackReason != explicitDecisionReason,
            !isMachinePlaceholderPermissionReason(fallbackReason, toolName: toolName) {
             return fallbackReason
         }
@@ -331,8 +334,9 @@ func presentPermissionRequest(permission: ChatPermission, locale: String = curre
     }()
 
     let decisionReason: String? = {
+        guard normalizedDecision == "deny" else { return nil }
         if let explicit = trimmedNonEmpty(permission.decision_reason) { return explicit }
-        if (statusLower == "resolved" || statusLower == "submitted") && normalizedDecision == "deny",
+        if (statusLower == "resolved" || statusLower == "submitted"),
            let legacy = trimmedNonEmpty(permission.reason),
            !isMachinePlaceholderPermissionReason(legacy, toolName: toolName) {
             return legacy

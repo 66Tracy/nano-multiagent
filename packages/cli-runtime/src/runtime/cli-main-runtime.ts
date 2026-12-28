@@ -1,7 +1,7 @@
 /// <reference lib="es2024.promise" />
 import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
-import { isAbsolute, join, relative, resolve } from 'node:path';
+import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import {
   acpLaunchSignature,
   approvalDefaults,
@@ -2800,17 +2800,25 @@ export class CliMainRuntime {
     const rawLocations = Array.isArray(summary.locations)
       ? summary.locations.filter((loc): loc is string => typeof loc === 'string' && loc.trim().length > 0)
       : [];
-    const candidatePath =
-      rawLocations[0] ??
-      [nestedInput.Path, nestedInput.path, nestedInput.file_path, nestedInput.target]
-        .find((v): v is string => typeof v === 'string' && v.trim().length > 0);
+    const normalizedKind = actionKind?.toLowerCase();
+    const normalizedTool = toolName.trim().toLowerCase();
+    const isFileOriented =
+      rawLocations.length > 0 ||
+      (normalizedKind !== 'execute' &&
+        normalizedKind !== 'fetch' &&
+        !['computer_use', 'send_message', 'web_fetch', 'web_search', 'bash', 'run_command'].includes(normalizedTool));
+    const candidatePath = isFileOriented
+      ? rawLocations[0] ??
+        [nestedInput.Path, nestedInput.path, nestedInput.file_path, nestedInput.filePath, nestedInput.target_file]
+          .find((v): v is string => typeof v === 'string' && v.trim().length > 0)
+      : undefined;
     const locations = rawLocations.length > 0 ? rawLocations : (candidatePath ? [candidatePath] : undefined);
     const isOutsideWorkspace = (() => {
-      if (!candidatePath || !cfg?.workspace) return false;
+      if (!isFileOriented || !candidatePath || !cfg?.workspace) return false;
       const root = resolve(cfg.workspace);
       const target = isAbsolute(candidatePath) ? resolve(candidatePath) : resolve(root, candidatePath);
       const rel = relative(root, target);
-      return rel.startsWith('..') || isAbsolute(rel);
+      return rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel);
     })();
     const explicitReason =
       typeof nestedInput.reason === 'string' && nestedInput.reason.trim() ? nestedInput.reason.trim() : undefined;

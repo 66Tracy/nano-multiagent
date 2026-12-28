@@ -1163,7 +1163,7 @@ struct ChatPermissionCard: View {
                         Button {
                             selectedOptionID = option.id
                         } label: {
-                            CrewdenRow(option.label, subtitle: option.description.isEmpty ? nil : option.description) {
+                            CrewdenRow(localizedOptionLabel(option), subtitle: option.description.isEmpty ? nil : option.description) {
                                 Image(systemName: chosen?.id == option.id ? "checkmark.circle.fill" : "circle")
                                     .foregroundStyle(chosen?.id == option.id ? NanoTheme.accent : NanoTheme.muted)
                             }
@@ -1205,7 +1205,7 @@ struct ChatPermissionCard: View {
             static let imRequests: Set<IMNativeOperation> = [.chatRelayPermission]
             let message_id: String; let decision: String; let reason: String?
         }
-        let trimmedReason = reasonText?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedReason = option.id == "deny" ? reasonText?.trimmingCharacters(in: .whitespacesAndNewlines) : nil
         busy = true; submittingOptionID = option.id; error = nil
         defer { busy = false; submittingOptionID = nil }
         do {

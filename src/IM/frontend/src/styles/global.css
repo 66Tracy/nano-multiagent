@@ -6702,6 +6702,12 @@ a.im-md-link--in-app:hover {
   gap: 10px;
 }
 
+@media (min-width: 640px) {
+  .chat-permission-card {
+    min-width: min(360px, 100%);
+  }
+}
+
 .chat-permission-card--pending {
   border-color: rgba(217, 119, 6, 0.35);
   box-shadow: 0 2px 10px rgba(15, 23, 42, 0.05);
