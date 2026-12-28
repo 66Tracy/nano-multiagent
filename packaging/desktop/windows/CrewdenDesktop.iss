@@ -185,17 +185,9 @@ begin
       Result := CustomMessage('StopFailed');
       Exit;
     end;
-    if FileExists(ExpandConstant('{app}\seed-archives\desktop-defaults.json')) and
-        FileExists(DesktopHome('') + '\seed-current.json') then begin
-      ExtractTemporaryFile('CrewdenDesktop.exe');
-      ExtractTemporaryFile('manifest.desktop-win32-x64.json');
-      ExtractTemporaryFile('desktop-win32-x64.json');
-      ExtractTemporaryFile('desktop-runtime-win32-x64.tar.gz');
-      ExtractTemporaryFile('desktop-app-win32-x64.tar.gz');
-      if not Exec(ExpandConstant('{tmp}\CrewdenDesktop.exe'), '--prepare-seed --seed-archives-dir "' +
-          ExpandConstant('{tmp}') + '"', '', SW_HIDE, ewWaitUntilTerminated, ExitCode) or (ExitCode <> 0) then
-        Result := CustomMessage('PrepareFailed');
-    end;
+    // Seed preparation intentionally runs inside the newly launched CrewdenDesktop.exe
+    // rather than here: Inno Setup children inherit Windows RedirectionGuard and cannot
+    // traverse per-user runtime/workspace junctions (ERROR_UNTRUSTED_MOUNT_POINT / 448).
   end;
 end;
 
@@ -243,8 +235,6 @@ en.StopFailed=Could not stop the desktop service. Wait for any update to finish 
 zh.StopFailed=未能停止桌面后台服务。请等待电脑端更新结束后重试。
 en.RemoveAutostartFailed=Could not remove Crewden Desktop from startup apps.
 zh.RemoveAutostartFailed=未能移除 Crewden Desktop 登录启动项。
-en.PrepareFailed=Could not prepare the new runtime. Check desktop-host.log and try again.
-zh.PrepareFailed=未能准备新安装包的运行环境。请查看 desktop-host.log 后重试。
 
 en.StorageHint=Use a new NTFS folder for the runtime and new data. Existing nodes stay put.
 zh.StorageHint=选择本机 NTFS 新目录（如 D:\Crewden）。运行环境和新数据也存到这里，已有节点不动。
