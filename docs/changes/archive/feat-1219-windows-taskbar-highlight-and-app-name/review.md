@@ -1,4 +1,4 @@
-# feat-1216 Gate 4 审查结论与验收证据
+# feat-1219 Gate 4 审查结论与验收证据
 
 - **受审版本**：`946c1c2f369995633e227b312ff7731d0bb51040`（涵盖首轮实现 `7933d7276` 与托盘小红点 + 左键直达最新未读会话补充提交 `946c1c2f3`）
 - **总体结论**：`Approved`
@@ -42,4 +42,4 @@
 
 - **最终结论**：`Approved`
 - **开放问题**：无
-- **归档路径**：`docs/changes/archive/feat-1216-windows-taskbar-highlight-and-app-name/`
+- **归档路径**：`docs/changes/archive/feat-1219-windows-taskbar-highlight-and-app-name/`

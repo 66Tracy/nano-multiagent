@@ -1,4 +1,4 @@
-# feat-1216: Windows 任务栏新消息原生高亮提醒、托盘未读小红点与去 Desktop 后缀更名 — 技术设计
+# feat-1219: Windows 任务栏新消息原生高亮提醒、托盘未读小红点与去 Desktop 后缀更名 — 技术设计
 
 ## 整体思路
 
@@ -107,7 +107,7 @@
 
 ## 契约层增量 (delta-spec)
 
-- `docs/specs/im/desktop-client.md`（并同步顶栏 `> 对齐: feat-1216`）：
+- `docs/specs/im/desktop-client.md`（并同步顶栏 `> 对齐: feat-1219`）：
   1. 锚点：`### Requirement: Desktop 客户端支持零命令行首次接入与已有后台节点平滑接管` 下的 `#### Scenario: Windows 安装向导默认勾选桌面快捷方式并支持运行中平滑覆盖升级`
      - **MODIFIED**：补充 Windows 应用显示名称与快捷方式契约——安装器注册的应用名称、开始菜单与桌面快捷方式及托盘悬停提示统一展示为 `Crewden`（不附带 `Desktop` 后缀），且旧版覆盖升级时自动清理遗留的 `Crewden Desktop.lnk` 快捷方式同时完整保留原安装目录、节点身份与升级兼容标识。
   2. 锚点：`### Requirement: Desktop 主窗口保持既有 IM 业务权限、原生通知直达与按服务及账号隔离` 下的 `#### Scenario: 主窗口完整承载既有 IM 业务并支持原生通知直达`
