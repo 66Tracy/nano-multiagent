@@ -426,7 +426,9 @@ export async function upsertNodeAcpWorker(
     if ('error_code' in response && response.error_code && !Array.isArray(response.worker_runtimes)) {
       const code = response.error_code;
       const message = response.message || 'Failed to save custom ACP worker';
-      if (code === 'invalid_acp_worker' || code === 'invalid_worker_runtimes') fail(422, { code, message });
+      if (code === 'invalid_acp_worker' || code === 'invalid_worker_runtimes' || code === 'acp_worker_probe_failed') {
+        fail(422, { code, message });
+      }
       if (code === 'node_updating') fail(409, { code, message });
       fail(502, { code, message });
     }

@@ -120,7 +120,7 @@ function DiffCard({ detail }: { detail: ToolDetail }) {
   const path = str(detail.path);
   const diff = str(detail.diff);
   // Drop unified-diff file headers; the path is already shown above.
-  const bodyLines = diff.split("\n").filter((l) => !l.startsWith("+++") && !l.startsWith("---"));
+  const bodyLines = diff.split(/\r?\n/).filter((l) => !l.startsWith("+++") && !l.startsWith("---"));
   return (
     <div className="chat-tool-detail-diff">
       {path && (
@@ -133,7 +133,7 @@ function DiffCard({ detail }: { detail: ToolDetail }) {
         truncatedAtSource={detail.truncated === true}
         render={(shown) => (
           <div className="chat-tool-detail-diff-body">
-            {shown.split("\n").map((line, i) => (
+            {shown.split(/\r?\n/).map((line, i) => (
               <div key={i} className={`chat-tool-detail-diff-line ${diffLineClass(line)}`}>
                 {line || " "}
               </div>

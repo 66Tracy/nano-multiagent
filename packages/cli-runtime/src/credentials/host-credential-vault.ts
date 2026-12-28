@@ -225,21 +225,36 @@ function ensurePrivateDir(dir: string): void {
 
 function writePrivateAtomic(path: string, data: Buffer | string): void {
   const tmp = `${path}.${randomUUID()}.tmp`;
-  writeFileSync(tmp, data, { mode: 0o600 });
-  if (process.platform !== 'win32') {
-    try {
-      chmodSync(tmp, 0o600);
-    } catch {
-      // Ignore chmod failure on restricted mounts.
+  try {
+    writeFileSync(tmp, data, { mode: 0o600 });
+    if (process.platform !== 'win32') {
+      try {
+        chmodSync(tmp, 0o600);
+      } catch {
+        // Ignore chmod failure on restricted mounts.
+      }
     }
-  }
-  renameSync(tmp, path);
-  if (process.platform !== 'win32') {
-    try {
-      chmodSync(path, 0o600);
-    } catch {
-      // Ignore.
+    for (let attempt = 0; ; attempt++) {
+      try {
+        renameSync(tmp, path);
+        break;
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException).code ?? '';
+        if (process.platform !== 'win32' || attempt >= 5 || !['EPERM', 'EBUSY', 'EACCES'].includes(code)) {
+          throw error;
+        }
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25 * 2 ** attempt);
+      }
     }
+    if (process.platform !== 'win32') {
+      try {
+        chmodSync(path, 0o600);
+      } catch {
+        // Ignore.
+      }
+    }
+  } finally {
+    try { rmSync(tmp, { force: true }); } catch { /* Best-effort secret temp cleanup. */ }
   }
 }
 
@@ -293,6 +308,7 @@ export class HostCredentialVault {
       }
     }
     this.db.exec(`
+      PRAGMA busy_timeout = 5000;
       PRAGMA journal_mode = WAL;
       CREATE TABLE IF NOT EXISTS grants (
         agent_id TEXT NOT NULL,
@@ -829,7 +845,19 @@ export class HostCredentialVault {
     this.db.prepare('DELETE FROM grants WHERE agent_id = ?').run(agentId);
     this.db.prepare('DELETE FROM attempts WHERE agent_id = ?').run(agentId);
     const filePath = this.encFilePath(agentId);
-    if (existsSync(filePath)) rmSync(filePath, { force: true });
+    if (existsSync(filePath)) {
+      try {
+        rmSync(filePath, { force: true, maxRetries: 6, retryDelay: 50 });
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException).code ?? '';
+        if (process.platform === 'win32' && ['EBUSY', 'EPERM', 'EACCES'].includes(code)) {
+          Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 150);
+          rmSync(filePath, { force: true, maxRetries: 6, retryDelay: 50 });
+        } else {
+          throw error;
+        }
+      }
+    }
   }
 
   /**
@@ -909,14 +937,15 @@ export class HostCredentialVault {
         const stderrChunks: Buffer[] = [];
         let timedOut = false;
 
+        let treeKill: Promise<void> | undefined;
         const onAbort = () => {
-          if (proc.pid) void terminateRuntimeTree(proc.pid).catch(() => {});
+          if (proc.pid && !treeKill) treeKill = terminateRuntimeTree(proc.pid).catch(() => {});
         };
         input.signal?.addEventListener('abort', onAbort, { once: true });
 
         const timer = setTimeout(() => {
           timedOut = true;
-          if (proc.pid) void terminateRuntimeTree(proc.pid).catch(() => {});
+          if (proc.pid && !treeKill) treeKill = terminateRuntimeTree(proc.pid).catch(() => {});
         }, timeoutMs);
         timer.unref();
 
@@ -960,25 +989,29 @@ export class HostCredentialVault {
         proc.once('close', (code, sig) => {
           clearTimeout(timer);
           input.signal?.removeEventListener('abort', onAbort);
-          const sanitize = (raw: string) => {
-            if (!raw) return '';
-            if (raw.includes('\0')) return `[binary output omitted: ${Buffer.byteLength(raw, 'utf8')} bytes]`;
-            return this.redaction.redactText(raw);
+          const finalize = () => {
+            const sanitize = (raw: string) => {
+              if (!raw) return '';
+              if (raw.includes('\0')) return `[binary output omitted: ${Buffer.byteLength(raw, 'utf8')} bytes]`;
+              return this.redaction.redactText(raw);
+            };
+            resolveResult({
+              exit_code: code,
+              signal: sig,
+              timed_out: timedOut,
+              stdout: sanitize(Buffer.concat(stdoutChunks).toString('utf8')),
+              stderr: sanitize(Buffer.concat(stderrChunks).toString('utf8')),
+              truncated,
+            });
           };
-          resolveResult({
-            exit_code: code,
-            signal: sig,
-            timed_out: timedOut,
-            stdout: sanitize(Buffer.concat(stdoutChunks).toString('utf8')),
-            stderr: sanitize(Buffer.concat(stderrChunks).toString('utf8')),
-            truncated,
-          });
+          if (treeKill) void treeKill.finally(finalize);
+          else finalize();
         });
       });
     } finally {
-      if (tempFile) await rm(tempFile, { force: true }).catch(() => {});
+      if (tempFile) await rm(tempFile, { force: true, maxRetries: 6, retryDelay: 50 }).catch(() => {});
       if (tempDir) {
-        await rm(tempDir, { recursive: true, force: true }).catch(() => {});
+        await rm(tempDir, { recursive: true, force: true, maxRetries: 6, retryDelay: 50 }).catch(() => {});
         this.activeTempDirs.delete(tempDir);
       }
     }

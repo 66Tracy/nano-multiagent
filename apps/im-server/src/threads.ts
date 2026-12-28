@@ -4,6 +4,7 @@ import { formatStickerForAgent, type MessageSticker, type UnreadThreadSummary } 
 import { all, fail, now, one } from './context.js';
 import { isOwnerInternalConversation } from './collaboration.js';
 import { isExternalPeerInboundMessage, resolveConversationExternalOwnerSourceId } from './notification-projector.js';
+import { resolveThreadTitlesBatch } from './thread-titles.js';
 
 const EXCERPT_LIMIT = 1200;
 const EARLIER_REPLY_LIMIT = 10;
@@ -84,7 +85,7 @@ export function recordThreadDelivery(db: DatabaseSync, messageId: string): void 
   for(const {user_id} of added) adjustUnread(db,m.conversation_id,m.thread_root_id,user_id,1);
 }
 
-function adjustUnread(db:DatabaseSync,cid:string,root:string,userId:string,delta:number):void {
+export function adjustUnread(db:DatabaseSync,cid:string,root:string,userId:string,delta:number):void {
   db.prepare('UPDATE thread_follows SET unread_count=max(0,unread_count+?) WHERE conversation_id=? AND root_message_id=? AND user_id=?').run(delta,cid,root,userId);
   db.prepare('UPDATE conversation_participants SET unread_count=max(0,unread_count+?) WHERE conversation_id=? AND user_id=?').run(delta,cid,userId);
 }
@@ -347,12 +348,23 @@ export function listUnreadThreads(
     conversationId,
     userId,
   );
-  return rows.map((row) => ({
-    root_message_id: String(row.root_message_id),
-    unread_count: Number(row.unread_count ?? 0),
-    root_created_at: String(row.root_created_at),
-    latest_reply_at: String(row.latest_reply_at ?? row.root_created_at),
-  }));
+  const titles = resolveThreadTitlesBatch(
+    db,
+    conversationId,
+    rows.map((row) => String(row.root_message_id)),
+    userId,
+  );
+  return rows.map((row) => {
+    const rootId = String(row.root_message_id);
+    const resolvedTitle = titles.get(rootId)?.title;
+    return {
+      root_message_id: rootId,
+      unread_count: Number(row.unread_count ?? 0),
+      root_created_at: String(row.root_created_at),
+      latest_reply_at: String(row.latest_reply_at ?? row.root_created_at),
+      ...(resolvedTitle ? { thread_title: resolvedTitle } : {}),
+    };
+  });
 }
 
 /** Acknowledge rendered replies through the supplied message, leaving newer arrivals untouched. */

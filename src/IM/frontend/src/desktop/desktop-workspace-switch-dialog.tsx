@@ -8,6 +8,7 @@ import { openSoloTeamInviteDialog } from "../features/team-invite/solo-team-invi
 import { useTranslation } from "../i18n";
 import {
   applyDesktopWorkspaceSwitchContext,
+  DesktopApiError,
   getDesktopWorkspaces,
   manageDesktopWorkspaces,
   switchDesktopServer,
@@ -61,6 +62,8 @@ export function DesktopWorkspaceSwitchDialog({
   const [options, setOptions] = useState<{ key: string; confirmRemove?: boolean } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [forceRemoveEligible, setForceRemoveEligible] = useState(false);
 
   const loadWorkspaces = useCallback(async () => {
     try {
@@ -82,6 +85,8 @@ export function DesktopWorkspaceSwitchDialog({
     if (!open) return;
     setDraft(initialOrigin);
     setError(null);
+    setNotice(null);
+    setForceRemoveEligible(false);
     setBusy(false);
     setOptions(null);
     setShowAddForm(false);
@@ -94,6 +99,7 @@ export function DesktopWorkspaceSwitchDialog({
       if (isImeComposing(event)) return;
       if (event.key !== "Escape" || busy) return;
       setError(null);
+      setForceRemoveEligible(false);
       if (options?.confirmRemove) setOptions({ key: options.key });
       else if (options) setOptions(null);
       else if (showAddForm && (items.some(item => item.mode === "remote") || (initialMode === "switch" && showSoloInviteOption))) setShowAddForm(false);
@@ -101,7 +107,7 @@ export function DesktopWorkspaceSwitchDialog({
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [open, busy, onClose, options, showAddForm, items]);
+  }, [open, busy, onClose, options, showAddForm, items, initialMode, showSoloInviteOption]);
 
   if (!open || !isDesktopClient()) return null;
 
@@ -191,9 +197,40 @@ export function DesktopWorkspaceSwitchDialog({
     }
   }
 
+  function localizeManageError(err: unknown, fallbackCn: string, fallbackEn: string): string {
+    if (err instanceof DesktopApiError) {
+      if (err.code === "foreign_owner") {
+        return text(
+          "当前本机节点由其他账号管理，无法在此停止。",
+          "This local node is managed by another account and cannot be stopped here.",
+        );
+      }
+      if (err.code === "gateway_config_mismatch") {
+        return text(
+          "检测到独立运行的外部节点，无法在此停止。",
+          "An independently managed external node is running and cannot be stopped here.",
+        );
+      }
+      if (err.code === "workspace_node_stop_failed") {
+        return text(
+          "未能停止该团队的后台节点，目前仍在运行。你可以重试，或选择仍要从列表移除。",
+          "Could not stop this crew’s background node; it may still be running. You can retry or still remove it from the list.",
+        );
+      }
+      if (err.code === "node_stop_failed" || err.code === "local_admin_failed") {
+        return text(
+          "未能停止该团队的后台节点，目前仍在运行，请重试。",
+          "Could not stop this crew’s background node; it is still running. Please retry.",
+        );
+      }
+    }
+    return err instanceof Error && err.message ? err.message : text(fallbackCn, fallbackEn);
+  }
+
   async function handleToggleKeepAlive(item: DesktopWorkspaceItem) {
     setBusy(true);
     setError(null);
+    setNotice(null);
     try {
       const next = await manageDesktopWorkspaces({
         action: "update",
@@ -204,35 +241,36 @@ export function DesktopWorkspaceSwitchDialog({
       window.dispatchEvent(new CustomEvent("crewden:workspaces-updated"));
     } catch (err) {
       setError(
-        err instanceof Error
-          ? err.message
-          : text("更新后台在线设置失败", "Could not update background node setting"),
+        localizeManageError(err, "更新后台在线设置失败", "Could not update background node setting"),
       );
     } finally {
       setBusy(false);
     }
   }
 
-  async function handleConfirmRemove(storageKey: string) {
+  async function handleConfirmRemove(storageKey: string, force = false) {
     setBusy(true);
     setError(null);
     try {
-      const next = await manageDesktopWorkspaces({
-        action: "remove",
-        storage_key: storageKey,
-      });
+      // Omit `force` on normal removal for backward compatibility with older Desktop shells (`deny_unknown_fields`).
+      const next = await manageDesktopWorkspaces(
+        force
+          ? { action: "remove", storage_key: storageKey, force: true }
+          : { action: "remove", storage_key: storageKey },
+      );
       setItems(next.items);
+      setForceRemoveEligible(false);
       setOptions(null);
+      setNotice(next.notice?.trim() || null);
       if (!next.items.some((w) => w.mode === "remote")) {
         setShowAddForm(true);
       }
       window.dispatchEvent(new CustomEvent("crewden:workspaces-updated"));
     } catch (err) {
-      setError(
-        err instanceof Error
-          ? err.message
-          : text("移除团队失败", "Could not remove crew"),
-      );
+      if (!force && err instanceof DesktopApiError && err.code === "workspace_node_stop_failed") {
+        setForceRemoveEligible(true);
+      }
+      setError(localizeManageError(err, "移除团队失败", "Could not remove crew"));
     } finally {
       setBusy(false);
     }
@@ -282,6 +320,7 @@ export function DesktopWorkspaceSwitchDialog({
 
   function back() {
     setError(null);
+    setForceRemoveEligible(false);
     if (selected) setOptions(null);
     else setShowAddForm(false);
   }
@@ -328,17 +367,52 @@ export function DesktopWorkspaceSwitchDialog({
                   {selected.node_managed && text("这台电脑会停止为该团队运行助手。", "Assistants for this crew will stop running here. ")}
                   {text("下次在这台电脑上使用该团队时，需要重新登录。", "You’ll need to sign in again on this computer.")}
                 </p>
+                {error && (
+                  <div className="node-form-error" role="alert" style={{ margin: "0 0 12px" }}>
+                    {error}
+                  </div>
+                )}
                 <div className="desktop-action-row">
                   <button type="button" className="desktop-btn" disabled={busy} autoFocus
-                    onClick={() => { setOptions({ key: selected.storage_key }); setError(null); }}>
+                    onClick={() => {
+                      setOptions({ key: selected.storage_key });
+                      setError(null);
+                      setForceRemoveEligible(false);
+                    }}>
                     {text("取消", "Cancel")}
                   </button>
                   <button type="button" className="desktop-btn desktop-workspace-remove-confirm-button"
                     disabled={busy} data-testid={`desktop-workspace-confirm-remove-${selected.storage_key}`}
                     onClick={() => void handleConfirmRemove(selected.storage_key)}>
-                    {text("确认移除", "Remove")}
+                    {forceRemoveEligible ? text("重试", "Retry") : text("确认移除", "Remove")}
                   </button>
                 </div>
+                {forceRemoveEligible && (
+                  <div
+                    className="desktop-workspace-force-remove"
+                    style={{
+                      marginTop: 14,
+                      paddingTop: 12,
+                      borderTop: "1px solid var(--border-subtle, rgba(0, 0, 0, 0.08))",
+                    }}
+                  >
+                    <button
+                      type="button"
+                      className="desktop-btn"
+                      disabled={busy}
+                      data-testid={`desktop-workspace-force-remove-${selected.storage_key}`}
+                      onClick={() => void handleConfirmRemove(selected.storage_key, true)}
+                    >
+                      {text("仍要从列表移除", "Remove from list anyway")}
+                    </button>
+                    <p style={{ margin: "6px 0 0", fontSize: 12, opacity: 0.78 }}>
+                      {text(
+                        "残留后台进程不会被关闭，需手动处理。",
+                        "The background node process will not be stopped and must be closed manually.",
+                      )}
+                    </p>
+                  </div>
+                )}
               </div>
             ) : (
               <>
@@ -358,7 +432,11 @@ export function DesktopWorkspaceSwitchDialog({
                 {selected.mode === "remote" && !selected.is_active && (
                   <button type="button" className="desktop-workspace-remove" disabled={busy}
                     data-testid={`desktop-workspace-remove-${selected.storage_key}`}
-                    onClick={() => setOptions({ key: selected.storage_key, confirmRemove: true })}>
+                    onClick={() => {
+                      setError(null);
+                      setForceRemoveEligible(false);
+                      setOptions({ key: selected.storage_key, confirmRemove: true });
+                    }}>
                     <Trash2 size={16} aria-hidden="true" />
                     {text("从这台电脑移除", "Remove from this computer")}
                     <ChevronRight size={16} aria-hidden="true" />
@@ -367,6 +445,17 @@ export function DesktopWorkspaceSwitchDialog({
               </>
             )}
           </div>
+        )}
+
+        {!selected && notice && (
+          <p
+            className="desktop-invite-destination"
+            role="status"
+            data-testid="desktop-workspace-notice"
+            style={{ margin: "0 0 10px" }}
+          >
+            {notice}
+          </p>
         )}
 
         {!selected && !adding && <LanEntry mode="workspace" onOpen={onClose} />}
@@ -395,7 +484,12 @@ export function DesktopWorkspaceSwitchDialog({
                   {(!local || item.node_managed) && (
                     <button type="button" className="desktop-workspace-icon" disabled={busy}
                       aria-label={text(`${name}的更多选项`, `More options for ${name}`)}
-                      onClick={() => setOptions({ key: item.storage_key })}>
+                      onClick={() => {
+                        setError(null);
+                        setNotice(null);
+                        setForceRemoveEligible(false);
+                        setOptions({ key: item.storage_key });
+                      }}>
                       <Ellipsis size={19} aria-hidden="true" />
                     </button>
                   )}
@@ -492,7 +586,7 @@ export function DesktopWorkspaceSwitchDialog({
           </div>
         )}
 
-        {error && (
+        {error && !removing && (
           <p className="node-form-error" role="alert" style={{ margin: "10px 0 0" }}>
             {error}
           </p>

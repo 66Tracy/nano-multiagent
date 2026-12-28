@@ -7,6 +7,7 @@ import {
   resetDesktopLinkRouterForTests,
   setCachedDesktopSidebarPreferences,
 } from "../../../desktop/desktop-link-router";
+import { DesktopSidebarEventsClient } from "../../../desktop/desktop-sidebar-stream";
 import type { ArtifactTab } from "./artifact-types";
 import { hasIntersectingOverlay } from "./overlay-occlusion";
 import { SidebarBrowserView, type SidebarBrowserViewProps } from "./sidebar-browser-view";
@@ -203,10 +204,12 @@ describe("feat-1031 M2: SidebarBrowserView & Overlay Occlusion", () => {
     );
     expect(screen.getByTestId("sidebar-browser-crashed")).toBeTruthy();
 
-    // 3. Loopback unreachable error shows multiplayer localhost sharing hint.
+    // 3. Loopback unreachable error shows multiplayer localhost sharing hint and retries into loading state.
+    const onUpdateTabSpy = vi.fn();
     rerender(
       <SidebarBrowserView
         {...props}
+        onUpdateTab={onUpdateTabSpy}
         tab={makeBrowserTab({
           url: "http://localhost:5173",
           runtimeState: "error",
@@ -216,6 +219,20 @@ describe("feat-1031 M2: SidebarBrowserView & Overlay Occlusion", () => {
       />,
     );
     expect(screen.getByTestId("sidebar-browser-loopback-hint")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /重试|Retry/i }));
+    await waitFor(() => expect(openSpy).toHaveBeenCalledWith(expect.objectContaining({ url: "http://localhost:5173" })));
+    await waitFor(() => expect(onUpdateTabSpy).toHaveBeenCalled());
+    const retryUpdater = onUpdateTabSpy.mock.calls.at(-1)![0] as (t: ArtifactTab) => ArtifactTab;
+    const retried = retryUpdater(
+      makeBrowserTab({
+        url: "http://localhost:5173",
+        runtimeState: "error",
+        errorMessage: "Connection refused",
+        isLoopbackError: true,
+      }),
+    );
+    expect(retried.isLoading).toBe(true);
+    expect(retried.source.kind === "browser" && retried.source.runtimeState).toBe("live");
 
     // 4. External scheme banner & completed download reveal action.
     rerender(
@@ -257,6 +274,44 @@ describe("feat-1031 M2: SidebarBrowserView & Overlay Occlusion", () => {
     fireEvent.keyDown(input, { key: "Enter" });
     await waitFor(() => expect(screen.getByTestId("sidebar-browser-error-banner")).toBeTruthy());
     expect(onUpdateTab).not.toHaveBeenCalled();
+  });
+
+  it("transitions empty -> error -> live/loading cleanly when retrying after an initial open failure", async () => {
+    const openSpy = vi
+      .spyOn(desktopApi, "openDesktopSidebarBrowser")
+      .mockRejectedValueOnce(new Error("create webview timed out"))
+      .mockResolvedValueOnce({ ok: true, evicted_tab_ids: [] });
+    vi.spyOn(desktopApi, "actOnDesktopSidebarBrowser").mockResolvedValue({ ok: true });
+
+    let currentTab = makeBrowserTab({ url: null, runtimeState: "empty" });
+    const { rerender, props } = renderBrowserView({
+      tab: currentTab,
+      onUpdateTab: updater => {
+        currentTab = updater(currentTab);
+      },
+    });
+
+    const input = screen.getByTestId("sidebar-browser-address-input");
+    fireEvent.change(input, { target: { value: "https://recover-after-empty.example.test/" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() => expect(openSpy).toHaveBeenCalledTimes(1));
+    expect(currentTab.source.kind === "browser" && currentTab.source.runtimeState).toBe("error");
+
+    rerender(
+      <SidebarBrowserView
+        {...props}
+        tab={currentTab}
+        onUpdateTab={updater => {
+          currentTab = updater(currentTab);
+        }}
+      />,
+    );
+    expect(screen.getByTestId("sidebar-browser-error")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: /重试|Retry/i }));
+    await waitFor(() => expect(openSpy).toHaveBeenCalledTimes(2));
+    expect(currentTab.source.kind === "browser" && currentTab.source.runtimeState).toBe("live");
+    expect(currentTab.isLoading).toBe(true);
   });
 
   it("does not re-invoke openDesktopSidebarBrowser when props like findState or download re-render a live tab", async () => {
@@ -404,6 +459,40 @@ describe("feat-1031 M2: SidebarBrowserView & Overlay Occlusion", () => {
     } finally {
       rectSpy.mockRestore();
       resetDesktopDisplayZoomForTest();
+    }
+  });
+
+  it("includes window.devicePixelRatio in bounds dedup key so mixed-DPI moves always resync", () => {
+    const sent: string[] = [];
+    const client = new DesktopSidebarEventsClient({ onEvent: () => {} });
+    (client as unknown as { ws: { readyState: number; send: (data: string) => void } }).ws = {
+      readyState: WebSocket.OPEN,
+      send: (data: string) => {
+        sent.push(data);
+      },
+    };
+    const origDpr = window.devicePixelRatio;
+    try {
+      Object.defineProperty(window, "devicePixelRatio", { configurable: true, value: 1 });
+      client.sendBounds("web-1", { x: 800, y: 74, width: 420, height: 600 });
+      // Same rect & same DPR is deduplicated.
+      client.sendBounds("web-1", { x: 800, y: 74, width: 420, height: 600 });
+      expect(sent).toHaveLength(1);
+
+      // Moving to a 150%-DPI monitor with the exact same logical CSS rect MUST NOT be dropped.
+      Object.defineProperty(window, "devicePixelRatio", { configurable: true, value: 1.5 });
+      client.sendBounds("web-1", { x: 800, y: 74, width: 420, height: 600 });
+      expect(sent).toHaveLength(2);
+      expect(JSON.parse(sent[1])).toEqual({
+        type: "bounds",
+        tab_id: "web-1",
+        x: 800,
+        y: 74,
+        width: 420,
+        height: 600,
+      });
+    } finally {
+      Object.defineProperty(window, "devicePixelRatio", { configurable: true, value: origDpr });
     }
   });
 });

@@ -36,7 +36,10 @@ const stateEvents: Readonly<Record<string,z.ZodType>> = {
   'node.update_changed':z.object({node_id:id}),
   'node.update_wait_changed':conversation.extend({message_id:id,update_wait:z.enum(['updating','recovery_required']).nullable()}),
   'conversation.membership_changed':conversation,
+  'conversation.hidden':conversation,
+  'conversation.unhidden':conversation,
   'conversation.updated':conversation.extend({title:id}),
+  'thread.title_updated':conversation.extend({root_message_id:id,title:id,title_source:z.enum(['manual','auto'])}),
   'conversation.execution_cleanup':conversation.extend({execution_cleanup_revision:z.int().nonnegative()}),
   'conversation.preference_updated':preference,
   'conversation.read':z.union([
@@ -48,7 +51,14 @@ const stateEvents: Readonly<Record<string,z.ZodType>> = {
   'relay.failed':conversation.extend({message_id:id,progress_state:z.literal('failed'),semantic:id,detail:z.string(),reason:id}),
   'contacts.changed':z.strictObject({}),
   'team.join_requests_changed':z.strictObject({pending_count:z.number().int().nonnegative()}),
-  'team.settings_changed':z.strictObject({name:z.string(),public_application_enabled:z.boolean()}),
+  'team.settings_changed':z.strictObject({
+    name:z.string(),
+    welcome_note:z.string().nullable().optional(),
+    public_application_enabled:z.boolean(),
+    open_join_enabled:z.boolean().optional(),
+    open_join_max_members:z.number().int().min(1).nullable().optional(),
+    open_join_max_members_ceiling:z.number().int().min(1).nullable().optional(),
+  }),
   'user.profile_updated':z.object({user_id:id,display_name:z.string(),avatar_version:z.string().nullable()}),
 };
 

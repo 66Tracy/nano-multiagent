@@ -1,5 +1,12 @@
 import net from 'node:net';
-import { type HostDiagnostics, localBridgeReply, localBridgeRequest, localBridgeRequests } from '@nano/product-contracts/desktop-local-wire';
+import {
+  type DesktopLocalInspectResponse,
+  type DesktopWorkerProbeItem,
+  type HostDiagnostics,
+  localBridgeReply,
+  localBridgeRequest,
+  localBridgeRequests,
+} from '@nano/product-contracts/desktop-local-wire';
 import { chmod, rm } from 'node:fs/promises';
 import { createInterface } from 'node:readline';
 import {
@@ -9,33 +16,27 @@ import {
   type CustomAcpWorkerRuntime,
   type CustomAcpWorkerUpsertInput,
   type SessionBinding,
-  type TrajectoryScope,
   type WorkerRuntime,
   type WorkerRuntimeCatalogItem,
 } from '@nano/product-contracts';
-import type { WorkItem, WorkTurnPage, WorkView } from '@nano/product-contracts/im-work-http';
+import {
+  handleTrajectoryAttachmentSources,
+  handleTrajectoryClose,
+  handleTrajectoryPrepare,
+  handleTrajectoryRequest,
+  handleWorkCheck,
+  handleWorkClose,
+  handleWorkPrepare,
+  handleWorkRequest,
+  type LocalBridgeStreamContext,
+  type LocalBridgeWorkObserverEntry,
+  type LocalBridgeWorkProvider,
+} from './local-bridge-streams.js';
 import { localNodeBridgeEndpoint } from './platform-io.js';
 import type { PartitionRuntime } from './runtime-partitions.js';
 
-const toJsonValue = (value: unknown): unknown => JSON.parse(JSON.stringify(value));
-
 export { localNodeBridgeEndpoint };
-
-export interface LocalBridgeWorkProvider {
-  check(agentId: string, ownerId: string): { available: boolean; node_id: string; main_session_id?: string | null };
-  snapshot(agentId: string, ownerId: string): WorkView | null;
-  turns(
-    agentId: string,
-    ownerId: string,
-    params: { sessionId: string; beforeTurn?: string; beforeSeq?: number; limit?: number },
-  ): WorkTurnPage | null;
-  item(
-    agentId: string,
-    ownerId: string,
-    params: { sessionId: string; turnId: string; itemId: string },
-  ): WorkItem | null;
-  subscribe(observerId: string, agentId: string, send: (event: unknown) => void): () => void;
-}
+export type { LocalBridgeWorkProvider };
 
 export interface LocalNodeBridgeOptions {
   configPath: string;
@@ -49,12 +50,16 @@ export interface LocalNodeBridgeOptions {
   activeTasks?: () => number;
   holdLanMove?: () => Promise<(() => void) | undefined>;
   diagnostics?: () => HostDiagnostics;
+  inspect?: (input: { logQuery?: string }) => Promise<DesktopLocalInspectResponse>;
   workerSnapshot?: () => Promise<WorkerRuntimeCatalogItem[]>;
-  refreshWorkers?: () => Promise<WorkerRuntimeCatalogItem[]>;
+  refreshWorkers?: () => Promise<
+    WorkerRuntimeCatalogItem[] | { worker_runtimes: WorkerRuntimeCatalogItem[]; workers?: DesktopWorkerProbeItem[] }
+  >;
   updateHolding?: () => boolean;
   updateRuntimeSettings?: (patch: {
     worker_runtimes?: WorkerRuntime[];
     tool_approval_model?: string | null;
+    environment?: { key: string; value: string }[];
   }) => Promise<{ worker_runtimes: WorkerRuntimeCatalogItem[]; tool_approval_model: string | null; guardrail?: import('@nano/product-contracts').GuardrailStatus | null }>;
   importModels?: (input: {
     providers: unknown[];
@@ -76,10 +81,14 @@ export interface LocalNodeBridgeOptions {
   upsertAcpWorker?: (
     runtimeId: CustomAcpWorkerRuntime,
     input: CustomAcpWorkerUpsertInput,
-  ) => Promise<{ worker_runtimes: WorkerRuntimeCatalogItem[]; catalog_item: WorkerRuntimeCatalogItem }>;
+  ) => Promise<{
+    worker_runtimes: WorkerRuntimeCatalogItem[];
+    catalog_item: WorkerRuntimeCatalogItem;
+    workers?: DesktopWorkerProbeItem[];
+  }>;
   deleteAcpWorker?: (
     runtimeId: CustomAcpWorkerRuntime,
-  ) => Promise<{ worker_runtimes: WorkerRuntimeCatalogItem[] }>;
+  ) => Promise<{ worker_runtimes: WorkerRuntimeCatalogItem[]; workers?: DesktopWorkerProbeItem[] }>;
   work?: LocalBridgeWorkProvider;
 }
 
@@ -134,7 +143,7 @@ export class LocalNodeBridge {
   private handleConnection(socket: net.Socket): void {
     this.connections.add(socket);
     const activeObservers = new Set<string>();
-    const activeWorkObservers = new Map<string, { agentId: string; ownerId: string; unsubscribe: () => void }>();
+    const activeWorkObservers = new Map<string, LocalBridgeWorkObserverEntry>();
     let writeChain = Promise.resolve();
     const sendFrame = (frame: unknown): Promise<void> => {
       writeChain = writeChain.then(
@@ -190,7 +199,7 @@ export class LocalNodeBridge {
     line: string,
     socket: net.Socket,
     activeObservers: Set<string>,
-    activeWorkObservers: Map<string, { agentId: string; ownerId: string; unsubscribe: () => void }>,
+    activeWorkObservers: Map<string, LocalBridgeWorkObserverEntry>,
     sendFrame: (frame: unknown) => Promise<void>,
     sendChunked: (frame: unknown) => Promise<void>,
   ): Promise<void> {
@@ -247,6 +256,35 @@ export class LocalNodeBridge {
       return;
     }
 
+    if (msg.method === localBridgeRequests.inspect.shape.method.value) {
+      if (!msg.ownerId || msg.ownerId !== this.options.ownerId()) {
+        await sendFrame(localBridgeReply('failure', { id: rpcId, ok: false, code: 'foreign_owner', message: 'Local node belongs to another owner' }));
+        return;
+      }
+      if (!this.options.inspect) {
+        await sendFrame(localBridgeReply('failure', { id: rpcId, ok: false, code: 'unsupported', message: 'Local inspect is unavailable on this node' }));
+        return;
+      }
+      try {
+        const result = await this.options.inspect({
+          ...(msg.logQuery !== undefined ? { logQuery: msg.logQuery } : {}),
+        });
+        await sendFrame(localBridgeReply('inspect', { id: rpcId, ok: true, result }));
+      } catch (error) {
+        const code =
+          error && typeof error === 'object' && 'error_code' in error && typeof (error as { error_code?: unknown }).error_code === 'string'
+            ? (error as { error_code: string }).error_code
+            : 'local_inspect_failed';
+        await sendFrame(localBridgeReply('failure', {
+          id: rpcId,
+          ok: false,
+          code,
+          message: error instanceof Error ? error.message : String(error),
+        }));
+      }
+      return;
+    }
+
     if (msg.method === localBridgeRequests.diagnostics.shape.method.value) {
       if (msg.ownerId !== this.options.ownerId() || msg.nodeId !== this.options.nodeId ||
           msg.pid !== process.pid || !this.options.diagnostics) {
@@ -290,8 +328,9 @@ export class LocalNodeBridge {
         return;
       }
       try {
-        const workerRuntimes = await this.options.refreshWorkers();
-        await sendFrame(localBridgeReply('refreshWorkers', {id:rpcId, ok:true, result:{worker_runtimes:workerRuntimes}}));
+        const refreshed = await this.options.refreshWorkers();
+        const result = Array.isArray(refreshed) ? { worker_runtimes: refreshed } : refreshed;
+        await sendFrame(localBridgeReply('refreshWorkers', { id: rpcId, ok: true, result }));
       } catch (error) {
         await sendFrame(localBridgeReply('failure', {
           id: rpcId,
@@ -318,8 +357,9 @@ export class LocalNodeBridge {
       }
       try {
         const patch = {
-          ...(msg.worker_runtimes !== undefined ? {worker_runtimes:msg.worker_runtimes} : {}),
-          ...(msg.tool_approval_model !== undefined ? {tool_approval_model:msg.tool_approval_model} : {}),
+          ...(msg.worker_runtimes !== undefined ? { worker_runtimes: msg.worker_runtimes } : {}),
+          ...(msg.tool_approval_model !== undefined ? { tool_approval_model: msg.tool_approval_model } : {}),
+          ...(msg.environment !== undefined ? { environment: msg.environment } : {}),
         };
         const result = await this.options.updateRuntimeSettings(patch);
         await sendFrame(localBridgeReply('updateRuntimeSettings', {id:rpcId, ok:true, result}));
@@ -510,278 +550,57 @@ export class LocalNodeBridge {
       return;
     }
 
+    const streamCtx: LocalBridgeStreamContext = {
+      nodeId: this.options.nodeId,
+      ownerId: this.options.ownerId,
+      nodeEpoch: this.options.nodeEpoch,
+      bindings: this.options.bindings,
+      runtime: this.options.runtime,
+      work: this.options.work,
+      activeObservers,
+      activeWorkObservers,
+      sendFrame,
+      sendChunked,
+      rpcId,
+    };
+
     if (msg.method === localBridgeRequests.prepare.shape.method.value) {
-      const {observerId, agentId, sessionId, ownerId, nodeEpoch} = msg;
-      if (ownerId !== this.options.ownerId()) {
-        await sendFrame(localBridgeReply('failure', { id: rpcId, ok: false, code: 'foreign_owner', message: 'Local node belongs to another owner' }));
-        return;
-      }
-      const currentEpoch = this.options.nodeEpoch();
-      if (nodeEpoch !== undefined && currentEpoch !== undefined && nodeEpoch !== currentEpoch) {
-        await sendFrame(localBridgeReply('failure', { id: rpcId, ok: false, code: 'epoch_mismatch', message: 'Node binding epoch changed' }));
-        return;
-      }
-      const agentBindings = this.options
-        .bindings()
-        .filter(item => item.agentId === agentId && item.ownerId === ownerId);
-      const exactBinding = agentBindings.find(
-        item => item.sessionId === sessionId
-          && (item.conversationId === `global:${agentId}` || item.conversationId === `history:${sessionId}`),
-      );
-      const activeBinding = agentBindings.find(item => item.conversationId === `global:${agentId}`);
-      const historyBindings = agentBindings.filter(item => item.conversationId === `history:${item.sessionId}`);
-      const candidates = exactBinding
-        ? [exactBinding]
-        : [
-            ...(activeBinding ? [activeBinding] : []),
-            ...historyBindings.reverse(),
-          ];
-      if (candidates.length === 0) {
-        await sendFrame(localBridgeReply('failure', { id: rpcId, ok: false, code: 'not_found', message: '该执行不可访问' }));
-        return;
-      }
-      let prepared: unknown;
-      let lastError: unknown;
-      for (const candidate of candidates) {
-        const scope: TrajectoryScope = {
-          observerId,
-          rootAgentId: agentId,
-          rootSessionId: candidate.sessionId,
-          sessionId,
-          ownerId,
-          nodeId: this.options.nodeId,
-          nodeEpoch: currentEpoch ?? nodeEpoch ?? 0,
-        };
-        try {
-          prepared = await this.options.runtime.request('trajectory.prepare', scope);
-          lastError = undefined;
-          break;
-        } catch (error) {
-          lastError = error;
-        }
-      }
-      if (!lastError) {
-        activeObservers.add(observerId);
-        await sendChunked(localBridgeReply('ready', { type: 'ready', observerId, ...(prepared as object) }));
-      } else {
-        await sendFrame(localBridgeReply('failed', {
-          type: 'failed',
-          observerId,
-          message: lastError instanceof Error ? lastError.message : String(lastError),
-        }));
-      }
+      await handleTrajectoryPrepare(msg, streamCtx);
       return;
     }
 
     if (msg.method === localBridgeRequests.attachmentSources.shape.method.value) {
-      const {observerId} = msg;
-      if (!observerId || !activeObservers.has(observerId)) {
-        await sendFrame(localBridgeReply('failure', { id: rpcId, ok: false, code: 'invalid_observer', message: 'Observer not active' }));
-        return;
-      }
-      try {
-        const raw = await this.options.runtime.request(
-          'trajectory.call' as Parameters<PartitionRuntime['request']>[0],
-          {
-            observerId,
-            method: 'trajectory/attachment-source',
-            params: msg.params,
-          } as never,
-        );
-        const sources = (raw as { value?: { sources?: unknown[] } } | null)?.value?.sources ?? [];
-        await sendFrame(localBridgeReply('sources', {
-          id: rpcId,
-          ok: true,
-          sources: Array.isArray(sources) ? sources : [],
-        }));
-      } catch (error) {
-        await sendFrame(localBridgeReply('failure', {
-          id: rpcId,
-          ok: false,
-          code: 'attachment_source_failed',
-          message: error instanceof Error ? error.message : String(error),
-        }));
-      }
+      await handleTrajectoryAttachmentSources(msg, streamCtx);
       return;
     }
 
     if (msg.method === localBridgeRequests.request.shape.method.value) {
-      const {observerId} = msg;
-      const {request} = msg;
-      if (!activeObservers.has(observerId)) {
-        await sendFrame(localBridgeReply('failure', {id:rpcId, ok:false, code:'invalid_observer', message:'Observer not active'}));
-        return;
-      }
-      const reqType = request.type;
-      const reqMethod = 'method' in request ? request.method : undefined;
-      if (
-        ['call', 'open'].includes(reqType) &&
-        ![
-          'trajectory/runs',
-          'session/list',
-          'session/page',
-          'session/projections',
-          'session/attachment',
-          'session/control',
-          'session/follow',
-          'toolResults/watch',
-        ].includes(reqMethod ?? '')
-      ) {
-        await sendChunked(localBridgeReply('error', {
-          type: 'error',
-          observerId,
-          requestId: request.requestId,
-          code: 'read_only',
-          message: '只允许读取原生轨迹',
-        }));
-        return;
-      }
-      if (reqType === 'call' && reqMethod === 'session/attachment' && msg.hostAttachmentAuthorized !== true) {
-        await sendChunked(localBridgeReply('error', {
-          type: 'error',
-          observerId,
-          requestId: request.requestId,
-          code: 'attachment_forbidden',
-          message: '无法验证附件访问权限',
-        }));
-        return;
-      }
-      try {
-        const value = await this.options.runtime.request(
-          `trajectory.${reqType}` as Parameters<PartitionRuntime['request']>[0],
-          {
-            observerId,
-            method: reqMethod,
-            params: 'params' in request ? request.params : undefined,
-            streamId: 'streamId' in request ? request.streamId : undefined,
-            ...(reqType === 'open' && request.initialBatch === true ? { initialBatch: true } : {}),
-            ...(reqMethod === 'session/attachment' && msg.hostAttachmentAuthorized === true
-              ? { attachmentAuthorized: true }
-              : {}),
-          } as never,
-        );
-        await sendChunked(localBridgeReply('result', {
-          type: 'result',
-          observerId,
-          requestId: request.requestId,
-          value,
-        }));
-      } catch (error) {
-        await sendChunked(localBridgeReply('error', {
-          type: 'error',
-          observerId,
-          requestId: request.requestId,
-          code: String(error).includes('generation_changed') ? 'generation_changed' : 'trajectory_read_failed',
-          message: error instanceof Error ? error.message : String(error),
-        }));
-      }
+      await handleTrajectoryRequest(msg, streamCtx);
       return;
     }
 
     if (msg.method === localBridgeRequests.close.shape.method.value) {
-      const {observerId} = msg;
-      if (observerId && activeObservers.delete(observerId)) {
-        await this.options.runtime.request('trajectory.close', { observerId }).catch(() => {});
-      }
-      await sendFrame(localBridgeReply('closed', { id: rpcId, ok: true }));
+      await handleTrajectoryClose(msg, streamCtx);
       return;
     }
 
     if (msg.method === localBridgeRequests.workCheck.shape.method.value) {
-      if (msg.ownerId !== this.options.ownerId()) {
-        await sendFrame(localBridgeReply('failure', { id: rpcId, ok: false, code: 'foreign_owner', message: 'Local node belongs to another owner' }));
-        return;
-      }
-      const result = this.options.work
-        ? this.options.work.check(msg.agentId, msg.ownerId)
-        : { available: false, node_id: this.options.nodeId, main_session_id: null };
-      await sendFrame(localBridgeReply('workCheck', { id: rpcId, type: 'work_check', ok: true, result }));
+      await handleWorkCheck(msg, streamCtx);
       return;
     }
 
     if (msg.method === localBridgeRequests.workPrepare.shape.method.value) {
-      const { observerId, agentId, ownerId } = msg;
-      if (ownerId !== this.options.ownerId()) {
-        await sendFrame(localBridgeReply('failure', { id: rpcId, ok: false, code: 'foreign_owner', message: 'Local node belongs to another owner' }));
-        return;
-      }
-      if (!this.options.work) {
-        await sendFrame(localBridgeReply('workError', { type: 'work_error', observerId, code: 'unsupported', message: 'Local work stream is unavailable on this node' }));
-        return;
-      }
-      const check = this.options.work.check(agentId, ownerId);
-      const snapshot = check.available ? this.options.work.snapshot(agentId, ownerId) : null;
-      if (!check.available || !snapshot) {
-        await sendFrame(localBridgeReply('workError', { type: 'work_error', observerId, code: 'not_found', message: '该助手工作记录在当前本机节点不可访问' }));
-        return;
-      }
-      const previous = activeWorkObservers.get(observerId);
-      if (previous) {
-        previous.unsubscribe();
-        activeWorkObservers.delete(observerId);
-      }
-      const unsubscribe = this.options.work.subscribe(observerId, agentId, event => {
-        void sendChunked(localBridgeReply('workEvent', { type: 'work_event', observerId, event: toJsonValue(event) }));
-      });
-      activeWorkObservers.set(observerId, { agentId, ownerId, unsubscribe });
-      await sendChunked(localBridgeReply('workReady', { type: 'work_ready', observerId, snapshot: toJsonValue(snapshot) }));
+      await handleWorkPrepare(msg, streamCtx);
       return;
     }
 
     if (msg.method === localBridgeRequests.workRequest.shape.method.value) {
-      const { observerId, requestId, action, sessionId, turnId, itemId, beforeTurn, beforeSeq, limit } = msg;
-      const entry = activeWorkObservers.get(observerId);
-      if (!entry || !this.options.work) {
-        await sendFrame(localBridgeReply('workError', { type: 'work_error', observerId, requestId, code: 'invalid_observer', message: 'Work observer not active' }));
-        return;
-      }
-      try {
-        if (action === 'turns') {
-          if (!sessionId) {
-            await sendFrame(localBridgeReply('workError', { type: 'work_error', observerId, requestId, code: 'invalid_params', message: 'sessionId is required' }));
-            return;
-          }
-          const value = this.options.work.turns(entry.agentId, entry.ownerId, { sessionId, beforeTurn, beforeSeq, limit });
-          if (!value) {
-            await sendFrame(localBridgeReply('workError', { type: 'work_error', observerId, requestId, code: 'not_found', message: '未找到对应执行记录' }));
-            return;
-          }
-          await sendChunked(localBridgeReply('workResult', { type: 'work_result', observerId, requestId, value: toJsonValue(value) }));
-          return;
-        }
-        if (action === 'item') {
-          if (!sessionId || !turnId || !itemId) {
-            await sendFrame(localBridgeReply('workError', { type: 'work_error', observerId, requestId, code: 'invalid_params', message: 'sessionId, turnId, and itemId are required' }));
-            return;
-          }
-          const value = this.options.work.item(entry.agentId, entry.ownerId, { sessionId, turnId, itemId });
-          if (!value) {
-            await sendFrame(localBridgeReply('workError', { type: 'work_error', observerId, requestId, code: 'not_found', message: '未找到对应条目详情' }));
-            return;
-          }
-          await sendChunked(localBridgeReply('workResult', { type: 'work_result', observerId, requestId, value: toJsonValue(value) }));
-          return;
-        }
-      } catch (error) {
-        await sendFrame(localBridgeReply('workError', {
-          type: 'work_error',
-          observerId,
-          requestId,
-          code: 'work_read_failed',
-          message: error instanceof Error ? error.message : String(error),
-        }));
-      }
+      await handleWorkRequest(msg, streamCtx);
       return;
     }
 
     if (msg.method === localBridgeRequests.workClose.shape.method.value) {
-      const { observerId } = msg;
-      const entry = activeWorkObservers.get(observerId);
-      if (entry) {
-        entry.unsubscribe();
-        activeWorkObservers.delete(observerId);
-      }
-      await sendFrame(localBridgeReply('closed', { id: rpcId, ok: true }));
+      await handleWorkClose(msg, streamCtx);
       return;
     }
 

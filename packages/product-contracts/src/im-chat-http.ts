@@ -52,7 +52,7 @@ const conversation = z.object({
   main_unread_count:z.int().nonnegative().optional(),unread_thread_count:z.int().nonnegative().optional(),
   last_message_preview:string.nullable(),last_message_at:string.nullable(),last_message_sender_name:text,
   last_message_card:z.object({title:string.nullable()}).nullish(),last_message_sticker:messageStickerSchema.nullish(),last_message_system_notice:notice.nullish(),
-  visibility:visibility.optional(),is_member:bool.optional(),is_observer:bool.optional(),can_write:bool.optional(),
+  visibility:visibility.optional(),is_member:bool.optional(),is_observer:bool.optional(),is_hidden:bool.optional(),can_write:bool.optional(),
   can_join:bool.optional(),can_change_visibility:bool.optional(),write_blocked_reason:text,dissolved_at:text,
   execution_cleanup_revision:number.optional(),run_state:z.enum(['idle','running']).optional(),
   source_agent_id:text,source_node_id:text,external_source:text,external_chat_id:text,
@@ -60,6 +60,7 @@ const conversation = z.object({
 
 const reconciledHistory = z.object({
   access: z.enum(['member','visitor','observer']), dissolved_at: string.nullable(), execution_cleanup_revision: z.int(),
+  is_hidden: bool.optional(),
   items: z.array(z.object({id: string, message: readHistoryText.nullable()})),
 });
 
@@ -86,13 +87,25 @@ const tool = z.object({
   output:string.optional(),reason:string.optional(),emoji:string.optional(),approval:string.optional(),seq:number.optional(),
   detail:z.object({truncated:bool.optional(),error:z.union([string,z.object({message:string.optional()})]).nullish()}).optional(),
 });
+const permissionWorker = z.object({
+  workerId:string,
+  label:string,
+  runtime:string,
+  runtime_display_name:text,
+  runtimeDisplayName:text,
+  isMainAgent:bool.optional(),
+});
 const fullPermission = z.object({
-  request_id:string,tool_name:string.optional(),tool_input:record.optional(),question:string.optional(),
+  request_id:string,call_id:string.optional(),tool_name:string.optional(),tool_input:record.optional(),question:string.optional(),
+  action_kind:string.optional(),action_title:string.optional(),locations:z.array(string).optional(),
+  reason_code:string.optional(),request_reason:text,decision_reason:text,expires_at:number.optional(),
+  worker:permissionWorker.optional(),
   options:z.array(z.object({id:string,label:string.optional(),description:string.optional()})).optional(),
   status:z.enum(['pending','submitted','resolved','invalidated']),decided_by:string.optional(),agent_id:string.optional(),decision:string.optional(),
   reason:text,
 });
-// The terminal summary deliberately omits the resolved card's question, options and tool input.
+// Single-thread summary history may omit resolved question/options/tool_input, while standalone
+// worker/CLI permission cards preserve full structured fields so settled audit cards render cleanly.
 const resolvedPermission = fullPermission.partial().extend({
   request_id:string,status:z.literal('resolved'),decision:text,decided_by:text,
 });
@@ -212,7 +225,7 @@ const message = z.object({
   attachment_annotation:attachmentAnnotationRef.optional(),
   attachment_annotations:z.array(attachmentAnnotationBatchItemRef).min(1).max(50).optional(),
   thread_root_message_id:string.optional(),thread:z.object({
-    reply_count:number,unread_count:z.int().nonnegative().optional(),recent_replies:z.array(z.object({id:string,sender_user_id:string,display_name:string,preview:string})).optional(),
+    reply_count:number,unread_count:z.int().nonnegative().optional(),title:string.optional(),title_source:z.enum(['manual','auto','fallback']).optional(),recent_replies:z.array(z.object({id:string,sender_user_id:string,display_name:string,preview:string})).optional(),
     latest_preview:string.optional(),latest_at:string.optional(),participants:z.array(z.object({id:string,display_name:string})).optional(),
   }).optional(),
   interactive:interactive.optional(),interaction_reply:interactionReply.extend({
@@ -309,7 +322,7 @@ const messagePreviewRefInput = z.object({
   message_id: string.min(1),
 });
 const unreadThread=z.object({
-  root_message_id:string,unread_count:z.int().positive(),root_created_at:string,latest_reply_at:string,
+  root_message_id:string,unread_count:z.int().positive(),root_created_at:string,latest_reply_at:string,thread_title:string.optional(),
 }) satisfies z.ZodType<UnreadThreadSummary>;
 const unreadThreads=z.object({unread_threads:z.array(unreadThread)});
 const historyPage = unreadThreads.partial().extend({
@@ -351,6 +364,7 @@ export const chatHttp = {
   }),none),
   updateConversation:endpoint(details,'PATCH',conversation,z.object({visibility:visibility.optional(),title:string.optional(),is_pinned:bool.optional(),is_muted:bool.optional()}),none),
   deleteConversation:endpoint(details,'DELETE',none,none,none),
+  hideConversation:{...endpoint('/im/v1/conversations/:conversation_id/hide','POST',none,empty,none), emptySuccess:true},
   joinConversation:endpoint('/im/v1/conversations/:conversation_id/join','POST',conversation,empty,none),
   addParticipants:endpoint('/im/v1/conversations/:conversation_id/participants','POST',conversation,z.object({participants:z.array(actor),confirm_project_context_share:bool.optional()}),none),
   removeParticipant:endpoint('/im/v1/conversations/:conversation_id/participants/:user_id','DELETE',none,none,none),
@@ -474,10 +488,14 @@ export const chatRelayHttp = {
   unreadThreads:imJsonOperation('/im/v1/conversations/:conversation_id/unread-threads','GET',unreadThreads),
   thread:imJsonOperation(threadPath,'GET',z.object({
     root:resultMessage,following:bool,next_before:string.nullable().optional(),
+    title:string.optional(),title_source:z.enum(['manual','auto','fallback']).optional(),
     viewer_last_read_message_id:string.nullable().optional(),first_unread_message_id:string.nullable().optional(),unread_count:z.int().nonnegative().optional(),
     items:z.array(z.object({type:z.literal('message'),message:resultMessage})),
   })),
   follow:imJsonOperation(`${threadPath}/follow`,'POST',z.object({following:bool}),z.object({following:bool})),
+  updateThreadTitle:imJsonOperation(`${threadPath}/title`,'PATCH',
+    z.object({root_message_id:string,title:string,title_source:z.enum(['manual','auto'])}),
+    z.object({title:string})),
   permission:imJsonOperation('/im/v1/conversations/:conversation_id/permissions/:request_id','POST',
     z.looseObject({status:z.enum(['submitted','resolved']),request_id:string,decision:string,decided_by:text}),
     z.object({message_id:string,decision:string,reason:string.optional()})),
@@ -491,6 +509,7 @@ export const chatRelayHttp = {
 };
 
 export {isCanonicalChatStreamEventType,UserStreamRecoveryError,validateCanonicalUserStreamEvent} from './im-user-events.js';
+export {deriveRootFallbackTitle,sanitizeGeneratedThreadTitle,validateManualThreadTitle,THREAD_TITLE_SOURCES,type ThreadTitleSource} from './thread-title.js';
 export {USER_STREAM_CLOSE_CODES, type UserStreamCloseCode} from './client-parity.js';
 export {GatewayReplyError,gatewayReplyCorrelation,checkNodeNotice,nodeNotices,checkGatewayReply,checkNodeChatOperation,gatewayOperationNames,nodeChatReceipt,receiptStatus,nodeRegistration,nodeRegistrationAck,nodeToImFrame,imToNodeFrame,userResume,userPing,userPong,userStreamReady,USER_STREAM_CLOSE_REPLACED,USER_STREAM_CLOSE_REPLACED_REASON,userResync,userControl,userEventFrame,type ImGatewayFrame} from './im-chat-frames.js';
 

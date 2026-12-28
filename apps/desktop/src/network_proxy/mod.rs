@@ -5,6 +5,9 @@ pub mod broker;
 pub mod os_proxy;
 pub mod parse;
 pub mod socks5;
+pub mod ws_tunnel;
+
+pub use ws_tunnel::{ws_request_from_url, WsConnectError, WS_CONNECT_TIMEOUT};
 
 use crate::config::{append_host_log, write_private_json, DesktopPaths, PersistedHostConfig};
 use crate::host_server::{verify_capability_guard, HostSharedState};
@@ -26,11 +29,6 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::TcpStream;
-use tokio_tungstenite::tungstenite::client::IntoClientRequest;
-use tokio_tungstenite::tungstenite::http::Request as WsRequest;
-use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
 
 pub const MINIMAL_LOOPBACK_NO_PROXY: &str = "localhost,127.0.0.1,::1,[::1]";
 static ACTIVE_BROKER_URL: std::sync::OnceLock<RwLock<Option<String>>> = std::sync::OnceLock::new();
@@ -554,91 +552,6 @@ impl ProxyManager {
         builder.build().map_err(|e| e.to_string())
     }
 
-    /// Establish a WebSocket connection through `LocalProxyBroker` (`CONNECT` + TLS) unless bypassed.
-    pub async fn connect_ws(
-        &self,
-        req: WsRequest<()>,
-        bypass_direct: bool,
-    ) -> Result<WebSocketStream<MaybeTlsStream<TcpStream>>, WsConnectError> {
-        let uri = req.uri().clone();
-        let scheme = uri.scheme_str().unwrap_or("wss");
-        let host = uri
-            .host()
-            .ok_or_else(|| WsConnectError::Transport("WebSocket URL missing host".to_string()))?
-            .trim_matches(['[', ']'])
-            .to_string();
-        let port = uri
-            .port_u16()
-            .unwrap_or(if scheme == "wss" { 443 } else { 80 });
-
-        if bypass_direct || is_loopback_host(&host) {
-            let (ws, _) = tokio_tungstenite::connect_async(req)
-                .await
-                .map_err(|e| map_tungstenite_connect_error("Direct WS connect failed", e))?;
-            return Ok(ws);
-        }
-
-        let mut tcp = TcpStream::connect(("127.0.0.1", self.broker_port()))
-            .await
-            .map_err(|e| WsConnectError::Transport(format!("Broker WS TCP connect failed: {e}")))?;
-        let _ = tcp.set_nodelay(true);
-        let target_auth = if host.contains(':') {
-            format!("[{host}]:{port}")
-        } else {
-            format!("{host}:{port}")
-        };
-        let connect_frame = format!(
-            "CONNECT {target_auth} HTTP/1.1\r\nHost: {target_auth}\r\nProxy-Authorization: {}\r\n\r\n",
-            self.expected_local_proxy_auth_header()
-        );
-        tcp.write_all(connect_frame.as_bytes())
-            .await
-            .map_err(|e| WsConnectError::Transport(format!("Broker WS CONNECT write failed: {e}")))?;
-
-        let mut buf = Vec::with_capacity(512);
-        let mut chunk = [0u8; 512];
-        loop {
-            if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
-                let status_line = std::str::from_utf8(&buf[..pos])
-                    .unwrap_or("")
-                    .lines()
-                    .next()
-                    .unwrap_or("");
-                let status: u16 = status_line
-                    .split_whitespace()
-                    .nth(1)
-                    .and_then(|s| s.parse().ok())
-                    .unwrap_or(0);
-                if !(200..=299).contains(&status) {
-                    return Err(WsConnectError::Transport(format!(
-                        "Broker WS CONNECT rejected with HTTP {status}"
-                    )));
-                }
-                break;
-            }
-            if buf.len() > 8192 {
-                return Err(WsConnectError::Transport(
-                    "Broker WS CONNECT response too large".into(),
-                ));
-            }
-            let n = tcp
-                .read(&mut chunk)
-                .await
-                .map_err(|e| WsConnectError::Transport(format!("Broker WS CONNECT read failed: {e}")))?;
-            if n == 0 {
-                return Err(WsConnectError::Transport(
-                    "Broker closed connection during WS CONNECT".into(),
-                ));
-            }
-            buf.extend_from_slice(&chunk[..n]);
-        }
-
-        let (ws, _) = tokio_tungstenite::client_async_tls_with_config(req, tcp, None, None)
-            .await
-            .map_err(|e| map_tungstenite_connect_error("WS handshake over broker tunnel failed", e))?;
-        Ok(ws)
-    }
-
     /// Update observed OS system proxy snapshot (does NOT increment user config `revision`).
     pub fn apply_system_proxy_snapshot(&self, next: SystemProxySnapshot) {
         let (changed, should_notify) = {
@@ -762,7 +675,9 @@ impl ProxyManager {
                 if should_bypass_proxy(target_host, target_port, &[sys.bypass_list.as_str()], &extra_direct) {
                     return ResolvedRoute::Direct;
                 }
-                let chosen_origin = if target_scheme.eq_ignore_ascii_case("http") {
+                let chosen_origin = if target_scheme.eq_ignore_ascii_case("http")
+                    || target_scheme.eq_ignore_ascii_case("ws")
+                {
                     sys.http_url
                         .as_deref()
                         .or(sys.https_url.as_deref())
@@ -1183,59 +1098,6 @@ pub async fn put_network_proxy(
                 .into_response()
         }
     }
-}
-
-#[derive(Debug, Clone)]
-pub enum WsConnectError {
-    /// Upstream explicitly rejected the WebSocket upgrade with an HTTP status (e.g., 429 or 503).
-    HttpRejected {
-        status: u16,
-        retry_after: Option<u64>,
-        detail: String,
-    },
-    /// Transport, DNS, TLS, proxy tunnel, or protocol failure.
-    Transport(String),
-}
-
-impl std::fmt::Display for WsConnectError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::HttpRejected { detail, .. } | Self::Transport(detail) => f.write_str(detail),
-        }
-    }
-}
-
-fn map_tungstenite_connect_error(
-    prefix: &str,
-    err: tokio_tungstenite::tungstenite::Error,
-) -> WsConnectError {
-    if let tokio_tungstenite::tungstenite::Error::Http(resp) = err {
-        let status = resp.status().as_u16();
-        let retry_after = resp
-            .headers()
-            .get("retry-after")
-            .and_then(|v| v.to_str().ok()?.trim().parse::<u64>().ok())
-            .filter(|s| *s > 0);
-        return WsConnectError::HttpRejected {
-            status,
-            retry_after,
-            detail: format!("Upstream rejected WebSocket upgrade with HTTP {status}"),
-        };
-    }
-    WsConnectError::Transport(format!("{prefix}: {err}"))
-}
-
-#[allow(dead_code)]
-pub fn ws_request_from_url(url: &str, origin: Option<&str>) -> Result<WsRequest<()>, String> {
-    let mut req = url
-        .into_client_request()
-        .map_err(|e| format!("Invalid WebSocket URL: {e}"))?;
-    if let Some(orig) = origin {
-        if let Ok(hv) = tokio_tungstenite::tungstenite::http::HeaderValue::from_str(orig) {
-            req.headers_mut().insert("Origin", hv);
-        }
-    }
-    Ok(req)
 }
 
 #[cfg(test)]

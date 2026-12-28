@@ -682,10 +682,12 @@ struct AgentConfigView: View {
                 online: online,
                 configuration: true,
                 displayName: config?.display_name ?? agentID,
-                deletionName: (personal || onDeleted == nil) ? nil : config?.display_name,
+                deletionName: config?.display_name ?? agentID,
+                personal: personal,
                 deletionInProgress: $deleting,
-                onDeleted: onDeleted.map { finished in
-                    { finished(); dismiss() }
+                onDeleted: {
+                    onDeleted?()
+                    dismiss()
                 }
             )
         }

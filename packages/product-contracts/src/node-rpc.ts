@@ -45,7 +45,7 @@ const verifyInput = z.discriminatedUnion('action',[
 ]);
 const verifyResult = z.object({status:z.enum(['verified','failed','timeout','unsupported','cancelled']),code:text.optional(),ticket:id.optional()});
 const intent = z.object({operation_id:id,candidate_fingerprint:id,expected_previous_fingerprint:text.nullable(),
-  runtime_verification:runtimeVerification.optional(),authorization_deadline:z.number().optional(),agent:configuration.and(agent),initial_role:text.optional()});
+  runtime_verification:runtimeVerification.optional(),authorization_deadline:z.number().optional(),authorization_timeout_ms:z.number().nonnegative().optional(),agent:configuration.and(agent),initial_role:text.optional()});
 const receipt = z.object({operation_id:text.optional(),candidate_fingerprint:text.optional(),status:text.optional(),
   reason:z.enum(['applying','waiting_idle']).optional(),
   agent:configuration.nullish(),blocks:z.array(capabilityBlock).optional(),...failure});
@@ -312,6 +312,18 @@ export const nodeCommands = {
   'node.heartbeat.md.request':command('node.heartbeat.md',workspaceTarget,z.object({content:text})),
   'node.agent.signature.request':command('node.agent.signature',agent.extend({display_name:id,role_hash:text.regex(/^[0-9a-f]{64}$/)}),
     z.union([z.object({signature:id.max(160)}),z.object({error:z.enum(['unavailable','stale','unsafe'])})]),{error:'unavailable'}),
+  'node.thread.title.request':command('node.thread.title',agent.extend({
+    conversation_title:text.max(120).optional(),
+    conversation_type:z.enum(['direct','group']).optional(),
+    root_sender:text.max(120),
+    root_role:z.enum(['user','agent']).optional(),
+    root_text:text.max(1600),
+    reply_sender:text.max(120),
+    reply_role:z.enum(['user','agent']).optional(),
+    reply_text:text.max(1600),
+    earlier_replies:z.array(z.object({sender:text.max(120),role:z.enum(['user','agent']).optional(),text:text.max(600)})).max(4).optional(),
+    previous_title:text.max(120).optional(),
+  }),z.union([z.object({title:id.max(120),needs_refinement:z.boolean().optional()}),z.object({error:z.enum(['unavailable','stale','unsafe'])})]),{error:'unavailable'}),
   'node.agent.role.request':command('node.agent.role',agent.extend({update:role.optional()}),z.union([
     z.object({role,error:z.never().optional()}),z.object({error:z.enum(['role_conflict','role_unavailable','role_too_long']),role:z.never().optional()}),
   ]),{error:'role_unavailable'}),
@@ -432,7 +444,7 @@ export const nodeCommands = {
 export type NodeCommand = keyof typeof nodeCommands;
 type Spec<K extends NodeCommand> = (typeof nodeCommands)[K];
 export type NodeParams<K extends NodeCommand> = z.output<Spec<K>['input']>;
-export type NodeInput<K extends NodeCommand> = NodeParams<K> & {request_id?:string; deadline_at?:number};
+export type NodeInput<K extends NodeCommand> = NodeParams<K> & {request_id?:string; deadline_at?:number; timeout_ms?:number};
 export type NodeOutput<K extends NodeCommand> = z.output<Spec<K>['read']>;
 export type NodeReply<K extends NodeCommand> = z.output<Spec<K>['result']>;
 export type NodeRequest = <K extends NodeCommand>(nodeId:string,command:K,payload:NodeInput<NoInfer<K>>,signal?:AbortSignal)=>Promise<NodeOutput<K>>;
@@ -445,6 +457,7 @@ export type NodeHandlers = {[K in NodeCommand]: (
 ) => HandlerResult<K> | Promise<HandlerResult<K>>};
 
 export const inspectionReplies: ReadonlySet<string> = new Set(Object.values(nodeCommands).filter(c=>c.inspection).map(c=>c.responseType));
+export const rpcReplyTypes: ReadonlySet<string> = new Set(Object.values(nodeCommands).map(c=>c.responseType));
 export function isNodeCommand(type:string): type is NodeCommand { return Object.hasOwn(nodeCommands,type); }
 
 function checked<S extends z.ZodType>(command:NodeCommand,schema:S,value:unknown): z.output<S> {

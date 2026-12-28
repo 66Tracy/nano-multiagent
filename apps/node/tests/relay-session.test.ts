@@ -300,3 +300,45 @@ it('defers initial runtime.start while updating() is held and resumes once recov
     session.progressPublisher.stop();
   }
 });
+
+it('dispatches node-level control RPCs immediately without blocking on pending or rejected lifecycleSync', async () => {
+  const dispatch = vi.fn(async () => {});
+  const trackAdmission = vi.fn((task: () => Promise<void>) => task());
+  const pendingLifecycle = new Promise<void>(() => {});
+  const inboundPending = createRelayInbound({
+    connection: { lifecycleSync: pendingLifecycle },
+    paRuntime: {},
+    agentLifecycle: { synchronized: false, waitFor: vi.fn() },
+    dispatch,
+    trackAdmission,
+    updating: () => false,
+    stopping: () => false,
+  } as unknown as Parameters<typeof createRelayInbound>[0]);
+
+  await inboundPending.onFrame({ type: 'node.setup.request', payload: { request_id: 'setup-1', action: 'status' } });
+  await inboundPending.onFrame({ type: 'node.models.catalog', payload: { request_id: 'models-1' } });
+  expect(dispatch.mock.calls).toEqual([
+    ['node.setup.request', { request_id: 'setup-1', action: 'status' }],
+    ['node.models.catalog', { request_id: 'models-1' }],
+  ]);
+
+  dispatch.mockClear();
+  const rejectedLifecycle = Promise.reject(new Error('agent boot failed'));
+  void rejectedLifecycle.catch(() => {});
+  const inboundRejected = createRelayInbound({
+    connection: { lifecycleSync: rejectedLifecycle },
+    paRuntime: {},
+    agentLifecycle: { synchronized: true, waitFor: vi.fn(async () => {}) },
+    dispatch,
+    trackAdmission,
+    updating: () => false,
+    stopping: () => false,
+  } as unknown as Parameters<typeof createRelayInbound>[0]);
+
+  await inboundRejected.onFrame({ type: 'node.setup.request', payload: { request_id: 'setup-2', action: 'status' } });
+  await inboundRejected.onFrame({ type: 'agent.config.get', payload: { request_id: 'cfg-1', agent_id: 'a1' } });
+  expect(dispatch.mock.calls).toEqual([
+    ['node.setup.request', { request_id: 'setup-2', action: 'status' }],
+    ['agent.config.get', { request_id: 'cfg-1', agent_id: 'a1' }],
+  ]);
+});

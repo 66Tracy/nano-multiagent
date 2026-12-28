@@ -28,7 +28,7 @@ def _load() -> tuple[Path, dict]:
     )
     if not path.exists() and "NANO_DEV_HOST_CONFIG" not in os.environ:
         return path, {}
-    config = json.loads(path.read_text())
+    config = json.loads(path.read_text(encoding="utf-8"))
     if not isinstance(config, dict):
         raise ValueError("dev-host config must be a JSON object")
     fields = {
@@ -106,6 +106,8 @@ def _probe_command(
                 [executable, "--version"],
                 capture_output=True,
                 text=True,
+                encoding="utf-8",
+                errors="replace",
                 timeout=10,
             )
         except (OSError, subprocess.SubprocessError):

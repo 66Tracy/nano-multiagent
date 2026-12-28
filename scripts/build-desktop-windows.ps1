@@ -11,7 +11,9 @@ param(
     [string]$OutDir = 'dist\desktop-windows-release',
     [string]$ExtraAppNote = '',
     [switch]$VersionedReleaseBase,
-    [switch]$SkipHostTests
+    [switch]$SkipHostTests,
+    [switch]$CompileOnly,
+    [string]$PrivateInstallerPath
 )
 
 $ErrorActionPreference = 'Stop'
@@ -60,23 +62,35 @@ if ($VersionedReleaseBase -or !(Test-Path 'src\IM\frontend\dist\index.html')) {
 $csc = Join-Path $env:SystemRoot 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 $ref = @(
     '/nologo', '/platform:x64', '/optimize+', '/codepage:65001',
+    '/win32manifest:packaging\windows-host\long-path.manifest',
     '/r:System.Web.Extensions.dll', '/r:System.Windows.Forms.dll',
     '/r:Microsoft.CSharp.dll', '/r:System.Management.dll'
 )
 Checked $csc ($ref + @('/target:winexe', "/out:$build\DesktopGatewayHost.exe", 'packaging\desktop\windows\DesktopGatewayHost.cs', 'packaging\windows-host\WindowsHostContract.generated.cs'))
+Copy-Item 'packaging\desktop\windows\DesktopGatewayHost.exe.config' "$build\DesktopGatewayHost.exe.config" -Force
 Copy-Item "$build\DesktopGatewayHost.exe" 'apps\node\lib\DesktopGatewayHost.exe' -Force
+Copy-Item "$build\DesktopGatewayHost.exe.config" 'apps\node\lib\DesktopGatewayHost.exe.config' -Force
+$jobRunnerRef = @('/nologo', '/platform:x64', '/optimize+', '/codepage:65001', '/target:exe', '/r:System.Web.Extensions.dll')
+New-Item -ItemType Directory -Force 'packages\cli-runtime\lib' | Out-Null
+Checked $csc ($jobRunnerRef + @("/out:$build\WindowsJobRunner.exe", 'packaging\windows-host\WindowsJobRunner.cs'))
+Copy-Item "$build\WindowsJobRunner.exe" 'packages\cli-runtime\lib\WindowsJobRunner.exe' -Force
+
+# The overwrite/uninstall test registers a standalone task on the packaging runner.
+if (!$SkipHostTests -or $PrivateInstallerPath) {
+    New-Item -ItemType Directory -Force 'dist\windows-build' | Out-Null
+    Checked $csc ($ref + @('/target:winexe', '/out:dist\windows-build\GatewayHost.exe', 'packaging\windows-host\GatewayHost.cs', 'packaging\windows-host\WindowsHostContract.generated.cs'))
+    Copy-Item 'packaging\windows-host\GatewayHost.exe.config' 'dist\windows-build\GatewayHost.exe.config' -Force
+}
 
 if (!$SkipHostTests) {
-    if (Test-Path 'packaging\windows-host\GatewayHost.cs') {
-        New-Item -ItemType Directory -Force 'dist\windows-build' | Out-Null
-        Checked $csc ($ref + @('/target:winexe', '/out:dist\windows-build\GatewayHost.exe', 'packaging\windows-host\GatewayHost.cs', 'packaging\windows-host\WindowsHostContract.generated.cs'))
-    }
     Checked 'node' @('--test', 'apps/node/tests/desktop-windows-host.test.mjs')
+    Checked 'node' @('--test', 'tests/integration/windows-job-runner.test.mjs')
     Checked 'cargo' @('test', '--manifest-path', 'apps/desktop/Cargo.toml')
 }
 
 Checked 'cargo' @('build', '--locked', '--manifest-path', 'apps/desktop/Cargo.toml', '--release')
 Copy-Item 'apps\desktop\target\release\crewden-desktop.exe' "$build\CrewdenDesktop.exe" -Force
+if ($CompileOnly) { return }
 
 $wv2Bootstrapper = Join-Path $build 'MicrosoftEdgeWebView2Setup.exe'
 if (!(Test-Path $wv2Bootstrapper)) {
@@ -93,41 +107,59 @@ if (!(Test-Path $wv2Bootstrapper)) {
 $placeholderInstaller = Join-Path $build 'placeholder-setup.exe'
 Copy-Item "$build\CrewdenDesktop.exe" $placeholderInstaller -Force
 
-$pyArgs = @(
-    'scripts/build-desktop-archives.py',
-    '--platform', 'desktop-win32-x64',
-    '--out-dir', $seedDir,
-    '--installer', $placeholderInstaller
-)
-if ($Version) { $pyArgs += @('--version', $Version) }
-if ($SourceCommit) { $pyArgs += @('--source-commit', $SourceCommit) }
-if ($BaseUrl) { $pyArgs += @('--base-url', $BaseUrl) }
-if ($VersionedReleaseBase) { $pyArgs += '--versioned-release-base' }
-if ($DefaultImOrigin) { $pyArgs += @('--default-im-origin', $DefaultImOrigin) }
-if ($UsageReceiverUrl) { $pyArgs += @('--usage-receiver-url', $UsageReceiverUrl, '--usage-channel', $UsageChannel) }
-if ($UsageAllowPrivateHttp) { $pyArgs += '--usage-allow-private-http' }
-if ($ExtraAppNote) { $pyArgs += @('--extra-app-note', $ExtraAppNote) }
-$previousUsageToken = $env:CREWDEN_USAGE_WRITE_TOKEN
-try {
-    $env:CREWDEN_USAGE_WRITE_TOKEN = $UsageWriteToken
-    Checked 'python' $pyArgs
-} finally { $env:CREWDEN_USAGE_WRITE_TOKEN = $previousUsageToken }
+# PR overwrite coverage needs two distinct policies but the exact same compiled host.
+function New-DesktopInstaller {
+    param([switch]$PrivatePolicy)
+    if ($PrivatePolicy) {
+        $BaseUrl = 'http://crewden-ci.local/releases/'
+        $DefaultImOrigin = 'http://127.0.0.1:18712'
+        $UsageReceiverUrl = 'http://127.0.0.1:18712/im/v1/usage/ingest'
+        $UsageChannel = 'internal'
+        $UsageWriteToken = 'private-smoke'
+        $UsageAllowPrivateHttp = $true
+    }
+    $pyArgs = @(
+        'scripts/build-desktop-archives.py',
+        '--platform', 'desktop-win32-x64',
+        '--out-dir', $seedDir,
+        '--installer', $placeholderInstaller
+    )
+    if ($Version) { $pyArgs += @('--version', $Version) }
+    if ($SourceCommit) { $pyArgs += @('--source-commit', $SourceCommit) }
+    if ($BaseUrl) { $pyArgs += @('--base-url', $BaseUrl) }
+    if ($VersionedReleaseBase) { $pyArgs += '--versioned-release-base' }
+    if ($DefaultImOrigin) { $pyArgs += @('--default-im-origin', $DefaultImOrigin) }
+    if ($UsageReceiverUrl) { $pyArgs += @('--usage-receiver-url', $UsageReceiverUrl, '--usage-channel', $UsageChannel) }
+    if ($UsageAllowPrivateHttp) { $pyArgs += '--usage-allow-private-http' }
+    if ($ExtraAppNote) { $pyArgs += @('--extra-app-note', $ExtraAppNote) }
+    $previousUsageToken = $env:CREWDEN_USAGE_WRITE_TOKEN
+    try {
+        $env:CREWDEN_USAGE_WRITE_TOKEN = $UsageWriteToken
+        Checked 'python' $pyArgs
+    } finally { $env:CREWDEN_USAGE_WRITE_TOKEN = $previousUsageToken }
 
-$iscc = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
-if (!(Test-Path $iscc)) {
-    $iscc = Join-Path $env:LOCALAPPDATA 'Programs\Inno Setup 6\ISCC.exe'
+    $iscc = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
+    if (!(Test-Path $iscc)) {
+        $iscc = Join-Path $env:LOCALAPPDATA 'Programs\Inno Setup 6\ISCC.exe'
+    }
+    if (!(Test-Path $iscc)) {
+        throw 'Inno Setup 6 (ISCC.exe) was not found'
+    }
+    $appVer = if ($Version -and $Version -match '^[0-9]+\.[0-9]+\.[0-9]+$') { $Version } else { '1.0.0' }
+    Checked $iscc @("/DMyAppVersion=$appVer", "/O$resolvedOut", 'packaging\desktop\windows\CrewdenDesktop.iss')
+
+    if (!(Test-Path $finalExe)) {
+        throw "Expected installer output missing: $finalExe"
+    }
 }
-if (!(Test-Path $iscc)) {
-    throw 'Inno Setup 6 (ISCC.exe) was not found'
-}
-$appVer = if ($Version -and $Version -match '^[0-9]+\.[0-9]+\.[0-9]+$') { $Version } else { '1.0.0' }
+
 $resolvedOut = (Resolve-Path $OutDir).Path
-Checked $iscc @("/DMyAppVersion=$appVer", "/O$resolvedOut", 'packaging\desktop\windows\CrewdenDesktop.iss')
-
 $finalExe = Join-Path $resolvedOut 'Crewden-Desktop-Setup-x64.exe'
-if (!(Test-Path $finalExe)) {
-    throw "Expected installer output missing: $finalExe"
+if ($PrivateInstallerPath) {
+    New-DesktopInstaller -PrivatePolicy
+    Move-Item -LiteralPath $finalExe -Destination $PrivateInstallerPath
 }
+New-DesktopInstaller
 
 foreach ($assetName in @('desktop-runtime-win32-x64.tar.gz', 'desktop-app-win32-x64.tar.gz', 'desktop-win32-x64.json')) {
     Copy-Item (Join-Path $seedDir $assetName) (Join-Path $resolvedOut $assetName) -Force
@@ -140,7 +172,7 @@ if (Test-Path (Join-Path $seedDir 'desktop-defaults.json')) {
 
 $installerHash = (Get-FileHash -Algorithm SHA256 $finalExe).Hash.ToLowerInvariant()
 $installerSize = (Get-Item $finalExe).Length
-$manifestObj = Get-Content -Raw (Join-Path $seedDir 'manifest.desktop-win32-x64.json') | ConvertFrom-Json
+$manifestObj = Get-Content -Raw -Encoding UTF8 (Join-Path $seedDir 'manifest.desktop-win32-x64.json') | ConvertFrom-Json
 $manifestObj.installer.sha256 = $installerHash
 $manifestObj.installer.size = $installerSize
 $manifestJson = ($manifestObj | ConvertTo-Json -Depth 6) + "`n"

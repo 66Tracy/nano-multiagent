@@ -1,7 +1,9 @@
 import { randomUUID } from 'node:crypto';
+import { realpath as realpathCallback } from 'node:fs';
 import { mkdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { promisify } from 'node:util';
 import type { ComputerBackend, ComputerContent, PreparedAction } from './backend.js';
 import { openMcp } from './mcp.js';
 import {
@@ -48,6 +50,62 @@ const reads = new Set<Action>([
   'network',
   'copy',
 ]);
+const realpathNative = promisify(realpathCallback.native);
+
+function stripWin32ExtendedPrefix(path: string): string {
+  return path.replace(/^\\\\\?\\UNC\\/i, '\\\\').replace(/^\\\\\?\\/, '');
+}
+
+async function resolveCanonicalUploadPath(path: string, platform: NodeJS.Platform = process.platform): Promise<string> {
+  if (platform === 'win32') {
+    return stripWin32ExtendedPrefix(await realpathNative(path));
+  }
+  return realpath(path);
+}
+
+/**
+ * Resolve a browser upload path strictly inside `cwd` while excluding the node-private
+ * `NANO_BROWSER_PAIRING_FILE` directory (expanding Windows 8.3 short paths via `realpath.native`).
+ *
+ * Args:
+ *   cwd: Task workspace root directory.
+ *   raw: Requested file path relative to `cwd` or absolute.
+ *   options: Optional overrides for testing across platforms and canonicalization paths.
+ * Returns:
+ *   Canonical file path verified to reside inside `cwd` and outside the private pairing directory.
+ */
+export async function resolveBrowserUploadFile(
+  cwd: string,
+  raw: string,
+  options: {
+    privateFile?: string;
+    platform?: NodeJS.Platform;
+    canonicalize?: (target: string) => Promise<string>;
+  } = {},
+): Promise<string> {
+  const platform = options.platform ?? process.platform;
+  const canonicalize = options.canonicalize ?? (target => resolveCanonicalUploadPath(target, platform));
+  const root = await canonicalize(cwd);
+  const target = await canonicalize(resolve(root, raw));
+  const privateFile = 'privateFile' in options ? options.privateFile : process.env.NANO_BROWSER_PAIRING_FILE;
+  if (privateFile) {
+    const privateDir = await canonicalize(dirname(privateFile)).catch(() => dirname(privateFile));
+    const norm = (p: string) =>
+      platform === 'win32' ? stripWin32ExtendedPrefix(p).replaceAll('/', '\\').toLowerCase() : p;
+    const sepChar = platform === 'win32' ? '\\' : sep;
+    const normTarget = norm(target);
+    const normPrivate = norm(privateDir).replace(platform === 'win32' ? /\\+$/ : /\/+$/, '');
+    if (normTarget === normPrivate || normTarget.startsWith(normPrivate + sepChar)) {
+      throw new Error('Node-private browser data cannot be uploaded.');
+    }
+  }
+  const rel = relative(root, target);
+  if (!rel || rel === '..' || rel.startsWith('..' + sep) || isAbsolute(rel) || !(await stat(target)).isFile()) {
+    throw new Error('Choose a file within the task workspace.');
+  }
+  return target;
+}
+
 const text = (value: string): ComputerContent[] => [{ type: 'text', text: value }];
 function body(content: ComputerContent[]) {
   return content
@@ -98,8 +156,24 @@ exports.default=async ({page})=>{
       const known=byPage.get(p);
       return known ? {...known,url:p.url()} : null;
     });
-    fs.writeFileSync(file+'.tmp',JSON.stringify(tabs),{mode:0o600});
-    fs.renameSync(file+'.tmp',file);
+    const tmp=file+'.'+process.pid+'.'+randomUUID()+'.tmp';
+    try{
+      fs.writeFileSync(tmp,JSON.stringify(tabs),{mode:0o600});
+      for(let attempt=0;;attempt++){
+        try{
+          fs.renameSync(tmp,file);
+          break;
+        }catch(err){
+          const code=err&&err.code;
+          if(process.platform!=='win32'||attempt>=5||(code!=='EPERM'&&code!=='EBUSY'&&code!=='EACCES')) throw err;
+          Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,15*(attempt+1));
+        }
+      }
+    }catch{
+      // Never crash Playwright's MCP server on transient concurrent tabs.json reads on Windows.
+    }finally{
+      try{fs.rmSync(tmp,{force:true});}catch{}
+    }
   };
   page.on('framenavigated',frame=>{if(frame===page.mainFrame()){++state.revision;publish();}});
   page.on('close',publish);
@@ -253,18 +327,7 @@ export class BrowserBackend implements ComputerBackend {
     return { snapshot: lines.join('\n'), refs };
   }
   private async uploadFile(raw: string) {
-    const root = await realpath(this.cwd);
-    const target = await realpath(resolve(root, raw));
-    const privateFile = process.env.NANO_BROWSER_PAIRING_FILE;
-    if (privateFile) {
-      const privateDir = await realpath(dirname(privateFile)).catch(() => dirname(privateFile));
-      if (target === privateDir || target.startsWith(privateDir + sep))
-        throw new Error('Node-private browser data cannot be uploaded.');
-    }
-    const rel = relative(root, target);
-    if (!rel || rel === '..' || rel.startsWith('..' + sep) || isAbsolute(rel) || !(await stat(target)).isFile())
-      throw new Error('Choose a file within the task workspace.');
-    return target;
+    return resolveBrowserUploadFile(this.cwd, raw);
   }
 
   async prepare(actionName: string, input: Record<string, unknown>, signal: AbortSignal): Promise<PreparedAction> {
@@ -511,7 +574,16 @@ export class BrowserBackend implements ComputerBackend {
         }
       } else await this.client?.close();
     } finally {
-      if (this.dir) await rm(this.dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
+      if (this.dir) {
+        try {
+          await rm(this.dir, { recursive: true, force: true, maxRetries: 6, retryDelay: 100 });
+        } catch (err) {
+          const code = (err as NodeJS.ErrnoException).code ?? '';
+          if (!(process.platform === 'win32' && ['EBUSY', 'EPERM', 'EACCES', 'ENOTEMPTY'].includes(code))) {
+            throw err;
+          }
+        }
+      }
       this.client = undefined;
       this.mode = undefined;
       this.dir = undefined;

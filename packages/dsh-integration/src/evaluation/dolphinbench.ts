@@ -1,12 +1,14 @@
 import { evaluationEndpoint, closeEvaluationControl, connectEvaluationControl, type EvaluationControl } from './control.js';
 import { appendFileSync, existsSync } from 'node:fs';
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdir, mkdtemp, readFile, rename, writeFile, cp, readdir, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, writeFile, cp, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, relative } from 'node:path';
 import { backup, DatabaseSync } from 'node:sqlite';
 import { approvalDefaults, type EvaluationLimits, type EvaluationQuestion, type AgentConfiguration as ProductConfiguration } from '@nano/product-contracts';
 import { prepareProfile, RuntimeClient } from '../client.js';
+import { renameWithRetry, WINDOWS_RM_RETRY_OPTIONS } from '../fs-retry.js';
+import { terminateRuntimeTree } from '../runtime-health.js';
 import type { AgentConfiguration } from '../index.js';
 import type { NanoEvaluationProduct } from '../evaluation.js';
 import type { AppServerSpec } from './dolphinbench-runtime.js';
@@ -68,7 +70,7 @@ async function snapshotSqliteFile(sourcePath: string, checkpointPath: string): P
   } finally {
     db.close();
   }
-  await rename(tmpPath, checkpointPath);
+  await renameWithRetry(tmpPath, checkpointPath);
 }
 
 async function hashDirectory(root: string): Promise<string> {
@@ -173,7 +175,7 @@ export class NanoDolphinBenchController {
         const tmpChat = join(run.dir, `chat-checkpoint.sqlite.${process.pid}.tmp`);
         await rm(tmpChat, { force: true });
         await run.product.snapshot(tmpChat);
-        await rename(tmpChat, join(run.dir, 'chat-checkpoint.sqlite'));
+        await renameWithRetry(tmpChat, join(run.dir, 'chat-checkpoint.sqlite'));
         await snapshotSqliteFile(join(run.dir, 'inbox.sqlite'), join(run.dir, 'inbox-checkpoint.sqlite'));
         await snapshotSqliteFile(join(run.dir, 'node.sqlite'), join(run.dir, 'node-checkpoint.sqlite'));
       }
@@ -494,7 +496,11 @@ export class NanoDolphinBenchController {
   private killProcess(run: ActiveRuntime) {
     const child = run.client.process;
     if (!child?.pid || child.exitCode !== null || child.signalCode !== null) return;
-    try { process.kill(process.platform === 'win32' ? child.pid : -child.pid, 'SIGKILL'); }
+    if (process.platform === 'win32') {
+      void terminateRuntimeTree(child.pid).catch(() => {});
+      return;
+    }
+    try { process.kill(-child.pid, 'SIGKILL'); }
     catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error; }
   }
 
@@ -509,7 +515,7 @@ export class NanoDolphinBenchController {
         finally { clearTimeout(watchdog); }
       }
       try { closeEvaluationControl(run); } catch { /* ignore */ }
-      await rm(run.socketDir, { recursive: true, force: true }).catch(() => {});
+      await rm(run.socketDir, WINDOWS_RM_RETRY_OPTIONS).catch(() => {});
     })();
     return run.stopping;
   }

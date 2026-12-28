@@ -201,6 +201,7 @@ export function SettingsIndex({ personal }: { personal: boolean }) {
     ["behavior", zh ? "协作与权限" : "Collaboration"],
 
     ["workspace", zh ? "设备与路径" : "Workspace"],
+    ["delete", zh ? "删除助手" : "Delete assistant"],
   ];
   useEffect(() => {
     const scroller = nav.current!.closest(".im-agent-detail-body")!;

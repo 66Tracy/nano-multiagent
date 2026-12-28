@@ -6,6 +6,7 @@ import type { ChatEventSourceProposal } from './event-sources.js';
 import type { ChatCredentialRequest } from './credential-requests.js';
 import { isVideoAttachment } from './attachment-media.js';
 import { formatStickerForAgent, type MessageSticker } from './default-emojis.js';
+export * from './thread-title.js';
 
 /** Stable chat presentation fields; provider/tool-specific contents remain opaque. */
 export interface ChatAttachment {url?: string; content_type?: string; file_name?: string; attachment_id?: string; local_path?: string; [field: string]: unknown}
@@ -42,6 +43,22 @@ export interface ChatPermission {
   request_id?: string;
   call_id?: string;
   tool_name?: string;
+  question?: string;
+  action_kind?: string;
+  action_title?: string;
+  locations?: string[];
+  reason_code?: string;
+  request_reason?: string | null;
+  decision_reason?: string | null;
+  expires_at?: number;
+  worker?: {
+    workerId: string;
+    label: string;
+    runtime: string;
+    runtime_display_name?: string;
+    runtimeDisplayName?: string;
+    isMainAgent?: boolean;
+  };
   status?: string;
   decision?: string;
   decided_by?: string;
@@ -632,6 +649,7 @@ export interface UnreadThreadSummary {
   unread_count: number;
   root_created_at: string;
   latest_reply_at: string;
+  thread_title?: string;
 }
 
 export interface ChatMessage {
@@ -647,6 +665,8 @@ export interface ChatMessage {
   thread?: {
     reply_count: number;
     unread_count?: number;
+    title?: string;
+    title_source?: import('./thread-title.js').ThreadTitleSource;
     recent_replies?: {id: string; sender_user_id: string; display_name: string; preview: string}[];
     latest_preview?: string;
     latest_at?: string;

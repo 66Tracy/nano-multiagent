@@ -21,10 +21,14 @@ import "./agent-details.css";
 import "./agent-create.css";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import * as Label from "@radix-ui/react-label";
+import { FolderOpen, LoaderCircle } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useBlocker, useNavigate, useParams } from "react-router-dom";
 
+import { DesktopApiError, pickDesktopDirectory } from "../../../desktop/desktop-api";
+import { getDesktopCapability, isDesktopClient } from "../../../desktop/desktop-context";
 import { useSoloWorkspaceState } from "../../../desktop/solo-mode";
+import { useDesktopLocalNodeId } from "../../../desktop/use-desktop-local-agents";
 import { useDesktopUnsavedForm } from "../../../desktop/use-desktop-unsaved-form";
 import { useIsMobile } from "../../../hooks/use-is-mobile";
 import { useTranslation } from "../../../i18n";
@@ -57,6 +61,13 @@ import {
   nodePromptPreview,
   refreshNodeWorkers,
 } from "./im-agent-config-api";
+
+function basenameOfWorkspacePath(path: string | null | undefined): string {
+  const trimmed = path?.trim().replace(/[\\/]+$/, "") ?? "";
+  if (!trimmed) return "";
+  const parts = trimmed.split(/[\\/]/).filter(Boolean);
+  return parts[parts.length - 1] ?? trimmed;
+}
 
 type CreateAgentFormState = NodeAgentCreateRequest;
 type WorkspaceMode = "default" | "custom";
@@ -217,7 +228,12 @@ export function AgentCreatePage() {
   const automaticId = useRef<{base: string} | null>({base: ""});
   const takenIds = useRef(new Set(["new"]));
   const [selectedNodeId, setSelectedNodeId] = useState(nodeId);
+  const localNodeId = useDesktopLocalNodeId();
   const [workspaceMode, setWorkspaceMode] = useState<WorkspaceMode>("default");
+  const [nativePickedWorkspacePath, setNativePickedWorkspacePath] = useState<string | null>(null);
+  const [pickingDirectory, setPickingDirectory] = useState(false);
+  const [pickerUnsupported, setPickerUnsupported] = useState(false);
+  const [pickerFallbackNotice, setPickerFallbackNotice] = useState<string | null>(null);
   const [workspaceError, setWorkspaceError] = useState<string | null>(null);
   const [existingConfirmationRequired, setExistingConfirmationRequired] = useState(false);
   const [existingConfirmed, setExistingConfirmed] = useState(false);
@@ -226,6 +242,8 @@ export function AgentCreatePage() {
   const [hasSubmitted, setHasSubmitted] = useState(false);
   const [touched, setTouched] = useState<Record<string, boolean>>({});
   const [isDirty, setIsDirty] = useState(false);
+  const pickerRequestIdRef = useRef(0);
+  const previousNodeIdRef = useRef(selectedNodeId);
   const nodesQuery = useQuery({
     ...createNodesQuery,
     refetchOnMount: query => {
@@ -247,11 +265,26 @@ export function AgentCreatePage() {
     setSelectedNodeId(defaultNode?.node_id ?? "");
   }, [nodesQuery.data, nodesQuery.isFetching, selectedNodeId]);
 
+  useEffect(() => () => {
+    pickerRequestIdRef.current += 1;
+  }, []);
+
   useEffect(() => {
+    const prevNodeId = previousNodeIdRef.current;
+    previousNodeIdRef.current = selectedNodeId;
+    const switchedBetweenNodes = Boolean(prevNodeId && prevNodeId !== selectedNodeId);
+    pickerRequestIdRef.current += 1;
+    setPickingDirectory(false);
+    setNativePickedWorkspacePath(null);
+    setPickerFallbackNotice(null);
+    if (switchedBetweenNodes) {
+      setWorkspaceMode("default");
+    }
     capabilitiesEditedRef.current = false;
     autoDefaultToolsRef.current = [];
     setDraft((current) => ({
       ...current,
+      ...(switchedBetweenNodes ? { workspace_root: null } : {}),
       skills: [],
       tool_allowlist: [],
       main_runtime: undefined,
@@ -281,15 +314,38 @@ export function AgentCreatePage() {
   const platformDefaultModel = capabilities?.platform_default_model ?? null;
   const mainRuntimes = capabilities?.main_runtimes ?? capabilities?.worker_runtimes ?? [];
   const isExternalCli = (draft.main_runtime ?? "dsh") !== "dsh";
+  const isLocalDesktopNode = isDesktopClient() && Boolean(selectedNodeId) && selectedNodeId === localNodeId;
+  const canUseLocalFolderPicker =
+    isLocalDesktopNode && getDesktopCapability("directoryPicker") === true && !pickerUnsupported;
   const normalizedDraft = useMemo(() => {
     const normalized = normalizeDraft(draft, modelOptions, capabilities, isSoloPersonalOnly);
+    const isNativePicked =
+      canUseLocalFolderPicker &&
+      workspaceMode === "custom" &&
+      Boolean(nativePickedWorkspacePath) &&
+      normalized.workspace_root === nativePickedWorkspacePath;
     return {
       ...normalized,
       workspace_root: workspaceMode === "custom" ? normalized.workspace_root : null,
       confirm_existing_workspace:
-        workspaceMode === "custom" && existingConfirmationRequired && existingConfirmed
+        isNativePicked || (workspaceMode === "custom" && existingConfirmationRequired && existingConfirmed),
     };
-  }, [draft, existingConfirmationRequired, existingConfirmed, isSoloPersonalOnly, modelOptions, capabilities, workspaceMode]);
+  }, [
+    canUseLocalFolderPicker,
+    draft,
+    existingConfirmationRequired,
+    existingConfirmed,
+    isSoloPersonalOnly,
+    modelOptions,
+    capabilities,
+    nativePickedWorkspacePath,
+    workspaceMode,
+  ]);
+  const isNativePickedPath =
+    canUseLocalFolderPicker &&
+    workspaceMode === "custom" &&
+    Boolean(nativePickedWorkspacePath) &&
+    normalizedDraft.workspace_root === nativePickedWorkspacePath;
   const check = useRuntimeVerification(selectedNodeId, JSON.stringify(normalizedDraft));
   const validationErrors = useMemo(() => validateDraft(normalizedDraft, t), [normalizedDraft, t]);
   const hasValidationErrors = Object.keys(validationErrors).length > 0;
@@ -337,6 +393,9 @@ export function AgentCreatePage() {
   const canCreate = !!selectedEngine && !!capabilities && isNodeOnline && !configurationError && !createStateQuery.isFetching;
   const resolvedDefaultWorkspacePath = draft.agent_id.trim() && capabilities?.default_workspace_template
     ? capabilities.default_workspace_template.replace("{agent_id}", draft.agent_id.trim())
+    : null;
+  const defaultWorkspaceParentPath = capabilities?.default_workspace_template
+    ? capabilities.default_workspace_template.replace(/[\\/]?\{agent_id\}$/, "") || null
     : null;
   const queryErrorDetail =
     createStateQuery.error instanceof Error
@@ -507,6 +566,71 @@ export function AgentCreatePage() {
     setErrorMessage(null);
     setExistingConfirmationRequired(false);
     setExistingConfirmed(false);
+  }
+
+  function enterManualCustomWorkspace(withFallbackNotice = false) {
+    setDraft((current) => ({ ...current, workspace_root: resolvedDefaultWorkspacePath ?? "" }));
+    setWorkspaceMode("custom");
+    setNativePickedWorkspacePath(null);
+    setPickerFallbackNotice(withFallbackNotice ? t("agents.form.workspaceCreate.pickerFallbackNotice") : null);
+    resetWorkspaceFeedback();
+    setIsDirty(true);
+  }
+
+  async function handlePickLocalDirectory(source: "default" | "custom") {
+    if (pickingDirectory || !canUseLocalFolderPicker) return;
+    const requestId = ++pickerRequestIdRef.current;
+    setPickingDirectory(true);
+    setPickerFallbackNotice(null);
+    const initialPath =
+      source === "custom"
+        ? draft.workspace_root?.trim() || resolvedDefaultWorkspacePath || defaultWorkspaceParentPath || undefined
+        : resolvedDefaultWorkspacePath || defaultWorkspaceParentPath || undefined;
+    try {
+      const reply = await pickDesktopDirectory({
+        initial_path: initialPath,
+        title: t("agents.form.workspaceCreate.pickerTitle"),
+      });
+      if (pickerRequestIdRef.current !== requestId) return;
+      if (!reply.cancelled && reply.path) {
+        setDraft((current) => ({ ...current, workspace_root: reply.path }));
+        setWorkspaceMode("custom");
+        setNativePickedWorkspacePath(reply.path);
+        setPickerFallbackNotice(null);
+        resetWorkspaceFeedback();
+        setIsDirty(true);
+      }
+    } catch (error) {
+      if (pickerRequestIdRef.current !== requestId) return;
+      if (error instanceof DesktopApiError) {
+        if (error.status === 404 || error.status === 405) {
+          setPickerUnsupported(true);
+          if (source === "default") {
+            enterManualCustomWorkspace(false);
+          }
+          return;
+        }
+        if (error.status === 409 && error.code === "directory_picker_busy") {
+          return;
+        }
+        if (
+          (error.status === 409 && error.code === "desktop_session_changed") ||
+          error.status === 401 ||
+          error.status === 403
+        ) {
+          return;
+        }
+      }
+      if (source === "default") {
+        enterManualCustomWorkspace(true);
+      } else {
+        setPickerFallbackNotice(t("agents.form.workspaceCreate.pickerFallbackNotice"));
+      }
+    } finally {
+      if (pickerRequestIdRef.current === requestId) {
+        setPickingDirectory(false);
+      }
+    }
   }
 
   if (noDevices) {
@@ -885,12 +1009,32 @@ export function AgentCreatePage() {
               {workspaceMode === "default" ? (
                 <div className="create-workspace-choice">
                   <strong>{zh ? "自动创建工作区" : "Create automatically"}</strong>
-                  <button type="button" onClick={() => {
-                    setDraft(current => ({...current, workspace_root: resolvedDefaultWorkspacePath ?? ""}));
-                    setWorkspaceMode("custom");
-                    resetWorkspaceFeedback();
-                    setIsDirty(true);
-                  }}>{zh ? "自定义路径" : "Change path"}</button>
+                  {canUseLocalFolderPicker ? (
+                    <button
+                      type="button"
+                      className="create-workspace-picker-btn"
+                      disabled={pickingDirectory}
+                      onClick={() => void handlePickLocalDirectory("default")}
+                    >
+                      {pickingDirectory ? (
+                        <LoaderCircle size={14} className="animate-spin" aria-hidden="true" />
+                      ) : (
+                        <FolderOpen size={14} aria-hidden="true" />
+                      )}
+                      <span>
+                        {pickingDirectory
+                          ? t("agents.form.workspaceCreate.choosingFolder")
+                          : t("agents.form.workspaceCreate.chooseFolder")}
+                      </span>
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => enterManualCustomWorkspace(false)}
+                    >
+                      {zh ? "自定义路径" : "Change path"}
+                    </button>
+                  )}
                   {resolvedDefaultWorkspacePath && <code>{resolvedDefaultWorkspacePath}</code>}
                 </div>
               ) : (
@@ -903,6 +1047,8 @@ export function AgentCreatePage() {
                       type="button"
                       onClick={() => {
                         setWorkspaceMode("default");
+                        setNativePickedWorkspacePath(null);
+                        setPickerFallbackNotice(null);
                         resetWorkspaceFeedback();
                         setIsDirty(true);
                       }}
@@ -910,23 +1056,70 @@ export function AgentCreatePage() {
                       {t("agents.form.workspaceCreate.useDefault")}
                     </button>
                   </div>
-                  <input
-                    id="workspace-create-root"
-                    className="im-input im-agent-input-mono"
-                    autoFocus
-                    value={draft.workspace_root ?? ""}
-                    placeholder={t("agents.form.workspaceCreate.pathPlaceholder")}
-                    aria-describedby="workspace-create-help workspace-create-error"
-                    aria-invalid={Boolean(workspaceError)}
-                    onChange={(event) => {
-                      setDraft({ ...draft, workspace_root: event.target.value });
-                      resetWorkspaceFeedback();
-                      setIsDirty(true);
-                    }}
-                  />
-                  <p id="workspace-create-help" className="im-agent-field-help">
-                    {t("agents.form.workspaceCreate.pathHelp")}
-                  </p>
+                  <div className="im-workspace-path-row">
+                    <input
+                      id="workspace-create-root"
+                      className="im-input im-agent-input-mono"
+                      autoFocus={!canUseLocalFolderPicker}
+                      value={draft.workspace_root ?? ""}
+                      title={draft.workspace_root ?? undefined}
+                      placeholder={t("agents.form.workspaceCreate.pathPlaceholder")}
+                      aria-describedby={
+                        isNativePickedPath
+                          ? "workspace-create-error"
+                          : "workspace-create-help workspace-create-error"
+                      }
+                      aria-invalid={Boolean(workspaceError)}
+                      onChange={(event) => {
+                        setDraft({ ...draft, workspace_root: event.target.value });
+                        setNativePickedWorkspacePath(null);
+                        setPickerFallbackNotice(null);
+                        resetWorkspaceFeedback();
+                        setIsDirty(true);
+                      }}
+                    />
+                    {canUseLocalFolderPicker ? (
+                      <button
+                        type="button"
+                        className="im-btn im-btn-muted im-workspace-browse-btn"
+                        disabled={pickingDirectory}
+                        onClick={() => void handlePickLocalDirectory("custom")}
+                      >
+                        {pickingDirectory ? (
+                          <LoaderCircle size={14} className="animate-spin" aria-hidden="true" />
+                        ) : (
+                          <FolderOpen size={14} aria-hidden="true" />
+                        )}
+                        <span>
+                          {pickingDirectory
+                            ? t("agents.form.workspaceCreate.choosingFolder")
+                            : t("agents.form.workspaceCreate.reselectFolder")}
+                        </span>
+                      </button>
+                    ) : null}
+                  </div>
+                  {pickerFallbackNotice ? (
+                    <p className="im-workspace-picker-fallback" role="status">
+                      {pickerFallbackNotice}
+                    </p>
+                  ) : null}
+                  {isNativePickedPath ? (
+                    <div
+                      className="im-workspace-picked-notice"
+                      role="status"
+                      data-testid="workspace-native-picked-notice"
+                    >
+                      <p>
+                        {t("agents.form.workspaceCreate.nativePickedNotice", {
+                          name: basenameOfWorkspacePath(nativePickedWorkspacePath),
+                        })}
+                      </p>
+                    </div>
+                  ) : (
+                    <p id="workspace-create-help" className="im-agent-field-help">
+                      {t("agents.form.workspaceCreate.pathHelp")}
+                    </p>
+                  )}
                   {workspaceError ? (
                     <p id="workspace-create-error" className="im-agent-field-error">
                       {workspaceError}

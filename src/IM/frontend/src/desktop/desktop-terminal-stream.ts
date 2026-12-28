@@ -1,16 +1,30 @@
 import { desktopSidebarTerminalSocketPath } from "./desktop-api";
 
+export interface DesktopTerminalDisconnectInfo {
+  code: number;
+  reason: string;
+  wasClean: boolean;
+  hadError: boolean;
+}
+
 export interface DesktopTerminalStreamCallbacks {
+  onOpen?(): void;
   onOutput(data: string): void;
+  onResync?(data: string): void;
   onExit(exitCode: number | null): void;
   onRevoked(): void;
   onError(message: string): void;
+  onDisconnect?(info: DesktopTerminalDisconnectInfo): void;
 }
+
+type StreamConnectionState = "idle" | "connecting" | "open" | "closed";
 
 /** Bidirectional loopback WebSocket client for a single Desktop local PTY terminal session. */
 export class DesktopTerminalStream {
   private ws: WebSocket | null = null;
+  private state: StreamConnectionState = "idle";
   private closed = false;
+  private sawTerminalState = false;
   private readonly sessionId: string;
   private readonly ticket: string;
   private readonly callbacks: DesktopTerminalStreamCallbacks;
@@ -24,14 +38,18 @@ export class DesktopTerminalStream {
   }
 
   connect(): void {
-    if (this.closed) return;
+    if (this.closed || this.state === "connecting" || this.state === "open") return;
     const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
     const path = desktopSidebarTerminalSocketPath({ ticket: this.ticket, session_id: this.sessionId });
     const ws = new WebSocket(`${proto}//${window.location.host}${path}`);
     this.ws = ws;
+    this.state = "connecting";
+    let hadError = false;
 
     ws.onopen = () => {
       if (this.closed || this.ws !== ws) return;
+      this.state = "open";
+      this.callbacks.onOpen?.();
       if (this.pendingResize) {
         const { cols, rows } = this.pendingResize;
         this.pendingResize = null;
@@ -46,7 +64,7 @@ export class DesktopTerminalStream {
     };
 
     ws.onmessage = (event) => {
-      if (typeof event.data !== "string") return;
+      if (this.closed || this.ws !== ws || typeof event.data !== "string") return;
       try {
         const msg = JSON.parse(event.data) as {
           type: string;
@@ -56,10 +74,21 @@ export class DesktopTerminalStream {
         };
         if (msg.type === "output" && typeof msg.data === "string") {
           this.callbacks.onOutput(msg.data);
+        } else if (msg.type === "resync" && typeof msg.data === "string") {
+          if (this.callbacks.onResync) {
+            this.callbacks.onResync(msg.data);
+          } else {
+            this.callbacks.onOutput(msg.data);
+          }
         } else if (msg.type === "exit") {
+          this.sawTerminalState = true;
           this.callbacks.onExit(typeof msg.exit_code === "number" ? msg.exit_code : null);
         } else if (msg.type === "revoked") {
           this.closed = true;
+          this.sawTerminalState = true;
+          this.state = "closed";
+          this.pendingInput = [];
+          this.pendingResize = null;
           this.callbacks.onRevoked();
           ws.close();
         } else if (msg.type === "error" && typeof msg.message === "string") {
@@ -71,25 +100,42 @@ export class DesktopTerminalStream {
     };
 
     ws.onerror = () => {
-      if (!this.closed) {
+      if (this.closed || this.ws !== ws) return;
+      hadError = true;
+      if (!this.callbacks.onDisconnect) {
         this.callbacks.onError("终端连接中断");
       }
     };
 
-    ws.onclose = () => {
-      if (this.ws === ws) {
-        this.ws = null;
+    ws.onclose = (event) => {
+      if (this.ws !== ws) return;
+      this.ws = null;
+      this.state = "closed";
+      // Never retain unconfirmed user input across a disconnected socket.
+      this.pendingInput = [];
+      this.pendingResize = null;
+      if (!this.closed && !this.sawTerminalState) {
+        if (this.callbacks.onDisconnect) {
+          this.callbacks.onDisconnect({
+            code: event.code,
+            reason: event.reason,
+            wasClean: event.wasClean,
+            hadError,
+          });
+        } else if (!hadError) {
+          this.callbacks.onError("终端连接已断开");
+        }
       }
     };
   }
 
   sendInput(data: string): void {
-    if (this.closed) return;
-    if (!this.ws || this.ws.readyState === WebSocket.CONNECTING) {
+    if (this.closed || this.state === "closed" || this.state === "idle") return;
+    if (this.state === "connecting") {
       this.pendingInput.push(data);
       return;
     }
-    if (this.ws.readyState !== WebSocket.OPEN) return;
+    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return;
     try {
       this.ws.send(JSON.stringify({ type: "input", data }));
     } catch {
@@ -98,13 +144,13 @@ export class DesktopTerminalStream {
   }
 
   sendResize(cols: number, rows: number): void {
-    if (this.closed) return;
+    if (this.closed || this.state === "closed" || this.state === "idle") return;
     const normalized = { cols: Math.max(10, Math.round(cols)), rows: Math.max(4, Math.round(rows)) };
-    if (!this.ws || this.ws.readyState === WebSocket.CONNECTING) {
+    if (this.state === "connecting") {
       this.pendingResize = normalized;
       return;
     }
-    if (this.ws.readyState !== WebSocket.OPEN) return;
+    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return;
     try {
       this.ws.send(JSON.stringify({ type: "resize", cols: normalized.cols, rows: normalized.rows }));
     } catch {
@@ -114,15 +160,17 @@ export class DesktopTerminalStream {
 
   close(): void {
     this.closed = true;
+    this.state = "closed";
     this.pendingInput = [];
     this.pendingResize = null;
     if (this.ws) {
+      const socket = this.ws;
+      this.ws = null;
       try {
-        this.ws.close();
+        socket.close();
       } catch {
         // Ignore already-closed sockets.
       }
-      this.ws = null;
     }
   }
 }

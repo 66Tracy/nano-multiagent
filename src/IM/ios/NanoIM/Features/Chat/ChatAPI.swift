@@ -70,6 +70,13 @@ extension IMClient {
         }
         let _: [String: Bool] = try await send("/im/v1/conversations/\(id.pathComponent)/threads/\(root.pathComponent)/follow", body: Body(following: following))
     }
+    func updateThreadTitle(_ id: String, root: String, title: String) async throws -> ThreadTitleUpdateReply {
+        struct Body: Encodable, Sendable, IMHTTPBody {
+            static let imRequests: Set<IMNativeOperation> = [.chatRelayUpdateThreadTitle]
+            let title: String
+        }
+        return try await send("/im/v1/conversations/\(id.pathComponent)/threads/\(root.pathComponent)/title", method: "PATCH", body: Body(title: title))
+    }
     func sendMessage(_ id: String, draft: PendingSend, userID: String, participants: [ActorRef] = []) async throws -> ChatMessage {
         let frozen = try prepareMessage(draft, userID: userID, participants: participants)
         do {
@@ -98,6 +105,9 @@ extension IMClient {
             "/im/v1/conversations/\(conversationID.pathComponent)/messages/\(noticeMessageID.pathComponent)/retry-processing",
             body: EmptyResponse()
         )
+    }
+    func hideConversation(_ id: String) async throws {
+        let _: EmptyResponse = try await send("/im/v1/conversations/\(id.pathComponent)/hide", body: EmptyResponse())
     }
     func resolveMessagePreviews(_ references: [MessagePreviewRefInput]) async throws -> MessagePreviewsResponse {
         try await send("/im/v1/messages/previews", body: MessagePreviewsRequestBody(references: references))

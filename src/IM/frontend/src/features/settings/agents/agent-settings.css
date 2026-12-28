@@ -152,7 +152,7 @@
 .im-agent-settings .im-work-latest { border: 0; border-radius: 0; border-bottom: 1px solid var(--im-border); padding: 8px 0; }
 .im-agent-settings .im-work-trace { border: 0; border-radius: 0; padding: 0; }
 .im-agent-settings .im-work-state { text-align: left; padding: 24px 0; }
-.im-agent-settings-rail { flex: 0 0 232px; min-width: 0; }
+.im-agent-settings-rail { flex: 0 0 auto; min-width: 0; }
 .im-agent-settings-rail > header { display: flex; align-items: center; justify-content: space-between; padding: 18px 14px 12px; }
 .im-agent-settings-rail > header > span { font-size: 13px; font-weight: 650; }
 .im-agent-settings-rail .im-settings-create { color: var(--im-text-muted); background: transparent; border: 1px solid var(--im-border); border-radius: 5px; padding: 4px 7px; font-size: 12px; font-weight: 500; }
@@ -360,6 +360,155 @@
 .im-agent-lifecycle-status.warning strong { color: #8c5b16; }
 .im-agent-lifecycle-feedback { justify-content: flex-end; text-align: right; }
 /* .im-agent-lifecycle-badge and .warning live in styles/global.css for cold-start chat availability. */
+
+.im-agent-header-trailing {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+  flex-shrink: 0;
+}
+.im-agent-lifecycle-action.is-delete {
+  color: var(--im-danger);
+}
+.im-agent-lifecycle-action.is-delete:hover:not(:disabled) {
+  background: #fef2f2;
+  color: var(--im-danger);
+}
+.im-agent-lifecycle-menu-divider {
+  height: 1px;
+  background: var(--im-border);
+  margin: 4px 6px;
+}
+.im-agent-lifecycle-popover.is-menu button.is-danger {
+  color: var(--im-danger);
+  flex-direction: column;
+  align-items: flex-start;
+  text-align: left;
+  gap: 2px;
+}
+.im-agent-lifecycle-popover.is-menu button.is-danger:hover:not(:disabled) {
+  background: #fef2f2;
+}
+.im-agent-lifecycle-menu-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.im-agent-lifecycle-menu-reason {
+  font-size: 11.5px;
+  color: var(--im-text-muted);
+  font-weight: 400;
+  padding-left: 23px;
+  text-align: left;
+  line-height: 1.4;
+}
+.im-agent-deletion-banner {
+  margin: 10px 0 4px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: #f6f3fd;
+  border: 1px solid #dfd6f7;
+  font-size: 13px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.im-agent-deletion-banner.is-failed {
+  background: #fef2f2;
+  border-color: #f5c6c6;
+}
+.im-agent-deletion-banner.is-waiting {
+  background: #fff8e6;
+  border-color: #f3d79b;
+}
+.im-agent-deletion-banner-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+.im-agent-deletion-banner-copy strong { color: var(--im-text); font-size: 13px; }
+.im-agent-deletion-banner.is-failed .im-agent-deletion-banner-copy strong { color: #9c2b2b; }
+.im-agent-deletion-banner-copy span { color: var(--im-text-muted); font-size: 12px; overflow-wrap: anywhere; }
+.im-agent-delete-callout {
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: #fff8e6;
+  border: 1px solid #f3d79b;
+  font-size: 12.5px;
+  color: #7c4d12;
+  line-height: 1.5;
+}
+.im-agent-delete-card-copy {
+  flex: 1 1 260px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.im-agent-delete-card-copy p {
+  margin: 0;
+  font-size: 13px;
+  color: var(--im-text-muted);
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.im-agent-delete-card-reason {
+  display: inline-block;
+  align-self: flex-start;
+  margin-top: 2px;
+  padding: 5px 10px;
+  border-radius: 9px;
+  background: #fff8e6;
+  color: var(--im-warning);
+  font-size: 12.5px;
+  font-weight: 560;
+}
+.im-agent-delete-card-btn {
+  flex: none;
+  border: 1px solid #f5c6c6;
+  background: var(--im-surface);
+  color: var(--im-danger);
+  padding: 8px 16px;
+  border-radius: 11px;
+  font: inherit;
+  font-size: 13.5px;
+  font-weight: 620;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.im-agent-delete-card-btn:hover:not(:disabled) {
+  background: var(--im-danger);
+  border-color: var(--im-danger);
+  color: #fff;
+}
+.im-agent-delete-card-btn:disabled {
+  opacity: .48;
+  cursor: not-allowed;
+}
+.agents-pa-create-card {
+  margin: 6px 0 10px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px dashed var(--im-tint-border);
+  background: var(--im-tint-surface);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.agents-pa-create-card strong { font-size: 13.5px; color: var(--im-text); }
+.agents-pa-create-card p { margin: 0; font-size: 12px; color: var(--im-text-muted); line-height: 1.45; }
+.agents-pa-create-btn {
+  align-self: flex-start;
+  background: var(--im-hero);
+  color: var(--im-hero-fg);
+  border-color: var(--im-hero-border);
+}
+.agents-pa-create-btn:hover { background: var(--im-hero-hover); }
 
 .im-agent-delete-trigger {
   display: grid;

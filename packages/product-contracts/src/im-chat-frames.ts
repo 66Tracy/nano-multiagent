@@ -202,13 +202,13 @@ export const nodeRegistration = z.looseObject({
   credential_key_id:text.optional(),credential_public_key:text.optional(),
   capabilities:z.looseObject({model_setup:z.boolean().optional(),channel_bootstrap:z.boolean().optional(),
     agent_lifecycle_v1:z.boolean().optional(),agent_deletion_v1:z.boolean().optional(),
-    work_edge_relay:z.boolean().optional()}).optional(),
+    pa_deletion_v1:z.boolean().optional(),work_edge_relay:z.boolean().optional()}).optional(),
 });
 const registerAck = z.looseObject({
   message_type:z.literal('node.register'),node_id:text.min(1),gateway_access_token:text.min(1),node_epoch:z.int().nonnegative(),
   relay_request_ids:z.literal(1),work_sync_http:z.literal(1),agent_lifecycle_v1:z.literal(1),work_edge_relay:z.literal(1),
   agent_lifecycles:z.array(nodeNotices['agent.lifecycle.apply']),agent_deletions:z.array(nodeNotices['agent.deletion.apply']).optional(),
-  owner_timezone:text.nullish(),
+  owner_timezone:text.nullish(),server_time_ms:z.number().optional(),
 });
 const receivedRegistration=registerAck.partial().extend({
   relay_request_ids:z.number().optional(),work_sync_http:z.number().optional(),agent_lifecycle_v1:z.number().optional(),
@@ -237,7 +237,7 @@ const hint = z.looseObject({
   eligible:z.boolean(),dedupe_key:text,is_muted:z.boolean(),mentions_viewer:z.boolean(),target_route:text,
   replayed:z.literal(true).optional(),kind:z.enum(USER_NOTIFICATION_KINDS).optional(),
   conversation_id:text.optional(),conversation_type:z.enum(['direct','group']).optional(),conversation_title:text.optional(),
-  conversation_unread:z.number().optional(),thread_root_message_id:text.optional(),agent_id:text.optional(),sender_name:text.optional(),
+  conversation_unread:z.number().optional(),thread_root_message_id:text.optional(),thread_title:text.optional(),agent_id:text.optional(),sender_name:text.optional(),
   preview_text:text.optional(),has_interactive_card:z.boolean().optional(),attachment_name:text.optional(),tool_name:text.optional(),
 }) satisfies z.ZodType<UserStreamNotificationHint>;
 

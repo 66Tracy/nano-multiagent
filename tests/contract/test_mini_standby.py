@@ -156,3 +156,41 @@ def test_no_checkout_before_exact_grant(tmp_path, receipt, actor, live, allowed)
     )
     assert (p.returncode == 0) == allowed
     assert output.exists() == allowed
+
+
+def test_simulator_id_propagates_across_actual_standby_steps(tmp_path):
+    workflow = steps("mini-standby", "hosted")
+    prepare = next(s for s in workflow if s.get("name") == "Prepare iOS simulator")
+    execute = next(
+        s for s in workflow if s.get("name") == "Execute selected Mac checks"
+    )
+    assert workflow.index(prepare) < workflow.index(execute)
+    assert prepare["if"] == "steps.grant.outputs.lane == 'ios'"
+    scripts = tmp_path / "src/IM/ios/scripts"
+    scripts.mkdir(parents=True)
+    for name, body in {
+        "ci-test.sh": Path("src/IM/ios/scripts/ci-test.sh").read_text(),
+        "build.sh": "#!/bin/bash\n[[ $1 == ci-build && $NANO_IOS_SIMULATOR_ID == UUID && $NANO_IOS_JOURNEY == true ]]",
+        "git": '#!/bin/bash\necho "$MERGE_SHA"',
+        "xcrun": "#!/bin/bash\necho UUID",
+        "pnpm": "#!/bin/bash\nexit 0",
+        "npm": "#!/bin/bash\nexit 0",
+    }.items():
+        f = scripts / name
+        f.write_text(body)
+        f.chmod(0o755)
+    env = dict(
+        PATH=str(scripts) + ":/usr/bin:/bin",
+        MERGE_SHA="b" * 40,
+        LANE="ios",
+        FLAG="true",
+        GITHUB_ENV=str(tmp_path / "env"),
+    )
+    subprocess.run(["bash", "-c", prepare["run"]], env=env, cwd=tmp_path, check=True)
+    assert (
+        subprocess.run(["bash", "-c", execute["run"]], env=env, cwd=tmp_path).returncode
+        != 0
+    )
+    assert (tmp_path / "env").read_text() == "NANO_IOS_SIMULATOR_ID=UUID\n"
+    env["NANO_IOS_SIMULATOR_ID"] = "UUID"
+    subprocess.run(["bash", "-c", execute["run"]], env=env, cwd=tmp_path, check=True)

@@ -16,6 +16,7 @@ const officialRelease = 'apps/im-server/src/official-release.ts';
 const desktopRelease = 'scripts/publish-desktop-release.py';
 const privateRelease = 'scripts/publish-private-release.py';
 const archives = 'scripts/build-desktop-archives.py';
+const privateGitBundle = 'scripts/private_git_bundle.py';
 const headlessArchives = 'scripts/build-headless-archives.py';
 const windows = 'scripts/build-desktop-windows.ps1';
 const tunnel = 'scripts/prod_tunnel.py';
@@ -83,6 +84,11 @@ const contracts: Record<string, string[]> = {
     'GET {NODE_DIST_BASE}/{archive_name}',
     'GET https://registry.npmjs.org/pnpm/-/pnpm-11.7.0.tgz',
     'GET https://github.com/trycua/cua/releases/download/cua-driver-rs-v0.38.0/cua-driver-rs-0.38.0-darwin-arm64.tar.gz',
+  ],
+  [privateGitBundle]: [
+    'curl GET url',
+    'GET https://github.com/git-for-windows/git/releases/download/{WINDOWS_MINGIT_TAG}/{WINDOWS_MINGIT_ARCHIVE}',
+    'GET https://mirrors.edge.kernel.org/pub/software/scm/git/{MACOS_GIT_ARCHIVE}',
   ],
   [tunnel]: ['httpx.get GET <dynamic: PUBLIC_URL>', 'httpx.get GET <dynamic: METRICS + "/ready">', 'httpx.get GET <dynamic: METRICS + "/metrics">'],
   [windows]: [
@@ -224,17 +230,21 @@ function inspectScript(file: string, source: string, native: readonly SourceFind
       const cli = /^\s*"\$NANO_NODE"\s+"[^"]*\/cli\.js"\s+(.+)/.exec(line);
       if (cli) report(i + 1, 'node ' + cli[1].trim());
     }
-  } else if (file === windows || file === archives) {
+  } else if (file === windows || file === archives || file === privateGitBundle) {
     for (const row of native) {
       const snippet = lines.slice(row.line - 1).join('\n').split(file === windows ? ')' : ']')[0];
       const args = [...snippet.matchAll(/["']([^"']+)["']/g)].map(m => m[1]);
       const target = file === windows ? args.find(a => /^https?:/.test(a)) : /\n\s*(\w+)\s*,\s*\n\s*["']-o/.exec(snippet)?.[1];
-      report(row.line, (file === archives ? 'curl ' : '') + curlMethod(args) + ' ' + (target ?? '<dynamic>'));
+      report(row.line, (file === archives || file === privateGitBundle ? 'curl ' : '') + curlMethod(args) + ' ' + (target ?? '<dynamic>'));
     }
     if (file === archives) for (const [i, line] of lines.entries()) {
       const download = /^\s*download_url_to_file\(f?"([^"]+)"/.exec(line);
       if (download) report(i + 1, 'GET ' + download[1]);
       else if (/^\s*download_url_to_file\(/.test(line)) report(i + 1, '<dynamic> ' + line.trim());
+    }
+    if (file === privateGitBundle) for (const [i, line] of lines.entries()) {
+      const urlConst = /(?:^\s*|=\s*)f?"(https:\/\/[^"]+)"/.exec(line);
+      if (urlConst) report(i + 1, 'GET ' + urlConst[1]);
     }
   } else if (file === desktopRelease || file === privateRelease) {
     for (const row of native) {

@@ -5,7 +5,7 @@ import { randomUUID } from 'node:crypto';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type { AgentDeletionIntent, AgentDeletionView, AgentWorkspaceWitness } from '@nano/product-contracts';
 import { all, body, fail, one, params, transaction, type ImContext, type Row } from './context.js';
-import { lifecycle } from './agent-lifecycle.js';
+import { AgentLifecycles, lifecycle } from './agent-lifecycle.js';
 import { canAccessSpace } from './identity.js';
 import { conversationAccess } from './conversation-access.js';
 
@@ -15,9 +15,52 @@ export function deletionIntent(row: Row): AgentDeletionIntent {
 }
 
 /** Return the saved operation on reconnect without exposing it to another owner. */
-export function resumableAgentDeletions(ctx: ImContext, node: string, owner: string, epoch: number): AgentDeletionIntent[] {
-  return all(ctx.db, "SELECT * FROM agent_deletions WHERE node_id=? AND owner_id=? AND node_epoch=? AND state IN ('waiting_node','deleting')",
-    node, owner, epoch).map(deletionIntent);
+export function resumableAgentDeletions(
+  ctx: ImContext,
+  node: string,
+  owner: string,
+  epoch: number,
+  options?: { allowPersonal?: boolean },
+): AgentDeletionIntent[] {
+  const allowPersonal = options?.allowPersonal === true;
+  const rows = all(
+    ctx.db,
+    "SELECT d.*, CASE WHEN EXISTS(SELECT 1 FROM personal_agent_bindings b WHERE b.agent_id=d.agent_id) THEN 1 ELSE 0 END AS is_personal FROM agent_deletions d WHERE d.node_id=? AND d.owner_id=? AND d.node_epoch=? AND d.state IN ('waiting_node','deleting')",
+    node,
+    owner,
+    epoch,
+  );
+  return rows.filter((row) => allowPersonal || !row.is_personal).map(deletionIntent);
+}
+
+/** Advance a stopping deletion to waiting_node and dispatch `agent.deletion.apply` once stop is confirmed. */
+export function advanceStoppingDeletion(ctx: ImContext, agentId: string, revision: number): void {
+  const updated = transaction(ctx.db, () => {
+    const op = one(
+      ctx.db,
+      "SELECT * FROM agent_deletions WHERE agent_id=? AND revision=? AND state='stopping'",
+      agentId,
+      revision,
+    );
+    if (!op) return null;
+    ctx.db
+      .prepare("UPDATE agent_deletions SET state='waiting_node',error_detail=NULL WHERE operation_id=?")
+      .run(op.operation_id);
+    return one(ctx.db, 'SELECT * FROM agent_deletions WHERE operation_id=?', op.operation_id);
+  });
+  if (!updated) return;
+  const isPersonal = Boolean(one(ctx.db, 'SELECT 1 FROM personal_agent_bindings WHERE agent_id=?', agentId));
+  const connection = ctx.gateway.nodes.get(updated.node_id);
+  const conn = connection?.socket.readyState === 1 && ctx.gateway.valid(connection) ? connection : undefined;
+  if (!conn || !conn.agent_deletion_v1 || (isPersonal && !conn.pa_deletion_v1)) return;
+  ctx.gateway.send(updated.node_id, { type: 'agent.deletion.apply', payload: deletionIntent(updated) });
+}
+
+/** Mark an in-flight stopping deletion as failed when the node reports `stop_unconfirmed`. */
+export function failStoppingDeletion(ctx: ImContext, agentId: string, revision: number, detail: string): void {
+  ctx.db
+    .prepare("UPDATE agent_deletions SET state='failed',error_detail=? WHERE agent_id=? AND revision=? AND state='stopping'")
+    .run(detail.slice(0, 500), agentId, revision);
 }
 
 export function requireDeletionOperation(ctx: ImContext, identity: {node_id:string;owner_id:string;node_epoch:number}, input: Row): Row {
@@ -106,6 +149,40 @@ function purgeCenterExecution(ctx: ImContext, id: string): string[] {
   db.prepare('DELETE FROM agent_event_sources WHERE agent_id=?').run(id);
   db.prepare(`UPDATE agent_event_source_removals SET apply_state='applied',apply_error_code=NULL,
     apply_error_message=NULL,applied_at=COALESCE(applied_at,datetime('now')) WHERE agent_id=?`).run(id);
+  const personalBinding = one(db, 'SELECT * FROM personal_agent_bindings WHERE agent_id=?', id);
+  if (personalBinding) {
+    // Keep the former PA direct conversation and its messages/attachments as ordinary read-only history,
+    // while clearing any pin and releasing the owner binding so a brand-new PA can be created immediately.
+    db.prepare('UPDATE conversation_participants SET is_pinned=0 WHERE conversation_id=?').run(personalBinding.conversation_id);
+    db.prepare(
+      `DELETE FROM pa_reply_drafts WHERE message_id IN (
+        SELECT m.id FROM messages m JOIN users u ON u.id=m.sender_user_id WHERE u.username=?
+        UNION SELECT id FROM messages WHERE conversation_id=?
+      )`,
+    ).run(sender, personalBinding.conversation_id);
+    db.prepare('DELETE FROM pa_runtime_status WHERE binding_id=?').run(personalBinding.binding_id);
+    db.prepare('DELETE FROM pa_source_events WHERE binding_id=?').run(personalBinding.binding_id);
+    db.prepare('DELETE FROM pa_source_reads WHERE binding_id=?').run(personalBinding.binding_id);
+    db.prepare('DELETE FROM pa_contact_blocks WHERE binding_id=?').run(personalBinding.binding_id);
+    db.prepare('DELETE FROM pa_contact_violations WHERE binding_id=?').run(personalBinding.binding_id);
+    db.prepare('DELETE FROM pa_incident_evidence WHERE binding_id=?').run(personalBinding.binding_id);
+    db.prepare('DELETE FROM pa_incidents WHERE binding_id=?').run(personalBinding.binding_id);
+    db.prepare('DELETE FROM pa_agent_creations WHERE binding_id=?').run(personalBinding.binding_id);
+    db.prepare('DELETE FROM pa_policies WHERE binding_id=?').run(personalBinding.binding_id);
+    db.prepare('DELETE FROM pa_binding_scopes WHERE binding_id=?').run(personalBinding.binding_id);
+    db.prepare(
+      `DELETE FROM pa_operations WHERE binding_id=? AND operation_id NOT IN (
+        SELECT representation_operation_id FROM pa_delegated_messages WHERE representation_operation_id IS NOT NULL
+      )`,
+    ).run(personalBinding.binding_id);
+    db.prepare("UPDATE pa_operations SET state='invalidated',verdict_ref=NULL WHERE binding_id=? AND state IN ('prepared','allowed')").run(
+      personalBinding.binding_id,
+    );
+    db.prepare('DELETE FROM personal_agent_bindings WHERE binding_id=?').run(personalBinding.binding_id);
+    db.prepare(
+      'DELETE FROM pa_node_residencies WHERE node_id=? AND owner_id=? AND NOT EXISTS (SELECT 1 FROM personal_agent_bindings WHERE node_id=? AND owner_id=?)',
+    ).run(personalBinding.node_id, personalBinding.owner_id, personalBinding.node_id, personalBinding.owner_id);
+  }
   db.prepare(`UPDATE agent_profiles SET is_stale=1,staled_at=datetime('now'),description='',workspace_root=NULL,
     workspace_is_default=NULL,default_model=NULL,model_fallbacks_json='[]',reasoning_effort=NULL,approval_mode=NULL,
     features_json='{}',skills_json='[]',skills_selection_mode='explicit_denylist',tool_allowlist_json='[]',heartbeat_json=NULL
@@ -137,36 +214,55 @@ export function reportAgentDeletion(ctx: ImContext, operation: Row, input: Row):
 
 export function registerAgentDeletionRoutes(app: FastifyInstance, ctx: ImContext): void {
   const db = ctx.db;
+  const lifecycles = new AgentLifecycles(ctx);
   const authorized = (req: FastifyRequest) => {
     const user = ctx.identity.authenticateRequest(req);
     const profile = one(db,'SELECT * FROM agent_profiles WHERE agent_id=?',params(req).agent_id);
     if (!profile || !canAccessSpace(user,profile.space_id)) fail(404,'agent_not_found');
     if (user.owner_id!==profile.owner_id || user.username.startsWith('agent:')) fail(403,'agent_owner_required');
-    return profile;
+    return { user, profile };
   };
   const operation = (profile: Row) => one(db,'SELECT * FROM agent_deletions WHERE agent_id=?',profile.agent_id);
+  const isConfirmedStopped = (state: ReturnType<typeof lifecycle>, revision = state.revision) =>
+    state.desired === 'disabled' && state.observed === 'disabled' && state.applied_revision === revision;
   const eligibility = (profile: Row) => {
     const state = lifecycle(db,profile.agent_id);
+    const binding = one(db,'SELECT * FROM personal_agent_bindings WHERE agent_id=?',profile.agent_id);
     const connection = ctx.gateway.nodes.get(profile.node_id);
     const conn = connection?.socket.readyState===1 && ctx.gateway.valid(connection) ? connection : undefined;
-    const reason = profile.is_stale || one(db,'SELECT 1 FROM personal_agent_bindings WHERE agent_id=?',profile.agent_id)
+    const stopped = isConfirmedStopped(state);
+    const reason = profile.is_stale || (binding && binding.status !== 'active')
       ? 'agent_deletion_unavailable'
-      : state.desired !== 'disabled' || state.observed !== 'disabled' || state.applied_revision !== state.revision
-        ? 'stop_not_confirmed'
-        : !conn ? 'node_offline' : !conn.agent_deletion_v1 ? 'node_upgrade_required' : undefined;
-    return {state,conn,reason};
+      : !conn
+        ? 'node_offline'
+        : !conn.agent_deletion_v1 || (binding && !conn.pa_deletion_v1) || (!stopped && !conn.agent_lifecycle_v1)
+          ? 'node_upgrade_required'
+          : undefined;
+    return { state, conn, binding, stopped, reason };
   };
   const view = (profile: Row, saved = operation(profile)): AgentDeletionView => {
-    const {state,reason,conn} = eligibility(profile);
-    const operationState = saved?.state==='deleting' && !conn ? 'waiting_node' : saved?.state;
-    return {agent_id:profile.agent_id,eligible:!reason && !saved,revision:state.revision,profile_version:profile.profile_version,
+    const {state,reason,conn,stopped} = eligibility(profile);
+    const operationState = (saved?.state==='deleting' || saved?.state==='stopping') && !conn ? 'waiting_node' : saved?.state;
+    const failureStage = saved?.state === 'failed'
+      ? (isConfirmedStopped(state, saved.revision) ? 'cleanup' as const : 'stop' as const)
+      : undefined;
+    return {
+      agent_id:profile.agent_id,
+      eligible:!reason && !saved,
+      ...(!reason && !saved ? { requires_stop: !stopped } : {}),
+      revision:state.revision,
+      profile_version:profile.profile_version,
       ...(reason && !saved ? {reason} : {}),
-      ...(saved ? {operation:{operation_id:saved.operation_id,state:operationState,delete_workspace:!!saved.workspace_json,
-        ...(saved.error_detail ? {error_detail:saved.error_detail} : {})}} : {})};
+      ...(saved ? {operation:{operation_id:saved.operation_id,state:operationState,
+        ...(failureStage ? {failure_stage:failureStage} : {}),
+        delete_workspace:!!saved.workspace_json,
+        ...(saved.error_detail ? {error_detail:saved.error_detail} : {})}} : {}),
+    };
   };
   app.route({...jsonRouteOptions(settingsHttp.deletion), handler: async (req,reply) => {
     reply.header('Cache-Control','private, no-store');
-    const profile = authorized(req), state = view(profile);
+    const { profile } = authorized(req);
+    const state = view(profile);
     if (!state.eligible) return state;
     try {
       const preview = await ctx.gateway.request(profile.node_id,'agent.deletion.preview',{agent_id:profile.agent_id});
@@ -177,7 +273,8 @@ export function registerAgentDeletionRoutes(app: FastifyInstance, ctx: ImContext
   }});
   app.route({...jsonRouteOptions(settingsHttp.deleteAgent), handler: async (req,reply) => {
     reply.header('Cache-Control','private, no-store');
-    const profile = authorized(req), input = body(req);
+    const { user, profile } = authorized(req);
+    const input = body(req);
     if (!settingsHttp.deleteAgent.bodySchema.safeParse(input).success) fail(422,'invalid_agent_deletion');
     const prior = operation(profile);
     if (prior) {
@@ -191,9 +288,10 @@ export function registerAgentDeletionRoutes(app: FastifyInstance, ctx: ImContext
       workspace = result.workspace;
       if (!workspace || workspace.witness!==input.workspace_witness) fail(409,'workspace_confirmation_changed');
     }
+    let disablePlan: ReturnType<AgentLifecycles['prepareDisableForDeletionInTransaction']> | null = null;
     const saved = transaction(db,() => {
-      const current = authorized(req);
-      const {state,conn,reason} = eligibility(current);
+      const { profile: current } = authorized(req);
+      const {state,conn,stopped,reason} = eligibility(current);
       const existing = operation(current);
       if (existing) {
         if (existing.request_id===input.request_id && existing.workspace_json===(workspace ? JSON.stringify(workspace) : null)) return existing;
@@ -204,19 +302,46 @@ export function registerAgentDeletionRoutes(app: FastifyInstance, ctx: ImContext
         fail(409,'agent_deletion_scope_changed');
       if (one(db,"SELECT 1 FROM agent_config_operations WHERE agent_id=? AND status IN ('pending','gateway_applied','compensating')",profile.agent_id))
         fail(409,'agent_configuration_pending');
+      if (!stopped) {
+        disablePlan = lifecycles.prepareDisableForDeletionInTransaction(profile.agent_id, user.id, input.request_id);
+      }
+      const targetRevision = disablePlan ? disablePlan.state.revision : state.revision;
+      const initialState = disablePlan ? 'stopping' : 'waiting_node';
       return db.prepare(`INSERT INTO agent_deletions(agent_id,operation_id,request_id,owner_id,node_id,node_epoch,revision,profile_version,workspace_json,state)
-        VALUES(?,?,?,?,?,?,?,?,?,'waiting_node') RETURNING *`).get(profile.agent_id,randomUUID(),input.request_id,profile.owner_id,profile.node_id,conn.node_epoch,
-        state.revision,current.profile_version,workspace ? JSON.stringify(workspace) : null) as Row;
+        VALUES(?,?,?,?,?,?,?,?,?,?) RETURNING *`).get(profile.agent_id,randomUUID(),input.request_id,profile.owner_id,profile.node_id,conn.node_epoch,
+        targetRevision,current.profile_version,workspace ? JSON.stringify(workspace) : null,initialState) as Row;
     });
     ctx.gateway.trajectory.closeAgent(profile.agent_id);
-    if (saved.state==='waiting_node') ctx.gateway.send(profile.node_id,{type:'agent.deletion.apply',payload:deletionIntent(saved)});
+    if (disablePlan) {
+      const plan = disablePlan as ReturnType<AgentLifecycles['prepareDisableForDeletionInTransaction']>;
+      lifecycles.dispatchDisableEffects(plan.state, user.id, plan.interrupted, plan.withdrawals);
+    } else if (saved.state==='waiting_node') {
+      ctx.gateway.send(profile.node_id,{type:'agent.deletion.apply',payload:deletionIntent(saved)});
+    }
     return reply.code(202).send(view(profile,saved));
   }});
   app.route({...jsonRouteOptions(settingsHttp.retryDeletion), handler: (req,reply) => {
-    const profile = authorized(req), saved = operation(profile);
+    const { profile } = authorized(req);
+    const saved = operation(profile);
     if (!saved || saved.operation_id!==body(req).operation_id) fail(404,'agent_deletion_not_found');
     if (saved.state==='deleted' || saved.state==='deleting') return view(profile,saved);
-    if (!ctx.gateway.nodes.get(profile.node_id)?.agent_deletion_v1) fail(409,'node_unavailable');
+    const binding = one(db,'SELECT * FROM personal_agent_bindings WHERE agent_id=?',profile.agent_id);
+    const connection = ctx.gateway.nodes.get(profile.node_id);
+    const conn = connection?.socket.readyState===1 && ctx.gateway.valid(connection) ? connection : undefined;
+    if (!conn || !conn.agent_deletion_v1 || (binding && !conn.pa_deletion_v1)) fail(409,'node_unavailable');
+    const currentState = lifecycle(db, profile.agent_id);
+    const stopped = isConfirmedStopped(currentState, saved.revision);
+    if (!stopped) {
+      if (!conn.agent_lifecycle_v1) fail(409,'node_unavailable');
+      const nextLifecycle = transaction(db, () => {
+        db.prepare("UPDATE agent_lifecycle SET observed='stopping',error_code=NULL,error_detail=NULL WHERE agent_id=?").run(profile.agent_id);
+        db.prepare("UPDATE agent_deletions SET state='stopping',error_detail=NULL WHERE operation_id=?").run(saved.operation_id);
+        return lifecycle(db, profile.agent_id);
+      });
+      lifecycles.deliver(nextLifecycle);
+      lifecycles.publish(nextLifecycle);
+      return reply.code(202).send(view(profile,operation(profile)));
+    }
     db.prepare("UPDATE agent_deletions SET state='waiting_node',error_detail=NULL WHERE operation_id=?").run(saved.operation_id);
     ctx.gateway.send(profile.node_id,{type:'agent.deletion.apply',payload:deletionIntent(saved)});
     return reply.code(202).send(view(profile,operation(profile)));

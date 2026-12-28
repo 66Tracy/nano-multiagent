@@ -44,6 +44,7 @@ export function App() {
           preview={toast.preview}
           conversationId={toast.conversationId}
           threadRootId={toast.threadRootId}
+          threadTitle={toast.threadTitle}
           targetRoute={toast.targetRoute}
           onDismiss={dismiss}
         />

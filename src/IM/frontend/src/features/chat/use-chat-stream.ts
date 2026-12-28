@@ -19,11 +19,14 @@ import { subscribeUserStream } from "../../realtime/user-stream";
 import type { Conversation, Message } from "./chat-types";
 import { reconcileConfirmedMessages } from "./optimistic-send-store";
 import {
+  clearComposerConversationDraft,
   composerStoreFor,
   readingPositionStoreFor,
   forgetComposerConversation,
   restoreComposerMembership
 } from "./components/composer-draft-store";
+import { removeConversationFromCache } from "./chat-list-cache";
+import { clearLocalUnreadFeedback } from "../notifications/local-unread-feedback";
 import { useChatHistory } from "./use-chat-history";
 import { isAccessDenied, useChatVisit } from "./use-chat-visit";
 import type { DesktopHistorySession } from "./desktop-history-session";
@@ -127,7 +130,7 @@ export function useChatStream({
     let detailOk = false;
     const priority = gate || !queryClient.getQueryData(key) ? "high" : undefined;
     try {
-      await queryClient.fetchQuery({
+      const detail = await queryClient.fetchQuery({
         queryKey: key,
         queryFn: ({signal}) => getConversation(active, signal, priority),
         staleTime: 0,
@@ -135,6 +138,9 @@ export function useChatStream({
       });
       if (current()) {
         detailOk = true;
+        if (detail.can_write !== false && !detail.dissolved_at) {
+          restoreComposerMembership(composerStoreFor(account), [active]);
+        }
       }
     } catch (error) {
       if (current() && isAccessDenied(error)) {
@@ -185,6 +191,40 @@ export function useChatStream({
           }
           return;
         }
+        if (event.eventType === "conversation.hidden") {
+          const id = event.payload.conversation_id;
+          if (typeof id === "string") {
+            const account = useAuthStore.getState().user?.id ?? null;
+            queryClient.setQueryData<Conversation[]>(["chat", "conversations"], rows => rows?.filter(c => c.id !== id));
+            if (account) void removeConversationFromCache(account, id);
+            clearLocalUnreadFeedback(id);
+            clearComposerConversationDraft(composerStoreFor(account), id);
+            void desktopHistory?.invalidate({ action: "forget", conversation_id: id }).catch(() => {});
+            queryClient.setQueryData<Conversation>(["chat", "conversation-detail", id, account], chat => chat && {
+              ...chat, is_hidden: true, is_pinned: false, unread_count: 0, main_unread_count: 0, unread_thread_count: 0,
+            });
+            if (typeof window !== "undefined") {
+              window.dispatchEvent(new CustomEvent("im:conversation-invalidated", { detail: id }));
+            }
+            if (id === conversationIdRef.current) {
+              setShowGroupSettings(false);
+              setUnreadThreads([]);
+              navigate("/chat", { replace: true });
+            }
+          }
+          return;
+        }
+        if (event.eventType === "conversation.unhidden") {
+          const id = event.payload.conversation_id;
+          if (typeof id === "string") {
+            const account = useAuthStore.getState().user?.id ?? null;
+            queryClient.setQueryData<Conversation>(["chat", "conversation-detail", id, account], chat => chat && {
+              ...chat, is_hidden: false,
+            });
+            scheduleChatList(queryClient, true);
+          }
+          return;
+        }
         if (event.eventType === "conversation.membership_changed" || event.eventType === "conversation.deleted") {
           const id = event.payload.conversation_id;
           if (typeof id === "string") {
@@ -211,6 +251,62 @@ export function useChatStream({
         if ((['node.update_wait_changed', 'relay.delivery_receipt', 'message.receipts_changed'].includes(event.eventType)) && event.payload.conversation_id === conversationIdRef.current) {
           refreshChatQueries(queryClient, {queryKey:['chat','messages',conversationIdRef.current]});
           refreshChatQueries(queryClient, {queryKey:['chat','thread',conversationIdRef.current]});
+        }
+        if (event.eventType === "thread.title_updated") {
+          const cid = event.payload.conversation_id;
+          const rootId = event.payload.root_message_id;
+          const title = event.payload.title;
+          const titleSource = event.payload.title_source;
+          if (
+            typeof cid === "string" &&
+            typeof rootId === "string" &&
+            typeof title === "string" &&
+            (titleSource === "manual" || titleSource === "auto")
+          ) {
+            queryClient.setQueriesData<Record<string, unknown>>(
+              { queryKey: ["chat", "thread", cid, rootId] },
+              (page) => {
+                if (!page || typeof page !== "object") return page;
+                const root = page.root as Message | undefined;
+                return {
+                  ...page,
+                  title,
+                  title_source: titleSource,
+                  ...(root?.thread
+                    ? { root: { ...root, thread: { ...root.thread, title, title_source: titleSource } } }
+                    : {}),
+                };
+              },
+            );
+            if (cid === conversationIdRef.current) {
+              dispatch({ type: "patch_thread_title", rootMessageId: rootId, title, titleSource });
+              setUnreadThreads((rows) =>
+                rows.map((row) => (row.root_message_id === rootId ? { ...row, thread_title: title } : row)),
+              );
+              patchPendingChatReads<ListMessagesResult>(
+                queryClient,
+                { queryKey: ["chat", "messages", cid] },
+                (page) => ({
+                  ...page,
+                  unread_threads: page.unread_threads?.map((row) =>
+                    row.root_message_id === rootId ? { ...row, thread_title: title } : row,
+                  ),
+                  items: page.items.map((item) =>
+                    item.type === "message" && item.message.id === rootId && item.message.thread
+                      ? {
+                          ...item,
+                          message: {
+                            ...item.message,
+                            thread: { ...item.message.thread, title, title_source: titleSource },
+                          },
+                        }
+                      : item,
+                  ),
+                }),
+              );
+            }
+          }
+          return;
         }
         if (event.eventType === "conversation.read" && event.payload.conversation_id === conversationIdRef.current) {
           const readRoot = event.payload.thread_root_message_id;
@@ -284,8 +380,9 @@ export function useChatStream({
           // 注：message_created（下划线）是 _helpers.py 内的历史 DB 行识别 alias，
           // 后端不再 emit，不应出现在 onEvent 分支里。
           // 这条用户维流覆盖所有会话，同时驱动当前气泡和侧边栏权威缓存。
-          const payload = event.payload as { conversation_id?: unknown };
-          if (payload.conversation_id === conversationIdRef.current) {
+          const payload = event.payload as { conversation_id?: unknown; delivery_status?: unknown; thread_notify_user_ids?: unknown };
+          const cid = typeof payload.conversation_id === "string" ? payload.conversation_id : undefined;
+          if (cid && cid === conversationIdRef.current) {
             const messages = { queryKey: ["chat", "messages", conversationIdRef.current] };
             // A main-timeline message.sent can carry only an ID. It must preempt a slow prior page.
             if (typeof threadRoot === "string") {
@@ -295,7 +392,20 @@ export function useChatStream({
               void queryClient.invalidateQueries(messages);
             }
           }
-          scheduleChatList(queryClient, typeof threadRoot === "string");
+          const inSidebar = cid
+            ? queryClient.getQueryData<Conversation[]>(["chat", "conversations"])?.some(c => c.id === cid)
+            : true;
+          const selfId = useAuthStore.getState().user?.id;
+          const unfollowedGroupThread =
+            typeof threadRoot === "string" &&
+            Array.isArray(payload.thread_notify_user_ids) &&
+            selfId &&
+            !payload.thread_notify_user_ids.includes(selfId);
+          const isRunningHiddenPlaceholder =
+            event.eventType === "message.created" && payload.delivery_status === "running" && !inSidebar;
+          if (!isRunningHiddenPlaceholder && !unfollowedGroupThread) {
+            scheduleChatList(queryClient, typeof threadRoot === "string");
+          }
         }
       }
     });

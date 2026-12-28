@@ -1,3 +1,5 @@
+import { presentPermissionRequest } from "@nano/product-contracts/permission-presentation";
+import type { ChatPermission } from "@nano/product-contracts";
 import { formatStickerPreview, type MessageSticker } from "@nano/product-contracts/default-emojis";
 import { mentionNameMap, mentionPlainText } from "../components/mention-parser";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -35,6 +37,7 @@ export interface ToastPayload {
   id: string;
   conversationId: string;
   threadRootId?: string;
+  threadTitle?: string;
   targetRoute?: string;
   senderName: string;
   preview: string;
@@ -203,8 +206,15 @@ function patchConversationPreview(
   return patched.sort(compareConversationsPinnedFirst);
 }
 
-function isViewingConversation(pathname: string, conversationId: string): boolean {
-  return pathname === `/chat/${conversationId}`;
+function isViewingConversation(
+  pathname: string,
+  search: string,
+  conversationId: string,
+  threadRootId?: string | null
+): boolean {
+  if (pathname !== `/chat/${conversationId}`) return false;
+  if (!threadRootId) return true;
+  return new URLSearchParams(search).get("thread") === threadRootId;
 }
 
 function buildConversationRoute(conversationId: string, threadRootId?: string | null): string {
@@ -236,15 +246,26 @@ export function buildNotificationCandidate(event: UserStreamEvent): Notification
     if (status !== "pending") return null;
     const reqId = normalizeText(nested.request_id) ?? normalizeText(payload.request_id) ?? normalizeText(payload.message_id);
     if (!reqId) return null;
-    const toolName = normalizeText(nested.tool_name) ?? normalizeText(payload.tool_name);
-    const question = normalizeText(nested.question) ?? normalizeText(payload.question);
-    const fallback = i18n.language.startsWith("en")
-      ? (toolName ? `Approval requested for ${toolName}` : "Tool approval requested")
-      : (toolName ? `请求授权执行 ${toolName}` : "工具权限待确认");
+    const locale = i18n.language.startsWith("en") ? "en" : "zh";
+    const toolName = normalizeText(nested.tool_name) ?? normalizeText(payload.tool_name) ?? undefined;
+    const actionKind = normalizeText(nested.action_kind) ?? normalizeText(payload.action_kind) ?? undefined;
+    const question = normalizeText(nested.question) ?? normalizeText(payload.question) ?? undefined;
+    const preview =
+      !toolName && !actionKind && question && !question.includes('{"')
+        ? question
+        : presentPermissionRequest(
+            {
+              ...(nested as unknown as ChatPermission),
+              tool_name: toolName,
+              question,
+              status,
+            },
+            locale,
+          ).previewText;
     return {
       messageKey: `perm:${reqId}`,
       senderName: extractSenderName(payload),
-      preview: question ?? fallback,
+      preview,
       createdAt: normalizeText(payload.created_at) ?? undefined
     };
   }
@@ -285,6 +306,7 @@ export function useGlobalMessageToast(_input?: { maxConversations?: number }) {
   const queryClient = useQueryClient();
   const location = useLocation();
   const pathnameRef = useRef(location.pathname);
+  const searchRef = useRef(location.search);
   const selfUserId = useAuthStore((s) => s.user?.id ?? null);
   const selfUserIdRef = useRef<string | null>(selfUserId);
   /** 按会话记录已处理 event_id，避免重复 toast。 */
@@ -295,11 +317,12 @@ export function useGlobalMessageToast(_input?: { maxConversations?: number }) {
 
   useEffect(() => {
     pathnameRef.current = location.pathname;
+    searchRef.current = location.search;
     const viewedConversationId = location.pathname.startsWith("/chat/")
       ? location.pathname.slice("/chat/".length)
       : null;
     if (viewedConversationId) clearLocalUnreadFeedback(viewedConversationId);
-  }, [location.pathname]);
+  }, [location.pathname, location.search]);
 
   useEffect(() => {
     selfUserIdRef.current = selfUserId;
@@ -325,6 +348,17 @@ export function useGlobalMessageToast(_input?: { maxConversations?: number }) {
       onEvent: (event) => {
         const payload = event.payload as Record<string, unknown>;
 
+        if (event.eventType === "conversation.hidden") {
+          const cid = normalizeText(payload.conversation_id);
+          if (!cid) return;
+          clearLocalUnreadFeedback(cid);
+          setToast(current => (current?.conversationId === cid ? null : current));
+          return;
+        }
+        if (event.eventType === "conversation.unhidden") {
+          scheduleChatList(queryClient, true);
+          return;
+        }
         if (event.eventType === "conversation.updated") {
           const cid = normalizeText(payload.conversation_id);
           const nextTitle = normalizeText(payload.title);
@@ -429,7 +463,9 @@ export function useGlobalMessageToast(_input?: { maxConversations?: number }) {
                 .getQueryData<Conversation[]>(["chat", "conversations"])
                 ?.find((c) => c.id === conversationId);
               if (!cachedConv) {
-                void queryClient.invalidateQueries({ queryKey: ["chat", "conversations"] }).catch(() => undefined);
+                if (payload.delivery_status !== "running") {
+                  void queryClient.invalidateQueries({ queryKey: ["chat", "conversations"] }).catch(() => undefined);
+                }
               } else if (cachedConv.is_observer) {
                 const silentCandidate = buildNotificationCandidate(event);
                 if (silentCandidate) {
@@ -442,7 +478,13 @@ export function useGlobalMessageToast(_input?: { maxConversations?: number }) {
             return;
           }
 
-          const viewingConversation = isViewingConversation(pathnameRef.current, conversationId);
+          const viewingConversation = isViewingConversation(
+            pathnameRef.current,
+            searchRef.current,
+            conversationId,
+            threadRootId
+          );
+          const threadTitle = normalizeText(hint.thread_title);
           const rawPreview =
             hint.kind === "chat_permission"
               ? hint.preview_text ??
@@ -503,7 +545,9 @@ export function useGlobalMessageToast(_input?: { maxConversations?: number }) {
                   ...completion.candidate,
                   messageKey: hint.dedupe_key,
                   preview: rawPreview,
-                  targetRoute: hint.target_route
+                  targetRoute: hint.target_route,
+                  ...(threadRootId ? { threadRootId } : {}),
+                  ...(threadTitle ? { threadTitle } : {})
                 }
               : {
                   conversationId,
@@ -514,7 +558,9 @@ export function useGlobalMessageToast(_input?: { maxConversations?: number }) {
                   messageKey: hint.dedupe_key,
                   messageId: normalizeText(payload.message_id) ?? hint.dedupe_key,
                   preview: rawPreview,
-                  targetRoute: hint.target_route
+                  targetRoute: hint.target_route,
+                  ...(threadRootId ? { threadRootId } : {}),
+                  ...(threadTitle ? { threadTitle } : {})
                 };
             setAgentCompletionCandidate(bgCandidate);
           }
@@ -527,6 +573,7 @@ export function useGlobalMessageToast(_input?: { maxConversations?: number }) {
             id: hint.dedupe_key,
             conversationId,
             ...(threadRootId ? { threadRootId } : {}),
+            ...(threadTitle ? { threadTitle } : {}),
             targetRoute: hint.target_route,
             senderName,
             preview: mentionPlainText(rawPreview, mentionNameMap(cachedConv?.participants)).slice(0, 80),
@@ -545,6 +592,7 @@ export function useGlobalMessageToast(_input?: { maxConversations?: number }) {
         if (completion.candidate && !cachedConversation?.is_observer && (!cachedConversation?.is_muted || mentionsSelf)) {
           setAgentCompletionCandidate({
             ...completion.candidate,
+            ...(threadRootId ? { threadRootId } : {}),
             targetRoute
           });
         }
@@ -567,7 +615,12 @@ export function useGlobalMessageToast(_input?: { maxConversations?: number }) {
           else void queryClient.invalidateQueries({ queryKey: ["chat", "conversations"] }).catch(() => undefined);
         }
         if (!candidate) return;
-        const viewingConversation = isViewingConversation(pathnameRef.current, conversationId);
+        const viewingConversation = isViewingConversation(
+          pathnameRef.current,
+          searchRef.current,
+          conversationId,
+          threadRootId
+        );
         const authoredByAccountUser = isSelfAuthoredUserMessage(payload, selfUserIdRef.current);
         const surfaceCandidate = (resolvedSelfAuthored: boolean): void => {
           if (!candidate) return;

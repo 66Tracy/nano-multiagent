@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { DesktopSidebarEvent } from "../../../desktop/desktop-sidebar-stream";
 import { useAuthStore } from "../../auth/auth-store";
 import { ConversationSidebar, GLOBAL_CHAT_SEARCH_EVENT } from "../components/conversation-sidebar";
-import { ArtifactWorkspaceProvider } from "./artifact-context";
+import { ArtifactWorkspaceProvider, useArtifactWorkspace } from "./artifact-context";
 import { DesktopSidebarHostPanel } from "./desktop-sidebar-host-panel";
 
 let capturedOnEvent: ((ev: DesktopSidebarEvent) => void) | null = null;
@@ -34,6 +34,7 @@ vi.mock("../../../desktop/desktop-api", async importOriginal => {
       active_audio: [],
     }),
     getDesktopSidebarTerminalStatus: vi.fn().mockResolvedValue({ running: false, process_name: null }),
+    openDesktopSidebarBrowser: vi.fn().mockResolvedValue({ ok: true, evicted_tab_ids: [] }),
     actOnDesktopSidebarBrowser: vi.fn().mockResolvedValue({ ok: true }),
     deleteDesktopSidebarRecent: vi.fn().mockResolvedValue({ ok: true }),
   };
@@ -52,6 +53,7 @@ vi.mock("../../../desktop/desktop-sidebar-stream", () => ({
     }
     sendSidebarFocus() {}
     sendBounds() {}
+    clearCachedBounds() {}
   },
 }));
 
@@ -293,5 +295,74 @@ describe("DesktopSidebarHostPanel sub-WebView shortcut forwarding", () => {
       dialog.remove();
       fallbackInput.remove();
     }
+  });
+
+  it("ignores passive nav_state events while a browser tab is in error state and recovers on active load events", async () => {
+    let latestRuntimeState: string | undefined;
+    let openedTabId = "";
+
+    function Observer() {
+      const ws = useArtifactWorkspace();
+      const browserTab = ws.tabs.find(t => t.source.kind === "browser");
+      if (browserTab && browserTab.source.kind === "browser") {
+        openedTabId = browserTab.source.tabId;
+        latestRuntimeState = browserTab.source.runtimeState;
+      }
+      return (
+        <button type="button" data-testid="open-browser-btn" onClick={() => ws.openBrowserTab("https://bad.example.test/")}>
+          open
+        </button>
+      );
+    }
+
+    const { getByTestId } = render(
+      <ArtifactWorkspaceProvider conversationId="conv-1" inventory={[]}>
+        <Observer />
+        <DesktopSidebarHostPanel asDrawer={false} availableRowWidth={1440} />
+      </ArtifactWorkspaceProvider>,
+    );
+
+    act(() => {
+      getByTestId("open-browser-btn").click();
+    });
+    expect(openedTabId).not.toBe("");
+
+    act(() => {
+      capturedOnEvent?.({
+        type: "navigation_failed",
+        tab_id: openedTabId,
+        conversation_id: "conv-1",
+        url: "https://bad.example.test/",
+        code: 0,
+        message: "页面加载失败",
+        is_loopback: false,
+      });
+    });
+    expect(latestRuntimeState).toBe("error");
+
+    // Passive error-page title/history update (no is_loading transition) MUST NOT clobber error state.
+    act(() => {
+      capturedOnEvent?.({
+        type: "nav_state",
+        tab_id: openedTabId,
+        conversation_id: "conv-1",
+        title: "chrome-error",
+        can_go_back: false,
+        can_go_forward: false,
+      });
+    });
+    expect(latestRuntimeState).toBe("error");
+
+    // Explicit navigation start (is_loading: true) recovers back to live.
+    act(() => {
+      capturedOnEvent?.({
+        type: "nav_state",
+        tab_id: openedTabId,
+        conversation_id: "conv-1",
+        url: "https://bad.example.test/",
+        is_loading: true,
+      });
+    });
+    expect(latestRuntimeState).toBe("live");
   });
 });

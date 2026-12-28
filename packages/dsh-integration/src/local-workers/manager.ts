@@ -27,6 +27,7 @@ import { z } from 'zod';
 import { jsonBytes, workPageBytes } from '../work-page.js';
 import { hasModelOutput } from '../stream-output.js';
 import {
+  acpWorkerConfigFingerprint,
   hashAcpLaunchSignature,
   isValidCliModelOutputDetail,
   ThreadConsumptionTracker,
@@ -289,7 +290,12 @@ export class LocalWorkers {
   private readonly workerRedactors = new Map<string, SecretRedactionRegistry>();
   readonly inspector: WorkerInspector;
   onPinDshModel?: (workerId: string, root: Agent, route: { provider: string; model: string; reasoningEffort?: string }) => Promise<void>;
-  onModelsObserved?: (runtime: Exclude<WorkerRecord['runtime'], 'dsh'>, models: WorkerModelOption[], defaultModel: string | null) => void;
+  onModelsObserved?: (
+    runtime: Exclude<WorkerRecord['runtime'], 'dsh'>,
+    models: WorkerModelOption[],
+    defaultModel: string | null,
+    configFingerprint?: string,
+  ) => void;
   onThreadTerminated?: (event: { rootId: string; workerId: string; threadTarget: string; bindingCreatedAt?: number; state: 'failed' | 'interrupted'; reason: string }) => void;
   onThreadConsumed?: (event: { rootId: string; workerId: string; threadTarget: string; bindingCreatedAt?: number; messageIds: string[] }) => void;
   onThreadBindingChanged?: (rootId: string, workerId: string) => void;
@@ -1597,7 +1603,14 @@ export class LocalWorkers {
           }
         },
         onModelsObserved: (models, defaultModel) => {
-          if (row.runtime !== 'dsh') this.onModelsObserved?.(row.runtime, models, defaultModel);
+          if (row.runtime !== 'dsh') {
+            this.onModelsObserved?.(
+              row.runtime,
+              models,
+              defaultModel,
+              acpLaunch ? acpWorkerConfigFingerprint(acpLaunch) : undefined,
+            );
+          }
         },
         onStreamDelta: (_turnId, delta) => {
           if (delta) this.flushCliThreadConsumed(row.workerId);

@@ -1,3 +1,4 @@
+import { presentPermissionRequest } from "@nano/product-contracts/permission-presentation";
 import { workHttp, type WorkStopTarget } from "@nano/product-contracts/im-work-http";
 import { AlertCircle, CheckCircle2, Clock, LoaderCircle, ShieldAlert, Square } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -426,23 +427,6 @@ export function WorkOwnerStopControl({
   );
 }
 
-function summarizePermissionAction(request: PermissionRequest): string {
-  const question = typeof request.question === "string" ? request.question.trim() : "";
-  const input =
-    request.tool_input && typeof request.tool_input === "object"
-      ? (request.tool_input as Record<string, unknown>)
-      : null;
-  if (input) {
-    const desc = typeof input.description === "string" ? input.description.trim() : "";
-    if (desc) return desc;
-    const cmd = typeof input.command === "string" ? input.command.trim() : "";
-    if (cmd) return cmd;
-    const path = typeof input.path === "string" ? input.path.trim() : "";
-    if (path) return path;
-  }
-  return question;
-}
-
 /** Compact read-only approval status bar for Full Work, replacing disabled PermissionCard controls. */
 export function WorkPermissionNotice({
   request,
@@ -462,9 +446,11 @@ export function WorkPermissionNotice({
   selfUserId?: string | null;
 }) {
   const zh = useTranslation().i18n.language.startsWith("zh");
+  const locale = zh ? "zh" : "en";
   const inRouter = useInRouterContext();
-  const toolName = request.tool_name?.trim() || (zh ? "工具授权" : "Tool approval");
-  const actionSummary = summarizePermissionAction(request);
+  const presentation = presentPermissionRequest(request, locale);
+  const actionTitle = presentation.title;
+  const actionSummary = presentation.target ?? presentation.contextReason ?? "";
   const status: string = request.status ?? "pending";
   const activePending = status === "pending" && isActiveWorkPermissionTurn(online, turnStatus);
   const historicalPending = status === "pending" && !activePending;
@@ -483,38 +469,9 @@ export function WorkPermissionNotice({
       }`
     : null;
 
-  const decision = typeof request.decision === "string" ? request.decision.trim().toLowerCase() : "";
-  const isExplicitAllow =
-    status === "resolved" &&
-    (decision === "allow" ||
-      decision === "allow_once" ||
-      decision === "allow_session" ||
-      decision === "allow_always" ||
-      decision === "allowed" ||
-      decision === "allowed-once");
-  const isExplicitDeny =
-    status === "resolved" && (decision === "deny" || decision === "denied" || decision === "rejected");
-
-  const settledStatusLabel = (() => {
-    if (status === "resolved") {
-      if (isExplicitAllow) return zh ? "已允许" : "Approved";
-      if (isExplicitDeny) return zh ? "已拒绝" : "Denied";
-      if (decision === "timed_out" || decision === "timeout" || decision === "expired") {
-        return zh ? "已过期" : "Expired";
-      }
-      if (decision === "cancelled" || decision === "canceled") {
-        return zh ? "已取消" : "Cancelled";
-      }
-      if (decision === "unavailable" || decision === "invalidated") {
-        return zh ? "审批不可用" : "Unavailable";
-      }
-      return zh ? "已处理" : "Handled";
-    }
-    if (status === "expired" || status === "timeout") return zh ? "已过期" : "Expired";
-    if (status === "cancelled" || status === "canceled") return zh ? "已取消" : "Cancelled";
-    if (status === "invalidated") return zh ? "已失效" : "Invalidated";
-    return zh ? "已处理" : "Handled";
-  })();
+  const isExplicitAllow = presentation.terminalOutcome === "allow_once";
+  const isExplicitDeny = presentation.terminalOutcome === "deny";
+  const settledStatusLabel = presentation.statusLabel;
 
   const variantClass = activePending
     ? "is-active-pending"
@@ -554,9 +511,14 @@ export function WorkPermissionNotice({
                   : settledStatusLabel}
             </span>
           </span>
-          <strong className="im-work-perm-tool">{toolName}</strong>
+          <strong className="im-work-perm-tool">{actionTitle}</strong>
         </div>
         {actionSummary && <p className="im-work-perm-detail">{actionSummary}</p>}
+        {presentation.decisionReason && (
+          <p className="im-work-perm-detail">
+            {zh ? `理由：${presentation.decisionReason}` : `Reason: ${presentation.decisionReason}`}
+          </p>
+        )}
       </div>
 
       <div className="im-work-perm-trailing">

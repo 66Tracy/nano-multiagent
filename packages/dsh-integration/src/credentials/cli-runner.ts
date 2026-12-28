@@ -6,6 +6,7 @@ import {
   cliEnvironmentKey,
   isWindowsBatch,
   mergeCliEnvironment,
+  resolveWindowsCmdShim,
   resolveWorkerExecutable,
 } from '@nano/cli-runtime';
 import type { Context } from '@deepseek-ai/cordis';
@@ -101,6 +102,24 @@ export async function prepareControlledCliSpawn(input: {
     return { argv: [resolvedCommand, ...input.args], env: normalizedChildEnv };
   }
 
+  // Unwrap verified standard npm/pnpm `.cmd` shims (e.g. `lark-cli.cmd`) directly to
+  // `node.exe` / native `.exe` while keeping `normalizedChildEnv` strictly isolated from `baseEnv`.
+  const unwrapped = resolveWindowsCmdShim(resolvedCommand, searchEnv);
+  if (unwrapped) {
+    for (const value of input.args) {
+      if (value.includes('\0')) {
+        throw new Error('Invalid Windows batch CLI argument');
+      }
+    }
+    const nextEnv: NodeJS.ProcessEnv = { ...normalizedChildEnv };
+    if (unwrapped.nodePathPrefix) {
+      const key = cliEnvironmentKey(nextEnv, 'NODE_PATH', 'win32');
+      const existing = nextEnv[key];
+      nextEnv[key] = existing ? `${unwrapped.nodePathPrefix};${existing}` : unwrapped.nodePathPrefix;
+    }
+    return { argv: [unwrapped.program, ...unwrapped.prefixArgs, ...input.args], env: nextEnv };
+  }
+
   const systemRoot =
     searchEnv[cliEnvironmentKey(searchEnv, 'SystemRoot', 'win32')]?.trim() || 'C:\\Windows';
   const nextEnv: NodeJS.ProcessEnv = { ...normalizedChildEnv };
@@ -113,9 +132,12 @@ export async function prepareControlledCliSpawn(input: {
   nextEnv[bridgeKey] = [resolvedCommand, ...input.args]
     .map(value => {
       if (/["\r\n\0]/.test(value)) {
-        throw new Error('Invalid Windows batch CLI argument');
+        throw new Error(
+          'Invalid Windows batch CLI argument: custom .cmd/.bat shims cannot safely accept double quotes, newlines, or NUL bytes; configure a native .exe or standard npm/pnpm CLI shim instead.',
+        );
       }
-      return `"${value}"`;
+      // Double trailing backslashes so the closing `"` is not parsed as an escaped literal quote by CommandLineToArgvW.
+      return `"${value.replace(/(\\+)$/, '$1$1')}"`;
     })
     .join(' ');
 
