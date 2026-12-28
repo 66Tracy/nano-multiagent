@@ -3,8 +3,12 @@ import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, readdir, rename, rm, rmdir, stat, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { basename, dirname, join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { promisify } from 'node:util';
+import { checkDesktopRole, checkMacDesktopNameRole, checkWindowsDesktopRole } from './desktop-app-policy.js';
+import { evaluateWindowsDoctorOutput } from './desktop-windows-doctor.js';
+
+export { checkDesktopRole, checkMacDesktopNameRole, checkWindowsDesktopRole };
 
 export type DesktopPermissionState =
   | 'ready'
@@ -454,110 +458,6 @@ export async function extractBundledCuaDriverIfSeedPresent(signal: AbortSignal):
   }
 }
 
-interface DoctorProbeEntry {
-  label?: string;
-  name?: string;
-  id?: string;
-  status?: string;
-  message?: string;
-  detail?: string;
-}
-
-function evaluateWindowsDoctorOutput(
-  stdout: string,
-  installSource: DesktopInstallSource,
-): DesktopPermissionsStatus {
-  const trimmed = stdout.trim();
-  if (trimmed.startsWith('{')) {
-    try {
-      const parsed = JSON.parse(trimmed) as {
-        session_id?: number;
-        sessionId?: number;
-        probes?: DoctorProbeEntry[];
-      };
-      const sessionId = parsed.session_id ?? parsed.sessionId;
-      if (sessionId === 0) {
-        return {
-          platform: 'win32',
-          available: false,
-          state: 'start_failed',
-          app_name: CUA_DRIVER_APP_DISPLAY_NAME,
-          install_source: installSource,
-          message: 'Desktop control requires an interactive Windows user session (Session 0 is unsupported).',
-        };
-      }
-      if (Array.isArray(parsed.probes)) {
-        // Real Windows cua-driver 0.87.0 reports Session 0 as `{ label: "interactive session", status: "warn", message: "running in Session 0 ..." }`.
-        const sessionZeroProbe = parsed.probes.find((probe) => {
-          const status = String(probe.status ?? '').toLowerCase();
-          if (status === 'ok' || status === 'pass' || status === 'passed') return false;
-          const label = String(probe.label ?? probe.name ?? probe.id ?? '').toLowerCase();
-          const text = `${probe.message ?? ''} ${probe.detail ?? ''}`;
-          return (
-            /\bsession\s*[:=]?\s*0\b/i.test(text) ||
-            (label.includes('interactive session') && status !== 'ok')
-          );
-        });
-        if (sessionZeroProbe) {
-          return {
-            platform: 'win32',
-            available: false,
-            state: 'start_failed',
-            app_name: CUA_DRIVER_APP_DISPLAY_NAME,
-            install_source: installSource,
-            message:
-              sessionZeroProbe.message ||
-              'Desktop control requires an interactive Windows user session (Session 0 is unsupported).',
-          };
-        }
-        // Direct-MCP bundled mode legitimately emits `warn` probes for daemon/PATH/autostart.
-        // Only fatal `status === "error"` probes (e.g., COM/UIA failure) block readiness.
-        const fatal = parsed.probes.find((probe) => {
-          const status = String(probe.status ?? '').toLowerCase();
-          return status === 'error' || status === 'fail' || status === 'failed';
-        });
-        if (fatal) {
-          const detail = fatal.message || fatal.detail || fatal.label || fatal.name || fatal.id || 'Desktop probe failed.';
-          return {
-            platform: 'win32',
-            available: false,
-            state: 'start_failed',
-            app_name: CUA_DRIVER_APP_DISPLAY_NAME,
-            install_source: installSource,
-            message: detail,
-          };
-        }
-      }
-      return {
-        platform: 'win32',
-        available: true,
-        state: 'ready',
-        app_name: CUA_DRIVER_APP_DISPLAY_NAME,
-        install_source: installSource,
-      };
-    } catch {
-      // Fall through to text-mode inspection.
-    }
-  }
-  if (/\bsession\s*[:=]?\s*0\b/i.test(trimmed)) {
-    return {
-      platform: 'win32',
-      available: false,
-      state: 'start_failed',
-      app_name: CUA_DRIVER_APP_DISPLAY_NAME,
-      install_source: installSource,
-      message: 'Desktop control requires an interactive Windows user session (Session 0 is unsupported).',
-    };
-  }
-  return {
-    platform: 'win32',
-    available: true,
-    state: 'ready',
-    app_name: CUA_DRIVER_APP_DISPLAY_NAME,
-    install_source: installSource,
-  };
-}
-
 /** Query the platform desktop control component without requesting macOS grants or spawning background daemons on Windows. */
 export async function desktopStatus(signal: AbortSignal): Promise<DesktopPermissionsStatus> {
   const platform = currentPlatform();
@@ -592,7 +492,7 @@ export async function desktopStatus(signal: AbortSignal): Promise<DesktopPermiss
         timeout: 5000,
         windowsHide: true,
       });
-      return evaluateWindowsDoctorOutput(stdout, resolved.installSource);
+      return evaluateWindowsDoctorOutput(stdout, resolved.installSource, CUA_DRIVER_APP_DISPLAY_NAME);
     } catch (error) {
       signal.throwIfAborted();
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
@@ -611,7 +511,7 @@ export async function desktopStatus(signal: AbortSignal): Promise<DesktopPermiss
           ? (error as { stdout: string }).stdout
           : '';
       if (errStdout.trim().startsWith('{')) {
-        return evaluateWindowsDoctorOutput(errStdout, resolved.installSource);
+        return evaluateWindowsDoctorOutput(errStdout, resolved.installSource, CUA_DRIVER_APP_DISPLAY_NAME);
       }
       if (/unexpected argument|unrecognized|unknown option/i.test(errText)) {
         try {
@@ -865,187 +765,6 @@ export async function ensureDesktopDriverRunning(
     inFlightEnsure = task;
   }
   return raceWithSignal(inFlightEnsure, signal);
-}
-
-/** Reject macOS desktop targets whose normal control surface belongs to the browser or shell tools. */
-export function checkDesktopRole(info: {
-  CFBundleIdentifier?: string;
-  LSApplicationCategoryType?: string;
-  CFBundleURLTypes?: { CFBundleURLSchemes?: string[] }[];
-}) {
-  const identifier = info.CFBundleIdentifier?.toLowerCase();
-  if (!identifier) throw new Error('The application bundle identity is unavailable.');
-  const schemes = new Set(
-    (info.CFBundleURLTypes ?? []).flatMap((type) => type.CFBundleURLSchemes ?? []).map((s) => s.toLowerCase()),
-  );
-  if (
-    schemes.has('http') ||
-    schemes.has('https') ||
-    /^(com\.apple\.safari|com\.google\.chrome|org\.mozilla\.firefox|com\.microsoft\.edgemac|com\.brave\.browser|org\.chromium\.chromium)(\.|$)/.test(
-      identifier,
-    )
-  ) {
-    throw new Error('Use the browser surface for this browser; native control is unavailable.');
-  }
-  const codeApps = new Set([
-    'com.apple.terminal',
-    'com.apple.scripteditor2',
-    'com.apple.automator',
-    'com.apple.shortcuts',
-    'com.apple.dt.xcode',
-    'com.googlecode.iterm2',
-    'com.mitchellh.ghostty',
-    'dev.warp.warp-stable',
-    'net.kovidgoyal.kitty',
-    'org.alacritty',
-    'com.github.wez.wezterm',
-    'org.hammerspoon.hammerspoon',
-    'com.microsoft.vscode',
-    'com.microsoft.vscodeinsiders',
-    'com.todesktop.230313mzl4w4u92',
-    'dev.zed.zed',
-  ]);
-  if (
-    codeApps.has(identifier) ||
-    info.LSApplicationCategoryType === 'public.app-category.developer-tools' ||
-    ['ssh', 'telnet', 'applescript'].some((scheme) => schemes.has(scheme))
-  ) {
-    throw new Error(
-      'Use the task’s approved shell tools for terminal, scripting and development applications.',
-    );
-  }
-}
-
-const WINDOWS_BROWSER_EXECUTABLES = new Set([
-  'chrome.exe',
-  'msedge.exe',
-  'firefox.exe',
-  'brave.exe',
-  'opera.exe',
-  'arc.exe',
-  'vivaldi.exe',
-  'chromium.exe',
-  'iexplore.exe',
-  'browser.exe',
-]);
-
-const WINDOWS_CODE_EXECUTABLES = new Set([
-  'cmd.exe',
-  'powershell.exe',
-  'pwsh.exe',
-  'windowsterminal.exe',
-  'wt.exe',
-  'conhost.exe',
-  'openconsole.exe',
-  'wsl.exe',
-  'bash.exe',
-  'sh.exe',
-  'mintty.exe',
-  'git-bash.exe',
-  'code.exe',
-  'code - insiders.exe',
-  'cursor.exe',
-  'windsurf.exe',
-  'devenv.exe',
-  'idea64.exe',
-  'pycharm64.exe',
-  'webstorm64.exe',
-  'goland64.exe',
-  'rider64.exe',
-  'clion64.exe',
-  'zed.exe',
-  'wscript.exe',
-  'cscript.exe',
-  'mshta.exe',
-  'autohotkey.exe',
-  'autohotkey32.exe',
-  'autohotkey64.exe',
-  'autohotkeyu64.exe',
-  'wezterm-gui.exe',
-  'alacritty.exe',
-  'kitty.exe',
-]);
-
-function extractWindowsBasename(raw?: string): string {
-  if (!raw) return '';
-  const trimmed = raw.trim().replace(/^"|"$/g, '');
-  if (!trimmed) return '';
-  const normalized = trimmed.replaceAll('\\', '/');
-  return basename(normalized).toLowerCase();
-}
-
-/** Reject macOS display names targeting browsers, terminals, scripting hosts, or IDEs in launch_app. */
-export function checkMacDesktopNameRole(app: string): void {
-  const normalized = app
-    .trim()
-    .replace(/\.app$/i, '')
-    .toLowerCase();
-  if (
-    /^(?:safari|google chrome|chrome|chromium|firefox|mozilla firefox|microsoft edge|edge|brave|brave browser|arc|opera|vivaldi|orion|duckduckgo|tor browser|waterfox|zen|zen browser)$/.test(
-      normalized,
-    )
-  ) {
-    throw new Error('Use the browser surface for this browser; native control is unavailable.');
-  }
-  if (
-    /^(?:terminal|iterm|iterm2|ghostty|warp|kitty|alacritty|wezterm|hyper|tabby|rio|script editor|applescript editor|automator|shortcuts|hammerspoon|xcode|visual studio code|visual studio code - insiders|vs code|code|cursor|windsurf|zed|intellij idea|pycharm|webstorm|goland|clion|rider|android studio|sublime text)$/.test(
-      normalized,
-    )
-  ) {
-    throw new Error(
-      'Use the task’s approved shell tools for terminal, scripting and development applications.',
-    );
-  }
-}
-
-/** Reject Windows desktop targets belonging to browsers, terminals/IDEs/scripting hosts, or raw UWP frame hosts. */
-export function checkWindowsDesktopRole(info: {
-  app?: string;
-  name?: string;
-  launchPath?: string;
-  aumid?: string;
-}): void {
-  const candidates = [
-    extractWindowsBasename(info.launchPath),
-    extractWindowsBasename(info.app),
-    extractWindowsBasename(info.name),
-  ].filter(Boolean);
-  const rawApp = (info.app ?? '').trim().toLowerCase();
-  const rawName = (info.name ?? '').trim().toLowerCase();
-  const rawAumid = (info.aumid ?? (rawApp.includes('!') ? rawApp : '')).trim().toLowerCase();
-  const withExe = (token: string) => (token.endsWith('.exe') ? token : `${token}.exe`);
-
-  if (
-    candidates.includes('applicationframehost.exe') &&
-    !rawAumid &&
-    (!rawApp || extractWindowsBasename(rawApp) === 'applicationframehost.exe')
-  ) {
-    throw new Error('Target the specific application or AUMID rather than ApplicationFrameHost.exe.');
-  }
-
-  if (
-    candidates.some((item) => WINDOWS_BROWSER_EXECUTABLES.has(item) || WINDOWS_BROWSER_EXECUTABLES.has(withExe(item))) ||
-    /^(?:microsoft\.microsoftedge|chrome|google\.chrome|mozilla\.firefox|brave\.browser|opera\.|thebrowsercompany\.arc)/i.test(
-      rawAumid,
-    ) ||
-    /^(?:google chrome|microsoft edge|mozilla firefox|brave|chromium|arc|vivaldi|opera)$/i.test(rawName)
-  ) {
-    throw new Error('Use the browser surface for this browser; native control is unavailable.');
-  }
-
-  if (
-    candidates.some((item) => WINDOWS_CODE_EXECUTABLES.has(item) || WINDOWS_CODE_EXECUTABLES.has(withExe(item))) ||
-    /^(?:microsoft\.windowsterminal|microsoft\.powershell|microsoft\.vscode|canonicalgroup|ubuntu|debian)/i.test(
-      rawAumid,
-    ) ||
-    /^(?:windows terminal|command prompt|windows powershell|powershell|visual studio code|cursor|windsurf|zed)$/i.test(
-      rawName,
-    )
-  ) {
-    throw new Error(
-      'Use the task’s approved shell tools for terminal, scripting and development applications.',
-    );
-  }
 }
 
 /** Check the running application's installed bundle on macOS, using only a path observed by Cua. */
