@@ -211,3 +211,13 @@ def test_missing_installer_cannot_launder_platform_checks():
         job("desktop-candidate / macos-arm64", "cancelled"),
     ]
     assert d.successes(jobs, SHA) == set()
+
+
+def test_parallel_windows_host_checks_gate_desktop_reuse():
+    jobs = [job(d.CHECKS["desktop"]), job("desktop-candidate / windows-x64")]
+    for outcome in ("failure", "cancelled", "skipped"):
+        host = job("desktop-candidate / windows-host", outcome)
+        assert "desktop" not in d.successes([*jobs, host], SHA)
+    assert "desktop" in d.successes(
+        [*jobs, job("desktop-candidate / windows-host")], SHA
+    )

@@ -17,7 +17,7 @@ RUNS = f"actions/workflows/{CI}/runs"
 # node-release.yml, whose downstream jobs can sign or publish.
 WORKFLOWS = {
     "ci.yml": "3be4ad603088e990b561a56f878d79fe4b0aee05",
-    "desktop-candidate.yml": "dc8d8e435b973760e6de4b8bd7aaf1292f8a0c86",
+    "desktop-candidate.yml": "8ebd8c1c12915153a87f78e46a33ff3094c09ee7",
 }
 DAILY = "Desktop wire contracts (macos-15)"
 MACS = {

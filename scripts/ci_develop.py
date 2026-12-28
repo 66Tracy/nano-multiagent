@@ -119,6 +119,7 @@ def successes(jobs, tested):
     # PR-only installers carry platform checks omitted from their native jobs.
     for prefix, keys in [
         ("desktop-candidate / macos-arm64", ["mac26"]),
+        ("desktop-candidate / windows-host", ["desktop"]),
         ("desktop-candidate / windows-x64", ["desktop"]),
         ("windows-candidate / build", ["desktop"]),
     ]:
