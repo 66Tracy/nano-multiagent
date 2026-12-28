@@ -49,8 +49,9 @@ Platform-Parity-Exempt: 本次修复仅作用于 Node 与 `@nano/personal-assist
 
 ### 子任务 B（R2-P11）
 
-- **`apps/node/src/local-bridge.ts`**：
-  - 新增并导出 `createBridgeFrameWriter`、`DEFAULT_BRIDGE_MAX_PENDING_FRAMES`（`512`）、`DEFAULT_BRIDGE_MAX_PENDING_BYTES`（`4 MiB`）与 `LocalBridgeBackpressureOptions`；`LocalNodeBridgeOptions` 支持注入 `backpressure` 配置，并提供 `attachSocket(socket: Duplex)` 便于服务端接管与单测直接注入可控 `Duplex`。
+- **`apps/node/src/local-bridge-writer.ts` & `apps/node/src/local-bridge.ts`**：
+  - 将有界 FIFO 写队列与分片写出器拆分为独立模块 `apps/node/src/local-bridge-writer.ts`（导出 `createBridgeFrameWriter`、`DEFAULT_BRIDGE_MAX_PENDING_FRAMES`（`512`）、`DEFAULT_BRIDGE_MAX_PENDING_BYTES`（`4 MiB`）、`BridgeFrameWriter` 与 `LocalBridgeBackpressureOptions`），并由 `apps/node/src/local-bridge.ts` re-export 保持对外兼容（同时使 `local-bridge.ts` 保持在 621 行，满足 800 行源码上限）。
+  - `LocalNodeBridgeOptions` 支持注入 `backpressure` 配置，并提供 `attachSocket(socket: Duplex)` 便于服务端接管与单测直接注入可控 `Duplex`。
   - 使用显式有界 FIFO 队列与防重入迭代 `drain()` 循环替换 `writeChain`，将 `sendChunked` 产生的全部分片作为单个原子队列条目连续写出，彻底消除分片交错。
   - 触达硬水位时同步清空队列、触发幂等 `cleanup()` 退订全部 `activeWorkObservers` / `activeObservers` 并销毁 `socket`。
 - **`apps/node/src/local-bridge-streams.ts`**：
