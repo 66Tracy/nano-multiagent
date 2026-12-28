@@ -1,17 +1,18 @@
 import { MessageCircle } from "lucide-react";
 import { AgentIdentity, AgentNavigation, AgentSettingsButton, OverviewSignature, overviewPath } from "./agent-detail-navigation";
 import { AgentExecutionDeletedError, workReads, workRequest } from "./agent-work-api";
-import { AgentDeletionStatus, useAgentDeletion } from "./agent-deletion";
+import { AgentDeletionDialog, AgentDeletionStatus, deletionUnavailableReason, useAgentDeletion } from "./agent-deletion";
 import { AgentLifecycleAction, AgentLifecycleStatus, confirmedDisabled, useAgentLifecycle } from './agent-lifecycle';
 import { isOwnedAgentContact } from './agent-ownership';
 import "./agent-settings.css";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useAuthStore } from "../../auth/auth-store";
 import { useTranslation } from "../../../i18n";
 import { listContacts, contactActor, type Contact } from "../../chat/contacts-api";
 import { createConversation } from "../../chat/chat-api";
+import { clearPersonalAgentCache } from "../../chat/chat-list-cache";
 import { Avatar } from "../../chat/components/avatar";
 import { avatarDotForStatus, lifecycleFlagsFromSnapshot, resolveContactStatus } from "../../chat/agent-presence";
 import { AgentDetailPage } from "./agent-detail-page";
@@ -66,8 +67,9 @@ export function AgentProfilePage() {
   const showLifecycleNotice = lifecycle.restartMessage || lifecycle.query.isError || lifecycle.mutation.isError || (
     stopped?.desired === "disabled" && !closed
   );
+  const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
   const deletion = useAgentDeletion(agentId ?? "", query.data !== undefined && (!!agent
-    ? isOwner && agent.role !== "personal" && workRequested && stopped?.desired === "disabled" && stopped.observed === "disabled" && stopped.applied_revision === stopped.revision
+    ? isOwner
     : !workRequested && !!self), !workRequested);
   const deletionState = deletion.query.data?.operation?.state;
   const managing = useRef<string | undefined>(undefined);
@@ -80,7 +82,8 @@ export function AgentProfilePage() {
     if (!returnToList) return;
     client.setQueryData<Contact[]>(["contacts", self, "agents"],
       agents => agents?.filter(item => item.agent_id !== agentId));
-    for (const key of [["settings", "agents"], ["chat", "agents"], ["chat", "conversations"], ["agent-work", agentId]]) {
+    if (self) void clearPersonalAgentCache(self);
+    for (const key of [["settings", "agents"], ["chat", "agents"], ["chat", "conversations"], ["personal-agent"], ["agent-work", agentId]]) {
       void client.invalidateQueries({ queryKey: key });
     }
     navigate("/settings/agents", { replace: true });
@@ -90,8 +93,8 @@ export function AgentProfilePage() {
     mutationFn: (owner: Contact) => createConversation({ type: "direct", title: owner.display_name, participants: [contactActor(owner)] }),
     onSuccess: async chat => { await client.invalidateQueries({ queryKey: ["chat", "conversations"] }); navigate(`/chat/${chat.id}`); }
   });
-  // Once accepted, the receipt is authoritative even if the profile reads start failing.
-  if (returnToList || (!workRequested && deletionState && deletionState !== "deleted")) {
+  // Only take over when the agent contact disappeared while deletion is still settling; keep detail mounted otherwise.
+  if (returnToList || (!workRequested && !agent && deletionState && deletionState !== "deleted")) {
     return <section className="im-agent-panel im-agent-settings im-create-state">
       <AgentDeletionStatus deletion={deletion} online={agent?.status === "online"} />
     </section>;
@@ -144,8 +147,37 @@ export function AgentProfilePage() {
         {(send.isError || messageOwner.isError) && <p role="alert" className="im-agent-footer-status error">{t("chat.contacts.failed")}</p>}
         <AgentNavigation owner={isOwner} work={canViewWork} plugins={!isExternalCli}
           active={work?"work":"profile"} select={id=>setParams(id==="profile"?{}:{view:id})}
-          trailing={isOwner ? <AgentLifecycleAction lifecycle={lifecycle} supportsRestart={canViewWork} canManage={isOwner && !deletionState} online={agent.status === "online"} name={agent.display_name || agentId} /> : undefined} />
+          trailing={isOwner ? (
+            <AgentLifecycleAction
+              lifecycle={lifecycle}
+              supportsRestart={canViewWork}
+              canManage={isOwner && !deletionState}
+              online={agent.status === "online"}
+              name={agent.display_name || agentId}
+              deletion={{
+                canDelete: true,
+                deleting: Boolean(deletionState),
+                disabledReason: deletionUnavailableReason(
+                  deletion.query.data,
+                  agent.status === "online",
+                  i18n.language.startsWith("zh"),
+                  deletion.query.isError,
+                ),
+                onDelete: () => setDeleteDialogOpen(true),
+              }}
+            />
+          ) : undefined} />
       </header>
+      {isOwner && (
+        <AgentDeletionDialog
+          open={deleteDialogOpen}
+          onOpenChange={setDeleteDialogOpen}
+          deletion={deletion}
+          name={agent.display_name || agentId || ""}
+          online={agent.status === "online"}
+          personal={agent.role === "personal"}
+        />
+      )}
       <div className={`im-agent-panel-body im-agent-detail-body ${work ? "im-agent-work-body" : ""}`}>
         {work ? <AgentWorkPanel agentId={agent.agent_id!} agentName={agent.display_name} agentStatus={profileDisplayStatus} canManage={isOwner} /> : (
           <section className="im-settings-overview agent-overview agent-public" aria-label={t("agents.publicProfile")}>

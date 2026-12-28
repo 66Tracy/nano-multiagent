@@ -208,6 +208,13 @@ struct ChatListView: View {
                     Task { await readPersonal() }
                 }
             }
+            .onReceive(NotificationCenter.default.publisher(for: .crewdenContactsInvalidated)) { note in
+                guard note.object as? IMClient === store.client else { return }
+                Task {
+                    await readPersonal()
+                    await store.conversationUpdates.loadConversations()
+                }
+            }
             .onReceive(NotificationCenter.default.publisher(for: .crewdenContactStatus)) { note in
                 guard note.object as? IMClient === store.client,
                       let data = note.userInfo?["data"] as? JSONValue,

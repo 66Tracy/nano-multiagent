@@ -86,6 +86,9 @@ extension ChatStore {
             previews.invalidateMessagePreviews()
             directory.contactsChanged(event.contact_delta)
             if event.contact_delta == nil { _ = try? await client.session.updateUser() }
+            if event.contact_delta == nil || !(event.contact_delta?.removed_user_ids.isEmpty ?? true) {
+                NotificationCenter.default.post(name: .crewdenContactsInvalidated, object: client)
+            }
             return
         }
         if ["team.settings_changed", "team.join_requests_changed"].contains(event.event_type) {

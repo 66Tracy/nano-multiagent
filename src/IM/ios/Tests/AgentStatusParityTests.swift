@@ -282,7 +282,7 @@ final class AgentStatusParityTests: XCTestCase {
 
             let deleted = AgentLifecycleChatNoticePresentation.content(agentName: "Ops", isDeleted: true, state: nil)
             XCTAssertEqual(deleted?.title, "Ops · Agent 已删除")
-            XCTAssertNil(deleted?.body)
+            XCTAssertEqual(deleted?.body, "历史消息保留为只读，不再处理新消息。")
         }
     }
 
