@@ -41,8 +41,9 @@ Platform-Parity-Exempt: Desktop (macOS) and Desktop (Windows) share the WebView 
 
 - `pnpm build`: PASS
 - `pnpm typecheck`: PASS
+- `pnpm check:client-contracts` (after regenerating `src/IM/ios/NanoIM/Resources/NativeHTTPValidation.js`): PASS
 - `pnpm inventory:contracts`: PASS (6,593 observations, 0 errors)
 - `npm --prefix src/IM/frontend run build`: PASS
 - `python scripts/check_source_size.py`: PASS (0 blocking)
-- Backend Vitest (14 files: `node-rpc`, `node-rpc-policy-contract`, `node-rpc-windows-and-disconnect`, `catalog-reads`, `agent-lifecycle`, `configuration-edits`, `web-relay`, `configuration`, `apps/node/tests/node-rpc`, `relay-session`, `resident-catalog-and-swr`, `retired-agent-recovery`, `model-setup-cold-status`, `model-setup`): ALL PASS
+- Backend Vitest (18 files: `node-rpc`, `node-rpc-policy-contract`, `node-rpc-windows-and-disconnect`, `catalog-reads`, `agent-lifecycle`, `configuration-edits`, `web-relay`, `configuration`, `apps/node/tests/node-rpc`, `relay-session`, `resident-catalog-and-swr`, `retired-agent-recovery`, `model-setup-cold-status`, `model-setup`, plus live E2E `node-rpc-clock-skew.test.ts`, `relay-recovery.test.ts`, `work-registration-recovery.test.ts`, `agent-deletion-native.test.ts`, `agent-deletion-windows-handles.test.ts`): ALL PASS
 - Frontend Vitest (`models-page.test.tsx`, `guardrail-models-nodes.test.tsx`): 2 files, 36 passed (36)
