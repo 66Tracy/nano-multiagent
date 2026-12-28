@@ -59,12 +59,19 @@ def test_windows_workflows():
         assert job["uses"] == "./.github/workflows/windows-regression.yml"
         assert job["with"]["suite"] == suite
     assert win["backend"]["if"] == "inputs.suite == 'nightly'"
-    assert win["backend"]["strategy"] == ci["backend-tests"]["strategy"]
+    # Only develop pushes can supply a subset after reusing verified PR shards.
+    assert ci["changes"]["outputs"]["shards"] == "${{ steps.scope.outputs.shards }}"
+    assert ci["backend-tests"]["strategy"] == {
+        "fail-fast": "false",
+        "matrix": {
+            "shard": "${{ fromJSON(needs.changes.outputs.shards || '[1,2,3,4,5,6]') }}"
+        },
+    }
     assert (
         win["backend"]["steps"][-2]["run"]
         == "./tests/integration/windows/build-helpers.ps1"
     )
-    # Only Windows nightly limits contention inside a shard. Both run the full suite.
+    # Only Windows nightly limits contention inside a shard. Both use the same six-way split.
     command = "pnpm test --shard=${{ matrix.shard }}/6"
     assert ci["backend-tests"]["steps"][-1]["run"] == command
     assert win["backend"]["steps"][-1] == {"run": command + " --maxWorkers=1"}
