@@ -441,8 +441,11 @@ export function createRuntimeHosts(options: HostOptions) {
               }
             });
           const activeAgents = partition.agents.filter((agent) => !deletionLedger.read(agent.agentId));
-          for (const agent of activeAgents)
-            if (store.lifecycle.snapshot(agent.agentId)?.desired === 'disabled')
+          for (const agent of partition.agents)
+            if (
+              !deletionLedger.read(agent.agentId)?.runtimePurged &&
+              store.lifecycle.snapshot(agent.agentId)?.desired === 'disabled'
+            )
               void options.agentLifecycle.recoverStop(agent.agentId).catch(reportError);
           await Promise.all(
             activeAgents

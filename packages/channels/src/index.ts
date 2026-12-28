@@ -215,9 +215,6 @@ export class WebRelayConnection {
             this.resolveStart=undefined;this.rejectStart=undefined;return;
           }
           this.currentRegistration = frame.payload;
-          const serverTimeMs = typeof frame.payload.server_time_ms === 'number' && Number.isFinite(frame.payload.server_time_ms)
-            ? frame.payload.server_time_ms : undefined;
-          this.observedClockSkewMs = serverTimeMs === undefined ? 0 : Math.round(Date.now() - serverTimeMs);
           this.diagnose('ready', 'register', {
             ...(this.outageStartedAt === undefined ? {} : { outage_ms: Date.now() - this.outageStartedAt }),
             ...(Math.abs(this.observedClockSkewMs) >= 30_000 ? { clock_skew_ms: this.observedClockSkewMs } : {}),
@@ -303,7 +300,14 @@ export class WebRelayConnection {
         const code = String(frame.payload.code);
         pending.reject(new RelayDeliveryError(`IM rejected the request: ${code}`, 'rejected', code, frame.payload.detail));
         if (pending.frame.type === 'node.register') { this.disconnect(generation, false, 'IM rejected registration'); return; }
-      } else pending.resolve(frame);
+      } else {
+        if (pending.frame.type === 'node.register') {
+          const serverTimeMs = typeof frame.payload.server_time_ms === 'number' && Number.isFinite(frame.payload.server_time_ms)
+            ? frame.payload.server_time_ms : undefined;
+          this.observedClockSkewMs = serverTimeMs === undefined ? 0 : Math.round(Date.now() - serverTimeMs);
+        }
+        pending.resolve(frame);
+      }
       this.pump(); return;
     }
     checkNodeNotice(frame.type,frame.payload);

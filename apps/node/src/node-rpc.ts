@@ -26,7 +26,6 @@ export async function dispatchNodeCommand<K extends NodeCommand>(
   if (typeof requestId !== 'string' || !requestId) throw new Error(`Invalid ${command} field request_id`);
   const spec = nodeCommands[command];
   const startedAt = Date.now();
-  const action = typeof payload.action === 'string' ? payload.action : undefined;
   let replyMs = 0;
   let replied = false;
   const reply = async (result:object) => {
@@ -53,6 +52,10 @@ export async function dispatchNodeCommand<K extends NodeCommand>(
     await reply(spec.invalid);
     return;
   }
+  const action =
+    input && typeof input === 'object' && 'action' in input && typeof (input as { action?: unknown }).action === 'string'
+      ? (input as { action: string }).action
+      : undefined;
   const slowThresholdMs = options.slowThresholdMs ?? DEFAULT_SLOW_RPC_MS;
   const handlerStart = Date.now();
   try {

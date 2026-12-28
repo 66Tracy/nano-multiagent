@@ -26,6 +26,7 @@ interface Options {
   inspector:ConfigurationInspector;
   packageManager:ReturnType<typeof installedPackageManager>;
   workerCatalogSnapshot?:()=>Promise<WorkerRuntimeCatalogItem[]>;
+  waitForResidentPartition?:(config: AgentConfiguration, signal: AbortSignal)=>Promise<void>;
   residentCatalog?:(params: ResidentCatalogParams)=>Promise<CatalogPayload | undefined>;
   isAgentDisabled?:(agentId: string)=>boolean;
 }
@@ -168,6 +169,10 @@ export class CapabilityRequests {
           const freshWorkspace = nodeDefaults && allocated ? { freshDefaultWorkspace: true as const } : {};
           let resolved: CatalogPayload | undefined;
           if (this.options.residentCatalog) {
+            if (this.options.waitForResidentPartition) {
+              await raceWithSignal(this.options.waitForResidentPartition(candidate, signal), signal);
+              signal.throwIfAborted();
+            }
             const residentBudgetMs = inspectionTimeouts(process.platform === 'win32', nodeCatalog).residentMs;
             const residentController = new AbortController();
             const forwardAbort = () => residentController.abort(signal.reason);

@@ -322,7 +322,7 @@ test('preserves RPC reply request_id under heavy positive clock skew and emits c
           server_time_ms: Date.now() - 120_000,
         },
       }));
-      // Send both a modern frame with timeout_ms and a legacy frame (no timeout_ms, deadline_at in the past on local clock).
+      // Send a modern frame with timeout_ms, a legacy frame without timeout_ms, and a legacy inspection frame adjusted via observedClockSkewMs.
       socket.send(JSON.stringify({
         type: 'node.setup.request',
         payload: { request_id: 'skew-setup-1', action: 'status', deadline_at: Date.now() - 60_000, timeout_ms: 60_000 },
@@ -330,6 +330,10 @@ test('preserves RPC reply request_id under heavy positive clock skew and emits c
       socket.send(JSON.stringify({
         type: 'node.setup.request',
         payload: { request_id: 'skew-setup-legacy', action: 'status', deadline_at: Date.now() - 120_000 },
+      }));
+      socket.send(JSON.stringify({
+        type: 'node.capabilities.resolve',
+        payload: { request_id: 'skew-inspect-legacy', deadline_at: Date.now() - 60_000 },
       }));
       return;
     }
@@ -339,14 +343,13 @@ test('preserves RPC reply request_id under heavy positive clock skew and emits c
   const relay = connection(s.url, {
     onDiagnostic: (event) => diagnostics.push(event as unknown as Record<string, unknown>),
     onFrame: async frame => {
-      if (frame.type !== 'node.setup.request') return;
+      if (frame.type !== 'node.setup.request' && frame.type !== 'node.capabilities.resolve') return;
       // Yield past timer ticks so an expired serverRequests entry would have been evicted.
       await pause(30);
-      const reply = await relay.request('node.setup', {
-        request_id: String(frame.payload.request_id),
-        revision: 'r1',
-      });
-      if (++completed === 2) finished(reply);
+      const reply = frame.type === 'node.setup.request'
+        ? await relay.request('node.setup', { request_id: String(frame.payload.request_id), revision: 'r1' })
+        : await relay.request('node.capabilities', { request_id: String(frame.payload.request_id), capabilities: { tools: [] } });
+      if (++completed === 3) finished(reply);
     },
   });
   await relay.start();
@@ -355,4 +358,5 @@ test('preserves RPC reply request_id under heavy positive clock skew and emits c
   expect(diagnostics.some(event => event.event === 'ready' && typeof event.clock_skew_ms === 'number' && event.clock_skew_ms >= 115_000)).toBe(true);
   const replyIds = s.frames.filter(frame => frame.type === 'node.setup').map(frame => frame.payload.request_id);
   expect(replyIds).toEqual(expect.arrayContaining(['skew-setup-1', 'skew-setup-legacy']));
+  expect(s.frames.find(frame => frame.type === 'node.capabilities')?.payload.request_id).toBe('skew-inspect-legacy');
 });
