@@ -8,6 +8,7 @@
 - 2026-12-28 (M1): 实测发现两项升级兼容性要点：① `openMcp` 改为管道采集子进程 `stderr` 尾部并暴露 `tools` 集合；② 当升级 Mac 仍运行旧版 `0.38.0` 守护进程触发 `incompatible daemon` 时自动执行一次 `repair` 重启新守护进程；当复用用户既有旧版系统 `CuaDriver.app` 不支持 `--legacy-mcp` 或 `hover` 时平滑回退 `['mcp']` 与 `move_cursor`。
 - 2026-12-28 (M1): macOS 真实模型端到端实测发现两项交互细节并已修复：① `cua-driver 0.87.0` 在 `snapshot(since:"latest")` 返回 `since_status:"no_change"` 时推进 `snapshot_id` 且拒绝旧 ID，模型仍持有上次带 `elements` 的旧 token 会触发不必要重拍；`DesktopBackend` 新增 `priorIncrementalIds` 仅在同一未重排增量链内把旧 token 透明升级为最新 `snapshot_id:row`（全量快照或 `reindexed:true` 立即清空）；② 在 `describe` 与 `nano-computer-use` 的 `run_steps` 说明中显式给出扁平 step 示例（无嵌套 `input`），消除模型首次调用重试。
 - 2026-12-28 (M2): Windows 10 x64 真机实测 `cua-driver.exe 0.87.0 doctor --json` 发现 Session 0 以 `{ label: "interactive session", status: "warn", message: "running in Session 0 ..." }` 上报（而非顶层 `session_id: 0` 或 `status: "error"`），已收紧 `evaluateWindowsDoctorOutput` 对 `interactive session` / `Session 0` 探针强制 fail-closed 为 `start_failed`。
+- 2026-12-28 (M2): Windows 10 x64 真机实测 `cua-driver.exe 0.87.0 list_apps` 发现部分桌面/受保护应用返回 `bundle_id: null`、`launch_path: null`（如 `msedge.exe` 等），原 `rawAppSchema` / `rawWindowSchema` / `rawElementSchema` 仅允许 `undefined` 导致整表 Zod 解析失败；已将全部可选字段升级为 `.nullable().optional()` 并补齐真实 payload 回归单测。
 
 ## 现状分析
 

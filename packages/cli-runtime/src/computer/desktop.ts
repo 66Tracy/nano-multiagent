@@ -87,14 +87,14 @@ function descriptionsForPlatform(platform: NodeJS.Platform): Record<string, stri
 }
 
 const rawAppSchema = z.object({
-  bundle_id: z.string().optional(),
-  aumid: z.string().optional(),
-  name: z.string().optional(),
-  launch_path: z.string().optional(),
-  executable_path: z.string().optional(),
+  bundle_id: z.string().nullable().optional(),
+  aumid: z.string().nullable().optional(),
+  name: z.string().nullable().optional(),
+  launch_path: z.string().nullable().optional(),
+  executable_path: z.string().nullable().optional(),
   pid: z.number().int(),
-  running: z.boolean().optional(),
-  active: z.boolean().optional(),
+  running: z.boolean().nullable().optional(),
+  active: z.boolean().nullable().optional(),
 });
 
 const appsResponseSchema = z.object({
@@ -105,15 +105,15 @@ const rawWindowSchema = z.object({
   pid: id,
   window_id: id,
   title: z.string().nullable().optional(),
-  layer: z.number().optional(),
-  is_on_screen: z.boolean().optional(),
+  layer: z.number().nullable().optional(),
+  is_on_screen: z.boolean().nullable().optional(),
   z_index: z.number().nullable().optional(),
-  app: z.string().optional(),
-  app_name: z.string().optional(),
-  bundle_id: z.string().optional(),
-  aumid: z.string().optional(),
-  executable_path: z.string().optional(),
-  launch_path: z.string().optional(),
+  app: z.string().nullable().optional(),
+  app_name: z.string().nullable().optional(),
+  bundle_id: z.string().nullable().optional(),
+  aumid: z.string().nullable().optional(),
+  executable_path: z.string().nullable().optional(),
+  launch_path: z.string().nullable().optional(),
 });
 
 const windowsResponseSchema = z.object({
@@ -240,7 +240,7 @@ function normalizeWindowsAppId(entry: RawApp): { app: string; kind: 'aumid' | 'e
   return null;
 }
 
-function windowsExeOrNameMatches(candidate: string | undefined, target: string): boolean {
+function windowsExeOrNameMatches(candidate: string | null | undefined, target: string): boolean {
   if (!candidate) return false;
   const normCandidate = candidate.trim().toLowerCase();
   const normTarget = target.trim().toLowerCase();
@@ -274,12 +274,13 @@ function formatDriverActionError(error: unknown, mode: 'background' | 'foregroun
 }
 
 const rawElementSchema = z.object({
-  element_token: element.optional(),
-  row: z.number().int().nonnegative().optional(),
-  index: z.number().int().nonnegative().optional(),
-  role: z.string().optional(),
-  label: z.string().optional(),
-  title: z.string().optional(),
+  element_token: element.nullable().optional(),
+  row: z.number().int().nonnegative().nullable().optional(),
+  index: z.number().int().nonnegative().nullable().optional(),
+  element_index: z.number().int().nonnegative().nullable().optional(),
+  role: z.string().nullable().optional(),
+  label: z.string().nullable().optional(),
+  title: z.string().nullable().optional(),
   value: z.unknown().optional(),
 });
 
@@ -351,6 +352,8 @@ function updateBoundRefsFromState(
       bound.rowLabels.set(item.row, label);
     } else if (typeof item.index === 'number') {
       bound.rowLabels.set(item.index, label);
+    } else if (typeof item.element_index === 'number') {
+      bound.rowLabels.set(item.element_index, label);
     }
   }
 
@@ -602,8 +605,8 @@ export class DesktopBackend implements ComputerBackend {
         try {
           checkWindowsDesktopRole({
             app: norm.app,
-            name: entry.name,
-            launchPath: entry.executable_path ?? entry.launch_path,
+            name: entry.name ?? undefined,
+            launchPath: entry.executable_path ?? entry.launch_path ?? undefined,
             aumid: entry.aumid ?? (norm.kind === 'aumid' ? norm.app : undefined),
           });
         } catch {
@@ -620,7 +623,7 @@ export class DesktopBackend implements ComputerBackend {
       } else {
         if (!entry.bundle_id) continue;
         try {
-          await verifyDesktopApp(entry.bundle_id, entry.launch_path, signal);
+          await verifyDesktopApp(entry.bundle_id, entry.launch_path ?? undefined, signal);
         } catch {
           continue;
         }
@@ -655,9 +658,9 @@ export class DesktopBackend implements ComputerBackend {
       for (const matched of matchingApps) {
         checkWindowsDesktopRole({
           app,
-          name: matched.name,
-          launchPath: matched.executable_path ?? matched.launch_path,
-          aumid: matched.aumid,
+          name: matched.name ?? undefined,
+          launchPath: matched.executable_path ?? matched.launch_path ?? undefined,
+          aumid: matched.aumid ?? undefined,
         });
       }
       const queryName = app.includes('!') ? app : app.replace(/\.exe$/i, '');
@@ -666,9 +669,9 @@ export class DesktopBackend implements ComputerBackend {
       ).windows;
       const rows: RawWindow[] = [];
       for (const row of rawRows) {
-        if (row.layer !== undefined && row.layer !== 0) continue;
-        const winPath = row.executable_path ?? row.launch_path;
-        const winApp = row.app ?? row.app_name ?? row.bundle_id;
+        if (row.layer !== undefined && row.layer !== null && row.layer !== 0) continue;
+        const winPath = row.executable_path ?? row.launch_path ?? undefined;
+        const winApp = row.app ?? row.app_name ?? row.bundle_id ?? undefined;
         // Re-verify each observed window's role so UWP/ApplicationFrameHost cannot smuggle a browser or terminal.
         if (winPath || winApp || row.aumid) {
           const isFrameHost =
@@ -678,7 +681,7 @@ export class DesktopBackend implements ComputerBackend {
               app: winApp ?? app,
               name: row.app_name ?? row.title ?? undefined,
               launchPath: winPath,
-              aumid: row.aumid,
+              aumid: row.aumid ?? undefined,
             });
           } else if (row.title && /\b(?:microsoft edge|windows terminal|powershell|command prompt)\b/i.test(row.title)) {
             throw new Error('Use the browser or approved shell tools for this application.');
@@ -705,11 +708,11 @@ export class DesktopBackend implements ComputerBackend {
     const running = states.filter((entry) => entry.bundle_id === app && entry.running !== false && entry.pid > 0);
     if (running.length !== 1)
       throw new Error('Open a single instance of the requested application, then list its windows.');
-    await verifyDesktopApp(app, running[0]!.launch_path, signal);
+    await verifyDesktopApp(app, running[0]!.launch_path ?? undefined, signal);
     const pid = running[0]!.pid;
     const rows = windowsResponseSchema
       .parse(await client.callStructured('list_windows', { pid }, signal))
-      .windows.filter((row) => row.pid === pid && (row.layer === undefined || row.layer === 0));
+      .windows.filter((row) => row.pid === pid && (row.layer === undefined || row.layer === null || row.layer === 0));
     return {
       screenRecording: permissions.screen_recording === true,
       pids: new Set([pid]),

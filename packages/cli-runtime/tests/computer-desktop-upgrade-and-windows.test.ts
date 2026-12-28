@@ -285,8 +285,9 @@ describe('feat-1218: desktop 0.87.0 protocol, Windows support, and foreground se
         if (tool === 'list_apps') {
           return {
             apps: [
-              { name: 'Notepad', executable_path: 'C:\\Windows\\Notepad.exe', pid: 101, running: true, active: false },
+              { name: 'Notepad', bundle_id: 'C:\\Windows\\Notepad.exe', executable_path: 'C:\\Windows\\Notepad.exe', pid: 101, running: true, active: false },
               { name: 'Notepad Helper', executable_path: 'C:\\Windows\\Notepad.exe', pid: 102, running: true, active: false },
+              { name: 'msedge.exe', bundle_id: null, launch_path: null, pid: 199, running: true, active: false },
               { name: 'Google Chrome', executable_path: 'C:\\Chrome\\chrome.exe', pid: 200, running: true, active: true },
               { name: 'ApplicationFrameHost', executable_path: 'C:\\Windows\\System32\\ApplicationFrameHost.exe', pid: 300, running: true, active: false },
             ],
