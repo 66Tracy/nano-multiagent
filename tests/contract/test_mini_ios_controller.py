@@ -708,3 +708,51 @@ def test_late_v3_steps_requeue_only_first_resource_stop(
             "claimed",
             "fail" if verdict == "fail" else "cloud:policy",
         ]
+
+
+def test_develop_trust_and_fallback(dispatch):
+    x = dispatch
+    run = dict(x.run, event="push", head_branch="develop", pull_requests=[])
+    job = dict(
+        x.job,
+        name="Mini iOS #develop " + "a" * 40 + " true",
+        steps=[dict(name="Wait for authenticated Mini result v3")],
+    )
+    assert not c.trusted(run)
+    (c.ROOT / "develop-enabled").touch()
+    assert c.matches(run, None, job)
+    assert not c.supports_standby(job)
+    assert not c.trusted(dict(run, head_branch="main"))
+    assert not c.trusted(dict(run, event="workflow_dispatch"))
+    assert not c.trusted(dict(run, actor={"id": 2}))
+    assert not c.matches(
+        run, None, dict(job, name=job["name"].replace("a" * 40, "b" * 40))
+    )
+    assert not c.matches(run, None, dict(job, run_attempt=3))
+    assert not c.matches(run, None, dict(job, name=x.job["name"]))
+
+
+def test_develop_only_uses_spare_capacity(dispatch):
+    x = dispatch
+    d = x.router
+    (c.ROOT / "develop-enabled").touch()
+    run = dict(x.run, id=25, event="push", head_branch="develop", pull_requests=[])
+    job = dict(x.job, id=35, run_id=25, name="Mini iOS #develop " + "a" * 40 + " true")
+    x.jobs[25] = job
+    x.runs.insert(0, run)
+    assert [r["id"] for r, j in c.candidates(set(), set())] == [24, 25]
+    d.slots["ios"].active = None
+    (x.out / "ready").write_text(str(int(x.now)))
+    d.release_request = ("pending",)
+    d.route(run, job)
+    d.release_request = None
+    d.waiting["pr"] = object()
+    d.route(run, job)
+    d.waiting.clear()
+    d.slots["archive"].pending = (x.run, x.job)
+    d.route(run, job)
+    d.slots["archive"].pending = ()
+    d.pool.submit.assert_not_called()
+    d.route(run, job)
+    d.pool.submit.assert_called_once()
+    assert d.pool.submit.call_args.args[1:3] == (run, job)

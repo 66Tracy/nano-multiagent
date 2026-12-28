@@ -29,8 +29,12 @@ jobs:
       frontend: ${{ steps.scope.outputs.frontend }}
       desktop: ${{ steps.scope.outputs.desktop }}
       mac15: ${{ steps.mac.outputs.mac15 }}
-      mac26: ${{ steps.mac.outputs.mac26 }}
-      mini_safe: ${{ steps.mac.outputs.mini_safe }}
+      mac_reused: ${{ steps.scope.outputs.mac_reused }}
+      mac26: ${{ steps.scope.outputs.mac26 || steps.mac.outputs.mac26 }}
+      tooling: ${{ steps.scope.outputs.tooling }}
+      smoke: ${{ steps.scope.outputs.smoke }}
+      shards: ${{ steps.scope.outputs.shards }}
+      mini_safe: ${{ steps.scope.outputs.mini_safe || steps.mac.outputs.mini_safe }}
       package_mac: ${{ steps.scope.outputs.package_mac }}
       package_win: ${{ steps.scope.outputs.package_win }}
       package_node: ${{ steps.scope.outputs.package_node }}
@@ -41,7 +45,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - name: Resolve immutable PR change manifest
+      - name: Resolve immutable PR change manifest ${{ github.sha }}
         id: pr_manifest
         if: github.event_name == 'pull_request'
         env:
@@ -77,9 +81,16 @@ jobs:
         env:
           GITHUB_EVENT_NAME: ${{ github.event_name }}
           GITHUB_BASE_REF: ${{ github.base_ref }}
+          PUSH_BEFORE: ${{ github.event.before }}
           DEVELOP_BASE: ${{ steps.green.outputs.base }}
           CHANGE_MANIFEST: ${{ github.event_name == 'pull_request' && format('{0}/pr-change-manifest.json', runner.temp) || '' }}
-        run: python3 scripts/ci_change_scope.py --develop-base "$DEVELOP_BASE" --event-name "$GITHUB_EVENT_NAME" --base-ref "$GITHUB_BASE_REF" --change-manifest "$CHANGE_MANIFEST" --github-output "$GITHUB_OUTPUT"
+          GH_TOKEN: ${{ github.event_name == 'push' && github.ref == 'refs/heads/develop' && github.token || '' }}
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/heads/develop ]]; then
+            python3 -m scripts.ci_develop
+          else
+            python3 scripts/ci_change_scope.py --event-name "$GITHUB_EVENT_NAME" --base-ref "$GITHUB_BASE_REF" --change-manifest "$CHANGE_MANIFEST" --github-output "$GITHUB_OUTPUT"
+          fi
       - name: Select Mac checks
         id: mac
         env:
@@ -132,10 +143,33 @@ jobs:
       commit: ${{ github.sha }}
       version: ''
 
+  develop-smoke:
+    name: Develop integration smoke
+    needs: changes
+    if: github.event_name == 'push' && github.ref == 'refs/heads/develop' && needs.changes.outputs.smoke == 'true'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.7.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.22.1'
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @nano/product-contracts build
+      - run: pnpm exec vitest run apps/im-server/tests/selfhost-bootstrap.test.ts
+
   tooling:
     name: Documentation, parity and Python tooling
+    if: github.event_name != 'push' || github.ref != 'refs/heads/develop'
     runs-on: ubuntu-24.04
-    steps:
+    steps: &tooling-steps
       - uses: actions/checkout@v4
         with:
           # Diff-aware parity and test quality gates compare the PR head with its base branch.
@@ -202,6 +236,13 @@ jobs:
 
       - name: 生产源码行数与职责拆分
         run: python3 scripts/check_source_size.py
+
+  develop-tooling:
+    name: Develop tooling
+    needs: changes
+    if: github.event_name == 'push' && github.ref == 'refs/heads/develop' && needs.changes.outputs.tooling == 'true'
+    runs-on: ubuntu-24.04
+    steps: *tooling-steps
 
   backend-checks:
     name: TypeScript typecheck and contracts
@@ -285,7 +326,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6]
+        shard: ${{ fromJSON(needs.changes.outputs.shards || '[1,2,3,4,5,6]') }}
     # Keep native runtime regression tests on the validated runner image.
     runs-on: ubuntu-24.04
     steps:
@@ -325,14 +366,14 @@ jobs:
         run: pnpm test --shard=${{ matrix.shard }}/6
 
   ios-mini:
-    name: "Mini iOS #${{ github.event.number }} ${{ github.sha }} ${{ needs.changes.outputs.ios_journey }}"
+    name: "Mini iOS #${{ github.event.number || 'develop' }} ${{ github.sha }} ${{ needs.changes.outputs.ios_journey }}"
     needs: changes
     if: >-
       vars.MINI_IOS_ENABLED == 'true' && needs.changes.outputs.ios_test == 'true' &&
-      github.event_name == 'pull_request' && github.base_ref == 'develop' &&
-      github.repository_id == '1157761512' && github.event.pull_request.head.repo.id == 1157761512 &&
-      github.event.pull_request.user.id == 45305047 && github.actor_id == '45305047' &&
-      github.triggering_actor == 'Mrchen116'
+      github.repository_id == '1157761512' && github.actor_id == '45305047' && github.triggering_actor == 'Mrchen116' &&
+      ((github.event_name == 'pull_request' && github.base_ref == 'develop' &&
+      github.event.pull_request.head.repo.id == 1157761512 && github.event.pull_request.user.id == 45305047) ||
+      (github.event_name == 'push' && github.ref == 'refs/heads/develop' && needs.changes.outputs.mini_safe == 'true'))
     runs-on: ubuntu-latest
     permissions:
       actions: read
@@ -344,7 +385,7 @@ jobs:
       - name: Wait for authenticated Mini result v3
         id: wait
         env:
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
           GH_TOKEN: ${{ github.token }}
         run: |
           set -o pipefail
@@ -387,7 +428,7 @@ jobs:
         if: steps.wait.outputs.route == 'standby'
         env:
           GH_TOKEN: ${{ github.token }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
           IOS_JOURNEY: ${{ needs.changes.outputs.ios_journey }}
           DESKTOP_TEST: ${{ needs.changes.outputs.package_mac != 'true' }}
         run: |
@@ -504,15 +545,14 @@ jobs:
         run: xcrun simctl delete "$NANO_IOS_SIMULATOR_ID"
 
   archive-mini:
-    name: "Mini archive #${{ github.event.number }} ${{ github.sha }} false"
+    name: "Mini archive #${{ github.event.number || 'develop' }} ${{ github.sha }} false"
     needs: changes
     if: >-
       vars.MINI_ARCHIVE_ENABLED == 'true' && needs.changes.outputs.ios_archive == 'true' &&
-      needs.changes.outputs.mini_safe == 'true' &&
-      github.event_name == 'pull_request' && github.base_ref == 'develop' &&
-      github.repository_id == '1157761512' && github.event.pull_request.head.repo.id == 1157761512 &&
-      github.event.pull_request.user.id == 45305047 && github.actor_id == '45305047' &&
-      github.triggering_actor == 'Mrchen116'
+      github.repository_id == '1157761512' && github.actor_id == '45305047' && github.triggering_actor == 'Mrchen116' &&
+      ((needs.changes.outputs.mini_safe == 'true' && github.event_name == 'pull_request' && github.base_ref == 'develop' &&
+      github.event.pull_request.head.repo.id == 1157761512 && github.event.pull_request.user.id == 45305047) ||
+      (github.event_name == 'push' && github.ref == 'refs/heads/develop' && needs.changes.outputs.mini_safe == 'true'))
     runs-on: ubuntu-latest
     permissions:
       actions: read
@@ -524,13 +564,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.pull_request.base.sha }}
+          ref: ${{ github.event.pull_request.base.sha || github.sha }}
           persist-credentials: false
           sparse-checkout: .github/scripts
       - name: Wait for authenticated Mini result v3
         id: wait
         env:
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
           GH_TOKEN: ${{ github.token }}
         run: bash .github/scripts/mini-wait.sh archive
       - *resolve-standby
@@ -577,15 +617,14 @@ jobs:
         run: ./src/IM/ios/scripts/build.sh archive
 
   desktop-mini:
-    name: "Mini desktop #${{ github.event.number }} ${{ github.sha }} ${{ needs.changes.outputs.package_mac != 'true' }}"
+    name: "Mini desktop #${{ github.event.number || 'develop' }} ${{ github.sha }} ${{ needs.changes.outputs.package_mac != 'true' }}"
     needs: changes
     if: >-
       vars.MINI_DESKTOP_ENABLED == 'true' && needs.changes.outputs.mac26 == 'true' &&
-      needs.changes.outputs.mini_safe == 'true' &&
-      github.event_name == 'pull_request' && github.base_ref == 'develop' &&
-      github.repository_id == '1157761512' && github.event.pull_request.head.repo.id == 1157761512 &&
-      github.event.pull_request.user.id == 45305047 && github.actor_id == '45305047' &&
-      github.triggering_actor == 'Mrchen116'
+      github.repository_id == '1157761512' && github.actor_id == '45305047' && github.triggering_actor == 'Mrchen116' &&
+      ((needs.changes.outputs.mini_safe == 'true' && github.event_name == 'pull_request' && github.base_ref == 'develop' &&
+      github.event.pull_request.head.repo.id == 1157761512 && github.event.pull_request.user.id == 45305047) ||
+      (github.event_name == 'push' && github.ref == 'refs/heads/develop' && needs.changes.outputs.mini_safe == 'true'))
     runs-on: ubuntu-latest
     permissions:
       actions: read
@@ -597,13 +636,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.pull_request.base.sha }}
+          ref: ${{ github.event.pull_request.base.sha || github.sha }}
           persist-credentials: false
           sparse-checkout: .github/scripts
       - name: Wait for authenticated Mini result v3
         id: wait
         env:
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
           GH_TOKEN: ${{ github.token }}
         run: bash .github/scripts/mini-wait.sh desktop
       - *resolve-standby
@@ -674,7 +713,7 @@ jobs:
                 (.[$mini].outputs.route == "hosted" and .[$host].result == "success")));
             .changes.outputs as $s |
             .changes.result == "success" and
-            ($s.desktop == "false" or $s.mac26 == "true") and
+            ($s.desktop == "false" or $s.mac26 == "true" or $s.mac_reused == "true") and
             ($s.mac15 == "false" or .["mac-15"].result == "success") and
             ($s.mac26 == "false" or covered("desktop-mini"; "mac-26")) and
             ($s.ios_archive == "false" or covered("archive-mini"; "ios-archive"))
