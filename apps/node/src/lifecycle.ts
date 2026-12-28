@@ -23,7 +23,7 @@ import lockfile from "proper-lockfile";
 import { windowsHost, windowsStopTimeoutMs } from "./windows-platform.js";
 import { renameWithRetry, syncDirectoryIfSupported, syncFileIfPermitted } from "./platform-io.js";
 import { loadNodeRelease } from "./release.js";
-import { cliEnvironmentKey, cliSearchPath, protectWindowsPrivateFile } from "@nano/cli-runtime";
+import { cliEnvironmentKey, cliSearchPath } from "@nano/cli-runtime";
 import { buildServicePath, configuredWorkerPath } from "./service-path.js";
 import { DESKTOP_PROXY_MANAGED_KEYS, redactUrlCredentials } from "@nano/product-contracts/desktop-local";
 import { gatewayStatePublisher, type GatewayState } from "./gateway-state-publisher.js";
@@ -54,23 +54,15 @@ export async function atomicPrivate(path: string, value: unknown) {
   await mkdir(dirname(path), { recursive: true });
   const temporary = path + "." + randomUUID() + ".tmp";
   const file = await open(temporary, "wx", 0o600);
-  let committed = false;
   try {
-    // Harden the empty temp file's Windows DACL before writing any secret payload.
-    await protectWindowsPrivateFile(temporary);
     await file.writeFile(
       typeof value === "string" ? value : JSON.stringify(value),
     );
     await syncFileIfPermitted(file);
-    await file.close();
-    await renameWithRetry(temporary, path);
-    committed = true;
   } finally {
-    if (!committed) {
-      await file.close().catch(() => {});
-      await rm(temporary, { force: true, maxRetries: 4, retryDelay: 25 }).catch(() => {});
-    }
+    await file.close();
   }
+  await renameWithRetry(temporary, path);
   await syncDirectoryIfSupported(dirname(path));
 }
 export async function processBirth(pid: number): Promise<string | undefined> {

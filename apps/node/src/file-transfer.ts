@@ -1,11 +1,10 @@
 import { mediaHttp, setMediaDownloadAgent } from '@nano/product-contracts/im-media-http';
 import { fetchImHttp } from '@nano/product-contracts/im-http-wire';
 import { createHash, randomUUID } from 'node:crypto';
-import { constants, createWriteStream, existsSync } from 'node:fs';
+import { constants, createWriteStream } from 'node:fs';
 import { mkdir, open, rm } from 'node:fs/promises';
 import { once } from 'node:events';
 import { basename, extname, isAbsolute, join, resolve } from 'node:path';
-import { protectWindowsPrivateDirectory, protectWindowsPrivateFile } from '@nano/cli-runtime';
 import { isRasterImageMime, nativeAttachmentMimeType, type ChatAttachment } from '@nano/product-contracts';
 import type { ImRequestOptions } from './im-http.js';
 import { renameWithRetry } from './platform-io.js';
@@ -318,11 +317,7 @@ export async function downloadAttachment(config: {
     if (!safeId) throw new Error('Invalid attachment_id');
 
     const destDir = resolve(input.workspace ? join(input.workspace, '.nano-downloads') : join(config.nodeHome, 'downloads', input.agentId));
-    const existed = existsSync(destDir);
-    await mkdir(destDir, { recursive: true, mode: 0o700 });
-    if (!existed) {
-      await protectWindowsPrivateDirectory(destDir);
-    }
+    await mkdir(destDir, { recursive: true });
     const destination = resolve(destDir, `${safeId}-${safeName}`);
     if (!destination.startsWith(`${destDir}/`) && !destination.startsWith(`${destDir}\\`)) {
       throw new Error('Attachment download path escapes managed download directory');
@@ -353,7 +348,6 @@ export async function downloadAttachment(config: {
       const handle = await open(temporary, constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY, 0o600);
       let committed = false;
       try {
-        await protectWindowsPrivateFile(temporary);
         await handle.writeFile(resolved.data);
         await handle.close();
         await renameWithRetry(temporary, destination);
@@ -389,16 +383,7 @@ export async function downloadAttachment(config: {
   const rawName = filenameFromDisposition(response.headers.get('content-disposition')) ?? fallbackFileName ?? basename(target.pathname);
   const { safeName, safeId, destDir, destination } = await downloadDestination(rawName, contentType);
   const temporary = join(destDir, `.${safeId}-${randomUUID()}.tmp`);
-  const handle = await open(temporary, constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY, 0o600);
-  try {
-    await protectWindowsPrivateFile(temporary);
-    await handle.close();
-  } catch (error) {
-    await handle.close().catch(() => {});
-    await rm(temporary, { force: true, maxRetries: 4, retryDelay: 25 }).catch(() => {});
-    throw error;
-  }
-  const output = createWriteStream(temporary, { flags: 'r+' });
+  const output = createWriteStream(temporary, { flags: 'wx', mode: 0o600 });
   // Attach a persistent error handler immediately so async disk failures never crash Node.
   let writeError: Error | null = null;
   let rejectWrite!: (error: Error) => void;

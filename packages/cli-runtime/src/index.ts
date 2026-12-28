@@ -4,7 +4,6 @@ export * from './drivers/cli-environment.js';
 export * from './drivers/worker-executable.js';
 export * from './drivers/windows-cmd-shim.js';
 export * from './drivers/windows-job-runner.js';
-export * from './drivers/windows-private-acl.js';
 export * from './drivers/cli-process.js';
 export * from './drivers/auth-probe.js';
 export * from './drivers/error-classification.js';

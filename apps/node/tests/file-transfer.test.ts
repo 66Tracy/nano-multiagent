@@ -112,7 +112,6 @@ it('streams authorized attachments to managed workspace dir, sanitizes traversal
     expect(result.byte_size).toBe(payload.length);
     expect(result.sha256).toBe(createHash('sha256').update(payload).digest('hex'));
     expect(await readFile(result.local_path)).toEqual(payload);
-    await expectPrivateFile(result.local_path);
 
     // Repeat download overwrites idempotently without leaving temp files.
     const repeat = await downloadAttachment(config, {
