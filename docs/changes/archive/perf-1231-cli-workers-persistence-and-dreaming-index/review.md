@@ -18,7 +18,9 @@
 
 ## Findings 与关闭
 
-无开放缺陷。实现阶段核实并验证了 SQLite 连接顺序（`events CROSS JOIN sessions` 强制主键推进）、`ensureSession` 使用 `ON CONFLICT DO UPDATE` 保护 `last_business_event_time` 与 `last_wake_*` 列、`confirmDreamingBatch` 原子提交后即时清理已覆盖 pending 行等关键不变量。
+无开放缺陷。实现阶段与 CI 复核中已关闭两项根因问题：
+1. 将 CLI Worker 写透同步、冷恢复、终态热驱逐与 `read_worker` 投影拆入独立模块 `packages/cli-runtime/src/runtime/cli-worker-persistence.ts`（`CliWorkerPersistenceAdapter`），使 `cli-workers.ts` 保持 794 行（`check_source_size.py` 阻断 0 份）。
+2. 在 `HostEventLedger.ensureSession()` 改用 `ON CONFLICT DO UPDATE` 时显式归一化可空 `ownerId`/`revision`/`cwd` 为空字符串，兼容既有 `ownerId: null` 调用（`computer-gate-and-guardrail.test.ts` 6/6 通过并补充单元测试）。
 
 ## 流程收口
 

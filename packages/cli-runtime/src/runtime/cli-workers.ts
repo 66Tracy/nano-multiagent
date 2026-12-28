@@ -20,7 +20,7 @@ import { buildCliSkillContext } from '../drivers/cli-skills.js';
 import { resolveWorkerDispatch } from '../drivers/policy.js';
 import type { WorkerPermissionHandler } from '../drivers/worker-permissions.js';
 import type { HostEventLedger } from '../ledger/event-ledger.js';
-import type { CliWorkerLedgerStore } from '../ledger/worker-ledger.js';
+import { CliWorkerPersistenceAdapter, type PersistableWorkerHandle } from './cli-worker-persistence.js';
 import type { HostComputerExecutor } from '../mcp/host-gateway.js';
 import type { ActiveTurnContext } from '../mcp/security-gate.js';
 import type { HostComputerGateExecutor } from '../computer/computer-gate-executor.js';
@@ -28,7 +28,6 @@ import type { NodeSurfaceLockCoordinator } from '../computer/surface-lock.js';
 import {
   createWorkerComputerCall,
   createWorkerThreadBridge,
-  type WorkerThreadBinding,
 } from './cli-worker-bridge.js';
 import {
   formatThreadDeliveryWithImages,
@@ -49,46 +48,16 @@ import {
   resolveAllowedWorkerRuntime,
   syncWorkerAcpLaunches,
 } from './cli-worker-policy.js';
-import {
-  CliWorkerWorkRecorder,
-  type CliWorkerWorkEvent,
-} from './cli-worker-work.js';
+import { CliWorkerWorkRecorder } from './cli-worker-work.js';
 
-interface ManagedWorkerHandle {
-  workerId: string;
-  rootSessionId: string;
-  agentId: string;
-  label: string;
-  runtime: ExternalCliMainRuntime;
-  runtimeDisplayName?: string;
-  cwd: string;
-  requestedModel?: string;
-  requestedReasoningEffort?: string;
-  hadThreadOrigin?: boolean;
-  thread?: WorkerThreadBinding;
+interface ManagedWorkerHandle extends PersistableWorkerHandle {
   // Keep the current turn silent even when handback or a stop has already cleared thread.
   threadTurn?: boolean;
-  pendingHandback?: Record<string, unknown>;
-  settledTokens?: number;
-  missingTokens?: boolean;
-  switching?: boolean;
-  state: 'starting' | 'running' | 'completed' | 'interrupted' | 'failed';
-  activeCallId: string;
   dispatchTurn?: ActiveTurnContext;
-  launchedTurns: Set<string>;
-  launchedTurnsCount: number;
-  headSeq: number;
-  reportsCount: number;
-  createdAt: number;
-  cliSessionId?: string;
-  lastSummary: string;
-  reports: Array<{ id: string; time: number; text: string }>;
-  events: CliWorkerWorkEvent[];
   driver?: Awaited<ReturnType<typeof openCliWorker>>;
   bridge?: Awaited<ReturnType<typeof workerReportBridge>>;
   runtimeFingerprint?: WorkerRuntimeFingerprint;
   configDirty?: boolean;
-  closing?: Promise<void>;
 }
 
 export interface LocalCliWorkersOptions {
@@ -140,6 +109,7 @@ export class LocalCliWorkers {
   private readonly threadConsumption = new ThreadConsumptionTracker();
   private readonly warmPool: WorkerWarmPool;
   private readonly workRecorder: CliWorkerWorkRecorder;
+  private readonly persistence: CliWorkerPersistenceAdapter<ManagedWorkerHandle>;
 
   constructor(private readonly options: LocalCliWorkersOptions) {
     this.warmPool = options.warmPool ?? new WorkerWarmPool({
@@ -153,10 +123,11 @@ export class LocalCliWorkers {
       redact: options.redact,
       redactJson: options.redactJson,
     });
-  }
-
-  private get workerStore(): CliWorkerLedgerStore | undefined {
-    return (this.options.ledger as Partial<HostEventLedger> | undefined)?.cliWorkers;
+    this.persistence = new CliWorkerPersistenceAdapter<ManagedWorkerHandle>({
+      rootSessionId: options.rootSessionId,
+      ledger: options.ledger,
+      nowMs: () => this.nowMs(),
+    });
   }
 
   private nowMs(): number {
@@ -164,82 +135,11 @@ export class LocalCliWorkers {
   }
 
   private persistWorker(worker: ManagedWorkerHandle): void {
-    const store = this.workerStore;
-    if (!store) return;
-    store.upsertWorker({
-      workerId: worker.workerId,
-      rootSessionId: worker.rootSessionId,
-      agentId: worker.agentId,
-      label: worker.label,
-      runtime: worker.runtime,
-      ...(worker.runtimeDisplayName ? { runtimeDisplayName: worker.runtimeDisplayName } : {}),
-      cwd: worker.cwd,
-      ...(worker.requestedModel ? { requestedModel: worker.requestedModel } : {}),
-      ...(worker.requestedReasoningEffort ? { requestedReasoningEffort: worker.requestedReasoningEffort } : {}),
-      hadThreadOrigin: Boolean(worker.hadThreadOrigin),
-      state: worker.state,
-      ...(worker.cliSessionId ? { cliSessionId: worker.cliSessionId } : {}),
-      lastSummary: worker.lastSummary,
-      ...(worker.settledTokens !== undefined ? { settledTokens: worker.settledTokens } : {}),
-      missingTokens: Boolean(worker.missingTokens),
-      createdAt: worker.createdAt,
-      updatedAt: this.nowMs(),
-    });
-  }
-
-  private recordReport(worker: ManagedWorkerHandle, reportId: string, text: string): void {
-    const time = this.nowMs();
-    const store = this.workerStore;
-    if (store) {
-      store.appendReport(worker.workerId, { id: reportId, time, text });
-      worker.reportsCount += 1;
-      return;
-    }
-    worker.reports.push({ id: reportId, time, text });
-    worker.reportsCount = worker.reports.length;
+    this.persistence.persist(worker);
   }
 
   private maybeEvictWorker(worker: ManagedWorkerHandle): void {
-    if (!this.workerStore) return;
-    if (this.workers.get(worker.workerId) !== worker) return;
-    if (worker.state === 'starting' || worker.state === 'running') return;
-    if (worker.driver || worker.bridge || worker.closing) return;
-    if (worker.thread || worker.switching || worker.pendingHandback) return;
-    this.workers.delete(worker.workerId);
-  }
-
-  private hydrateWorkerFromStore(workerId: string): ManagedWorkerHandle | undefined {
-    const store = this.workerStore;
-    if (!store) return undefined;
-    const persisted = store.getWorker(workerId);
-    if (!persisted || persisted.rootSessionId !== this.options.rootSessionId) return undefined;
-    const handle: ManagedWorkerHandle = {
-      workerId: persisted.workerId,
-      rootSessionId: persisted.rootSessionId,
-      agentId: persisted.agentId,
-      label: persisted.label,
-      runtime: persisted.runtime,
-      ...(persisted.runtimeDisplayName ? { runtimeDisplayName: persisted.runtimeDisplayName } : {}),
-      cwd: persisted.cwd,
-      ...(persisted.requestedModel ? { requestedModel: persisted.requestedModel } : {}),
-      ...(persisted.requestedReasoningEffort ? { requestedReasoningEffort: persisted.requestedReasoningEffort } : {}),
-      hadThreadOrigin: persisted.hadThreadOrigin,
-      state: persisted.state,
-      activeCallId: '',
-      launchedTurns: new Set<string>(),
-      launchedTurnsCount: persisted.launchedTurnsCount,
-      headSeq: persisted.headSeq,
-      reportsCount: store.countReports(workerId),
-      createdAt: persisted.createdAt,
-      ...(persisted.cliSessionId ? { cliSessionId: persisted.cliSessionId } : {}),
-      lastSummary: persisted.lastSummary,
-      ...(persisted.settledTokens !== undefined ? { settledTokens: persisted.settledTokens } : {}),
-      missingTokens: persisted.missingTokens,
-      reports: [],
-      events: [],
-    };
-    this.workers.set(workerId, handle);
-    return handle;
+    this.persistence.maybeEvict(this.workers, worker);
   }
 
   private flushThreadConsumed(worker: ManagedWorkerHandle): void {
@@ -497,7 +397,7 @@ export class LocalCliWorkers {
     if ('thread_target' in args && !threadTarget) throw new Error('thread_target must be a non-empty thread reference.');
     if (action !== 'start') {
       const workerId = String(args.worker_id ?? '');
-      const worker = this.workers.get(workerId) ?? this.hydrateWorkerFromStore(workerId);
+      const worker = this.workers.get(workerId) ?? this.persistence.hydrate(this.workers, workerId);
       if (!worker) throw new Error(`Unknown worker: ${workerId}`);
       if (worker.switching) throw new Error('Worker is busy changing thread ownership.');
       worker.switching = true;
@@ -563,32 +463,22 @@ export class LocalCliWorkers {
       typeof args.reasoning_effort === 'string' && args.reasoning_effort.trim() ? args.reasoning_effort.trim() : undefined;
 
     const workerId = `w_${randomUUID().slice(0, 12)}`;
-    const now = this.nowMs();
-    const handle: ManagedWorkerHandle = {
-      workerId,
-      rootSessionId: this.options.rootSessionId,
-      agentId: this.options.agentId,
-      label,
-      runtime,
-      ...(acpLaunch ? { runtimeDisplayName: acpLaunch.display_name } : {}),
-      cwd,
-      ...(requestedModel ? { requestedModel } : {}),
-      ...(requestedReasoningEffort ? { requestedReasoningEffort } : {}),
-      hadThreadOrigin: Boolean(threadTarget),
-      state: 'starting',
-      activeCallId: callId,
-      dispatchTurn: this.options.getActiveTurn?.(),
-      launchedTurns: new Set<string>(),
-      launchedTurnsCount: 0,
-      headSeq: -1,
-      reportsCount: 0,
-      createdAt: now,
-      lastSummary: '',
-      reports: [],
-      events: [],
-    };
-    this.workers.set(workerId, handle);
-    this.persistWorker(handle);
+    const handle = this.persistence.create(
+      this.workers,
+      {
+        workerId,
+        agentId: this.options.agentId,
+        label,
+        runtime,
+        ...(acpLaunch ? { runtimeDisplayName: acpLaunch.display_name } : {}),
+        cwd,
+        ...(requestedModel ? { requestedModel } : {}),
+        ...(requestedReasoningEffort ? { requestedReasoningEffort } : {}),
+        hadThreadOrigin: Boolean(threadTarget),
+        activeCallId: callId,
+      },
+      { dispatchTurn: this.options.getActiveTurn?.() },
+    );
     this.emitWorkerChange(handle, callId);
 
     try {
@@ -665,7 +555,7 @@ export class LocalCliWorkers {
     const bridge = await workerReportBridge(
       async (reportId, message) => {
         const clean = this.options.redact ? this.options.redact(message) : message;
-        this.recordReport(handle, reportId, clean);
+        this.persistence.recordReport(handle, reportId, clean);
         this.workRecorder.appendEvent(
           handle,
           'assistant/message',
@@ -737,7 +627,7 @@ export class LocalCliWorkers {
           : undefined,
         onReport: async (reportId, message) => {
           const clean = this.options.redact ? this.options.redact(message) : message;
-          this.recordReport(handle, reportId, clean);
+          this.persistence.recordReport(handle, reportId, clean);
           this.options.onWorkChanged(this.options.rootSessionId);
         },
         onDetail: async (_id, detail: RuntimeWorkerDetail) => {
@@ -797,63 +687,7 @@ export class LocalCliWorkers {
   /** Handle `read_worker` MCP calls. */
   async read(args: Record<string, unknown>): Promise<Record<string, unknown>> {
     const workerId = typeof args.worker_id === 'string' ? args.worker_id : undefined;
-    const store = this.workerStore;
-    if (!workerId) {
-      if (store) {
-        const persisted = store.listWorkersForRoot(this.options.rootSessionId);
-        return {
-          workers: persisted.map(w => {
-            const live = this.workers.get(w.workerId);
-            return {
-              worker_id: w.workerId,
-              label: live?.label ?? w.label,
-              runtime: live?.runtime ?? w.runtime,
-              state: live?.state ?? w.state,
-              ...(live?.thread ? { thread_target: live.thread.target } : {}),
-              summary: live?.lastSummary ?? w.lastSummary,
-              reports_count: w.reportsCount,
-            };
-          }),
-        };
-      }
-      return {
-        workers: [...this.workers.values()].map(w => ({
-          worker_id: w.workerId,
-          label: w.label,
-          runtime: w.runtime,
-          state: w.state,
-          ...(w.thread ? { thread_target: w.thread.target } : {}),
-          summary: w.lastSummary,
-          reports_count: w.reports.length,
-        })),
-      };
-    }
-    const hot = this.workers.get(workerId);
-    if (store) {
-      const persisted = store.getWorker(workerId);
-      const belongs = persisted && persisted.rootSessionId === this.options.rootSessionId;
-      if (!hot && !belongs) throw new Error(`Unknown worker: ${workerId}`);
-      const meta = hot ?? persisted!;
-      return {
-        worker_id: meta.workerId,
-        label: meta.label,
-        runtime: meta.runtime,
-        state: meta.state,
-        ...(hot?.thread ? { thread_target: hot.thread.target } : {}),
-        summary: meta.lastSummary,
-        reports: store.listReports(workerId),
-      };
-    }
-    if (!hot) throw new Error(`Unknown worker: ${workerId}`);
-    return {
-      worker_id: hot.workerId,
-      label: hot.label,
-      runtime: hot.runtime,
-      state: hot.state,
-      ...(hot.thread ? { thread_target: hot.thread.target } : {}),
-      summary: hot.lastSummary,
-      reports: hot.reports,
-    };
+    return this.persistence.read(this.workers, workerId);
   }
 
   /** Deliver a follow-up thread user message or fallback notice to a thread-bound worker. */
@@ -869,8 +703,7 @@ export class LocalCliWorkers {
     const worker = this.workers.get(params.workerId);
     if (!worker || !worker.thread || worker.thread.canonical !== params.threadTarget ||
         (params.bindingCreatedAt !== undefined && worker.thread.bindingCreatedAt !== params.bindingCreatedAt)) {
-      const persisted = !worker ? this.workerStore?.getWorker(params.workerId) : undefined;
-      const state = worker?.state ?? (persisted?.rootSessionId === this.options.rootSessionId ? persisted.state : 'missing');
+      const state = worker?.state ?? this.persistence.lookupColdState(params.workerId);
       return { delivered: false, state };
     }
     if ((!worker.driver || worker.driver.ended) && !worker.cliSessionId) {
@@ -900,7 +733,7 @@ export class LocalCliWorkers {
   }
 
   async stopThread(workerId: string): Promise<{ stopped: boolean; state: ManagedWorkerHandle['state'] | 'missing' }> {
-    const worker = this.workers.get(workerId) ?? this.hydrateWorkerFromStore(workerId);
+    const worker = this.workers.get(workerId) ?? this.persistence.hydrate(this.workers, workerId);
     if (!worker) return { stopped: false, state: 'missing' };
     this.threadConsumption.clear(workerId);
     worker.thread = undefined;
@@ -929,7 +762,7 @@ export class LocalCliWorkers {
   }
 
   workChildPage(childId: string, afterSeq = -1, limit?: number): RuntimeWorkPage {
-    return this.workRecorder.workChildPage(this.workerStore ? childId : this.workers.get(childId), afterSeq, limit);
+    return this.workRecorder.workChildPage(this.persistence.store ? childId : this.workers.get(childId), afterSeq, limit);
   }
 
   hasActiveWorkers(): boolean {

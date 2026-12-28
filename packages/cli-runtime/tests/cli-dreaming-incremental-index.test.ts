@@ -291,7 +291,7 @@ describe('Dreaming incremental scan watermark, pending pruning, and O(1) activit
     const ledger = new HostEventLedger(home);
     try {
       expect(ledger.latestBusinessEventTime('a1')).toBe(5000);
-      // ensureSession must not clobber last_business_event_time.
+      // ensureSession must not clobber last_business_event_time and must normalize nullable ownerId/conversationId.
       ledger.ensureSession({
         sessionId: 's-old',
         agentId: 'a1',
@@ -302,6 +302,16 @@ describe('Dreaming incremental scan watermark, pending pruning, and O(1) activit
         ownerId: 'owner',
       });
       expect(ledger.latestBusinessEventTime('a1')).toBe(5000);
+      const nullOwner = ledger.ensureSession({
+        sessionId: 's-null-owner',
+        agentId: 'a1',
+        conversationId: null,
+        mainRuntime: 'codex',
+        revision: 'r2',
+        cwd: home,
+        ownerId: null,
+      } as never);
+      expect(nullOwner.ownerId).toBe('');
 
       // Internal channels do not advance watermark; real user/message and tool/result do.
       ledger.appendEvent('s-old', 3, 'user/message', { source: { channel: 'proactive_nightly' } }, 12_000);
