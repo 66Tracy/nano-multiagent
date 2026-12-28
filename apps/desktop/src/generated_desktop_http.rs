@@ -1581,7 +1581,8 @@ pub(super) fn valid_sidebar_terminal_create_reply(v: &Value) -> bool {
         && obj.get("ticket").is_some_and(|v| v.as_str().is_some_and(|s| !s.is_empty()))
         && obj.get("cwd").is_some_and(|v| v.is_string())
         && obj.get("cwd_label").is_some_and(|v| v.is_string())
-        && obj.get("shell_name").is_some_and(|v| v.is_string()))
+        && obj.get("shell_name").is_some_and(|v| v.is_string())
+        && obj.get("reattached").is_none_or(|v| v.is_boolean()))
 }
 
 pub(super) fn valid_sidebar_terminal_status_reply(v: &Value) -> bool {

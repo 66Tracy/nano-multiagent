@@ -74,7 +74,7 @@ pub(super) struct SidebarConversationCloseBody {
     reason: String,
 }
 
-fn json_error_with_code(status: StatusCode, code: &str, detail: impl Into<String>) -> Response {
+pub(super) fn json_error_with_code(status: StatusCode, code: &str, detail: impl Into<String>) -> Response {
     (status, Json(json!({ "code": code, "detail": detail.into() }))).into_response()
 }
 

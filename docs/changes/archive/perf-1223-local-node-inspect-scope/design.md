@@ -7,7 +7,7 @@
 1. **契约与协议层（向后兼容 + 壳协议对齐）**：
    - `packages/product-contracts/src/desktop-local-wire.ts`：为 `desktopBridgeRequests.inspect`（`local.inspect`）新增 4 个可选布尔字段：`includeLogs`、`includeBrowser`、`probeChrome`、`includeWorkers`（全部可选，缺省按 `true` 处理）。
    - `packages/product-contracts/src/desktop-http.ts`：为 `desktopQueries.localInspect.optional` 新增 `include_logs`、`include_browser`、`probe_chrome`、`include_workers`。
-   - 因 `generated_desktop_http.rs` 的 `LocalInspectQuery` 启用 `#[serde(deny_unknown_fields)]`，为保证旧版 Desktop 壳不会被热更新前端发送的新 query 字段触发 HTTP 400，按协议门禁规范将 `packages/product-contracts/src/desktop-shell-protocol.json` 与 `packages/product-contracts/src/node-update.ts` 的 `shell_protocol` 递增至 macOS `12` / Windows `13`，并执行 `pnpm exec tsx scripts/generate-desktop-http.ts --ack-shell-protocol` 同步 `apps/desktop/src/{generated_desktop_http.rs,generated_desktop_local.rs}` 与 `tests/unit/test_desktop_packaging.py`。
+   - 因 `generated_desktop_http.rs` 的 `LocalInspectQuery` 启用 `#[serde(deny_unknown_fields)]`，为保证旧版 Desktop 壳不会被热更新前端发送的新 query 字段触发 HTTP 400，按协议门禁规范将 `packages/product-contracts/src/desktop-shell-protocol.json` 与 `packages/product-contracts/src/node-update.ts` 的 `shell_protocol` 递增至 macOS `13` / Windows `14`，并执行 `pnpm exec tsx scripts/generate-desktop-http.ts --ack-shell-protocol` 同步 `apps/desktop/src/{generated_desktop_http.rs,generated_desktop_local.rs}` 与 `tests/unit/test_desktop_packaging.py`。
 2. **Node 侧（在线 IPC + 离线 CLI 双路径）**：
    - `apps/node/src/browser-pairing.ts`：`BrowserPairingDeps` 新增 `skipChromeProcessProbe?: boolean`，为 `true` 时跳过 `probeRunningChrome`（不 spawn `powershell.exe` / `ps`+`pgrep`），仍返回 Chrome 安装与 Profile/扩展元信息。
    - `apps/node/src/local-connection.ts` 与 `apps/node/src/local-admin.ts`：`LocalInspectInput` 新增 `includeLogs` / `includeBrowser` / `probeChrome` / `includeWorkers`（及可测试 DI `inspectDeps`）。`inspectConfiguredLocalNode` 在 `includeLogs === false` 时跳过 `readLogTail` 返回 `[]`；`includeBrowser === false` 时跳过 `inspectDailyBrowserStatus` 省略 `browser`；`probeChrome === false` 时透传 `skipChromeProcessProbe: true`；`includeWorkers === false` 时跳过 `probeDesktopWorkers` 与模型缓存读取（含 `unbound` 分支）省略 `workers`。
@@ -29,14 +29,14 @@
 | 平台 | 处置方式 | 受影响范围与理由 | 下游验证投影 |
 |---|---|---|---|
 | `Web` | `shared` | `src/IM/frontend/src/desktop/*` 与 `features/settings/nodes/{nodes-page,node-detail-page}.tsx` 与 Desktop 共享同一前端源码包；纯浏览器 Web 模式 `isDesktopClient() === false` 不触发本机节点 inspect，不改变 Web 既有功能 | Frontend Vitest (`use-desktop-local-node-scope.test.tsx`, `desktop-local-computer-card.test.tsx`, `nodes-page*.test.tsx`) + `tsc --noEmit` |
-| `Desktop (macOS)` | `native-sync` | 同步更新 `apps/desktop/src/{local_node.rs,host_server/{node_admin,local_bridge,node_lifecycle}.rs,generated_desktop_http.rs,generated_desktop_local.rs}` 与前端按需诊断逻辑，`shell_protocol` 递增至 12 | `cargo test` (`local_bridge_fast_path`, `run_local_admin_inspect_sync`, `http_contract`) + `check:client-contracts` + `test_desktop_shell_protocol_versions` |
-| `Desktop (Windows)` | `native-sync` | 共享同一 Rust Desktop 宿主代码与前端组件，消除 Windows 后台每 10s/20s `powershell.exe` 与停机态 CLI 风暴，`shell_protocol` 递增至 13 | 同 Desktop (macOS) + Windows 本地实跑 `cargo test` 与 Vitest |
+| `Desktop (macOS)` | `native-sync` | 同步更新 `apps/desktop/src/{local_node.rs,host_server/{node_admin,local_bridge,node_lifecycle}.rs,generated_desktop_http.rs,generated_desktop_local.rs}` 与前端按需诊断逻辑，`shell_protocol` 递增至 13 | `cargo test` (`local_bridge_fast_path`, `run_local_admin_inspect_sync`, `http_contract`) + `check:client-contracts` + `test_desktop_shell_protocol_versions` |
+| `Desktop (Windows)` | `native-sync` | 共享同一 Rust Desktop 宿主代码与前端组件，消除 Windows 后台每 10s/20s `powershell.exe` 与停机态 CLI 风暴，`shell_protocol` 递增至 14 | 同 Desktop (macOS) + Windows 本地实跑 `cargo test` 与 Vitest |
 | `iOS` | `platform-exempt` | iOS 客户端不托管本地节点，不调用 `/desktop/v1/local-node/inspect` 或本机 Chrome/PATH/日志诊断 | 无 |
 | `Node (macOS / Windows / Linux)` | `native-sync` | 同步更新 `apps/node/src/{browser-pairing,local-connection,local-admin,local-bridge,local-node-service,cli,local-admin-cli}.ts` 支持按需诊断开关与 `workers` 探测 30s TTL 缓存 | Node Vitest (`local-node-inspect-scope.test.ts`, `local-bridge-inspect.test.ts`, `desktop-local-admin.test.ts`) |
 
 ## 风险与回退
 
-- **风险 1**：修改 `desktopQueries.localInspect` 会影响 `LocalInspectQuery`（`#[serde(deny_unknown_fields)]`）。通过递增 `desktop-shell-protocol.json` 与 `DESKTOP_SHELL_PROTOCOL`（macOS `11→12`、Windows `12→13`）并重新生成 Rust 绑定，确保热更新不会把含新 query 参数的前端包下发到旧壳。
+- **风险 1**：修改 `desktopQueries.localInspect` 会影响 `LocalInspectQuery`（`#[serde(deny_unknown_fields)]`）。通过递增 `desktop-shell-protocol.json` 与 `DESKTOP_SHELL_PROTOCOL`（macOS `12→13`、Windows `13→14`）并重新生成 Rust 绑定，确保热更新不会把含新 query 参数的前端包下发到旧壳。
 - **风险 2**：前端多入口共享 `["desktop", "local-node", userId]` 缓存时，若轻量轮询直接覆盖整个对象会导致详情页 `workers`/`browser` 闪烁清空。通过统一 `mergeDesktopLocalInspect` 仅在同 `inspectionScope` + 同 `node_id` + 受管态下保留已加载详情字段，异主/切服/解绑立即清除，彻底避免闪烁与脏数据。
 - **回退**：全部改动按清晰边界封装，缺省行为 100% 兼容，可整单安全回退。
 

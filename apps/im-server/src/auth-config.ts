@@ -112,7 +112,10 @@ export function resolveAuthConfig(
 }
 
 /** Project server authentication configuration to the public capabilities contract. */
-export function publicAuthCapabilities(config: AuthServerConfig, emailEnabledOverride?: boolean): Omit<AuthConfig, 'team_name' | 'public_application_enabled'> {
+export function publicAuthCapabilities(
+  config: AuthServerConfig,
+  emailEnabledOverride?: boolean,
+): Omit<AuthConfig, 'team_name' | 'team_welcome_note' | 'public_application_enabled' | 'admission_mode' | 'open_join_capacity_reached'> {
   const emailEnabled = emailEnabledOverride ?? (config.mailerProvider !== 'none');
   const providers: OAuthProviderName[] = [];
   if (config.oauth.google) providers.push('google');

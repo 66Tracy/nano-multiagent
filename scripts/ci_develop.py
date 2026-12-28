@@ -20,6 +20,20 @@ CHECKS = {
     "tooling": TOOLING,
 }
 SHARDS = {f"shard_{i}": f"TypeScript backend tests ({i}/6)" for i in range(1, 7)}
+# Full PR runs reuse setup for two shards. A partial develop push may need just one.
+PAIRS = ((2, 4), (3, 5), (1, 6))
+
+
+def shard_matrix(shards):
+    """Run only missing shards, with at most three independent setups."""
+    matrix = []
+    for pair in PAIRS:
+        selected = [i for i in pair if i in shards]
+        if selected:
+            matrix.append(dict(zip(("shard", "partner"), selected, strict=False)))
+    return matrix
+
+
 MAC = {
     "mac26": ("desktop", "Desktop wire contracts (macos-26)"),
     "ios_test": ("iOS", "iOS test"),
@@ -86,6 +100,21 @@ def successes(jobs, tested):
     passed = {j["name"]: j for j in jobs if executed(j)}
     skipped = {j["name"] for j in jobs if j["conclusion"] == "skipped"}
     done = {k for k, v in (CHECKS | SHARDS).items() if v in passed}
+    for first, partner in PAIRS:
+        name = f"{SHARDS[f'shard_{first}']} + ({partner}/6)"
+        for job in jobs:
+            if (
+                job["name"] != name
+                or job["conclusion"] != "success"
+                or "ubuntu-24.04" not in job["labels"]
+            ):
+                continue
+            steps = {s["name"] for s in job["steps"] if s["conclusion"] == "success"}
+            if {
+                "Native runtime and IM regressions",
+                f"Companion shard {partner}/6",
+            } <= steps:
+                done.update((f"shard_{first}", f"shard_{partner}"))
     if "Develop tooling" in passed:
         done.add("tooling")
     if set(SHARDS) <= done or any(
@@ -119,6 +148,7 @@ def successes(jobs, tested):
     # PR-only installers carry platform checks omitted from their native jobs.
     for prefix, keys in [
         ("desktop-candidate / macos-arm64", ["mac26"]),
+        ("desktop-candidate / windows-host", ["desktop"]),
         ("desktop-candidate / windows-x64", ["desktop"]),
         ("windows-candidate / build", ["desktop"]),
     ]:
@@ -332,7 +362,7 @@ def main():
     outputs["smoke"] = not docs_only
     scope._write_github_output(Path(os.environ["GITHUB_OUTPUT"]), outputs)
     with open(os.environ["GITHUB_OUTPUT"], "a") as out:
-        print("shards=" + json.dumps(shards or list(range(1, 7))), file=out)
+        print("shards=" + json.dumps(shard_matrix(shards or range(1, 7))), file=out)
     with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as out:
         print(
             "### develop 合入检查\n待验证项目 "

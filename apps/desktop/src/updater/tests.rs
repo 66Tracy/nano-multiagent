@@ -1,4 +1,7 @@
 mod activation;
+mod cancel_reload_reconcile;
+mod gc_locks;
+mod operation_reconcile;
 mod polling;
 
 use super::activation::{
@@ -160,7 +163,7 @@ fn sample_manifest(platform: &str, pkg: &str, inst_name: &str, shell_protocol: u
 fn validates_manifests_and_classifies_hot_bundle_vs_installer_across_platforms() {
     assert_eq!(
         CURRENT_DESKTOP_SHELL_PROTOCOL,
-        if cfg!(target_os = "windows") { 13 } else { 12 }
+        if cfg!(target_os = "windows") { 14 } else { 13 }
     );
     let trusted = TrustedReleaseConfig::default();
     let mac_v1 = sample_manifest("desktop-darwin-arm64", "desktop-darwin-arm64.json", "Crewden-Desktop-arm64.dmg", CURRENT_DESKTOP_SHELL_PROTOCOL);
