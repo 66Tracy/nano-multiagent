@@ -499,6 +499,14 @@ struct DesktopPermissions: Codable, Sendable, Equatable {
         ["needs_permissions", "start_failed", "not_installed"].contains(resolvedState)
     }
 
+    var needsPermissionBadge: Bool {
+        resolvedState == "needs_permissions"
+    }
+
+    var needsRecoveryBadge: Bool {
+        resolvedState == "start_failed" || resolvedState == "not_installed"
+    }
+
     var displayAppName: String {
         let trimmed = app_name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         return trimmed.isEmpty ? "Cua Driver" : trimmed

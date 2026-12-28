@@ -525,9 +525,9 @@ pub async fn start_host_server_full(
         spawn_solo_workspace_startup(state.clone());
     }
 
-    // Best-effort non-fatal extraction of bundled macOS desktop helper (CuaDriver.app)
-    // so clean Macs have it ready without blocking chat or browser readiness.
-    #[cfg(target_os = "macos")]
+    // Best-effort non-fatal extraction of bundled macOS / Windows desktop helper (Cua Driver)
+    // so clean Macs and Windows PCs have it ready without blocking chat or browser readiness.
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
     {
         let bg_paths = state.paths.clone();
         let bg_seed = state.seed_archives_dir.clone();

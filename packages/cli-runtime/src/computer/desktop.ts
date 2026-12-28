@@ -5,6 +5,7 @@ import { z } from 'zod';
 import type { ComputerBackend, ComputerContent, PreparedAction } from './backend.js';
 import {
   checkDesktopRole,
+  checkMacDesktopNameRole,
   checkWindowsDesktopRole,
   desktopStatus,
   ensureDesktopDriverRunning,
@@ -767,32 +768,30 @@ export class DesktopBackend implements ComputerBackend {
     input: boolean,
     mode: 'background' | 'foreground',
     signal: AbortSignal,
-    expectedForeground?: number,
   ) {
     if (this.bound !== bound) throw new Error('Bind the intended window again.');
     try {
       const { row, foreground, rows, screenRecording } = await this.inspect(bound, signal);
       if (this.bound !== bound || (row.title ?? '') !== bound.title)
         throw new Error('Window changed. Bind the intended window again.');
-      if (input && mode === 'background') {
-        if (expectedForeground !== undefined && (!foreground || foreground !== expectedForeground)) {
-          throw new Error('Frontmost application changed. Bind the window again before input.');
-        }
-        if (
-          foreground === bound.pid &&
-          rows.some(
-            (other) =>
-              other.window_id !== row.window_id &&
-              other.is_on_screen !== false &&
-              (other.z_index === null ||
-                other.z_index === undefined ||
-                row.z_index === null ||
-                row.z_index === undefined ||
-                other.z_index >= row.z_index),
-          )
-        ) {
-          throw new Error('Another window may have focus. Bind the intended window again.');
-        }
+      // Unrelated user window switches must never interrupt background operations;
+      // only guard against same-app multi-window z-order occlusion when the bound app is frontmost.
+      if (
+        input &&
+        mode === 'background' &&
+        foreground === bound.pid &&
+        rows.some(
+          (other) =>
+            other.window_id !== row.window_id &&
+            other.is_on_screen !== false &&
+            (other.z_index === null ||
+              other.z_index === undefined ||
+              row.z_index === null ||
+              row.z_index === undefined ||
+              other.z_index >= row.z_index),
+        )
+      ) {
+        throw new Error('Another window may have focus. Bind the intended window again.');
       }
       bound.foreground = foreground;
       return { screenRecording };
@@ -854,7 +853,7 @@ export class DesktopBackend implements ComputerBackend {
         if (macAppId.safeParse(app).success) {
           checkDesktopRole({ CFBundleIdentifier: app });
         } else {
-          // Also guard display-name launch against obvious browsers/terminals/IDEs on macOS.
+          checkMacDesktopNameRole(app);
           checkWindowsDesktopRole({ name: app, app });
         }
       }
@@ -1166,7 +1165,6 @@ export class DesktopBackend implements ComputerBackend {
                 max_elements: parsed.observe.max_elements ?? 150,
               };
 
-      const preparedForeground = bound.foreground;
       const access: PreparedAction['access'] = usesForeground ? 'foreground' : 'review';
       return {
         access,
@@ -1178,13 +1176,7 @@ export class DesktopBackend implements ComputerBackend {
           ...(usesForeground ? { foreground_takeover: true } : {}),
         }),
         run: async (runSignal) => {
-          await this.current(
-            bound,
-            true,
-            usesForeground ? 'foreground' : 'background',
-            runSignal,
-            usesForeground ? undefined : preparedForeground,
-          );
+          await this.current(bound, true, usesForeground ? 'foreground' : 'background', runSignal);
           for (const step of compiledSteps) {
             if (step.token && step.control && bound.refs.get(step.token) !== step.control) {
               throw new Error('Control changed. Observe again before acting.');
@@ -1204,20 +1196,22 @@ export class DesktopBackend implements ComputerBackend {
               })),
               ...(observeConfig ? { observe: observeConfig } : {}),
             };
-            const structured = await client.callStructured('run_steps', payload, runSignal).catch(async () => null);
+            // Invoke run_steps strictly once so an error on step N never double-executes steps 1..N-1.
+            const { content, structured } = await client.callWithStructured('run_steps', payload, runSignal);
             this.navigation = undefined;
             if (structured) {
-              const obs = structured.observation ?? structured.window_state;
-              if (obs && typeof obs === 'object' && !Array.isArray(obs)) {
-                updateBoundRefsFromState(
-                  bound,
-                  obs as Record<string, unknown>,
-                  observeConfig?.since,
-                );
+              const rawObs = structured.observation ?? structured.window_state;
+              if (rawObs && typeof rawObs === 'object' && !Array.isArray(rawObs)) {
+                const rawObsRecord = rawObs as Record<string, unknown>;
+                const stateObj =
+                  rawObsRecord.state && typeof rawObsRecord.state === 'object' && !Array.isArray(rawObsRecord.state)
+                    ? (rawObsRecord.state as Record<string, unknown>)
+                    : rawObsRecord;
+                updateBoundRefsFromState(bound, stateObj, observeConfig?.since);
               }
               return text(structured);
             }
-            return await client.call('run_steps', payload, runSignal);
+            return content;
           } catch (error) {
             throw formatDriverActionError(error, usesForeground ? 'foreground' : 'background');
           }
@@ -1349,7 +1343,6 @@ export class DesktopBackend implements ComputerBackend {
         throw new Error('Unknown desktop action. Use describe for supported actions.');
     }
 
-    const preparedForeground = bound.foreground;
     const previousNavigation = this.navigation;
     return {
       access,
@@ -1361,13 +1354,7 @@ export class DesktopBackend implements ComputerBackend {
         ...(deliveryMode === 'foreground' ? { foreground_takeover: true } : {}),
       }),
       run: async (runSignal) => {
-        await this.current(
-          bound,
-          true,
-          deliveryMode,
-          runSignal,
-          deliveryMode === 'foreground' ? undefined : preparedForeground,
-        );
+        await this.current(bound, true, deliveryMode, runSignal);
         if (token && control && bound.refs.get(token) !== control)
           throw new Error('Control changed. Observe again before acting.');
         if (

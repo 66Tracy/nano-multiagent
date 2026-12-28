@@ -974,6 +974,30 @@ function extractWindowsBasename(raw?: string): string {
   return basename(normalized).toLowerCase();
 }
 
+/** Reject macOS display names targeting browsers, terminals, scripting hosts, or IDEs in launch_app. */
+export function checkMacDesktopNameRole(app: string): void {
+  const normalized = app
+    .trim()
+    .replace(/\.app$/i, '')
+    .toLowerCase();
+  if (
+    /^(?:safari|google chrome|chrome|chromium|firefox|mozilla firefox|microsoft edge|edge|brave|brave browser|arc|opera|vivaldi|orion|duckduckgo|tor browser|waterfox|zen|zen browser)$/.test(
+      normalized,
+    )
+  ) {
+    throw new Error('Use the browser surface for this browser; native control is unavailable.');
+  }
+  if (
+    /^(?:terminal|iterm|iterm2|ghostty|warp|kitty|alacritty|wezterm|hyper|tabby|rio|script editor|applescript editor|automator|shortcuts|hammerspoon|xcode|visual studio code|visual studio code - insiders|vs code|code|cursor|windsurf|zed|intellij idea|pycharm|webstorm|goland|clion|rider|android studio|sublime text)$/.test(
+      normalized,
+    )
+  ) {
+    throw new Error(
+      'Use the task’s approved shell tools for terminal, scripting and development applications.',
+    );
+  }
+}
+
 /** Reject Windows desktop targets belonging to browsers, terminals/IDEs/scripting hosts, or raw UWP frame hosts. */
 export function checkWindowsDesktopRole(info: {
   app?: string;

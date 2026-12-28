@@ -4,6 +4,7 @@ import { i18n } from "../../../i18n";
 import { setDesktopBootContextForTest } from "../../../desktop/desktop-context";
 import {
   AgentDesktopPermissionsCard,
+  desktopPermissionsBadgeKind,
   desktopPermissionsNeedAttention,
   resolveDesktopPermissionState,
 } from "./agent-desktop-permissions-card";
@@ -65,6 +66,16 @@ describe("AgentDesktopPermissionsCard", () => {
     };
     expect(resolveDesktopPermissionState(perms)).toBe("ready");
     expect(desktopPermissionsNeedAttention(perms)).toBe(false);
+    expect(desktopPermissionsBadgeKind(perms)).toBeNull();
+    expect(
+      desktopPermissionsBadgeKind({ platform: "darwin", available: true, state: "needs_permissions" }),
+    ).toBe("needs_permissions");
+    expect(
+      desktopPermissionsBadgeKind({ platform: "win32", available: false, state: "start_failed" }),
+    ).toBe("needs_recovery");
+    expect(
+      desktopPermissionsBadgeKind({ platform: "win32", available: false, state: "not_installed" }),
+    ).toBe("needs_recovery");
 
     const { container } = render(
       <AgentDesktopPermissionsCard

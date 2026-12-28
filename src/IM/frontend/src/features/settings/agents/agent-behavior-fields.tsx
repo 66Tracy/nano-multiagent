@@ -25,6 +25,7 @@ interface FeatureFieldProps {
   liveMode?: boolean;
   itemStates?: Record<string, FeatureItemStatus>;
   needsPermissionKeys?: string[];
+  needsRecoveryKeys?: string[];
   onRetryItem?: (key: string) => void;
   onDismissError?: (key: string) => void;
   onToggle: (key: string, enabled: boolean) => void;
@@ -80,6 +81,7 @@ export function AgentFeatureField({
   liveMode = false,
   itemStates,
   needsPermissionKeys = [],
+  needsRecoveryKeys = [],
   onRetryItem,
   onDismissError,
   onToggle,
@@ -105,6 +107,7 @@ export function AgentFeatureField({
             const isItemWaiting = status?.phase === "waiting_idle" || status?.phase === "verifying";
             const isItemBusy = status?.phase === "applying" || isItemWaiting;
             const needsPermission = checked && !isItemBusy && status?.phase !== "error" && needsPermissionKeys.includes(key);
+            const needsRecovery = checked && !isItemBusy && status?.phase !== "error" && !needsPermission && needsRecoveryKeys.includes(key);
             const disabled = Boolean(readOnly || isItemWaiting || (unavailable && !checked));
 
             let pillText: string | null = null;
@@ -123,6 +126,9 @@ export function AgentFeatureField({
               pillClass = "is-error";
             } else if (needsPermission) {
               pillText = t("agents.settings.needsPermission");
+              pillClass = "is-warning";
+            } else if (needsRecovery) {
+              pillText = t("agents.settings.needsRecovery");
               pillClass = "is-warning";
             }
             const showSlot = Boolean(

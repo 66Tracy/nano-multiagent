@@ -61,6 +61,24 @@ export async function openMcp(command: string, args: string[], env?: Record<stri
       }
       return content;
     },
+    async callWithStructured(
+      name: string,
+      input: Record<string, unknown>,
+      signal: AbortSignal,
+    ): Promise<{ content: ComputerContent[]; structured?: Record<string, unknown> }> {
+      const result = await request(name, input, signal);
+      const content: ComputerContent[] = [];
+      for (const block of result.content) {
+        if (block.type === 'text') content.push({ type: 'text', text: block.text });
+        if (block.type === 'image') content.push({ type: 'image', data: block.data, mimeType: block.mimeType });
+      }
+      const rawStructured = result.structuredContent;
+      const structured =
+        rawStructured && typeof rawStructured === 'object' && !Array.isArray(rawStructured)
+          ? (rawStructured as Record<string, unknown>)
+          : undefined;
+      return { content, ...(structured ? { structured } : {}) };
+    },
     async callStructured(
       name: string,
       input: Record<string, unknown>,

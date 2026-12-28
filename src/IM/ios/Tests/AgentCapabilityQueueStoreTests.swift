@@ -310,6 +310,12 @@ struct AgentCapabilityQueueStoreTests {
         let winFailed = DesktopPermissions(platform: "win32", available: false, state: "start_failed")
         #expect(winFailed.resolvedState == "start_failed")
         #expect(winFailed.needsAttention == true)
+        #expect(winFailed.needsPermissionBadge == false)
+        #expect(winFailed.needsRecoveryBadge == true)
+
+        let macNeedsPerm = DesktopPermissions(platform: "darwin", available: true, state: "needs_permissions")
+        #expect(macNeedsPerm.needsPermissionBadge == true)
+        #expect(macNeedsPerm.needsRecoveryBadge == false)
 
         let winFallback = DesktopPermissions(platform: "win32", available: true, state: "needs_permissions")
         #expect(winFallback.resolvedState == "ready")

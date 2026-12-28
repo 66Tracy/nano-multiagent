@@ -8,7 +8,13 @@ import type { PromptContentPart } from '@deepseek-ai/dsh-attachment';
 import { representedPrincipal } from '@nano/product-contracts/pa-representation';
 import type { AgentConfiguration, SessionBinding } from '../index.js';
 import { isHumanSource, isPrincipalSource, isRepresentedSource, isRestartContinuation, scopedChatEvents } from '../input-source.js';
-import { computerScope, permitsForegroundTakeover, permitsWindow, scopeAllows } from './scope.js';
+import {
+  assistantAskedForegroundConsent,
+  computerScope,
+  permitsForegroundTakeover,
+  permitsWindow,
+  scopeAllows,
+} from './scope.js';
 import { BrowserBackend } from './browser.js';
 import { DesktopBackend } from './desktop.js';
 import type { ComputerBackend, ComputerContent, PreparedAction } from './backend.js';
@@ -714,7 +720,13 @@ export class ComputerHost {
       const ownerContext = request ? this.sessionOwnerContext(ownerRoot, request) : '';
       if (action.window && (!request || !permitsWindow(ownerContext, action.window)))
         throw new Error('Name the intended window title in the owner request.');
-      if (action.access === 'foreground' && (!request || !permitsForegroundTakeover(ownerContext)))
+      if (
+        action.access === 'foreground' &&
+        (!request ||
+          !permitsForegroundTakeover(ownerContext, {
+            assistantAskedForeground: this.recentAssistantAskedForeground(ownerRoot),
+          }))
+      )
         throw new Error(
           'Foreground delivery requires explicit owner confirmation first. Ask the owner if briefly bringing the window to the front is okay before retrying with delivery_mode="foreground".',
         );
@@ -740,6 +752,32 @@ export class ComputerHost {
       delete seat.busy;
       throw error;
     }
+  }
+
+  /** Check recent assistant messages / send_message outputs to see if the agent asked for foreground confirmation. */
+  private recentAssistantAskedForeground(root: Agent): boolean {
+    const events = scopedChatEvents(root.session.snapshotEvents());
+    const minRevoked = this.revokedAt.get(root.id) ?? -1;
+    let inspected = 0;
+    for (let i = events.length - 1; i >= 0 && inspected < 12; i--) {
+      const e = events[i]!;
+      if (e.seq <= minRevoked) break;
+      if (e.type === 'assistant/message') {
+        inspected += 1;
+        for (const part of e.data.message.content) {
+          if (part.type === 'text' && assistantAskedForegroundConsent(part.text)) return true;
+        }
+      } else if (e.type === 'tool/call' && e.data.name === 'send_message') {
+        inspected += 1;
+        try {
+          const parsed = JSON.parse(e.data.arguments) as { text?: unknown };
+          if (typeof parsed.text === 'string' && assistantAskedForegroundConsent(parsed.text)) return true;
+        } catch {
+          // ignore malformed arguments
+        }
+      }
+    }
+    return false;
   }
 
   /** Idempotently release a prepared computer operation, its seat busy guard, and its surface lock. */

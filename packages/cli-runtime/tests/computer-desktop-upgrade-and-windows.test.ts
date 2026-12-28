@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { HostComputerGateExecutor } from '../src/computer/computer-gate-executor.js';
 import {
   CUA_DRIVER_VERSION,
+  checkMacDesktopNameRole,
   checkWindowsDesktopRole,
   desktopStatus,
   ensureDesktopDriverRunning,
@@ -16,7 +17,11 @@ import {
 } from '../src/computer/desktop-status.js';
 import { DesktopBackend, validateSafeDesktopKey } from '../src/computer/desktop.js';
 import { openMcp } from '../src/computer/mcp.js';
-import { isForegroundComputerCall, permitsForegroundTakeover } from '../src/computer/scope.js';
+import {
+  assistantAskedForegroundConsent,
+  isForegroundComputerCall,
+  permitsForegroundTakeover,
+} from '../src/computer/scope.js';
 import { HostToolSecurityGate } from '../src/mcp/security-gate.js';
 
 vi.mock('../src/computer/mcp.js', () => ({ openMcp: vi.fn() }));
@@ -222,13 +227,22 @@ describe('feat-1218: desktop 0.87.0 protocol, Windows support, and foreground se
   describe('DesktopBackend 0.87.0 extended actions, safety boundaries, and Windows UWP/Electron handling', () => {
     const call = vi.fn();
     const structured = vi.fn();
+    const callWithStructured = vi.fn();
     const close = vi.fn(async () => {});
 
     beforeEach(() => {
       vi.clearAllMocks();
-      vi.mocked(openMcp).mockResolvedValue({ call, callStructured: structured, close } as Awaited<
-        ReturnType<typeof openMcp>
-      >);
+      callWithStructured.mockImplementation(async (tool: string, args: Record<string, unknown>, sig: AbortSignal) => {
+        const res = await structured(tool, args, sig);
+        return { content: [{ type: 'text', text: JSON.stringify(res) }], structured: res };
+      });
+      vi.mocked(openMcp).mockResolvedValue({
+        tools: new Set(['hover', 'run_steps', 'list_apps', 'list_windows', 'get_window_state', 'click', 'type_text', 'set_value', 'press_key']),
+        call,
+        callStructured: structured,
+        callWithStructured,
+        close,
+      } as Awaited<ReturnType<typeof openMcp>>);
     });
 
     it('enforces safe keys and rejects combined strings and OS hotkeys', () => {
@@ -259,6 +273,13 @@ describe('feat-1218: desktop 0.87.0 protocol, Windows support, and foreground se
         checkWindowsDesktopRole({ app: 'Microsoft.WindowsCalculator_8wekyb3d8bbwe!App', name: 'Calculator' }),
       ).not.toThrow();
       expect(() => checkWindowsDesktopRole({ app: 'notepad.exe', name: 'Notepad' })).not.toThrow();
+
+      // macOS display-name launch_app must also block browsers, terminals, scripting apps, and IDEs.
+      for (const macBad of ['Safari', 'Terminal', 'iTerm', 'iTerm2', 'Xcode', 'Script Editor', 'Google Chrome', 'VS Code']) {
+        expect(() => checkMacDesktopNameRole(macBad)).toThrow();
+      }
+      expect(() => checkMacDesktopNameRole('Calculator')).not.toThrow();
+      expect(() => checkMacDesktopNameRole('TextEdit')).not.toThrow();
     });
 
     it('launches --legacy-mcp, supports Windows multi-process/UWP, hover, pixel click, incremental snapshot, and run_steps', async () => {
@@ -331,12 +352,17 @@ describe('feat-1218: desktop 0.87.0 protocol, Windows support, and foreground se
         if (tool === 'run_steps') {
           expect(args.foreground_fallback).toBe(false);
           expect((args.observe as Record<string, unknown>).tree_format).toBe('elements');
+          // Match real cua-driver 0.87.0 nested `{ observation: { ok: true, state: { ... } } }` shape.
           return {
-            ok: true,
+            executed: 2,
+            failed_step: null,
             observation: {
-              snapshot_id: 's00000003',
-              since_status: 'diff',
-              elements: [{ element_token: 's00000003:4', role: 'Button', label: 'Done' }],
+              ok: true,
+              state: {
+                snapshot_id: 's00000003',
+                since_status: 'diff',
+                elements: [{ element_token: 's00000003:4', role: 'Button', label: 'Done' }],
+              },
             },
           };
         }
@@ -419,9 +445,42 @@ describe('feat-1218: desktop 0.87.0 protocol, Windows support, and foreground se
         signal,
       );
       await batch.run(signal);
-      // Newly observed row 4 from run_steps is immediately valid under s00000003.
+      // Newly observed row 4 from run_steps nested observation.state is immediately valid under s00000003.
       const clickAfterBatch = await backend.prepare('click', { element_token: 's00000003:4' }, signal);
       expect(clickAfterBatch.evidence).toContain('Done');
+
+      // run_steps error must throw once without double-executing the batch!
+      const callsBeforeErr = callWithStructured.mock.calls.length;
+      callWithStructured.mockRejectedValueOnce(new Error('background_unavailable: occluded'));
+      const errBatch = await backend.prepare('run_steps', { steps: [{ action: 'click', x: 10, y: 20 }] }, signal);
+      await expect(errBatch.run(signal)).rejects.toThrow(/explicit confirmation.*foreground/i);
+      expect(callWithStructured.mock.calls.length).toBe(callsBeforeErr + 1);
+      expect(call).not.toHaveBeenCalledWith('run_steps', expect.anything(), expect.anything());
+
+      // Switching unrelated foreground application (pid 200 -> pid 199) must NOT unbind background operations.
+      let activePid = 199;
+      const prevImpl = structured.getMockImplementation()!;
+      structured.mockImplementation(async (tool: string, args: Record<string, unknown>, sig: AbortSignal) => {
+        if (tool === 'list_apps') {
+          return {
+            apps: [
+              { name: 'Notepad', bundle_id: 'C:\\Windows\\Notepad.exe', executable_path: 'C:\\Windows\\Notepad.exe', pid: 101, running: true, active: false },
+              { name: 'msedge.exe', bundle_id: null, launch_path: null, pid: 199, running: true, active: activePid === 199 },
+              { name: 'Google Chrome', executable_path: 'C:\\Chrome\\chrome.exe', pid: 200, running: true, active: activePid === 200 },
+            ],
+          };
+        }
+        return prevImpl(tool, args, sig);
+      });
+      const bgWhileUserSwitched = await backend.prepare('click', { x: 10, y: 20 }, signal);
+      activePid = 200; // User switches to another unrelated app before input executes
+      await expect(bgWhileUserSwitched.run(signal)).resolves.toBeDefined();
+
+      // macOS display-name launch_app rejects Safari / Terminal / Xcode / Script Editor.
+      const macBackend = new DesktopBackend(dir, { platform: 'darwin' });
+      for (const badMacApp of ['Safari', 'Terminal', 'iTerm', 'Xcode', 'Script Editor']) {
+        await expect(macBackend.prepare('launch_app', { app: badMacApp }, signal)).rejects.toThrow();
+      }
 
       // background_unavailable, UWP pixel unavailable, and UIPI errors produce clear self-explanatory guidance.
       call.mockRejectedValueOnce(new Error('background_unavailable: occluded'));
@@ -440,12 +499,31 @@ describe('feat-1218: desktop 0.87.0 protocol, Windows support, and foreground se
   });
 
   describe('Foreground takeover gate across zero-LLM-API, LLM Gate, and owner consent matching', () => {
-    it('recognizes explicit owner foreground consent and honors later refusals', () => {
+    it('recognizes explicit owner foreground consent, rejects questions/refusals, and supports short replies only after assistant asked', () => {
       expect(permitsForegroundTakeover('帮我整理一下记事本')).toBe(false);
       expect(permitsForegroundTakeover('可以，临时切到前台点一下')).toBe(true);
       expect(permitsForegroundTakeover('Yes, please bring the window to the front for this click.')).toBe(true);
       expect(permitsForegroundTakeover('可以切前台\n算了，不要切前台')).toBe(false);
       expect(permitsForegroundTakeover('allow foreground\nActually, do not bring it to front.')).toBe(false);
+
+      // Must NOT false-positive on refusals, pre-consent warnings, or questions mentioning foreground!
+      expect(
+        permitsForegroundTakeover('不要私自切换 foreground。如果宿主提示需要切前台，请立即停下来征求我的同意。'),
+      ).toBe(false);
+      expect(permitsForegroundTakeover('为什么需要切前台？')).toBe(false);
+      expect(permitsForegroundTakeover('Why did it ask for foreground delivery?')).toBe(false);
+      expect(permitsForegroundTakeover('I prefer background, not foreground')).toBe(false);
+
+      // Short natural confirmations ("可以" / "Yes, go ahead") require prior assistant foreground consent question.
+      expect(permitsForegroundTakeover('帮我点一下计算器\n可以')).toBe(false);
+      expect(permitsForegroundTakeover('帮我点一下计算器\n可以', { assistantAskedForeground: true })).toBe(true);
+      expect(permitsForegroundTakeover('Click calculator\nYes, go ahead', { assistantAskedForeground: true })).toBe(true);
+      expect(permitsForegroundTakeover('不要切前台\n可以', { assistantAskedForeground: true })).toBe(true);
+      expect(permitsForegroundTakeover('可以\n不要切前台', { assistantAskedForeground: true })).toBe(false);
+
+      expect(assistantAskedForegroundConsent('后台点击被拒绝，是否同意我临时切到前台完成这一步？')).toBe(true);
+      expect(assistantAskedForegroundConsent('Background click failed. May I briefly bring the window to the front?')).toBe(true);
+      expect(assistantAskedForegroundConsent('已在后台完成记事本输入，未切换前台。')).toBe(false);
     });
 
     it('detects foreground calls at top level and inside run_steps', () => {

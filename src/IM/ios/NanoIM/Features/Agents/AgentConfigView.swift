@@ -1055,7 +1055,12 @@ struct AgentConfigView: View {
         let computerUseNeedsPerm: Bool = {
             guard resolved["computer_use"] == true, nodeOnline,
                   let perms = effectivePerms else { return false }
-            return perms.needsAttention
+            return perms.needsPermissionBadge
+        }()
+        let computerUseNeedsRecovery: Bool = {
+            guard resolved["computer_use"] == true, nodeOnline,
+                  let perms = effectivePerms else { return false }
+            return perms.needsRecoveryBadge
         }()
         return VStack(alignment: .leading, spacing: 10) {
             AgentFeatureRows(
@@ -1066,6 +1071,7 @@ struct AgentConfigView: View {
                 workMode: draft.work_mode,
                 disabled: configurationDisabled,
                 needsPermissionKeys: computerUseNeedsPerm ? ["computer_use"] : [],
+                needsRecoveryKeys: computerUseNeedsRecovery ? ["computer_use"] : [],
                 itemStates: derivedFeatureStatuses,
                 onRetryItem: { key in
                     let targetKey = "feature:" + key
@@ -1991,6 +1997,7 @@ private struct AgentFeatureRows: View {
     let workMode: String
     let disabled: Bool
     var needsPermissionKeys: Set<String> = []
+    var needsRecoveryKeys: Set<String> = []
     var itemStates: [String: LocalCapabilityOperation] = [:]
     var onRetryItem: ((String) -> Void)? = nil
     var onDismissError: ((String) -> Void)? = nil
@@ -2008,6 +2015,7 @@ private struct AgentFeatureRows: View {
                     let itemStatus = itemStates[feature.key]
                     let isItemWaiting = itemStatus?.phase == .waitingIdle || itemStatus?.phase == .verifying
                     let needsPerm = isOn && itemStatus == nil && needsPermissionKeys.contains(feature.key)
+                    let needsRecovery = isOn && itemStatus == nil && !needsPerm && needsRecoveryKeys.contains(feature.key)
                     VStack(alignment: .leading, spacing: 4) {
                         CrewdenToggleRow(
                             title: agentFeatureName(feature.key),
@@ -2055,6 +2063,12 @@ private struct AgentFeatureRows: View {
                             .padding(.bottom, 8)
                         } else if needsPerm {
                             Text(L("需本机授权", "Permission needed"))
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(Color.orange)
+                                .padding(.horizontal, 14)
+                                .padding(.bottom, 8)
+                        } else if needsRecovery {
+                            Text(L("待恢复", "Needs recovery"))
                                 .font(.caption.weight(.medium))
                                 .foregroundStyle(Color.orange)
                                 .padding(.horizontal, 14)

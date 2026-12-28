@@ -51,6 +51,16 @@ export function desktopPermissionsNeedAttention(
   return state === "needs_permissions" || state === "start_failed" || state === "not_installed";
 }
 
+/** Return the distinct feature-card badge kind so Windows startup failures never display macOS permission wording. */
+export function desktopPermissionsBadgeKind(
+  perms: DesktopPermissions | null | undefined,
+): "needs_permissions" | "needs_recovery" | null {
+  const state = resolveDesktopPermissionState(perms);
+  if (state === "needs_permissions") return "needs_permissions";
+  if (state === "start_failed" || state === "not_installed") return "needs_recovery";
+  return null;
+}
+
 interface AgentDesktopPermissionsCardProps {
   agentName: string;
   nodeId: string | null | undefined;
