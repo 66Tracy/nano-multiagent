@@ -317,23 +317,35 @@ function sameEnvironment(
   return aKeys.every(key => Object.prototype.hasOwnProperty.call(b, key) && a[key] === b[key]);
 }
 
+const DEFAULT_RUNTIME_SETTINGS_BRIDGE_TIMEOUT_MS = 20_000;
+
 export type BridgeRuntimeUpdateOutcome =
-  | { ok: true; worker_runtimes: WorkerRuntimeCatalogItem[]; tool_approval_model: string | null; guardrail?: import('@nano/product-contracts').GuardrailStatus | null }
-  | { ok: false; status: number; code: string; message: string };
+  | { kind: 'ok'; worker_runtimes: WorkerRuntimeCatalogItem[]; tool_approval_model: string | null; guardrail?: import('@nano/product-contracts').GuardrailStatus | null }
+  | { kind: 'error'; status: number; code: string; message: string }
+  | { kind: 'timeout' }
+  | { kind: 'unreachable' };
 
 /** Request an online hot update of `worker_runtimes` / `tool_approval_model` over `LocalNodeBridge` IPC. */
 export async function requestBridgeUpdateRuntimeSettings(
   configPath: string,
   ownerId: string,
   patch: { worker_runtimes?: WorkerRuntime[]; tool_approval_model?: string | null },
-  timeoutMs = 10_000,
-): Promise<BridgeRuntimeUpdateOutcome | null> {
+  timeoutMs = DEFAULT_RUNTIME_SETTINGS_BRIDGE_TIMEOUT_MS,
+): Promise<BridgeRuntimeUpdateOutcome> {
   const endpoint = localNodeBridgeEndpoint(configPath);
-  return new Promise<BridgeRuntimeUpdateOutcome | null>(resolvePromise => {
+  return new Promise<BridgeRuntimeUpdateOutcome>(resolvePromise => {
+    let settled = false;
+    const finish = (value: BridgeRuntimeUpdateOutcome) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolvePromise(value);
+    };
     const socket = net.connect(endpoint);
+    socket.setEncoding('utf8');
     const timer = setTimeout(() => {
+      finish({ kind: 'timeout' });
       socket.destroy();
-      resolvePromise(null);
     }, timeoutMs);
     let buf = '';
     socket.once('connect', () => {
@@ -346,19 +358,18 @@ export async function requestBridgeUpdateRuntimeSettings(
         }) + '\n',
       );
     });
-    socket.on('data', chunk => {
-      buf += chunk.toString('utf8');
+    socket.on('data', (chunk: string) => {
+      buf += chunk;
       const nl = buf.indexOf('\n');
       if (nl !== -1) {
-        clearTimeout(timer);
         try {
           const frame: unknown = JSON.parse(buf.slice(0, nl));
           const success = localBridgeReplies.updateRuntimeSettings.safeParse(frame);
           const failure = localBridgeReplies.failure.safeParse(frame);
           if (success.success && success.data.id === 'update-runtime-settings') {
-            resolvePromise({ok:true, ...success.data.result});
+            finish({ kind: 'ok', ...success.data.result });
           } else if (failure.success && failure.data.id === 'update-runtime-settings') {
-            const {code, message} = failure.data;
+            const { code, message } = failure.data;
             const status =
               code === 'foreign_owner'
                 ? 403
@@ -369,25 +380,23 @@ export async function requestBridgeUpdateRuntimeSettings(
                       code === 'invalid_node_runtime_settings'
                     ? 422
                     : 500;
-            resolvePromise({
-              ok: false,
+            finish({
+              kind: 'error',
               status,
               code,
               message,
             });
           } else {
-            resolvePromise(null);
+            finish({ kind: 'unreachable' });
           }
         } catch {
-          resolvePromise(null);
+          finish({ kind: 'unreachable' });
         }
         socket.end();
       }
     });
-    socket.on('error', () => {
-      clearTimeout(timer);
-      resolvePromise(null);
-    });
+    socket.on('error', () => finish({ kind: 'unreachable' }));
+    socket.once('close', () => finish({ kind: 'unreachable' }));
   });
 }
 
@@ -738,7 +747,8 @@ async function requestBridgeDeleteAcpWorker(
   });
 }
 
-function catalogToDesktopProbeItems(catalog: readonly WorkerRuntimeCatalogItem[]): DesktopWorkerProbeItem[] {
+/** Project worker catalog entries into Desktop local-node probe rows. */
+export function catalogToDesktopProbeItems(catalog: readonly WorkerRuntimeCatalogItem[]): DesktopWorkerProbeItem[] {
   return catalog.map(item => ({
     runtime: item.runtime,
     ...(item.display_name ? { display_name: item.display_name } : {}),
@@ -1541,6 +1551,7 @@ export async function updateLocalNodeConfig(input: {
   ownerId: string;
   update: DesktopLocalConfigInput;
   configPath?: string;
+  bridgeTimeoutMs?: number;
 }): Promise<{ ok: true; restarted: boolean; running: boolean }> {
   const configPath = connectionConfigPathForOrigin(input.origin, input.configPath);
   if (!existsSync(configPath)) {
@@ -1619,17 +1630,29 @@ export async function updateLocalNodeConfig(input: {
 
   // Hot-apply worker_runtimes and/or tool_approval_model without restarting the running daemon when proxy/env did not change.
   if (wasRunning && !envChanged) {
-    const bridged = await requestBridgeUpdateRuntimeSettings(config.path, input.ownerId, {
-      worker_runtimes: normalizedWorkerRuntimes,
-      tool_approval_model: nextLlm.tool_approval_model ?? null,
-    });
-    if (bridged) {
-      if (!bridged.ok) {
-        throw new LocalAdminHttpError(bridged.status, bridged.code, bridged.message);
-      }
+    const bridged = await requestBridgeUpdateRuntimeSettings(
+      config.path,
+      input.ownerId,
+      {
+        worker_runtimes: normalizedWorkerRuntimes,
+        tool_approval_model: nextLlm.tool_approval_model ?? null,
+      },
+      input.bridgeTimeoutMs,
+    );
+    if (bridged.kind === 'ok') {
       return { ok: true, restarted: false, running: true };
     }
-    // Bridge socket unreachable/timed out: fall through to local file persist + restart gate below.
+    if (bridged.kind === 'error') {
+      throw new LocalAdminHttpError(bridged.status, bridged.code, bridged.message);
+    }
+    if (bridged.kind === 'timeout') {
+      throw new LocalAdminHttpError(
+        504,
+        'runtime_settings_bridge_timeout',
+        '本机节点热更新设置超时，未重启本机服务，请稍候刷新状态或重试',
+      );
+    }
+    // Bridge socket unreachable: fall through to local file persist + restart gate below.
   }
 
   if (wasRunning && !input.update.confirm_restart) {

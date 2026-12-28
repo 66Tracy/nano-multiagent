@@ -348,6 +348,17 @@ export function useGlobalMessageToast(_input?: { maxConversations?: number }) {
       onEvent: (event) => {
         const payload = event.payload as Record<string, unknown>;
 
+        if (event.eventType === "conversation.hidden") {
+          const cid = normalizeText(payload.conversation_id);
+          if (!cid) return;
+          clearLocalUnreadFeedback(cid);
+          setToast(current => (current?.conversationId === cid ? null : current));
+          return;
+        }
+        if (event.eventType === "conversation.unhidden") {
+          scheduleChatList(queryClient, true);
+          return;
+        }
         if (event.eventType === "conversation.updated") {
           const cid = normalizeText(payload.conversation_id);
           const nextTitle = normalizeText(payload.title);
@@ -452,7 +463,9 @@ export function useGlobalMessageToast(_input?: { maxConversations?: number }) {
                 .getQueryData<Conversation[]>(["chat", "conversations"])
                 ?.find((c) => c.id === conversationId);
               if (!cachedConv) {
-                void queryClient.invalidateQueries({ queryKey: ["chat", "conversations"] }).catch(() => undefined);
+                if (payload.delivery_status !== "running") {
+                  void queryClient.invalidateQueries({ queryKey: ["chat", "conversations"] }).catch(() => undefined);
+                }
               } else if (cachedConv.is_observer) {
                 const silentCandidate = buildNotificationCandidate(event);
                 if (silentCandidate) {

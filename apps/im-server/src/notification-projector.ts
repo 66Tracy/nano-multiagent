@@ -128,6 +128,7 @@ interface PrefetchedMessageRow {
 interface BatchSnapshot {
   conversations: Map<string, Row>;
   participants: Map<string, { is_muted: boolean; unread_count: number; dissolved: boolean }>;
+  hiddenPairs: Set<string>;
   membersByConv: Map<string, Row[]>;
   externalOwnerByConv: Map<string, string | undefined>;
   messages: Map<string, PrefetchedMessageRow>;
@@ -185,6 +186,7 @@ function prefetchBatchSnapshot(
   const snapshot: BatchSnapshot = {
     conversations: new Map(),
     participants: new Map(),
+    hiddenPairs: new Set(),
     membersByConv: new Map(),
     externalOwnerByConv: new Map(),
     messages: new Map(),
@@ -271,6 +273,16 @@ function prefetchBatchSnapshot(
         unread_count: Number(p.unread_count ?? 0),
         dissolved: p.dissolved_at != null,
       });
+    }
+    for (const h of all(
+      db,
+      `SELECT conversation_id, user_id FROM conversation_user_hidden
+       WHERE conversation_id IN (SELECT value FROM json_each(?))
+         AND user_id IN (SELECT value FROM json_each(?))`,
+      convJson,
+      userJson,
+    )) {
+      snapshot.hiddenPairs.add(`${h.conversation_id}\0${h.user_id}`);
     }
     // A receipt only reconciles the viewer's badge, even when replayed.
     if (frames.every(f => f.event_type === 'message.receipts_changed')) return snapshot;
@@ -374,14 +386,15 @@ function projectSingleHint(
   const storedMsg = mid ? snapshot.messages.get(mid) : undefined;
   const conv = cid ? snapshot.conversations.get(cid) : undefined;
   const participant = cid ? snapshot.participants.get(`${cid}\0${viewerId}`) : undefined;
+  const isHidden = Boolean(cid && snapshot.hiddenPairs.has(`${cid}\0${viewerId}`));
   const isMuted = participant?.is_muted ?? false;
   const conversationUnread = participant?.unread_count ?? 0;
   if (eventType === 'message.receipts_changed') {
     return {
       eligible: false, dedupe_key: `receipt:${frame.event_id}`, ...replayedField,
       conversation_id: cid, is_muted: isMuted,
-      // Frozen historical membership does not contribute to the joined list.
-      conversation_unread: participant?.dissolved ? 0 : conversationUnread,
+      // Frozen historical membership and hidden conversations do not contribute to the joined list.
+      ...(isHidden ? {} : { conversation_unread: participant?.dissolved ? 0 : conversationUnread }),
       mentions_viewer: false, target_route: buildConversationRoute(cid),
     };
   }
@@ -471,12 +484,20 @@ function projectSingleHint(
     ...(cid ? { conversation_id: cid } : {}),
     ...(convType ? { conversation_type: convType } : {}),
     ...(convTitle ? { conversation_title: convTitle } : {}),
-    conversation_unread: conversationUnread,
+    ...(isHidden ? {} : { conversation_unread: conversationUnread }),
     ...(tracksThread ? { thread_root_message_id: threadRoot } : {}),
     ...(tracksThread && threadTitle ? { thread_title: threadTitle } : {}),
     ...(senderName ? { sender_name: senderName } : {}),
     target_route: targetRoute,
   };
+
+  if (isHidden) {
+    const dedupeKey =
+      eventType === 'permission.request'
+        ? `perm:${(typeof data.request_id === 'string' && data.request_id) || mid}`
+        : `message:${mid || String(frame.event_id ?? '')}`;
+    return { eligible: false, dedupe_key: dedupeKey, ...baseFields };
+  }
 
   if (eventType === 'permission.request') {
     const nested = (data.permission_request ?? undefined) as Record<string, unknown> | undefined;

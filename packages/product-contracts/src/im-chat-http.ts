@@ -52,7 +52,7 @@ const conversation = z.object({
   main_unread_count:z.int().nonnegative().optional(),unread_thread_count:z.int().nonnegative().optional(),
   last_message_preview:string.nullable(),last_message_at:string.nullable(),last_message_sender_name:text,
   last_message_card:z.object({title:string.nullable()}).nullish(),last_message_sticker:messageStickerSchema.nullish(),last_message_system_notice:notice.nullish(),
-  visibility:visibility.optional(),is_member:bool.optional(),is_observer:bool.optional(),can_write:bool.optional(),
+  visibility:visibility.optional(),is_member:bool.optional(),is_observer:bool.optional(),is_hidden:bool.optional(),can_write:bool.optional(),
   can_join:bool.optional(),can_change_visibility:bool.optional(),write_blocked_reason:text,dissolved_at:text,
   execution_cleanup_revision:number.optional(),run_state:z.enum(['idle','running']).optional(),
   source_agent_id:text,source_node_id:text,external_source:text,external_chat_id:text,
@@ -60,6 +60,7 @@ const conversation = z.object({
 
 const reconciledHistory = z.object({
   access: z.enum(['member','visitor','observer']), dissolved_at: string.nullable(), execution_cleanup_revision: z.int(),
+  is_hidden: bool.optional(),
   items: z.array(z.object({id: string, message: readHistoryText.nullable()})),
 });
 
@@ -363,6 +364,7 @@ export const chatHttp = {
   }),none),
   updateConversation:endpoint(details,'PATCH',conversation,z.object({visibility:visibility.optional(),title:string.optional(),is_pinned:bool.optional(),is_muted:bool.optional()}),none),
   deleteConversation:endpoint(details,'DELETE',none,none,none),
+  hideConversation:{...endpoint('/im/v1/conversations/:conversation_id/hide','POST',none,empty,none), emptySuccess:true},
   joinConversation:endpoint('/im/v1/conversations/:conversation_id/join','POST',conversation,empty,none),
   addParticipants:endpoint('/im/v1/conversations/:conversation_id/participants','POST',conversation,z.object({participants:z.array(actor),confirm_project_context_share:bool.optional()}),none),
   removeParticipant:endpoint('/im/v1/conversations/:conversation_id/participants/:user_id','DELETE',none,none,none),

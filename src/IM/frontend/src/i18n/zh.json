@@ -1623,7 +1623,11 @@
       "renameTitle": "重命名会话",
       "name": "会话名称",
       "saveFailed": "保存失败，请重试。",
-      "saving": "保存中…"
+      "saving": "保存中…",
+      "removeFromList": "移出列表",
+      "offlineBadge": "离线",
+      "removedToast": "已移出列表",
+      "removeFailed": "移出失败，请稍后重试"
     },
     "list": {
       "header": "消息",

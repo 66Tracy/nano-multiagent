@@ -124,9 +124,13 @@ def test_inno_setup_manifest_defines_default_checked_desktop_shortcut_and_close_
     ]
     assert len(task_lines) == 1
     assert "unchecked" not in task_lines[0].lower()
-    assert 'Name: "{userdesktop}\\Crewden Desktop"' in iss_text
+    assert "AppName=Crewden\n" in iss_text
+    assert 'Name: "{userdesktop}\\Crewden"' in iss_text
     assert "Tasks: desktopicon" in iss_text
-    assert 'Name: "{userprograms}\\Crewden Desktop"' in iss_text
+    assert 'Name: "{userprograms}\\Crewden"' in iss_text
+    assert 'Type: files; Name: "{userprograms}\\Crewden Desktop.lnk"' in iss_text
+    assert 'Type: files; Name: "{userdesktop}\\Crewden Desktop.lnk"' in iss_text
+    assert 'ValueData: "URL:Crewden"' in iss_text
     assert not any(
         "postinstall" in line.lower()
         for line in iss_text.splitlines()

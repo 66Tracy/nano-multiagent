@@ -184,7 +184,7 @@ export class DesktopHistorySession {
       return "retry" as const;
     }
     if (!result || this.state?.generation !== before.generation) return;
-    if (result.dissolved_at || (previous && (previous.revision !== result.execution_cleanup_revision ||
+    if (result.is_hidden || result.dissolved_at || (previous && (previous.revision !== result.execution_cleanup_revision ||
         (previous.role === "member" && result.access !== "member")))) {
       await this.invalidate({action:"forget",conversation_id:id});
       return;
@@ -201,7 +201,7 @@ export class DesktopHistorySession {
     const mark = this.changes;
     const result = await this.verify(id,item.message_ids);
     if (!result || !this.current() || this.changes !== mark || this.state?.generation !== directory.generation) return;
-    if (result.dissolved_at || item.revision !== result.execution_cleanup_revision || (item.role === "member" && result.access !== "member")) {
+    if (result.is_hidden || result.dissolved_at || item.revision !== result.execution_cleanup_revision || (item.role === "member" && result.access !== "member")) {
       await this.invalidate({action:"forget",conversation_id:id});
       return;
     }
@@ -233,7 +233,11 @@ export class DesktopHistorySession {
     if (typeof id !== "string") return;
     if (event.eventType === "message.discarded" && typeof event.payload.message_id === "string") {
       await this.invalidate({action:"forget",conversation_id:id,message_id:event.payload.message_id});
-    } else if (event.eventType === "conversation.deleted" || event.eventType === "conversation.execution_cleanup") {
+    } else if (
+      event.eventType === "conversation.hidden" ||
+      event.eventType === "conversation.deleted" ||
+      event.eventType === "conversation.execution_cleanup"
+    ) {
       await this.invalidate({action:"forget",conversation_id:id});
     } else if (event.eventType === "conversation.membership_changed") {
       await this.invalidate({action:"suspend",conversation_id:id});

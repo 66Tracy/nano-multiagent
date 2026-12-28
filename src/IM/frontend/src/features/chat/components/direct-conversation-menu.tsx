@@ -11,10 +11,24 @@ type Props = {
   configLabel?: string;
   isPinned?: boolean;
   isMuted?: boolean;
+  allowPin?: boolean;
   onPreferenceChange?(patch: { is_pinned?: boolean; is_muted?: boolean }): Promise<unknown>;
+  onHide?(): void;
+  hideDisabled?: boolean;
 };
 
-export function DirectConversationMenu({ title, onRename, onOpenConfig, configLabel, isPinned, isMuted, onPreferenceChange }: Props) {
+export function DirectConversationMenu({
+  title,
+  onRename,
+  onOpenConfig,
+  configLabel,
+  isPinned,
+  isMuted,
+  allowPin = true,
+  onPreferenceChange,
+  onHide,
+  hideDisabled = false,
+}: Props) {
   const { t } = useTranslation();
   const { open, setOpen, root, trigger, menuProps } = useConversationMenu();
   const [renaming, setRenaming] = useState(false);
@@ -44,13 +58,34 @@ export function DirectConversationMenu({ title, onRename, onOpenConfig, configLa
         setDraft(title); setError(null); setOpen(false); setRenaming(true);
       }}>{t("chat.conversationMenu.rename")}</button>}
       {onPreferenceChange && <>
-        <button role="menuitemcheckbox" aria-checked={!!isPinned} onClick={() => void onPreferenceChange({is_pinned:!isPinned}).catch(() => setError(t("chat.contacts.failed")))}>{t("chat.preferences.pin")} {isPinned ? "✓" : ""}</button>
+        {allowPin && <button role="menuitemcheckbox" aria-checked={!!isPinned} onClick={() => void onPreferenceChange({is_pinned:!isPinned}).catch(() => setError(t("chat.contacts.failed")))}>{t("chat.preferences.pin")} {isPinned ? "✓" : ""}</button>}
         <button role="menuitemcheckbox" aria-checked={!!isMuted} onClick={() => void onPreferenceChange({is_muted:!isMuted}).catch(() => setError(t("chat.contacts.failed")))}>{t("chat.preferences.mute")} {isMuted ? "✓" : ""}</button>
         {error && <p role="alert">{error}</p>}
       </>}
       {onOpenConfig && <button type="button" role="menuitem" onClick={() => {
         setOpen(false); onOpenConfig();
       }}>{configLabel ?? t("chat.conversationMenu.agentConfig")}</button>}
+      {onHide && (
+        <>
+          {(onRename || onPreferenceChange || onOpenConfig) && (
+            <div className="chat-conversation-menu-divider" role="separator" />
+          )}
+          <button
+            type="button"
+            role="menuitem"
+            disabled={hideDisabled}
+            className="chat-conversation-menu-item--danger"
+            onClick={() => {
+              if (hideDisabled) return;
+              setOpen(false);
+              onHide();
+            }}
+          >
+            <span>{t("chat.conversationMenu.removeFromList")}</span>
+            {hideDisabled && <span className="chat-menu-item-badge">{t("chat.conversationMenu.offlineBadge")}</span>}
+          </button>
+        </>
+      )}
     </div>
   ) : null;
 

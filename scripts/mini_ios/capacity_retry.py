@@ -16,7 +16,7 @@ RUNS = f"actions/workflows/{CI}/runs"
 # the only downstream job is Mac CI coverage (permissions: {}). Never retry
 # node-release.yml, whose downstream jobs can sign or publish.
 WORKFLOWS = {
-    "ci.yml": "4c7dc5b62e8feb00787e7a24385f63f93e75d55f",
+    "ci.yml": "230d4433b9ff17041e6b9ce1ff4d6a6acb1fb879",
     "desktop-candidate.yml": "dc8d8e435b973760e6de4b8bd7aaf1292f8a0c86",
 }
 DAILY = "Desktop wire contracts (macos-15)"

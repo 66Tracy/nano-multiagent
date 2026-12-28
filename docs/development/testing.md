@@ -160,7 +160,7 @@ TDD 过程里产生两种东西，去向不同：
 - 启用 v3 的可信 PR 由原来的 Ubuntu 检查汇总结果。Mini 空闲时直接执行。忙碌时，Mini 为 iOS 测试、Archive 或 Desktop 26 单独派发 [云端候补](../../.github/workflows/mini-standby.yml)，本地也保留候补。macOS 15、发行包构建和其他平台照常运行。首次执行因明确的资源或环境原因退出，可重新选路一次。不能接管旧工作流里已经排队的普通托管作业。
 - 控制器按父运行、attempt、合并 SHA、任务和测试选项绑定候补。收到 standby 后等 offer，只有父检查进入 Resolve Mac standby 步骤后才能分配执行权。若云端已经拿到机器，控制器只授权匹配的云端运行，父检查核实该运行和具体测试步骤成功后交付 remote。否则 Mini 有可用槽位就领取，同时撤回尚未获授权的候补。撤回失败也不允许候补开始测试。只有实际执行通过才能过门禁，真实失败和授权后失联都阻断。
 - 无人响应约 50 秒转普通托管。候补期间每 90 秒刷新一次，超过 210 秒无更新、派发失败、候补 30 分钟仍未获机时，授权前转普通托管。只有收到有效授权的云端作业能检出 PR。排障时查看 Mini dispatch 回执和 PR 检查摘要中的云端运行链接。旧版 busy 仍按原候补时限执行。
-- 升级顺序为先在 develop 注册独立候补工作流，再更新 PR 工作流和 Mini 的 controller.py 及 capacity_retry.py。切换时先排空已有任务。控制器依赖可返回运行 URL 的 gh 和当前维护者已有的 Actions 调度权限，构建账户不持有凭据。
+- 升级顺序为先在 develop 注册独立候补工作流，再更新 PR 工作流和 Mini 的 failure_logs.py、controller.py 及 capacity_retry.py。切换时先排空已有任务。控制器依赖可返回运行 URL 的 gh 和当前维护者已有的 Actions 调度权限，构建账户不持有凭据。
 
 托管作业因环境问题失败时，`gh run rerun --failed` 可能复用成功的 Mini 作业。先保存原 attempt 和失败证据，确认运行已结束、PR head 和合并 SHA 仍适用，且确需重新选路。用下列命令查看当前 run 的 Mini 作业，核实编号、SHA 和 `databaseId` 后选择它，[重跑该作业及其下游](https://docs.github.com/en/rest/actions/workflow-runs#re-run-a-job-from-a-workflow-run)。
 
@@ -176,6 +176,12 @@ Mini 在本次干净源码上按内容恢复未变输入的时间戳，只有通
 Mini 从受信版本手动安装 `scripts/mini_ios/` 到主账号控制的 `/Users/Shared/nano-ios-live`，独立 nanoci 只可写 out/，使用同目录 node/bin 的 Node 24 与 pnpm 11.7.0。主账号把 io.nano.ios-dispatch.plist 放进 ~/Library/LaunchAgents 并用 launchctl bootstrap 加载到自己的 GUI 域。以主账号运行一次 `/bin/bash /Users/Shared/nano-ios-live/install.sh` 安装系统服务，由 launchd 以 nanoci 启动 worker。两者 KeepAlive，过载或进程退出无需再次 sudo。系统重启仍需解锁并登录主账号。生产凭据不得放入构建账号。普通账号和 sandbox-exec 无法提供虚拟机隔离，勿扩大接单范围。仅保留最近一次 out/last.log，禁止上传含敏感数据的日志。
 
 首次空闲时由 nanoci 创建并关闭空白 iOS 26.4 模拟器。仅此初始化允许连续高 CPU 最长约 40 秒，失败后停止接单以避免循环加载。每个任务克隆设备，完成后删除副本。克隆启动后静置 15 秒。CI 仅读取机器资源和自身的任务状态，不探测 IM、Bridge 或 Gateway，不读取业务数据库。构建进程在执行器 nice 12 基础上再加 3，CPU 繁忙本身不会中断已启动的 CI 任务。空闲时连续按 10 秒窗口测整机 CPU，平均空闲率至少 10% 才接单，采样异常拒接。NanoCI 外盘上的 iOS 测试和 Desktop 执行器要求系统盘可用空间大于 28 GiB，Archive 和内部存储执行器仍要求大于 32 GiB，运行时保留 25 GiB，内存压力异常即停止。查看 out/guard 确认最近一次保护或模板准备事件。
+
+### 定位 CI 重跑和 Mini 失败
+
+每天的 develop 全量运行在 Change unit is archived 摘要中列出[最近 50 次 PR 运行的重跑情况](../../scripts/ci_flakes.py)。分母只取结论为成功或失败的运行。相同 run、提交和作业名称在不同 attempt 中先失败后成功，计为一次恢复线索，按运行去重。单独统计没分到机器且零步骤取消的运行，两组可重叠。汇总门禁不当作测试。需要复核日志，不能直接把重跑通过当成原失败无效，也不能据此自动重跑。可在仓库根目录执行 `GITHUB_REPOSITORY=Mrchen116/nano-multiagent python3 scripts/ci_flakes.py` 复查。
+
+Mini 收到失败回执后，在调度器本机的 `/Users/Shared/nano-ios-live/failures/` 保存最近 50 份失败日志，每份保留最后 2 MiB。文件名包含 run、attempt、job、执行槽和合并 SHA。仅保存当前任务匹配的输出，未打开日志时标明原因。目录仅限调度账户读取，内容可能包含敏感信息，不自动上传。安装时先把 `failure_logs.py` 放在调度器旁，再升级各 worker 和 controller。诊断保存失败不改变原作业结论。
 
 ### Mac CI 分流与机器资源保护
 
