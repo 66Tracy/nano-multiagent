@@ -224,9 +224,25 @@ export function validateSafeDesktopKey(
   throw new Error(`Unsupported or restricted key "${rawKey}". Use describe for permitted desktop keys.`);
 }
 
+function extractShellAppsFolderAumid(pathValue: string | null | undefined): string | null {
+  if (!pathValue) return null;
+  const trimmed = pathValue.trim();
+  const match = /^shell:appsfolder\\([^\\\r\n]+![^\\\r\n]+)$/i.exec(trimmed);
+  return match ? match[1]! : null;
+}
+
+function normalizeComparableTitle(title: string, platform: NodeJS.Platform): string {
+  // Windows editors (e.g. Notepad) prepend `*` when an untitled or open file becomes dirty after the first edit.
+  return platform === 'win32' ? title.replace(/^\*\s*/, '') : title;
+}
+
 function normalizeWindowsAppId(entry: RawApp): { app: string; kind: 'aumid' | 'exe' | 'name' } | null {
   if (entry.aumid?.trim()) {
     return { app: entry.aumid.trim(), kind: 'aumid' };
+  }
+  const folderAumid = extractShellAppsFolderAumid(entry.launch_path);
+  if (folderAumid) {
+    return { app: folderAumid, kind: 'aumid' };
   }
   if (entry.bundle_id?.trim() && entry.bundle_id.includes('!')) {
     return { app: entry.bundle_id.trim(), kind: 'aumid' };
@@ -520,6 +536,10 @@ export class DesktopBackend implements ComputerBackend {
   private stopped = false;
   private bound?: BoundWindow;
   private navigation?: { window: BoundWindow; key: string; until: number };
+  private readonly launchedWinHints = new Map<
+    string,
+    { app: string; pid?: number; windowIds: Set<number>; titles: Set<string> }
+  >();
   private readonly platformOverride?: NodeJS.Platform;
 
   constructor(private readonly cwd?: string, options?: DesktopBackendOptions) {
@@ -639,7 +659,113 @@ export class DesktopBackend implements ComputerBackend {
         });
       }
     }
+    if (this.platform === 'win32') {
+      const frameHost = states.find(
+        (entry) =>
+          entry.running !== false &&
+          entry.pid > 0 &&
+          (windowsExeOrNameMatches(entry.executable_path ?? entry.launch_path, 'applicationframehost.exe') ||
+            windowsExeOrNameMatches(entry.name, 'applicationframehost.exe')),
+      );
+      if (frameHost) {
+        const allWindows = windowsResponseSchema.parse(
+          await client.callStructured('list_windows', {}, signal),
+        ).windows;
+        const uwpEntries = states.filter((entry) => entry.kind === 'uwp');
+        const seenLower = new Set(normalized.map((item) => item.app.toLowerCase()));
+        for (const row of allWindows) {
+          if (row.layer !== undefined && row.layer !== null && row.layer !== 0) continue;
+          const hostApp = row.app ?? row.app_name ?? row.bundle_id;
+          const hostPath = row.executable_path ?? row.launch_path;
+          const isHost =
+            row.pid === frameHost.pid ||
+            windowsExeOrNameMatches(hostPath, 'applicationframehost.exe') ||
+            windowsExeOrNameMatches(hostApp, 'applicationframehost.exe');
+          if (!isHost) continue;
+          const rowTitle = (row.title ?? '').trim().toLowerCase();
+          if (!rowTitle) continue;
+          const matchedUwp = uwpEntries.find((entry) => {
+            const entryName = entry.name?.trim().toLowerCase();
+            return Boolean(
+              entryName && (entryName === rowTitle || entryName.includes(rowTitle) || rowTitle.includes(entryName)),
+            );
+          });
+          let uwpAppId: string | undefined;
+          let uwpName: string | undefined;
+          if (matchedUwp) {
+            const norm = normalizeWindowsAppId(matchedUwp);
+            if (norm?.kind === 'aumid') {
+              uwpAppId = norm.app;
+            } else if (matchedUwp.bundle_id?.trim()) {
+              uwpAppId = matchedUwp.bundle_id.includes('!')
+                ? matchedUwp.bundle_id.trim()
+                : `${matchedUwp.bundle_id.trim()}!App`;
+            }
+            uwpName = matchedUwp.name?.trim() || row.title?.trim() || uwpAppId;
+          } else {
+            for (const hint of this.launchedWinHints.values()) {
+              if (hint.windowIds.has(row.window_id) || hint.titles.has(rowTitle)) {
+                uwpAppId = hint.app;
+                uwpName = row.title?.trim() || hint.app;
+                break;
+              }
+            }
+          }
+          if (!uwpAppId || seenLower.has(uwpAppId.toLowerCase())) continue;
+          try {
+            checkWindowsDesktopRole({
+              app: uwpAppId,
+              name: uwpName,
+              launchPath: matchedUwp?.launch_path ?? undefined,
+              aumid: uwpAppId.includes('!') ? uwpAppId : undefined,
+            });
+          } catch {
+            continue;
+          }
+          seenLower.add(uwpAppId.toLowerCase());
+          normalized.push({
+            app: uwpAppId,
+            name: uwpName ?? uwpAppId,
+            pid: row.pid,
+            running: true,
+            active: frameHost.active === true,
+            platform_id_kind: uwpAppId.includes('!') ? 'aumid' : 'name',
+          });
+        }
+      }
+    }
     return normalized;
+  }
+
+  private recordLaunchedWindowsHint(app: string, structured: Record<string, unknown> | undefined) {
+    if (!structured) return;
+    const keys = new Set<string>([app.trim().toLowerCase()]);
+    const bundleId = typeof structured.bundle_id === 'string' ? structured.bundle_id.trim() : '';
+    if (bundleId) keys.add(bundleId.toLowerCase());
+    const pid = typeof structured.pid === 'number' && Number.isInteger(structured.pid) && structured.pid > 0
+      ? structured.pid
+      : undefined;
+    const rawWindows = Array.isArray(structured.windows) ? structured.windows : [];
+    for (const key of keys) {
+      const existing = this.launchedWinHints.get(key) ?? {
+        app: bundleId || app.trim(),
+        pid,
+        windowIds: new Set<number>(),
+        titles: new Set<string>(),
+      };
+      if (pid) existing.pid = pid;
+      for (const item of rawWindows) {
+        if (!item || typeof item !== 'object') continue;
+        const rec = item as Record<string, unknown>;
+        if (typeof rec.window_id === 'number' && Number.isInteger(rec.window_id) && rec.window_id > 0) {
+          existing.windowIds.add(rec.window_id);
+        }
+        if (typeof rec.title === 'string' && rec.title.trim()) {
+          existing.titles.add(normalizeComparableTitle(rec.title.trim(), 'win32').toLowerCase());
+        }
+      }
+      this.launchedWinHints.set(key, existing);
+    }
   }
 
   private async lookup(app: string, signal: AbortSignal) {
@@ -670,10 +796,11 @@ export class DesktopBackend implements ComputerBackend {
       let rawRows = windowsResponseSchema.parse(
         await client.callStructured('list_windows', { app: queryName }, signal),
       ).windows;
+      const launchHint = this.launchedWinHints.get(app.trim().toLowerCase());
       // On Windows 10/11, UWP top-level windows are hosted under `ApplicationFrameHost.exe` and
-      // `list_windows({ app: aumid })` returns empty. For validated non-restricted UWP AUMIDs,
-      // inspect hosted frame windows safely while blocking browsers/terminals/IDEs.
-      if (rawRows.length === 0 && (app.includes('!') || matchingApps.some((m) => m.kind === 'uwp'))) {
+      // `list_windows({ app: aumid })` returns empty. For validated non-restricted UWP AUMIDs or
+      // apps launched by this task, inspect hosted frame windows safely while blocking browsers/terminals/IDEs.
+      if (rawRows.length === 0 && (app.includes('!') || matchingApps.some((m) => m.kind === 'uwp') || launchHint)) {
         const allWindows = windowsResponseSchema.parse(
           await client.callStructured('list_windows', {}, signal),
         ).windows;
@@ -687,9 +814,15 @@ export class DesktopBackend implements ComputerBackend {
           const isHost =
             windowsExeOrNameMatches(hostPath, 'applicationframehost.exe') ||
             windowsExeOrNameMatches(hostApp, 'applicationframehost.exe');
+          const rowTitle = normalizeComparableTitle((row.title ?? '').trim(), 'win32').toLowerCase();
+          if (launchHint?.windowIds.has(row.window_id)) {
+            return true;
+          }
           if (!isHost) return false;
-          const rowTitle = (row.title ?? '').trim().toLowerCase();
           if (!rowTitle) return false;
+          if (launchHint?.titles.has(rowTitle)) {
+            return true;
+          }
           if (candidateNames.some((n) => n === rowTitle || n.includes(rowTitle) || rowTitle.includes(n))) {
             return true;
           }
@@ -772,11 +905,19 @@ export class DesktopBackend implements ComputerBackend {
     if (this.bound !== bound) throw new Error('Bind the intended window again.');
     try {
       const { row, foreground, rows, screenRecording } = await this.inspect(bound, signal);
-      if (this.bound !== bound || (row.title ?? '') !== bound.title)
-        throw new Error('Window changed. Bind the intended window again.');
-      // Unrelated user window switches must never interrupt background operations;
-      // only guard against same-app multi-window z-order occlusion when the bound app is frontmost.
       if (
+        this.bound !== bound ||
+        normalizeComparableTitle(row.title ?? '', this.platform) !==
+          normalizeComparableTitle(bound.title, this.platform)
+      ) {
+        throw new Error('Window changed. Bind the intended window again.');
+      }
+      // Unrelated user window switches must never interrupt background operations.
+      // On macOS, guard against same-app multi-window z-order occlusion when the bound app is frontmost.
+      // On Windows, UIA/HWND background actions target the exact bound HWND (`window_id`), `list_windows({app})`
+      // reports `z_index: 0` for all windows, and `ApplicationFrameHost.exe` shares one PID across UWP windows.
+      if (
+        this.platform !== 'win32' &&
         input &&
         mode === 'background' &&
         foreground === bound.pid &&
@@ -879,6 +1020,11 @@ export class DesktopBackend implements ComputerBackend {
               : macAppId.safeParse(app).success
                 ? { bundle_id: app }
                 : { name: app };
+          if (this.platform === 'win32' && typeof client.callWithStructured === 'function') {
+            const { content, structured } = await client.callWithStructured('launch_app', launchArgs, runSignal);
+            this.recordLaunchedWindowsHint(app, structured);
+            return content;
+          }
           return await client.call('launch_app', launchArgs, runSignal);
         },
       };
