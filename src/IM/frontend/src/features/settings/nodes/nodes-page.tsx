@@ -36,7 +36,7 @@ export function NodesPage() {
   });
 
   const nodes = query.data ?? [];
-  const local = useDesktopLocalNode(nodes);
+  const local = useDesktopLocalNode(nodes, { scope: "status" });
   const localNodeId = desktopMode && local.isManagedLocal ? local.inspect?.node_id : undefined;
   const localOwnership = local.inspect?.ownership;
   const remoteNodes = localNodeId ? nodes.filter((n) => n.node_id !== localNodeId) : nodes;

@@ -153,6 +153,19 @@ async function authedDesktopJson<Result>(
 }
 
 import { getDesktopBootContext, updateDesktopBootContext } from "./desktop-context";
+import {
+  buildLocalInspectQuery,
+  type InspectDesktopLocalNodeOptions,
+  type ScopedDesktopLocalInspect,
+} from "./desktop-local-inspect";
+export {
+  DETAIL_LOCAL_INSPECT_OPTIONS,
+  LOGS_ONLY_LOCAL_INSPECT_OPTIONS,
+  mergeDesktopLocalInspect,
+  STATUS_ONLY_LOCAL_INSPECT_OPTIONS,
+  type InspectDesktopLocalNodeOptions,
+  type ScopedDesktopLocalInspect,
+} from "./desktop-local-inspect";
 
 /** Read current loopback host context (`im_origin`, `context_epoch`, `workspace_mode`, `storage_key`, `platform`). */
 export function getDesktopContext(): Promise<DesktopHostContextResponse> {
@@ -389,10 +402,15 @@ export function localInspectionScope() {
 }
 
 /** Inspect local node ownership, live status, proxy/env config, workers, and logs. */
-export async function inspectDesktopLocalNode(logQuery?: string): Promise<DesktopReply<'localInspect'> & {inspectionScope?: string}> {
+export async function inspectDesktopLocalNode(
+  input?: string | InspectDesktopLocalNodeOptions,
+): Promise<ScopedDesktopLocalInspect> {
   const inspectionScope = localInspectionScope();
   const request = desktopRequest('localInspect');
-  const result = await authedDesktopJson({ ...request, path: desktopQueryPath("localInspect", {log_query: logQuery?.trim() || undefined}) });
+  const result = await authedDesktopJson({
+    ...request,
+    path: desktopQueryPath("localInspect", buildLocalInspectQuery(input)),
+  });
   return { ...result, inspectionScope };
 }
 

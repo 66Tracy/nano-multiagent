@@ -528,7 +528,7 @@ export const desktopHttp = {
 /** All local query consumers; wildcard proxies forward the IM request unchanged. */
 export const desktopQueries = {
   bootstrap: {required:['nonce'], optional:['next','_cb']},
-  localInspect: {required:[], optional:['log_query']},
+  localInspect: {required:[], optional:['log_query','include_logs','include_browser','probe_chrome','include_workers']},
   imageViewerState: {required:['viewer'], optional:[]},
   workspaceHtmlPreview: {required:['preview_token'], optional:['bridge_nonce','bridge_parent_origin']},
   trajectorySocket: {required:['ticket','agent_id','session_id'], optional:[]},

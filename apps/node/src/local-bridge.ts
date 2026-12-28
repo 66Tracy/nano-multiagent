@@ -50,7 +50,13 @@ export interface LocalNodeBridgeOptions {
   activeTasks?: () => number;
   holdLanMove?: () => Promise<(() => void) | undefined>;
   diagnostics?: () => HostDiagnostics;
-  inspect?: (input: { logQuery?: string }) => Promise<DesktopLocalInspectResponse>;
+  inspect?: (input: {
+    logQuery?: string;
+    includeLogs?: boolean;
+    includeBrowser?: boolean;
+    probeChrome?: boolean;
+    includeWorkers?: boolean;
+  }) => Promise<DesktopLocalInspectResponse>;
   workerSnapshot?: () => Promise<WorkerRuntimeCatalogItem[]>;
   refreshWorkers?: () => Promise<
     WorkerRuntimeCatalogItem[] | { worker_runtimes: WorkerRuntimeCatalogItem[]; workers?: DesktopWorkerProbeItem[] }
@@ -268,6 +274,10 @@ export class LocalNodeBridge {
       try {
         const result = await this.options.inspect({
           ...(msg.logQuery !== undefined ? { logQuery: msg.logQuery } : {}),
+          ...(msg.includeLogs !== undefined ? { includeLogs: msg.includeLogs } : {}),
+          ...(msg.includeBrowser !== undefined ? { includeBrowser: msg.includeBrowser } : {}),
+          ...(msg.probeChrome !== undefined ? { probeChrome: msg.probeChrome } : {}),
+          ...(msg.includeWorkers !== undefined ? { includeWorkers: msg.includeWorkers } : {}),
         });
         await sendFrame(localBridgeReply('inspect', { id: rpcId, ok: true, result }));
       } catch (error) {

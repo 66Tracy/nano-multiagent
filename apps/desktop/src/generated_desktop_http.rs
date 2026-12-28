@@ -130,6 +130,10 @@ impl BootstrapQuery {
 #[serde(deny_unknown_fields)]
 pub(crate) struct LocalInspectQuery {
     pub(crate) log_query: Option<String>,
+    pub(crate) include_logs: Option<String>,
+    pub(crate) include_browser: Option<String>,
+    pub(crate) probe_chrome: Option<String>,
+    pub(crate) include_workers: Option<String>,
 }
 
 #[derive(Deserialize)]
