@@ -469,10 +469,13 @@ pub fn open_macos_desktop_permissions(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(target_os = "macos")]
     use std::sync::Mutex;
 
+    #[cfg(target_os = "macos")]
     static ENV_LOCK: Mutex<()> = Mutex::new(());
 
+    #[cfg(target_os = "macos")]
     fn make_paths(root: &Path) -> DesktopPaths {
         DesktopPaths::resolve(&crate::config::DesktopCliOptions {
             isolated_root: Some(root.to_path_buf()),
@@ -512,8 +515,9 @@ mod tests {
         fs::write(src_dir.join("cua-driver-uia.exe"), b"MZ-uia").unwrap();
 
         let archive = seed_dir.join("desktop-cua-driver-win32-x64.zip");
-        // Create a real zip archive with python3 zipfile (portable across macOS/Linux/Windows).
-        let py_status = Command::new("python3")
+        // Create a real zip archive with Python zipfile (avoiding the Windows Store python3 alias stub).
+        let python_bin = if cfg!(windows) { "python" } else { "python3" };
+        let py_status = Command::new(python_bin)
             .args([
                 "-c",
                 "import sys, zipfile, pathlib; root=pathlib.Path(sys.argv[1]); out=sys.argv[2]; z=zipfile.ZipFile(out,'w'); [z.write(p, p.relative_to(root).as_posix()) for p in root.rglob('*') if p.is_file()]; z.close()",

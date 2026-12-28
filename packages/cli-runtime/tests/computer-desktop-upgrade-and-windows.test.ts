@@ -164,7 +164,8 @@ describe('feat-1218: desktop 0.87.0 protocol, Windows support, and foreground se
       const seedDir = join(dir, 'seed-archives');
       mkdirSync(seedDir, { recursive: true });
       const zipPath = join(seedDir, 'desktop-cua-driver-win32-x64.zip');
-      execFileSync('python3', [
+      const pythonBin = process.platform === 'win32' ? 'python' : 'python3';
+      execFileSync(pythonBin, [
         '-c',
         "import sys, zipfile, pathlib; root=pathlib.Path(sys.argv[1]); out=sys.argv[2]; z=zipfile.ZipFile(out,'w'); [z.write(p, p.relative_to(root).as_posix()) for p in root.rglob('*') if p.is_file()]; z.close()",
         join(dir, 'src'),
@@ -191,9 +192,9 @@ describe('feat-1218: desktop 0.87.0 protocol, Windows support, and foreground se
 
       setDesktopDriverHooksForTest({
         platform: 'win32',
-        execFile: async (_file, args) => {
-          // On macOS test host, extract the zip using /usr/bin/tar -xf just like Windows inbox tar.exe -xf.
-          execFileSync('/usr/bin/tar', [...args]);
+        execFile: async (file, args) => {
+          // On Windows invoke the real System32 tar.exe passed by desktop-status; on macOS use /usr/bin/tar.
+          execFileSync(process.platform === 'win32' ? file : '/usr/bin/tar', [...args]);
           return { stdout: '', stderr: '' };
         },
       });
