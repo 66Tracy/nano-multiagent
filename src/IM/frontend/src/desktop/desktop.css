@@ -182,8 +182,8 @@
   margin-top: 8px;
   padding: 8px 10px;
   border-radius: 8px;
-  border: 1px solid #d1bff3;
-  background: #f3ecff;
+  border: 1px solid var(--im-tint-border);
+  background: var(--im-tint-surface);
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -193,7 +193,7 @@
   margin: 0;
   font-size: 12.5px;
   font-weight: 600;
-  color: #392463;
+  color: var(--im-text);
 }
 
 .desktop-invite-detected span {
@@ -210,7 +210,7 @@
   display: grid;
   place-items: center;
   padding: 20px;
-  background: rgba(24, 18, 38, 0.36);
+  background: var(--im-overlay);
   backdrop-filter: blur(4px);
 }
 
@@ -241,7 +241,7 @@
   margin: 0;
   font-size: 16px;
   font-weight: 600;
-  color: var(--im-text, #302049);
+  color: var(--im-text);
   letter-spacing: -0.01em;
 }
 
@@ -260,7 +260,7 @@
 
 .desktop-space-modal-close:hover:not(:disabled) {
   background: #f4f0fa;
-  color: var(--im-text, #302049);
+  color: var(--im-text);
 }
 
 .desktop-space-list {
@@ -308,8 +308,8 @@
   width: 34px;
   height: 34px;
   border-radius: 10px;
-  background: #f3effa;
-  color: #5b4585;
+  background: var(--im-tint-surface);
+  color: var(--im-action);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -332,7 +332,7 @@
 .desktop-space-copy strong {
   font-size: 13.5px;
   font-weight: 600;
-  color: var(--im-text, #302049);
+  color: var(--im-text);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -349,8 +349,8 @@
   flex-shrink: 0;
   padding: 2px 8px;
   border-radius: 999px;
-  background: #ebe2fc;
-  color: #5a38b8;
+  background: var(--im-tint);
+  color: var(--im-action);
   font-size: 11px;
   font-weight: 600;
 }
@@ -373,7 +373,7 @@
 .desktop-space-join-label {
   font-size: 12.5px;
   font-weight: 600;
-  color: var(--im-text, #302049);
+  color: var(--im-text);
 }
 
 .desktop-space-join-row {
@@ -392,8 +392,8 @@
 
 .desktop-space-join-row .desktop-text-input:focus,
 .desktop-space-join-row .desktop-text-input:focus-visible {
-  border-color: #6b43d8;
-  box-shadow: 0 0 0 3px #6b43d81a;
+  border-color: var(--im-action);
+  box-shadow: 0 0 0 3px var(--im-focus);
   outline: none;
 }
 
