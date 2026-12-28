@@ -686,7 +686,8 @@ signatureWatch.unref();
 const workStoragePruneWatch = setInterval(() => {
   if (stopping) return;
   try {
-    inbox.pruneWorkStorage();
+    // Cap per-tick raw journal deletes so post-offline catch-up drains smoothly across ticks.
+    inbox.pruneWorkStorage({ maxJournalDeleteRows: 5_000 });
   } catch (error) {
     reportError(error);
   }
