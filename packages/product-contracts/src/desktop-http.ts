@@ -649,7 +649,7 @@ interface Bodies {
   workPrepare: {agent_id: string};
   sidebarUpdatePrefs: {link_open_mode?: DesktopSidebarLinkOpenMode; search_engine?: DesktopSidebarSearchEngine};
   sidebarEventsPrepare: {context_epoch: number};
-  sidebarBrowserOpen: {context_epoch: number; tab_id: string; conversation_id: string; url: string; bounds: DesktopSidebarBounds};
+  sidebarBrowserOpen: {context_epoch: number; tab_id: string; conversation_id: string; url: string; bounds: DesktopSidebarBounds; force_navigate?: boolean};
   sidebarBrowserAction: {context_epoch: number; tab_id: string; action: DesktopSidebarBrowserActionKind; url?: string; muted?: boolean; zoom_percent?: number; query?: string};
   sidebarBrowserSnapshot: {context_epoch: number; tab_id: string; hide_after: boolean};
   sidebarBrowserDownloadAction: {context_epoch: number; download_id: string; action: 'reveal' | 'cancel' | 'retry'};

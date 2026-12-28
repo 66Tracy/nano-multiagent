@@ -27,6 +27,8 @@ pub(super) struct SidebarBrowserOpenBody {
     url: String,
     #[allow(dead_code)]
     bounds: SidebarBoundsBody,
+    #[serde(default)]
+    force_navigate: bool,
 }
 
 #[derive(Deserialize)]
@@ -309,6 +311,7 @@ pub(super) async fn handle_sidebar_browser_open(
                 &body.tab_id,
                 parsed.clone(),
                 bounds,
+                body.force_navigate,
             ) {
                 Ok(evicted_tab_ids) => {
                     // Persist into recent_urls and lazy-restore ONLY upon confirmed successful navigation (< 400)
