@@ -213,3 +213,61 @@ process.stdin.on('end', () => {{
     execute_tray_lifecycle_action(&host.state, "start").unwrap();
     assert_eq!(*bridge.context_updates.lock().unwrap(), 2);
 }
+
+#[test]
+fn tray_tooltip_uses_crewden_brand_without_desktop_suffix() {
+    assert_eq!(format_tray_tooltip(true, 0), "Crewden");
+    assert_eq!(format_tray_tooltip(false, 0), "Crewden");
+    assert_eq!(format_tray_tooltip(true, 3), "Crewden（3 条未读）");
+    assert_eq!(format_tray_tooltip(false, 3), "Crewden (3 unread)");
+}
+
+#[test]
+fn tray_click_target_route_prefers_pending_alert_falls_back_to_latest_unread_and_clears_on_session_reset() {
+    let coord = TauriUiCoordinator::default();
+    assert_eq!(coord.take_tray_click_target_route(), None);
+
+    // Rejects non-local / protocol-relative routes.
+    coord.update_unread_target(Some("https://evil.example/chat"));
+    assert_eq!(coord.take_tray_click_target_route(), None);
+    coord.update_unread_target(Some("//evil.example/chat"));
+    assert_eq!(coord.take_tray_click_target_route(), None);
+
+    // Valid latest unread route is returned on tray click.
+    coord.update_unread_target(Some("/chat/conv-1"));
+    assert_eq!(
+        coord.take_tray_click_target_route().as_deref(),
+        Some("/chat/conv-1")
+    );
+
+    // Normal unmuted alert (`is_zero_unread_alert = false`) must NOT pollute pending_alert_route,
+    // so remote read clearing latest_unread_route leaves tray click idle (None).
+    coord.request_taskbar_attention(Some("/chat/conv-1"), false);
+    coord.update_unread_target(None);
+    assert_eq!(coord.take_tray_click_target_route(), None);
+
+    // Zero-unread alert (`is_zero_unread_alert = true`, e.g. muted @mention) is prioritized and consumed once.
+    coord.update_unread_target(Some("/chat/conv-1"));
+    coord.request_taskbar_attention(Some("/chat/conv-muted?thread=m1"), true);
+    assert_eq!(
+        coord.take_tray_click_target_route().as_deref(),
+        Some("/chat/conv-muted?thread=m1")
+    );
+    assert_eq!(
+        coord.take_tray_click_target_route().as_deref(),
+        Some("/chat/conv-1")
+    );
+
+    // Navigating to the matching route clears pending_alert_route.
+    coord.request_taskbar_attention(Some("/settings/team"), true);
+    let _ = coord.update_current_route("/settings/team");
+    assert_eq!(
+        coord.take_tray_click_target_route().as_deref(),
+        Some("/chat/conv-1")
+    );
+
+    // Session reset clears both latest_unread_route and pending_alert_route.
+    coord.request_taskbar_attention(Some("/settings/team"), true);
+    coord.clear_session_navigation();
+    assert_eq!(coord.take_tray_click_target_route(), None);
+}

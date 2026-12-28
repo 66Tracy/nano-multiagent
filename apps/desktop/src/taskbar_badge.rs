@@ -1,167 +1,272 @@
-//! Cross-platform window unread badge renderer and dispatcher.
+//! Cross-platform window unread, taskbar attention, and Windows tray unread-dot dispatcher.
 //!
-//! macOS uses Tauri's native Dock `set_badge_count`, while Windows 10/11 renders a crisp
-//! 32x32 RGBA red numeric badge (`1`–`9` or `9+`) via `Window::set_overlay_icon`.
+//! macOS uses Tauri's native Dock `set_badge_count` and monochrome menu-bar template icon,
+//! while Windows 10/11 uses Win32 `FlashWindowEx` (`FLASHW_TRAY` / `FLASHW_STOP`) to highlight
+//! the taskbar button and composites a clean, digit-free red unread dot onto the colorful
+//! system tray icon.
 
-/// Pixel width and height of the rendered Windows taskbar overlay badge icon.
-pub const BADGE_ICON_SIZE: u32 = 32;
-
-const CIRCLE_CENTER: f32 = 16.0;
-const OUTER_RADIUS: f32 = 15.0;
-const INNER_RADIUS: f32 = 14.0;
-const FILL_RGB: [u8; 3] = [229, 57, 53]; // #E53935
-const BORDER_RGB: [u8; 3] = [183, 28, 28]; // #B71C1C
-const GLYPH_RGBA: [u8; 4] = [255, 255, 255, 255];
-
-/// Compact unread badge state shown on the Windows taskbar overlay icon.
+/// Desired Windows taskbar attention transition for the main desktop window.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum BadgeLabel {
-    /// Exact unread count for `1..=9`.
-    Digit(u8),
-    /// Saturated unread indicator for `10` or more unread items (`9+`).
-    NinePlus,
+pub enum WindowsTaskbarAttentionAction {
+    /// Leave the taskbar button state unchanged.
+    Noop,
+    /// Highlight the taskbar button via Win32 `FLASHW_TRAY`.
+    Highlight,
+    /// Clear any active taskbar highlight via Win32 `FLASHW_STOP`.
+    Clear,
 }
 
-/// Map a raw unread total to its Windows taskbar overlay badge label (`None` clears the badge).
-pub fn badge_label(total_unread: u64) -> Option<BadgeLabel> {
-    match total_unread {
-        0 => None,
-        1..=9 => Some(BadgeLabel::Digit(total_unread as u8)),
-        _ => Some(BadgeLabel::NinePlus),
+/// Pure state machine tracking unread transitions, Windows taskbar highlight, and tray unread dot.
+///
+/// Kept unconditionally compiled across all platforms so unit tests validate every
+/// transition on macOS, Linux, and Windows alike.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct WindowsTaskbarAttentionTracker {
+    /// Last observed unread total for the active session (`None` until first sync establishes baseline).
+    last_unread: Option<u64>,
+    highlighted: bool,
+    /// Active when a background/tray-only zero-unread alert (muted `@mention`, pending approval,
+    /// or join request) arrived while `last_unread` is 0; keeps the tray dot visible until focus or session clear.
+    zero_unread_alert: bool,
+}
+
+impl WindowsTaskbarAttentionTracker {
+    /// Advance unread tracking and return the taskbar attention action for Windows.
+    ///
+    /// - The first update after cold start or session switch (`last_unread == None`) only
+    ///   establishes the session baseline so historical unreads do not falsely flash.
+    /// - Clearing on `total_unread == 0` requires a real positive-to-zero transition so
+    ///   zero-unread notifications (e.g. muted `@mention`, pending approval) are not
+    ///   extinguished by subsequent unrelated `0 -> 0` conversation updates.
+    pub fn on_unread_updated(
+        &mut self,
+        total_unread: u64,
+        has_taskbar_button: bool,
+        is_focused: bool,
+    ) -> WindowsTaskbarAttentionAction {
+        let prev = self.last_unread;
+        self.last_unread = Some(total_unread);
+        if total_unread > 0 {
+            self.zero_unread_alert = false;
+        }
+
+        let Some(prev_unread) = prev else {
+            return WindowsTaskbarAttentionAction::Noop;
+        };
+
+        if total_unread == 0 {
+            if prev_unread > 0 {
+                self.zero_unread_alert = false;
+                if self.highlighted {
+                    self.highlighted = false;
+                    return if has_taskbar_button {
+                        WindowsTaskbarAttentionAction::Clear
+                    } else {
+                        WindowsTaskbarAttentionAction::Noop
+                    };
+                }
+            }
+            return WindowsTaskbarAttentionAction::Noop;
+        }
+
+        if total_unread > prev_unread && has_taskbar_button && !is_focused && !self.highlighted {
+            self.highlighted = true;
+            return WindowsTaskbarAttentionAction::Highlight;
+        }
+
+        WindowsTaskbarAttentionAction::Noop
+    }
+
+    /// Trigger Windows taskbar highlight (and tray red dot for zero-unread alerts) when an
+    /// eligible background OS notification arrives.
+    ///
+    /// Covers events that do not increment total unread (muted `@mention`, pending tool
+    /// permission approval, admin join request) even when the main window is hidden to the
+    /// system tray or running in `--background` without a window yet.
+    pub fn on_eligible_notification(
+        &mut self,
+        has_taskbar_button: bool,
+        is_focused: bool,
+    ) -> WindowsTaskbarAttentionAction {
+        if !is_focused && self.last_unread.unwrap_or(0) == 0 {
+            self.zero_unread_alert = true;
+        }
+        if has_taskbar_button && !is_focused && !self.highlighted {
+            self.highlighted = true;
+            return WindowsTaskbarAttentionAction::Highlight;
+        }
+        WindowsTaskbarAttentionAction::Noop
+    }
+
+    /// Clear highlight and zero-unread tray alert state when the main window gains focus or is activated.
+    pub fn on_window_focused(&mut self) -> WindowsTaskbarAttentionAction {
+        self.zero_unread_alert = false;
+        if self.highlighted {
+            self.highlighted = false;
+            return WindowsTaskbarAttentionAction::Clear;
+        }
+        WindowsTaskbarAttentionAction::Noop
+    }
+
+    /// Reset highlight state when the main window hides to the system tray (taskbar button destroyed).
+    pub fn on_window_hidden(&mut self) {
+        self.highlighted = false;
+    }
+
+    /// Reset unread baseline, tray alert flag, and active highlight on logout or account/server switch.
+    pub fn on_session_cleared(
+        &mut self,
+        has_taskbar_button: bool,
+    ) -> WindowsTaskbarAttentionAction {
+        self.last_unread = None;
+        self.zero_unread_alert = false;
+        if self.highlighted {
+            self.highlighted = false;
+            return if has_taskbar_button {
+                WindowsTaskbarAttentionAction::Clear
+            } else {
+                WindowsTaskbarAttentionAction::Noop
+            };
+        }
+        WindowsTaskbarAttentionAction::Noop
+    }
+
+    /// Return whether the tracker currently considers the taskbar button highlighted.
+    pub fn is_highlighted(&self) -> bool {
+        self.highlighted
+    }
+
+    /// Return whether the Windows system tray icon should display the digit-free unread red dot.
+    pub fn show_tray_unread_dot(&self) -> bool {
+        self.last_unread.unwrap_or(0) > 0 || self.zero_unread_alert
     }
 }
 
-/// 5x7 bold bitmap patterns for digits `1`..=`9` (bit 4 is leftmost column, bit 0 is rightmost).
-const DIGIT_GLYPHS_5X7: [[u8; 7]; 9] = [
-    // 1
-    [0b00100, 0b01100, 0b10100, 0b00100, 0b00100, 0b00100, 0b11111],
-    // 2
-    [0b01110, 0b10001, 0b00001, 0b00110, 0b01000, 0b10000, 0b11111],
-    // 3
-    [0b01110, 0b10001, 0b00001, 0b00110, 0b00001, 0b10001, 0b01110],
-    // 4
-    [0b00010, 0b00110, 0b01010, 0b10010, 0b11111, 0b00010, 0b00010],
-    // 5
-    [0b11111, 0b10000, 0b11110, 0b00001, 0b00001, 0b10001, 0b01110],
-    // 6
-    [0b01110, 0b10000, 0b11110, 0b10001, 0b10001, 0b10001, 0b01110],
-    // 7
-    [0b11111, 0b00001, 0b00010, 0b00100, 0b01000, 0b01000, 0b01000],
-    // 8
-    [0b01110, 0b10001, 0b10001, 0b01110, 0b10001, 0b10001, 0b01110],
-    // 9
-    [0b01110, 0b10001, 0b10001, 0b01111, 0b00001, 0b10001, 0b01110],
-];
+/// Composite a clean, digit-free red unread dot onto the top-right corner of a Windows tray PNG.
+///
+/// Returns `(rgba, width, height)` ready for `tauri::image::Image::new_owned`. When
+/// `show_unread_dot` is `false`, returns the unmodified decoded base icon RGBA bytes.
+pub fn render_windows_tray_icon_rgba(
+    base_png: &[u8],
+    show_unread_dot: bool,
+) -> Result<(Vec<u8>, u32, u32), String> {
+    let base = tauri::image::Image::from_bytes(base_png).map_err(|e| e.to_string())?;
+    let width = base.width();
+    let height = base.height();
+    let mut rgba = base.rgba().to_vec();
+    if !show_unread_dot || width == 0 || height == 0 {
+        return Ok((rgba, width, height));
+    }
 
-/// Compact 3x5 bold `+` bitmap for `9+` (bit 2 is leftmost column, bit 0 is rightmost).
-const PLUS_GLYPH_3X5: [u8; 5] = [0b000, 0b010, 0b111, 0b010, 0b000];
+    const DOT_FILL_RGB: [f32; 3] = [240.0, 68.0, 56.0]; // #F04438
+    const RING_RGB: [f32; 3] = [255.0, 255.0, 255.0];
+    let min_dim = width.min(height) as f32;
+    let cx = width as f32 * 0.78;
+    let cy = height as f32 * 0.22;
+    let outer_r = min_dim * 0.205;
+    let inner_r = min_dim * 0.155;
 
-fn draw_scaled_bitmap(
-    rgba: &mut [u8],
-    size: u32,
-    rows: &[u8],
-    cols: u32,
-    x0: u32,
-    y0: u32,
-    scale: u32,
-) {
-    for (row_idx, &bits) in rows.iter().enumerate() {
-        for col_idx in 0..cols {
-            let bit_pos = cols - 1 - col_idx;
-            if (bits >> bit_pos) & 1 == 0 {
+    let min_x = ((cx - outer_r - 1.0).floor().max(0.0)) as u32;
+    let max_x = ((cx + outer_r + 1.0).ceil().min(width as f32)) as u32;
+    let min_y = ((cy - outer_r - 1.0).floor().max(0.0)) as u32;
+    let max_y = ((cy + outer_r + 1.0).ceil().min(height as f32)) as u32;
+
+    // 4x4 supersampled anti-aliased white halo + solid red dot blended source-over the base icon.
+    for y in min_y..max_y {
+        for x in min_x..max_x {
+            let mut covered = 0u32;
+            let mut r_sum = 0.0f32;
+            let mut g_sum = 0.0f32;
+            let mut b_sum = 0.0f32;
+            for sy in 0..4 {
+                let sample_y = y as f32 + (sy as f32 + 0.5) / 4.0;
+                let dy = sample_y - cy;
+                for sx in 0..4 {
+                    let sample_x = x as f32 + (sx as f32 + 0.5) / 4.0;
+                    let dx = sample_x - cx;
+                    let dist = (dx * dx + dy * dy).sqrt();
+                    if dist <= outer_r {
+                        covered += 1;
+                        let rgb = if dist <= inner_r { DOT_FILL_RGB } else { RING_RGB };
+                        r_sum += rgb[0];
+                        g_sum += rgb[1];
+                        b_sum += rgb[2];
+                    }
+                }
+            }
+            if covered == 0 {
                 continue;
             }
-            for dy in 0..scale {
-                for dx in 0..scale {
-                    let px = x0 + col_idx * scale + dx;
-                    let py = y0 + (row_idx as u32) * scale + dy;
-                    if px < size && py < size {
-                        let offset = ((py * size + px) * 4) as usize;
-                        rgba[offset..offset + 4].copy_from_slice(&GLYPH_RGBA);
-                    }
-                }
+            let src_a = covered as f32 / 16.0;
+            let src_r = r_sum / covered as f32;
+            let src_g = g_sum / covered as f32;
+            let src_b = b_sum / covered as f32;
+
+            let offset = ((y * width + x) * 4) as usize;
+            let dst_a = rgba[offset + 3] as f32 / 255.0;
+            let out_a = src_a + dst_a * (1.0 - src_a);
+            if out_a > 0.0 {
+                let dst_r = rgba[offset] as f32;
+                let dst_g = rgba[offset + 1] as f32;
+                let dst_b = rgba[offset + 2] as f32;
+                let out_r = (src_r * src_a + dst_r * dst_a * (1.0 - src_a)) / out_a;
+                let out_g = (src_g * src_a + dst_g * dst_a * (1.0 - src_a)) / out_a;
+                let out_b = (src_b * src_a + dst_b * dst_a * (1.0 - src_a)) / out_a;
+                rgba[offset] = out_r.round().clamp(0.0, 255.0) as u8;
+                rgba[offset + 1] = out_g.round().clamp(0.0, 255.0) as u8;
+                rgba[offset + 2] = out_b.round().clamp(0.0, 255.0) as u8;
+                rgba[offset + 3] = (out_a * 255.0).round().clamp(0.0, 255.0) as u8;
             }
         }
     }
+
+    Ok((rgba, width, height))
 }
 
-/// Render a 32x32 anti-aliased RGBA red circular unread badge for `total_unread`.
+/// Apply a Windows native taskbar highlight or stop command directly via Win32 `FlashWindowEx`.
 ///
-/// Returns `None` when `total_unread == 0` so callers can clear the taskbar overlay icon.
-pub fn render_taskbar_badge_rgba(total_unread: u64) -> Option<(Vec<u8>, u32, u32)> {
-    let label = badge_label(total_unread)?;
-    let size = BADGE_ICON_SIZE;
-    let mut rgba = vec![0u8; (size * size * 4) as usize];
-
-    // 4x4 supersampled circle in [0.0, 32.0] cell space centered at (16.0, 16.0) for 4-quadrant symmetry.
-    for y in 0..size {
-        for x in 0..size {
-            let mut inside_outer = 0u32;
-            let mut r_sum = 0u32;
-            let mut g_sum = 0u32;
-            let mut b_sum = 0u32;
-            for sy in 0..4 {
-                let sample_y = (y as f32) + (sy as f32 + 0.5) / 4.0;
-                let dy = sample_y - CIRCLE_CENTER;
-                for sx in 0..4 {
-                    let sample_x = (x as f32) + (sx as f32 + 0.5) / 4.0;
-                    let dx = sample_x - CIRCLE_CENTER;
-                    let dist = (dx * dx + dy * dy).sqrt();
-                    if dist <= OUTER_RADIUS {
-                        inside_outer += 1;
-                        let rgb = if dist <= INNER_RADIUS {
-                            FILL_RGB
-                        } else {
-                            BORDER_RGB
-                        };
-                        r_sum += rgb[0] as u32;
-                        g_sum += rgb[1] as u32;
-                        b_sum += rgb[2] as u32;
-                    }
-                }
-            }
-            if inside_outer > 0 {
-                let offset = ((y * size + x) * 4) as usize;
-                rgba[offset] = ((r_sum + inside_outer / 2) / inside_outer) as u8;
-                rgba[offset + 1] = ((g_sum + inside_outer / 2) / inside_outer) as u8;
-                rgba[offset + 2] = ((b_sum + inside_outer / 2) / inside_outer) as u8;
-                rgba[offset + 3] = ((inside_outer * 255 + 8) / 16) as u8;
-            }
-        }
-    }
-
-    match label {
-        BadgeLabel::Digit(d) => {
-            // 5x7 at 3x3 scale = 15x21 centered at x in [8, 23), y in [5, 26).
-            draw_scaled_bitmap(
-                &mut rgba,
-                size,
-                &DIGIT_GLYPHS_5X7[(d - 1) as usize],
-                5,
-                8,
-                5,
-                3,
-            );
-        }
-        BadgeLabel::NinePlus => {
-            // Even-aligned 2x2 strokes so 100% DPI 2:1 downsampling to 16x16 stays razor-sharp:
-            // '9' (5x7 -> 10x14) at x in [6, 16), y in [8, 22); 2px gap; '+' (3x5 -> 6x10) at x in [18, 24), y in [10, 20).
-            draw_scaled_bitmap(&mut rgba, size, &DIGIT_GLYPHS_5X7[8], 5, 6, 8, 2);
-            draw_scaled_bitmap(&mut rgba, size, &PLUS_GLYPH_3X5, 3, 18, 10, 2);
-        }
-    }
-
-    Some((rgba, size, size))
-}
-
-/// Apply or clear the unread count badge on the main Tauri window for the current OS.
-pub fn apply_window_unread_badge(win: &tauri::Window, total_unread: u64) {
+/// Using `FlashWindowEx` directly ensures `FLASHW_STOP` executes unconditionally even when the
+/// window just became active (bypassing `tao`'s `GetActiveWindow()` early return).
+pub fn apply_windows_taskbar_attention(
+    win: &tauri::Window,
+    action: WindowsTaskbarAttentionAction,
+) {
     #[cfg(target_os = "windows")]
     {
-        let icon = render_taskbar_badge_rgba(total_unread)
-            .map(|(rgba, width, height)| tauri::image::Image::new_owned(rgba, width, height));
-        let _ = win.set_overlay_icon(icon);
+        use windows::Win32::Foundation::HWND;
+        use windows::Win32::UI::WindowsAndMessaging::{
+            FlashWindowEx, FLASHWINFO, FLASHW_STOP, FLASHW_TRAY,
+        };
+
+        let (flags, count) = match action {
+            WindowsTaskbarAttentionAction::Noop => return,
+            WindowsTaskbarAttentionAction::Highlight => (FLASHW_TRAY, 4),
+            WindowsTaskbarAttentionAction::Clear => (FLASHW_STOP, 0),
+        };
+        let Ok(raw_hwnd) = win.hwnd() else {
+            return;
+        };
+        let flash_info = FLASHWINFO {
+            cbSize: std::mem::size_of::<FLASHWINFO>() as u32,
+            hwnd: HWND(raw_hwnd.0 as *mut _),
+            dwFlags: flags,
+            uCount: count,
+            dwTimeout: 0,
+        };
+        // SAFETY: `raw_hwnd` comes from a live Tauri main window on the UI thread, and
+        // `flash_info.cbSize` matches the Win32 `FLASHWINFO` struct size.
+        unsafe {
+            let _ = FlashWindowEx(&flash_info);
+        }
     }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = (win, action);
+    }
+}
+
+/// Apply or clear the native Dock unread count badge on non-Windows desktop platforms (macOS).
+pub fn apply_macos_dock_badge(win: &tauri::Window, total_unread: u64) {
     #[cfg(not(target_os = "windows"))]
     {
         let badge = if total_unread > 0 {
@@ -171,214 +276,242 @@ pub fn apply_window_unread_badge(win: &tauri::Window, total_unread: u64) {
         };
         let _ = win.set_badge_count(badge);
     }
+    #[cfg(target_os = "windows")]
+    {
+        let _ = (win, total_unread);
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::collections::HashSet;
 
-    fn pixel(rgba: &[u8], x: u32, y: u32) -> [u8; 4] {
-        let offset = ((y * BADGE_ICON_SIZE + x) * 4) as usize;
-        [
-            rgba[offset],
-            rgba[offset + 1],
-            rgba[offset + 2],
-            rgba[offset + 3],
-        ]
+    #[test]
+    fn cold_start_baseline_does_not_flash_but_shows_tray_dot_and_highlights_on_increment() {
+        let mut tracker = WindowsTaskbarAttentionTracker::default();
+        assert!(!tracker.show_tray_unread_dot());
+
+        // First sync on cold start establishes baseline without flashing pre-existing unreads,
+        // while immediately turning on the tray unread dot so the user can see unreads.
+        assert_eq!(
+            tracker.on_unread_updated(5, true, false),
+            WindowsTaskbarAttentionAction::Noop
+        );
+        assert!(!tracker.is_highlighted());
+        assert!(tracker.show_tray_unread_dot());
+
+        // Reconnect sync with unchanged count is a no-op.
+        assert_eq!(
+            tracker.on_unread_updated(5, true, false),
+            WindowsTaskbarAttentionAction::Noop
+        );
+
+        // Genuine new unread while unfocused triggers highlight once.
+        assert_eq!(
+            tracker.on_unread_updated(6, true, false),
+            WindowsTaskbarAttentionAction::Highlight
+        );
+        assert!(tracker.is_highlighted());
+        assert!(tracker.show_tray_unread_dot());
+
+        // Further increments while already highlighted stay calm (no re-blink).
+        assert_eq!(
+            tracker.on_unread_updated(7, true, false),
+            WindowsTaskbarAttentionAction::Noop
+        );
+        // Partial decrease does not prematurely clear highlight or tray dot.
+        assert_eq!(
+            tracker.on_unread_updated(2, true, false),
+            WindowsTaskbarAttentionAction::Noop
+        );
+        assert!(tracker.is_highlighted());
+        assert!(tracker.show_tray_unread_dot());
+
+        // Reaching zero from positive clears both highlight and tray dot cleanly.
+        assert_eq!(
+            tracker.on_unread_updated(0, true, false),
+            WindowsTaskbarAttentionAction::Clear
+        );
+        assert!(!tracker.is_highlighted());
+        assert!(!tracker.show_tray_unread_dot());
     }
 
     #[test]
-    fn badge_label_maps_zero_single_digits_and_overflow() {
-        assert_eq!(badge_label(0), None);
-        for n in 1..=9u64 {
-            assert_eq!(badge_label(n), Some(BadgeLabel::Digit(n as u8)));
-        }
-        assert_eq!(badge_label(10), Some(BadgeLabel::NinePlus));
-        assert_eq!(badge_label(99), Some(BadgeLabel::NinePlus));
-        assert_eq!(badge_label(u64::MAX), Some(BadgeLabel::NinePlus));
+    fn focused_or_hidden_window_never_highlights_and_focus_clears_active_highlight() {
+        let mut tracker = WindowsTaskbarAttentionTracker::default();
+        assert_eq!(
+            tracker.on_unread_updated(0, true, true),
+            WindowsTaskbarAttentionAction::Noop
+        );
+
+        // New message while focused does not highlight taskbar, but tray dot reflects unread > 0.
+        assert_eq!(
+            tracker.on_unread_updated(1, true, true),
+            WindowsTaskbarAttentionAction::Noop
+        );
+        assert!(!tracker.is_highlighted());
+        assert!(tracker.show_tray_unread_dot());
+
+        // Hidden to tray (`has_taskbar_button = false`) advances baseline without highlighting,
+        // keeping the tray unread dot visible.
+        tracker.on_window_hidden();
+        assert_eq!(
+            tracker.on_unread_updated(2, false, false),
+            WindowsTaskbarAttentionAction::Noop
+        );
+        assert!(!tracker.is_highlighted());
+        assert!(tracker.show_tray_unread_dot());
+
+        // Unfocused & visible on taskbar highlights on next new message, then clears on focus.
+        assert_eq!(
+            tracker.on_unread_updated(3, true, false),
+            WindowsTaskbarAttentionAction::Highlight
+        );
+        assert!(tracker.is_highlighted());
+        assert_eq!(
+            tracker.on_window_focused(),
+            WindowsTaskbarAttentionAction::Clear
+        );
+        assert!(!tracker.is_highlighted());
+        assert!(tracker.show_tray_unread_dot());
+        assert_eq!(
+            tracker.on_window_focused(),
+            WindowsTaskbarAttentionAction::Noop
+        );
     }
 
     #[test]
-    fn render_taskbar_badge_rgba_produces_symmetric_unclipped_exact_glyphs_for_all_states() {
-        assert!(render_taskbar_badge_rgba(0).is_none());
-
-        let mut distinct_buffers = HashSet::new();
-        for count in 1..=10u64 {
-            let (rgba, w, h) = render_taskbar_badge_rgba(count).expect("badge rendered");
-            assert_eq!((w, h), (BADGE_ICON_SIZE, BADGE_ICON_SIZE));
-            assert_eq!(rgba.len(), (BADGE_ICON_SIZE * BADGE_ICON_SIZE * 4) as usize);
-
-            // All four outer corners must be fully transparent.
-            for (cx, cy) in [(0, 0), (31, 0), (0, 31), (31, 31)] {
-                assert_eq!(pixel(&rgba, cx, cy)[3], 0, "corner ({cx},{cy}) transparent");
-            }
-
-            // Outer circle alpha must be strictly symmetric across all 4 quadrants.
-            for y in 0..16 {
-                for x in 0..16 {
-                    let a00 = pixel(&rgba, x, y)[3];
-                    let a10 = pixel(&rgba, 31 - x, y)[3];
-                    let a01 = pixel(&rgba, x, 31 - y)[3];
-                    let a11 = pixel(&rgba, 31 - x, 31 - y)[3];
-                    assert_eq!(a00, a10, "horizontal symmetry at ({x},{y})");
-                    assert_eq!(a00, a01, "vertical symmetry at ({x},{y})");
-                    assert_eq!(a00, a11, "diagonal symmetry at ({x},{y})");
-                }
-            }
-
-            // Count red background pixels and ensure every white glyph pixel lies inside safe inner radius 13.5.
-            let mut red_pixels = 0usize;
-            let mut white_pixels = 0usize;
-            for y in 0..BADGE_ICON_SIZE {
-                for x in 0..BADGE_ICON_SIZE {
-                    let p = pixel(&rgba, x, y);
-                    if p == [FILL_RGB[0], FILL_RGB[1], FILL_RGB[2], 255] {
-                        red_pixels += 1;
-                    }
-                    if p == GLYPH_RGBA {
-                        white_pixels += 1;
-                        let dx = (x as f32 + 0.5) - CIRCLE_CENTER;
-                        let dy = (y as f32 + 0.5) - CIRCLE_CENTER;
-                        let dist = (dx * dx + dy * dy).sqrt();
-                        assert!(
-                            dist <= 13.5,
-                            "white glyph pixel ({x},{y}) for count={count} too close to circle edge (r={dist:.2})"
-                        );
-                    }
-                }
-            }
-            assert!(red_pixels > 250, "expected solid red circle fill for count={count}");
-            assert!(white_pixels >= 40, "expected legible white glyph for count={count}");
-
-            // Exact bitmap cell verification so mirrored, missing, or shifted glyphs cannot pass.
-            if count <= 9 {
-                let pattern = &DIGIT_GLYPHS_5X7[(count - 1) as usize];
-                for (row_idx, &bits) in pattern.iter().enumerate() {
-                    for col_idx in 0..5u32 {
-                        let expected_white = ((bits >> (4 - col_idx)) & 1) == 1;
-                        let px = 8 + col_idx * 3 + 1;
-                        let py = 5 + (row_idx as u32) * 3 + 1;
-                        assert_eq!(
-                            pixel(&rgba, px, py) == GLYPH_RGBA,
-                            expected_white,
-                            "digit {count} mismatch at cell ({col_idx},{row_idx})"
-                        );
-                    }
-                }
-            } else {
-                for (row_idx, &bits) in DIGIT_GLYPHS_5X7[8].iter().enumerate() {
-                    for col_idx in 0..5u32 {
-                        let expected_white = ((bits >> (4 - col_idx)) & 1) == 1;
-                        let px = 6 + col_idx * 2;
-                        let py = 8 + (row_idx as u32) * 2;
-                        assert_eq!(
-                            pixel(&rgba, px, py) == GLYPH_RGBA,
-                            expected_white,
-                            "9+ digit '9' mismatch at cell ({col_idx},{row_idx})"
-                        );
-                    }
-                }
-                for (row_idx, &bits) in PLUS_GLYPH_3X5.iter().enumerate() {
-                    for col_idx in 0..3u32 {
-                        let expected_white = ((bits >> (2 - col_idx)) & 1) == 1;
-                        let px = 18 + col_idx * 2;
-                        let py = 10 + (row_idx as u32) * 2;
-                        assert_eq!(
-                            pixel(&rgba, px, py) == GLYPH_RGBA,
-                            expected_white,
-                            "9+ symbol '+' mismatch at cell ({col_idx},{row_idx})"
-                        );
-                    }
-                }
-            }
-
-            assert!(
-                distinct_buffers.insert(rgba),
-                "badge image for count={count} must be distinct"
-            );
-        }
-
-        // All counts >= 10 must produce identical 9+ pixels.
+    fn zero_unread_notification_lights_tray_dot_even_in_background_and_survives_zero_updates() {
+        let mut tracker = WindowsTaskbarAttentionTracker::default();
         assert_eq!(
-            render_taskbar_badge_rgba(10),
-            render_taskbar_badge_rgba(99)
+            tracker.on_unread_updated(0, false, false),
+            WindowsTaskbarAttentionAction::Noop
+        );
+        assert!(!tracker.show_tray_unread_dot());
+
+        // Background / hidden-to-tray muted @mention (`has_taskbar_button = false`):
+        // does not flash non-existent taskbar button, but turns on tray red dot!
+        assert_eq!(
+            tracker.on_eligible_notification(false, false),
+            WindowsTaskbarAttentionAction::Noop
+        );
+        assert!(!tracker.is_highlighted());
+        assert!(tracker.show_tray_unread_dot());
+
+        // Subsequent unrelated 0 -> 0 conversation.updated MUST NOT extinguish tray dot.
+        assert_eq!(
+            tracker.on_unread_updated(0, false, false),
+            WindowsTaskbarAttentionAction::Noop
+        );
+        assert!(tracker.show_tray_unread_dot());
+
+        // Window gains focus -> clears zero-unread tray dot.
+        assert_eq!(
+            tracker.on_window_focused(),
+            WindowsTaskbarAttentionAction::Noop
+        );
+        assert!(!tracker.show_tray_unread_dot());
+
+        // Unfocused visible window muted @mention -> both taskbar highlight and tray dot activate,
+        // and survive unrelated 0 -> 0 updates until session clear.
+        assert_eq!(
+            tracker.on_eligible_notification(true, false),
+            WindowsTaskbarAttentionAction::Highlight
+        );
+        assert!(tracker.is_highlighted());
+        assert!(tracker.show_tray_unread_dot());
+        assert_eq!(
+            tracker.on_unread_updated(0, true, false),
+            WindowsTaskbarAttentionAction::Noop
+        );
+        assert!(tracker.is_highlighted());
+        assert!(tracker.show_tray_unread_dot());
+
+        assert_eq!(
+            tracker.on_session_cleared(true),
+            WindowsTaskbarAttentionAction::Clear
+        );
+        assert!(!tracker.is_highlighted());
+        assert!(!tracker.show_tray_unread_dot());
+    }
+
+    #[test]
+    fn session_switch_resets_baseline_so_new_account_historical_unreads_do_not_flash() {
+        let mut tracker = WindowsTaskbarAttentionTracker::default();
+        assert_eq!(
+            tracker.on_unread_updated(1, true, false),
+            WindowsTaskbarAttentionAction::Noop
         );
         assert_eq!(
-            render_taskbar_badge_rgba(10),
-            render_taskbar_badge_rgba(u64::MAX)
+            tracker.on_unread_updated(2, true, false),
+            WindowsTaskbarAttentionAction::Highlight
         );
 
-        // Optional local visual inspection preview sheet (pure stdlib PPM, never runs unless requested via env var).
-        if let Ok(preview_path) = std::env::var("NANO_DUMP_TASKBAR_BADGE_PREVIEW") {
-            let cols = 10u32;
-            let cell = 48u32;
-            let sheet_w = cols * cell;
-            // Row 0: 32x32 on light taskbar bg; Row 1: 32x32 on dark taskbar bg; Row 2: 16x16 box-downsampled on dark bg.
-            let sheet_h = 3 * cell;
-            let mut rgb = vec![0u8; (sheet_w * sheet_h * 3) as usize];
-            let row_bgs = [[243u8, 243, 243], [32, 32, 32], [32, 32, 32]];
-            for row in 0..3u32 {
-                for y in (row * cell)..((row + 1) * cell) {
-                    for x in 0..sheet_w {
-                        let off = ((y * sheet_w + x) * 3) as usize;
-                        rgb[off..off + 3].copy_from_slice(&row_bgs[row as usize]);
-                    }
-                }
-            }
-            let blend = |dst: &mut [u8], dx: u32, dy: u32, src: [u8; 4]| {
-                let a = src[3] as f32 / 255.0;
-                let off = ((dy * sheet_w + dx) * 3) as usize;
-                for c in 0..3 {
-                    dst[off + c] =
-                        (src[c] as f32 * a + dst[off + c] as f32 * (1.0 - a)).round() as u8;
-                }
-            };
-            for idx in 0..cols {
-                let (rgba, _, _) = render_taskbar_badge_rgba((idx + 1) as u64).unwrap();
-                for row in 0..2u32 {
-                    let ox = idx * cell + (cell - 32) / 2;
-                    let oy = row * cell + (cell - 32) / 2;
-                    for y in 0..32u32 {
-                        for x in 0..32u32 {
-                            blend(&mut rgb, ox + x, oy + y, pixel(&rgba, x, y));
-                        }
-                    }
-                }
-                // 2:1 box downsample to 16x16 (Windows 100% DPI).
-                let ox16 = idx * cell + (cell - 16) / 2;
-                let oy16 = 2 * cell + (cell - 16) / 2;
-                for y in 0..16u32 {
-                    for x in 0..16u32 {
-                        let mut acc = [0u32; 4];
-                        for dy in 0..2u32 {
-                            for dx in 0..2u32 {
-                                let p = pixel(&rgba, x * 2 + dx, y * 2 + dy);
-                                for c in 0..4 {
-                                    acc[c] += p[c] as u32;
-                                }
-                            }
-                        }
-                        blend(
-                            &mut rgb,
-                            ox16 + x,
-                            oy16 + y,
-                            [
-                                (acc[0] / 4) as u8,
-                                (acc[1] / 4) as u8,
-                                (acc[2] / 4) as u8,
-                                (acc[3] / 4) as u8,
-                            ],
-                        );
-                    }
-                }
-            }
-            if let Some(parent) = std::path::Path::new(&preview_path).parent() {
-                let _ = std::fs::create_dir_all(parent);
-            }
-            let mut out = format!("P6\n{sheet_w} {sheet_h}\n255\n").into_bytes();
-            out.extend_from_slice(&rgb);
-            std::fs::write(&preview_path, out).expect("save badge preview PPM");
-        }
+        assert_eq!(
+            tracker.on_session_cleared(true),
+            WindowsTaskbarAttentionAction::Clear
+        );
+        assert!(!tracker.show_tray_unread_dot());
+        assert_eq!(
+            tracker.on_session_cleared(true),
+            WindowsTaskbarAttentionAction::Noop
+        );
+
+        // New account's first sync with 4 historical unreads establishes baseline without flashing.
+        assert_eq!(
+            tracker.on_unread_updated(4, true, false),
+            WindowsTaskbarAttentionAction::Noop
+        );
+        assert!(!tracker.is_highlighted());
+        assert!(tracker.show_tray_unread_dot());
+
+        // Subsequent live message on new account highlights normally.
+        assert_eq!(
+            tracker.on_unread_updated(5, true, false),
+            WindowsTaskbarAttentionAction::Highlight
+        );
+        assert!(tracker.is_highlighted());
+
+        // Switching to a brand-new account with 0 historical unreads still highlights on 0 -> 1.
+        assert_eq!(
+            tracker.on_session_cleared(true),
+            WindowsTaskbarAttentionAction::Clear
+        );
+        assert_eq!(
+            tracker.on_unread_updated(0, true, false),
+            WindowsTaskbarAttentionAction::Noop
+        );
+        assert!(!tracker.show_tray_unread_dot());
+        assert_eq!(
+            tracker.on_unread_updated(1, true, false),
+            WindowsTaskbarAttentionAction::Highlight
+        );
+        assert!(tracker.show_tray_unread_dot());
+    }
+
+    #[test]
+    fn windows_tray_icon_dot_renderer_draws_clean_top_right_red_dot_without_clipping() {
+        let base_png: &[u8] = include_bytes!("../icons/128x128.png");
+        let (plain, w, h) = render_windows_tray_icon_rgba(base_png, false).unwrap();
+        let (dotted, w2, h2) = render_windows_tray_icon_rgba(base_png, true).unwrap();
+        assert_eq!((w, h), (128, 128));
+        assert_eq!((w2, h2), (128, 128));
+        assert_ne!(plain, dotted);
+
+        let px = |buf: &[u8], x: u32, y: u32| -> [u8; 4] {
+            let o = ((y * w + x) * 4) as usize;
+            [buf[o], buf[o + 1], buf[o + 2], buf[o + 3]]
+        };
+
+        // Top-right dot center (100, 28) must be crisp solid red #F04438.
+        assert_eq!(px(&dotted, 100, 28), [240, 68, 56, 255]);
+        // Separation ring around radius ~23 (e.g., x=100, y=51) must be solid white.
+        assert_eq!(px(&dotted, 100, 51), [255, 255, 255, 255]);
+        // Top/right outermost border pixels (100, 0) and (127, 28) stay identical (no clipping).
+        assert_eq!(px(&dotted, 100, 0), px(&plain, 100, 0));
+        assert_eq!(px(&dotted, 127, 28), px(&plain, 127, 28));
+        // Center face & bottom-left icon pixels remain completely untouched.
+        assert_eq!(px(&dotted, 64, 64), px(&plain, 64, 64));
+        assert_eq!(px(&dotted, 32, 96), px(&plain, 32, 96));
     }
 }

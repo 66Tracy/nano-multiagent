@@ -4,7 +4,7 @@
 
 [Setup]
 AppId={{7D9E4A21-6C15-4D88-9E23-4B0F8819C790}
-AppName=Crewden Desktop
+AppName=Crewden
 AppVersion={#MyAppVersion}
 AppPublisher=Crewden
 CloseApplications=yes
@@ -39,6 +39,8 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 [InstallDelete]
 Type: files; Name: "{app}\seed-archives\desktop-defaults.json"
 Type: files; Name: "{code:DesktopHome}\desktop-defaults.json"
+Type: files; Name: "{userprograms}\Crewden Desktop.lnk"
+Type: files; Name: "{userdesktop}\Crewden Desktop.lnk"
 
 [Files]
 Source: "..\..\..\dist\desktop-windows-build\DesktopGatewayHost.exe"; DestDir: "{app}"; Flags: ignoreversion
@@ -54,15 +56,15 @@ Source: "..\..\..\dist\desktop-windows-build\seed-archives\desktop-app-win32-x64
 Source: "..\..\..\dist\desktop-windows-build\MicrosoftEdgeWebView2Setup.exe"; Flags: dontcopy
 
 [Icons]
-Name: "{userprograms}\Crewden Desktop"; Filename: "{app}\CrewdenDesktop.exe"; WorkingDir: "{app}"; AppUserModelID: "work.crewden.desktop"; Comment: "{cm:DesktopDescription}"
-Name: "{userdesktop}\Crewden Desktop"; Filename: "{app}\CrewdenDesktop.exe"; WorkingDir: "{app}"; AppUserModelID: "work.crewden.desktop"; Tasks: desktopicon; Comment: "{cm:DesktopDescription}"
+Name: "{userprograms}\Crewden"; Filename: "{app}\CrewdenDesktop.exe"; WorkingDir: "{app}"; AppUserModelID: "work.crewden.desktop"; Comment: "{cm:DesktopDescription}"
+Name: "{userdesktop}\Crewden"; Filename: "{app}\CrewdenDesktop.exe"; WorkingDir: "{app}"; AppUserModelID: "work.crewden.desktop"; Tasks: desktopicon; Comment: "{cm:DesktopDescription}"
 
 [Registry]
 Root: HKCU; Subkey: "Software\Crewden\Desktop"; ValueType: string; ValueName: "DataRoot"; ValueData: "{app}\data"; Check: CustomLayout; Flags: uninsdeletevalue uninsdeletekeyifempty
 Root: HKCU; Subkey: "Software\Classes\AppUserModelId\work.crewden.desktop"; ValueType: string; ValueName: "DisplayName"; ValueData: "Crewden"; Flags: uninsdeletekey
 Root: HKCU; Subkey: "Software\Classes\AppUserModelId\work.crewden.desktop"; ValueType: string; ValueName: "IconBackgroundColor"; ValueData: "0"
 Root: HKCU; Subkey: "Software\Classes\AppUserModelId\work.crewden.desktop"; ValueType: string; ValueName: "IconUri"; ValueData: "{app}\crewden-toast-icon.png"
-Root: HKCU; Subkey: "Software\Classes\crewden-desktop"; ValueType: string; ValueName: ""; ValueData: "URL:Crewden Desktop"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\crewden-desktop"; ValueType: string; ValueName: ""; ValueData: "URL:Crewden"; Flags: uninsdeletekey
 Root: HKCU; Subkey: "Software\Classes\crewden-desktop"; ValueType: string; ValueName: "URL Protocol"; ValueData: ""
 Root: HKCU; Subkey: "Software\Classes\crewden-desktop\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: """{app}\CrewdenDesktop.exe"",0"
 Root: HKCU; Subkey: "Software\Classes\crewden-desktop\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\CrewdenDesktop.exe"" ""%1"""
@@ -227,22 +229,22 @@ end;
 [Messages]
 en.CannotContinue=Follow the instructions above or click Cancel to exit.
 zh.CannotContinue=请按上方提示操作，或点击“取消”退出。
-en.FinishedLabelNoIcons=Crewden Desktop is installed. For a self-hosted IM, return to its download page and click “Connect to this IM after installation”. You can also open Crewden Desktop from the Start menu.
-en.FinishedLabel=Crewden Desktop is installed. For a self-hosted IM, return to its download page and click “Connect to this IM after installation”. You can also open Crewden Desktop from the Start menu.
-zh.FinishedLabelNoIcons=Crewden Desktop 已安装。使用自建 IM 时，请返回下载页，点击“安装后连接此 IM”。你也可以从开始菜单打开 Crewden Desktop。
-zh.FinishedLabel=Crewden Desktop 已安装。使用自建 IM 时，请返回下载页，点击“安装后连接此 IM”。你也可以从开始菜单打开 Crewden Desktop。
+en.FinishedLabelNoIcons=Crewden is installed. For a self-hosted IM, return to its download page and click “Connect to this IM after installation”. You can also open Crewden from the Start menu.
+en.FinishedLabel=Crewden is installed. For a self-hosted IM, return to its download page and click “Connect to this IM after installation”. You can also open Crewden from the Start menu.
+zh.FinishedLabelNoIcons=Crewden 已安装。使用自建 IM 时，请返回下载页，点击“安装后连接此 IM”。你也可以从开始菜单打开 Crewden。
+zh.FinishedLabel=Crewden 已安装。使用自建 IM 时，请返回下载页，点击“安装后连接此 IM”。你也可以从开始菜单打开 Crewden。
 
 [CustomMessages]
-en.DesktopDescription=Crewden Desktop workspace and local assistants
-zh.DesktopDescription=Crewden Desktop 工作台与本机助手管理
+en.DesktopDescription=Crewden workspace and local assistants
+zh.DesktopDescription=Crewden 工作台与本机助手管理
 en.InstallingWebView2=Downloading and installing the Microsoft Edge WebView2 Runtime…
 zh.InstallingWebView2=正在下载并安装 Microsoft Edge WebView2 运行环境…
 en.WebView2Failed=Microsoft Edge WebView2 Runtime installation failed (error %1). Check your Internet connection, or install the Microsoft Edge WebView2 Evergreen Standalone Installer and run Setup again.
 zh.WebView2Failed=Microsoft Edge WebView2 运行环境安装失败（错误码 %1）。请检查网络连接，或先手动下载安装 Microsoft Edge WebView2 独立安装包后重试。
 en.StopFailed=Could not stop the desktop service. Wait for any update to finish and try again.
 zh.StopFailed=未能停止桌面后台服务。请等待电脑端更新结束后重试。
-en.RemoveAutostartFailed=Could not remove Crewden Desktop from startup apps.
-zh.RemoveAutostartFailed=未能移除 Crewden Desktop 登录启动项。
+en.RemoveAutostartFailed=Could not remove Crewden from startup apps.
+zh.RemoveAutostartFailed=未能移除 Crewden 登录启动项。
 
 en.StorageHint=Use a new NTFS folder for the runtime and new data. Existing nodes stay put.
 zh.StorageHint=选择本机 NTFS 新目录（如 D:\Crewden）。运行环境和新数据也存到这里，已有节点不动。
