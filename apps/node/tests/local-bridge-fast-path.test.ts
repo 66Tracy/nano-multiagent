@@ -317,6 +317,32 @@ describe('LocalNodeBridge direct fast-path RPCs', () => {
     } finally {
       await mismatched.service.close();
     }
+
+    const wrongPath = await createServiceHarness({ gatewayConfigPath: join(tmpdir(), 'other-config.yaml') });
+    try {
+      const res = await sendBridgeRpc(wrongPath.endpoint, {
+        id: 'mismatch-path',
+        method: localBridgeRequests.inspect.shape.method.value,
+        ownerId: 'owner-1',
+      });
+      expect(res.ok).toBe(false);
+      expect(res.code).toBe('state_mismatch');
+    } finally {
+      await wrongPath.service.close();
+    }
+
+    const emptyPath = await createServiceHarness({ gatewayConfigPath: '' });
+    try {
+      const res = await sendBridgeRpc(emptyPath.endpoint, {
+        id: 'mismatch-empty-path',
+        method: localBridgeRequests.inspect.shape.method.value,
+        ownerId: 'owner-1',
+      });
+      expect(res.ok).toBe(false);
+      expect(res.code).toBe('state_mismatch');
+    } finally {
+      await emptyPath.service.close();
+    }
   });
 
   it('syncs out-of-band autostart edits on config.yaml without clobbering on later hot runtime saves', async () => {

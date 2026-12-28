@@ -1,7 +1,7 @@
 import { type AgentDeletionLedger } from './agent-deletion.js';
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { stat } from 'node:fs/promises';
+import { realpath, stat } from 'node:fs/promises';
 import { hostname } from 'node:os';
 import { resolve } from 'node:path';
 import { isPrivateLanHttpOrigin } from './bootstrap.js';
@@ -48,9 +48,11 @@ function sameEnvironmentMap(
   return aKeys.every((key) => Object.prototype.hasOwnProperty.call(b, key) && a[key] === b[key]);
 }
 
-function sameCanonicalPath(left: string, right: string): boolean {
-  const a = resolve(left);
-  const b = resolve(right);
+async function sameCanonicalPath(left: string, right: string): Promise<boolean> {
+  const [a, b] = await Promise.all([
+    realpath(left).catch(() => resolve(left)),
+    realpath(right).catch(() => resolve(right)),
+  ]);
   return process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b;
 }
 
@@ -117,6 +119,7 @@ export function createLocalNodeService(options: LocalOptions) {
 
   // Track config.yaml mtime so out-of-band `autostart-on/off` CLI edits sync cleanly without self-invalidating on daemon writes.
   let lastConfigMtimeMs: number | undefined;
+  let scheduledAtLoginEpoch = 0;
   let scheduledAtLoginCache: { value: boolean; checkedAtMs: number } | undefined;
   let scheduledAtLoginInFlight: Promise<boolean> | undefined;
   let chromeRunningCache: { value: { running: boolean; versionOk: boolean }; checkedAtMs: number } | undefined;
@@ -131,7 +134,6 @@ export function createLocalNodeService(options: LocalOptions) {
     const info = await stat(configPath).catch(() => undefined);
     if (!info) return;
     if (lastConfigMtimeMs !== undefined && info.mtimeMs === lastConfigMtimeMs) return;
-    lastConfigMtimeMs = info.mtimeMs;
     try {
       const disk = await NodeConfiguration.read(configPath);
       const diskAutostart = disk.value.gateway?.autostart;
@@ -140,22 +142,29 @@ export function createLocalNodeService(options: LocalOptions) {
         if (diskAutostart === undefined) delete config.gateway.autostart;
         else config.gateway.autostart = diskAutostart;
       }
-      // Out-of-band config write may reflect Windows Scheduled Task changes from `autostart-on/off`.
+      // Only advance mtime after read succeeds so transient file-lock failures retry cleanly.
+      lastConfigMtimeMs = info.mtimeMs;
+      // Bump epoch and drop any in-flight pre-edit probe so stale results cannot poison the cache.
+      scheduledAtLoginEpoch += 1;
       scheduledAtLoginCache = undefined;
+      scheduledAtLoginInFlight = undefined;
     } catch {
-      // Keep live in-memory config if a transient read fails.
+      // Keep live in-memory config and retry mtime sync on the next call.
     }
   }
 
   function refreshScheduledAtLogin(): Promise<boolean> {
-    if (process.platform !== 'win32' || !existsSync(desktopActiveFilePath(configPath))) {
+    if (process.platform !== 'win32' || options.stopping() || !existsSync(desktopActiveFilePath(configPath))) {
       return Promise.resolve(false);
     }
     if (!scheduledAtLoginInFlight) {
+      const runEpoch = scheduledAtLoginEpoch;
       const run = manageGateway(configPath, config, 'autostart-status')
         .then((res) => {
           const enabled = res.text === 'enabled';
-          scheduledAtLoginCache = { value: enabled, checkedAtMs: Date.now() };
+          if (!options.stopping() && runEpoch === scheduledAtLoginEpoch) {
+            scheduledAtLoginCache = { value: enabled, checkedAtMs: Date.now() };
+          }
           return enabled;
         })
         .catch(() => scheduledAtLoginCache?.value ?? false)
@@ -181,10 +190,12 @@ export function createLocalNodeService(options: LocalOptions) {
     const pairingFile = browserPairingFile(configPath, config.node);
     const run = inspectDailyBrowserStatus(pairingFile)
       .then((status) => {
-        chromeRunningCache = {
-          value: { running: status.chrome_running, versionOk: status.chrome_version_ok },
-          checkedAtMs: Date.now(),
-        };
+        if (!options.stopping()) {
+          chromeRunningCache = {
+            value: { running: status.chrome_running, versionOk: status.chrome_version_ok },
+            checkedAtMs: Date.now(),
+          };
+        }
       })
       .catch(() => {})
       .finally(() => {
@@ -192,13 +203,6 @@ export function createLocalNodeService(options: LocalOptions) {
       });
     chromeProbeInFlight = run;
   }
-
-  // Warm mtime, Windows autostart-status, and Chrome process status asynchronously at daemon startup so polls spawn zero child processes.
-  void recordOwnConfigMtime();
-  if (process.platform === 'win32' && existsSync(desktopActiveFilePath(configPath))) {
-    void refreshScheduledAtLogin();
-  }
-  triggerChromeRunningProbe();
 
   async function annotateLiveWorkers(workerRuntimes: Awaited<ReturnType<typeof workerModelCatalog.snapshot>>) {
     const workerPath = configuredWorkerPath(config.gateway?.environment);
@@ -214,7 +218,9 @@ export function createLocalNodeService(options: LocalOptions) {
     const rawState = await gatewayState(configPath);
     if (
       rawState &&
-      (rawState.pid !== process.pid || (rawState.config_path && !sameCanonicalPath(rawState.config_path, configPath)))
+      (rawState.pid !== process.pid ||
+        !rawState.config_path ||
+        !(await sameCanonicalPath(rawState.config_path, configPath)))
     ) {
       throw Object.assign(new Error('Gateway state belongs to another process or config'), {
         error_code: 'state_mismatch',
@@ -509,5 +515,17 @@ export function createLocalNodeService(options: LocalOptions) {
       return Math.max(runningSessions, options.activeProductTasks());
     },
   });
+  const origStart = localBridge.start.bind(localBridge);
+  localBridge.start = async () => {
+    await origStart();
+    // Warm mtime, Windows autostart-status, and Chrome process status asynchronously after the bridge starts.
+    if (!options.stopping()) {
+      void recordOwnConfigMtime();
+      if (process.platform === 'win32' && existsSync(desktopActiveFilePath(configPath))) {
+        void refreshScheduledAtLogin();
+      }
+      triggerChromeRunningProbe();
+    }
+  };
   return localBridge;
 }

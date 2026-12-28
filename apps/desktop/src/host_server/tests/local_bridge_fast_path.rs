@@ -292,6 +292,10 @@ async fn desktop_host_serves_online_local_node_routes_via_direct_bridge_without_
     let inspect_json: Value = inspect_resp.json().await.unwrap();
     assert_eq!(inspect_json["ownership"], "managed_online");
     assert_eq!(inspect_json["tool_approval_model"], "deepseek:deepseek-chat");
+    assert!(
+        inspect_json.get("scheduled_at_login").is_none(),
+        "apply_desktop_autostart_flag must strip internal scheduled_at_login",
+    );
 
     // 2. PUT /desktop/v1/local-node/config hot-applies via bridge without restart and returns restarted: false
     let save_resp = client
@@ -310,6 +314,20 @@ async fn desktop_host_serves_online_local_node_routes_via_direct_bridge_without_
     let save_json: Value = save_resp.json().await.unwrap();
     assert_eq!(save_json["restarted"], false);
     assert_eq!(save_json["tool_approval_model"], "deepseek:deepseek-reasoner");
+    assert!(save_json.get("scheduled_at_login").is_none());
+
+    // 2b. Malformed PUT /desktop/v1/local-node/config (missing required `environment`) is rejected before hitting bridge.
+    let calls_before_malformed = calls.load(Ordering::SeqCst);
+    let malformed_resp = client
+        .put(format!("{host_origin}/desktop/v1/local-node/config"))
+        .header("Cookie", &cap_cookie)
+        .bearer_auth("tok-fast")
+        .json(&json!({ "worker_runtimes": ["dsh"] }))
+        .send()
+        .await
+        .unwrap();
+    assert!(malformed_resp.status().is_client_error() || malformed_resp.status().is_server_error());
+    assert_eq!(calls.load(Ordering::SeqCst), calls_before_malformed);
 
     // 3. Business error on PUT /desktop/v1/local-node/config returns 422 directly (no restart, no CLI fallback)
     let bad_model_resp = client
@@ -400,6 +418,222 @@ async fn desktop_host_serves_online_local_node_routes_via_direct_bridge_without_
 
     assert!(calls.load(Ordering::SeqCst) >= 8);
     bridge_task.abort();
+    #[cfg(unix)]
+    let _ = fs::remove_file(&endpoint);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn older_daemon_omitting_workers_never_replays_mutating_acp_rpc_and_projects_workers() {
+    let mock_im = Router::new().route(
+        "/im/v1/auth/me",
+        get(|| async {
+            Json(json!({
+                "id": "u-old-1",
+                "username": "bob",
+                "display_name": "Bob",
+                "owner_id": "owner-old-1",
+                "locale": "zh-CN",
+                "default_entry_node_id": null,
+                "owned_node_ids": [],
+                "created_at": "2026-12-28T00:00:00Z",
+                "membership_status": "active",
+                "team_role": "owner",
+                "is_company_admin": true
+            }))
+        }),
+    );
+    let im_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let im_origin = format!("http://127.0.0.1:{}", im_listener.local_addr().unwrap().port());
+    tokio::spawn(async move {
+        let _ = axum::serve(im_listener, mock_im).await;
+    });
+
+    let tmp = tempdir().unwrap();
+    let paths = DesktopPaths::resolve(&DesktopCliOptions {
+        isolated_root: Some(tmp.path().to_owned()),
+        ..Default::default()
+    })
+    .unwrap();
+    let host = start_host_server(paths.clone(), Some(&im_origin), None, Arc::new(NoopUiBridge::default()))
+        .await
+        .unwrap();
+    let host_origin = format!("http://127.0.0.1:{}", host.port);
+    let client = reqwest::Client::new();
+    let cap_cookie = format!("{CAP_COOKIE_NAME}={}", host.state.cap_token);
+
+    let storage_key = host.state.host_config.read().unwrap().storage_key();
+    let conn_dir = paths.connection_dir(&storage_key).unwrap();
+    fs::create_dir_all(&conn_dir).unwrap();
+    let config_path = paths.connection_config_path(&storage_key).unwrap();
+    fs::write(&config_path, "node:\n  node_id: node-old-1\n").unwrap();
+
+    let upsert_calls = Arc::new(AtomicUsize::new(0));
+    let delete_calls = Arc::new(AtomicUsize::new(0));
+    let upsert_ref = upsert_calls.clone();
+    let delete_ref = delete_calls.clone();
+    let endpoint = local_node_bridge_endpoint(&config_path);
+    let bridge_task = spawn_mock_bridge_ipc(endpoint.clone(), move |req| {
+        let id = req["id"].as_str().unwrap_or("");
+        match req["method"].as_str().unwrap_or("") {
+            "local.acp_workers.upsert" => {
+                upsert_ref.fetch_add(1, Ordering::SeqCst);
+                Some(json!({
+                    "id": id,
+                    "ok": true,
+                    "result": {
+                        "worker_runtimes": mock_inspect_payload(None)["workers"],
+                        "catalog_item": mock_inspect_payload(None)["workers"][0]
+                    }
+                }))
+            }
+            "local.acp_workers.delete" => {
+                let count = delete_ref.fetch_add(1, Ordering::SeqCst);
+                if count > 0 {
+                    return Some(json!({
+                        "id": id,
+                        "ok": false,
+                        "code": "acp_worker_not_found",
+                        "message": "already deleted"
+                    }));
+                }
+                Some(json!({
+                    "id": id,
+                    "ok": true,
+                    "result": {
+                        "worker_runtimes": mock_inspect_payload(None)["workers"]
+                    }
+                }))
+            }
+            "local.workers.refresh" => Some(json!({
+                "id": id,
+                "ok": true,
+                "result": {
+                    "worker_runtimes": mock_inspect_payload(None)["workers"]
+                }
+            })),
+            _ => Some(json!({ "id": id, "ok": false, "code": "unknown_method", "message": "unknown" })),
+        }
+    });
+
+    let upsert_resp = client
+        .post(format!("{host_origin}/desktop/v1/local-node/acp-workers/upsert"))
+        .header("Cookie", &cap_cookie)
+        .bearer_auth("tok-old")
+        .json(&json!({
+            "runtime_id": "acp:legacy",
+            "display_name": "Legacy",
+            "command": "demo",
+            "args": [],
+            "mode": "acp",
+            "env_updates": [],
+            "enable": true
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(upsert_resp.status(), StatusCode::OK);
+    let upsert_json: Value = upsert_resp.json().await.unwrap();
+    assert_eq!(upsert_calls.load(Ordering::SeqCst), 1);
+    assert_eq!(upsert_json["workers"][0].get("enabled"), None);
+
+    let delete_resp = client
+        .post(format!("{host_origin}/desktop/v1/local-node/acp-workers/delete"))
+        .header("Cookie", &cap_cookie)
+        .bearer_auth("tok-old")
+        .json(&json!({ "runtime_id": "acp:legacy" }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(delete_resp.status(), StatusCode::OK);
+    let delete_json: Value = delete_resp.json().await.unwrap();
+    assert_eq!(delete_calls.load(Ordering::SeqCst), 1);
+    assert_eq!(delete_json["workers"][0].get("enabled"), None);
+
+    let refresh_resp = client
+        .post(format!("{host_origin}/desktop/v1/local-node/refresh-workers"))
+        .header("Cookie", &cap_cookie)
+        .bearer_auth("tok-old")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(refresh_resp.status(), StatusCode::OK);
+    let refresh_json: Value = refresh_resp.json().await.unwrap();
+    assert_eq!(refresh_json["workers"][0].get("enabled"), None);
+
+    bridge_task.abort();
+    #[cfg(unix)]
+    let _ = fs::remove_file(&endpoint);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn local_inspect_returns_409_when_context_epoch_changes_during_bridge_ipc() {
+    let mock_im = Router::new().route(
+        "/im/v1/auth/me",
+        get(|| async {
+            Json(json!({
+                "id": "u-epoch-1",
+                "username": "carol",
+                "display_name": "Carol",
+                "owner_id": "owner-epoch-1",
+                "locale": "zh-CN",
+                "default_entry_node_id": null,
+                "owned_node_ids": [],
+                "created_at": "2026-12-28T00:00:00Z",
+                "membership_status": "active",
+                "team_role": "owner",
+                "is_company_admin": true
+            }))
+        }),
+    );
+    let im_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let im_origin = format!("http://127.0.0.1:{}", im_listener.local_addr().unwrap().port());
+    tokio::spawn(async move {
+        let _ = axum::serve(im_listener, mock_im).await;
+    });
+
+    let tmp = tempdir().unwrap();
+    let paths = DesktopPaths::resolve(&DesktopCliOptions {
+        isolated_root: Some(tmp.path().to_owned()),
+        ..Default::default()
+    })
+    .unwrap();
+    let host = start_host_server(paths.clone(), Some(&im_origin), None, Arc::new(NoopUiBridge::default()))
+        .await
+        .unwrap();
+    let host_origin = format!("http://127.0.0.1:{}", host.port);
+    let client = reqwest::Client::new();
+    let cap_cookie = format!("{CAP_COOKIE_NAME}={}", host.state.cap_token);
+
+    let storage_key = host.state.host_config.read().unwrap().storage_key();
+    let conn_dir = paths.connection_dir(&storage_key).unwrap();
+    fs::create_dir_all(&conn_dir).unwrap();
+    let config_path = paths.connection_config_path(&storage_key).unwrap();
+    fs::write(&config_path, "node:\n  node_id: node-epoch-1\n").unwrap();
+    fs::write(conn_dir.join(".desktop-active.json"), "{\"active\":true}").unwrap();
+
+    let state_ref = host.state.clone();
+    let endpoint = local_node_bridge_endpoint(&config_path);
+    let bridge_task = spawn_mock_bridge_ipc(endpoint.clone(), move |req| {
+        let id = req["id"].as_str().unwrap_or("");
+        state_ref.host_config.write().unwrap().context_epoch += 1;
+        Some(json!({
+            "id": id,
+            "ok": true,
+            "result": mock_inspect_payload(None)
+        }))
+    });
+
+    let resp = client
+        .get(format!("{host_origin}/desktop/v1/local-node/inspect"))
+        .header("Cookie", &cap_cookie)
+        .bearer_auth("tok-epoch")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::CONFLICT);
+    bridge_task.abort();
+    #[cfg(unix)]
+    let _ = fs::remove_file(&endpoint);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -430,4 +664,6 @@ async fn local_bridge_timeout_returns_timeout_outcome_and_error_status_mapping_m
     assert_eq!(map_local_bridge_error_status("runtime_settings_update_failed"), StatusCode::INTERNAL_SERVER_ERROR);
 
     bridge_task.abort();
+    #[cfg(unix)]
+    let _ = fs::remove_file(&endpoint);
 }

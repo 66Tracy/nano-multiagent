@@ -169,6 +169,24 @@ pub(super) async fn handle_local_probe_workers(
     .await
 }
 
+fn workers_from_bridge_result(res: &Value) -> Option<Value> {
+    if let Some(workers) = res.get("workers").filter(|v| v.is_array()) {
+        return Some(workers.clone());
+    }
+    let catalog = res.get("worker_runtimes")?.as_array()?;
+    let projected: Vec<Value> = catalog
+        .iter()
+        .map(|item| {
+            let mut next = item.clone();
+            if let Some(obj) = next.as_object_mut() {
+                obj.remove("enabled");
+            }
+            next
+        })
+        .collect();
+    Some(Value::Array(projected))
+}
+
 pub(super) async fn handle_local_refresh_workers(
     State(state): State<Arc<HostSharedState>>,
     headers: HeaderMap,
@@ -181,15 +199,20 @@ pub(super) async fn handle_local_refresh_workers(
         if config_path.is_file() {
             let endpoint = local_node_bridge_endpoint(&config_path);
             match refresh_workers_local_bridge(&endpoint, &caller.owner_id, Duration::from_secs(20)).await {
-                LocalBridgeCallOutcome::Ok(res) if res.get("workers").is_some_and(Value::is_array) => {
+                LocalBridgeCallOutcome::Ok(res) => {
+                    let workers = workers_from_bridge_result(&res).unwrap_or_else(|| json!([]));
                     let body = json!({
                         "worker_runtimes": res["worker_runtimes"],
-                        "workers": res["workers"],
+                        "workers": workers,
                         "delegated_to_daemon": true,
                     });
                     if LocalAdminCommand::RefreshWorkers.valid_output(&body) {
                         return Ok(LocalAdminResult { status: StatusCode::OK.as_u16(), ok: true, body });
                     }
+                    return Err(json_error(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        "Invalid local-bridge refresh-workers response",
+                    ));
                 }
                 LocalBridgeCallOutcome::Error { code, .. } if is_bridge_fallback_code(&code) => {}
                 LocalBridgeCallOutcome::Error { status, code, message } => {
@@ -202,7 +225,7 @@ pub(super) async fn handle_local_refresh_workers(
                         body: json!({ "code": "local_node_bridge_timeout", "detail": "本机节点刷新执行引擎超时，请稍后重试" }),
                     });
                 }
-                LocalBridgeCallOutcome::Ok(_) | LocalBridgeCallOutcome::Unreachable => {}
+                LocalBridgeCallOutcome::Unreachable => {}
             }
         }
     }
@@ -263,16 +286,22 @@ pub(super) async fn handle_local_upsert_acp_worker(
         if config_path.is_file() {
             let endpoint = local_node_bridge_endpoint(&config_path);
             match upsert_acp_worker_local_bridge(&endpoint, &caller.owner_id, &body, Duration::from_secs(40)).await {
-                LocalBridgeCallOutcome::Ok(res) if res.get("workers").is_some_and(Value::is_array) => {
+                LocalBridgeCallOutcome::Ok(res) => {
+                    // Never replay a committed mutation through CLI when an older daemon omits `workers`.
+                    let workers = workers_from_bridge_result(&res).unwrap_or_else(|| json!([]));
                     let out = json!({
                         "worker_runtimes": res["worker_runtimes"],
-                        "workers": res["workers"],
+                        "workers": workers,
                         "catalog_item": res["catalog_item"],
                         "delegated_to_daemon": true,
                     });
                     if LocalAdminCommand::AcpWorkerUpsert.valid_output(&out) {
                         return Ok(LocalAdminResult { status: StatusCode::OK.as_u16(), ok: true, body: out });
                     }
+                    return Err(json_error(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        "Invalid local-bridge acp-worker-upsert response",
+                    ));
                 }
                 LocalBridgeCallOutcome::Error { code, .. } if is_bridge_fallback_code(&code) => {}
                 LocalBridgeCallOutcome::Error { status, code, message } => {
@@ -285,7 +314,7 @@ pub(super) async fn handle_local_upsert_acp_worker(
                         body: json!({ "code": "acp_worker_bridge_timeout", "detail": "本机节点保存并探测自定义 ACP 引擎超时，请稍后重试" }),
                     });
                 }
-                LocalBridgeCallOutcome::Ok(_) | LocalBridgeCallOutcome::Unreachable => {}
+                LocalBridgeCallOutcome::Unreachable => {}
             }
         }
     }
@@ -307,15 +336,21 @@ pub(super) async fn handle_local_delete_acp_worker(
         if config_path.is_file() {
             let endpoint = local_node_bridge_endpoint(&config_path);
             match delete_acp_worker_local_bridge(&endpoint, &caller.owner_id, &body, Duration::from_secs(10)).await {
-                LocalBridgeCallOutcome::Ok(res) if res.get("workers").is_some_and(Value::is_array) => {
+                LocalBridgeCallOutcome::Ok(res) => {
+                    // Never replay a committed delete through CLI when an older daemon omits `workers`.
+                    let workers = workers_from_bridge_result(&res).unwrap_or_else(|| json!([]));
                     let out = json!({
                         "worker_runtimes": res["worker_runtimes"],
-                        "workers": res["workers"],
+                        "workers": workers,
                         "delegated_to_daemon": true,
                     });
                     if LocalAdminCommand::AcpWorkerDelete.valid_output(&out) {
                         return Ok(LocalAdminResult { status: StatusCode::OK.as_u16(), ok: true, body: out });
                     }
+                    return Err(json_error(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        "Invalid local-bridge acp-worker-delete response",
+                    ));
                 }
                 LocalBridgeCallOutcome::Error { code, .. } if is_bridge_fallback_code(&code) => {}
                 LocalBridgeCallOutcome::Error { status, code, message } => {
@@ -328,7 +363,7 @@ pub(super) async fn handle_local_delete_acp_worker(
                         body: json!({ "code": "acp_worker_bridge_timeout", "detail": "本机节点删除自定义 ACP 引擎超时，请稍后重试" }),
                     });
                 }
-                LocalBridgeCallOutcome::Ok(_) | LocalBridgeCallOutcome::Unreachable => {}
+                LocalBridgeCallOutcome::Unreachable => {}
             }
         }
     }
