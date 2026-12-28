@@ -721,9 +721,19 @@ export async function createDesktopSidebarTerminal(input: {
   agent_id?: string;
   cols: number;
   rows: number;
+  force_new?: boolean;
 }): Promise<DesktopSidebarTerminalCreateResponse> {
   const context_epoch = await systemActionEpoch();
-  return authedDesktopJson(desktopRequest("sidebarTerminalCreate", { ...input, context_epoch }));
+  const payload = {
+    tab_id: input.tab_id,
+    conversation_id: input.conversation_id,
+    ...(input.agent_id !== undefined ? { agent_id: input.agent_id } : {}),
+    cols: input.cols,
+    rows: input.rows,
+    ...(input.force_new !== undefined ? { force_new: input.force_new } : {}),
+    context_epoch,
+  };
+  return authedDesktopJson(desktopRequest("sidebarTerminalCreate", payload));
 }
 
 /** Build the loopback WebSocket path for a Desktop local terminal PTY stream. */
