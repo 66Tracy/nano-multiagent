@@ -482,13 +482,17 @@ def test_ci_workflow_wiring_concurrency_tooling_shards_and_caches() -> None:
     assert jobs["backend-tests"]["if"] == (
         "needs.changes.outputs.backend_tests == 'true'"
     )
-    assert jobs["backend-tests"]["name"] == (
+    from scripts import ci_develop
+    import json
+
+    backend = jobs["backend-tests"]
+    assert backend["name"] == (
         "TypeScript backend tests (${{ matrix.shard }}/6)"
+        "${{ matrix.partner && format(' + ({0}/6)', matrix.partner) || '' }}"
     )
-    assert (
-        jobs["backend-tests"]["strategy"]["matrix"]["shard"]
-        == "${{ fromJSON(needs.changes.outputs.shards || '[1,2,3,4,5,6]') }}"
-    )
+    expr = backend["strategy"]["matrix"]["include"]
+    assert expr.startswith("${{ fromJSON(needs.changes.outputs.shards || '")
+    assert json.loads(expr.split("'")[1]) == ci_develop.shard_matrix(range(1, 7))
     hosted = jobs["ios-test"]["if"]
     assert "needs.changes.outputs.ios_test == 'true'" in hosted
     assert "needs.ios-mini.result == 'skipped'" in hosted

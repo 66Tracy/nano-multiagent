@@ -174,7 +174,7 @@ def test_shard_selection(monkeypatch, tmp_path):
     monkeypatch.setattr(d, "plan", lambda *a: ({"shard_2", "desktop"}, True))
     d.main()
     o = dict(l.split("=", 1) for l in Path("out").read_text().splitlines())
-    assert json.loads(o["shards"]) == [2]
+    assert json.loads(o["shards"]) == [{"shard": 2}]
     assert o["backend_tests"] == o["mac_reused"] == "true" and o["mac26"] == "false"
 
 
@@ -211,3 +211,40 @@ def test_missing_installer_cannot_launder_platform_checks():
         job("desktop-candidate / macos-arm64", "cancelled"),
     ]
     assert d.successes(jobs, SHA) == set()
+
+
+def test_parallel_windows_host_checks_gate_desktop_reuse():
+    jobs = [job(d.CHECKS["desktop"]), job("desktop-candidate / windows-x64")]
+    for outcome in ("failure", "cancelled", "skipped"):
+        host = job("desktop-candidate / windows-host", outcome)
+        assert "desktop" not in d.successes([*jobs, host], SHA)
+    assert "desktop" in d.successes(
+        [*jobs, job("desktop-candidate / windows-host")], SHA
+    )
+
+
+def test_all_partial_backend_matrices_cover_exactly_requested_partitions():
+    for mask in range(64):
+        missing = [n for n in range(1, 7) if mask & (1 << (n - 1))]
+        matrix = d.shard_matrix(missing)
+        assert len(matrix) <= 3
+        assert sorted(n for row in matrix for n in row.values()) == missing
+        assert all("shard" in row for row in matrix)
+
+
+def test_reuse_requires_both_shards_on_the_right_runner():
+    jobs = []
+    for first, second in d.PAIRS:
+        entry = job(d.SHARDS[f"shard_{first}"])
+        entry["name"] += f" + ({second}/6)"
+        entry["steps"].append(
+            dict(name=f"Companion shard {second}/6", conclusion="success")
+        )
+        jobs.append(entry)
+    assert d.successes(jobs, SHA) == set(d.SHARDS) | {"eval_tests"}
+    for invalid in ("failure", "skipped"):
+        jobs[0]["steps"][1]["conclusion"] = invalid
+        assert not d.successes(jobs[:1], SHA)
+    jobs[0]["steps"][1]["conclusion"] = "success"
+    jobs[0]["labels"] = ["windows-2025"]
+    assert not d.successes(jobs[:1], SHA)

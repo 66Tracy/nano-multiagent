@@ -65,7 +65,7 @@ IM JSON 操作在现有领域定义方法、路径、编码、输入与返回分
 - ✅ `test_loop_compact.py` / `test_mark_stale_for_node`
 - ❌ MUST NOT 用流水号：`test_m170_*` / `test_bugfix358_*` / `test_refactor353_corrigendum` / `*_rerun_acceptance`。milestone 编号是"写的时候"的上下文，半年后无人能解读。
 
-**TypeScript 后端与精准 CI 分流**：行为测试与各自 package/app 放在 `tests/*.test.ts`，由根 `pnpm test` 运行（CI 拆为 6 分片并行执行）；native profile 测试使用真实锁定 DSH，跨进程控制在可重复 fixture 中验证。Web Vitest 保留在前端项目；原生 iOS 按其 Xcode gate 验证。
+**TypeScript 后端与精准 CI 分流**：行为测试与各自 package/app 放在 `tests/*.test.ts`，由根 `pnpm test` 运行（Ubuntu CI 把 6 个分片配成 3 组并行执行）；native profile 测试使用真实锁定 DSH，跨进程控制在可重复 fixture 中验证。Web Vitest 保留在前端项目；原生 iOS 按其 Xcode gate 验证。
 
 CI 由 [`scripts/ci_pr_diff.py`](../../scripts/ci_pr_diff.py)、[`scripts/ci_change_scope.py`](../../scripts/ci_change_scope.py) 与 [CI 工作流](../../.github/workflows/ci.yml) 按不可变变更影响面精准触发：PR 事件下先按事件固定的 `pull_request.base.sha` 与 `pull_request.head.sha` 生成共享变更清单（并记录实际被测提交 `github.sha`），归档门禁、CI 选路、Mac 选路、五端对齐、桌面原生验收与新增测试 400 行检查统一消费该清单，确保目标分支推进或 PR 合并后重跑时变更范围不失真；`Change unit is archived`（PR）与轻量 `Documentation, parity and Python tooling` 永不跳过；非运行资产 `.md` 文档（如 `docs/**`、`evals/**/runs/*.md`、各包 `README.md`，严格排除随包 `assets/**`、测试与评测夹具）及白名单纯 Python/数据评测仅运行轻量 `tooling`；非跨包共享的 `evals/` TypeScript/夹具改动复用 `backend-checks` 内联执行 `pnpm exec vitest run evals/`；全仓静态契约（`backend-checks`）与 6 分片 `backend-tests`、Web（带 Playwright 浏览器缓存）、Desktop、iOS（带 SwiftPM 源码缓存）按真实跨包依赖解耦触发，未知路径和基础设施变更全量兜底。共享契约源码（product-contracts/src、contract-inventory 下的 TS）保留全部测试、原生旅程和 iOS Release archive。src/IM/ios/NanoIM 下应用源码和资源均触发 archive。PR 存在未分类路径或差异不可用时还会构建全部三项候选包。内置 nanoassistant-docs 的 references 下现有 Markdown 原地编辑保留原生契约检查，单独不触发安装包，新增、删除、改名仍打包。
 
@@ -73,7 +73,11 @@ CI 由 [`scripts/ci_pr_diff.py`](../../scripts/ci_pr_diff.py)、[`scripts/ci_cha
 
 develop 在同一并发组串行验证，等待中的旧批次可由更新提交替代。[合入检查](../../scripts/ci_develop.py) 从当前提交沿第一父链回溯至上次成功的 develop push，逐项保留尚未通过的检查。取消固定每十次提交全量验证的规则。基线缺失、历史不连续或范围无法确定时执行全量检查。main 和 merge_group 仍全量。
 
-PR 沿用原有检查和六个测试分片。已有的变更清单步骤在名称中显示受测合并提交。合入后核实同仓 CI、PR 头提交、受测合并提交的两个有序父提交与最终 Git 文件树，按作业、执行环境和实际步骤复用成功结果。无法证实时重新验证受影响范围，主干已前进时还要包含共同祖先以来主干侧的变化。直接推送没有 PR 成绩可用。后续成功的同项检查可以覆盖之前遗留的缺项，旧成功不能覆盖新改动。安装包仍只在 PR 和发行流程生成，普通 push 的原生契约承接相应平台检查。
+Ubuntu 后端把六个 Vitest 分片按历史耗时配为 2+4、3+5、1+6。同组只安装依赖和构建一次，第一份测试失败后仍执行第二份并保留失败。合入后仅重跑缺少成功证据的分片。Windows 每日回归仍使用六个独立分片。
+
+桌面候选包由 [依赖缓存工作流](../../.github/workflows/desktop-rust-cache.yml) 在 develop 的 Cargo 配置变化及每日回归时检查缓存。PR 读取基础分支的 Rust 依赖，每次编译当前源码。Mac PR 将原生编译与 Web 构建并行。Windows PR 共用同一份编译产物制作两种安装包，并在另一台 Windows 2022 运行 Host、Rust 和源码新鲜度检查。每日 CI 摘要列出最近 50 次 PR 运行中的首轮及最终全绿耗时，按工作流创建至更新时间统计，包含排队，单列重跑和取消情况。
+
+已有的变更清单步骤在名称中显示受测合并提交。合入后核实同仓 CI、PR 头提交、受测合并提交的两个有序父提交与最终 Git 文件树，按作业、执行环境和实际步骤复用成功结果。无法证实时重新验证受影响范围，主干已前进时还要包含共同祖先以来主干侧的变化。直接推送没有 PR 成绩可用。后续成功的同项检查可以覆盖之前遗留的缺项，旧成功不能覆盖新改动。安装包仍只在 PR 和发行流程生成，普通 push 的原生契约承接相应平台检查。
 
 develop 运行独立的自托管 IM 启动、会话恢复及注册冒烟测试。仅剩文档工具检查的纯文档直推可跳过冒烟。查看 Change unit is archived 的摘要和 Compute affected CI scopes 日志，按提交核对 required、verified 和 outstanding。iOS 保留真实 im-server 和按需旅程、Archive。
 

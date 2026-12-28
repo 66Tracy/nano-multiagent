@@ -91,6 +91,17 @@ impl RuntimeArchive {
         if is_runtime_slot_healthy(target) {
             return Ok(());
         }
+        // Hold the shared `runtimes/<sha>.publish-lock` lease so Node's `update-worker`
+        // and background GC never race this extraction or publication.
+        let _publication = super::PublicationLock::acquire(target).map_err(|e| match self {
+            Self::InstallerSeed if e.kind() != io::ErrorKind::Other => {
+                format!("Create runtime directory in {}: {e}", runtimes_dir.display())
+            }
+            _ => format!("Cannot lock runtime {}: {e}", target.display()),
+        })?;
+        if is_runtime_slot_healthy(target) {
+            return Ok(());
+        }
         // A published Windows junction owns this backing directory for the lifetime of the runtime.
         let prefix = match self {
             Self::InstallerSeed => "seed-content-",

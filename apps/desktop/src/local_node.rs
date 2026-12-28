@@ -31,7 +31,8 @@ pub(crate) use platform::{
 pub use publication::{verify_ready_ui_version_root, verify_ready_version_bundle_deep};
 pub(crate) use publication::{
     clear_stale_pending_update_state, lock_versions, publication_expired, publish_seed_directory,
-    publish_version, PublicationLock,
+    publish_version, reclaim_expired_publication_lock, PublicationLock,
+    PUBLICATION_LEASE_STALE_SECS,
 };
 pub(crate) use seed::prepare_installer_seed;
 pub use desktop_driver::{
