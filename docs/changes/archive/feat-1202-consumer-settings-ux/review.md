@@ -4,7 +4,7 @@
 
 - 本次问题与需求/设计位置：[spec.md](spec.md)、[design.md](design.md)、[design-review.md](design-review.md)、[prototype.html](prototype.html)
 - 实际 `executed_base` / `validated_at`：`executed_base = 84a40a9ab`（`unit/feat-1188-calm-commercial-palette`），`validated_at = 3508d0a0aa02f6d45dffcf511f12fe09a70bf70e`（Round 1 初审 `3d9e129470a9f7e6f9c8564a543c1b71b4742fa2`，Round 2 增量闭环 `3508d0a0aa02f6d45dffcf511f12fe09a70bf70e`）
-- 最终 `effective_base` / `effective_through` 与保留依据：`effective_base = 84a40a9ab`，`effective_through = 3508d0a0aa02f6d45dffcf511f12fe09a70bf70e`（此后仅归集本 `review.md` 纯文档，产品源码与测试零变更）
+- 最终 `effective_base` / `effective_through` 与保留依据：`effective_base = 19e486e74`（`unit/feat-1188-calm-commercial-palette`，已合入 `origin/develop` `437bd3def`），`effective_through = 9217cbef0`；同步 `origin/develop`（`437bd3def`）时完整保留 `feat-1221` 新引入的三模式 `TeamSettingsCard` 加入策略卡与上游 `model-services-panel.tsx` 超时/离线状态并对齐 `consumer-settings-shell.test.tsx`，经独立集成代码与前端体验复审通过（`Approved`），无存活 findings。
 - 整体结论（`Approved` / `Changes Requested` / `Blocked (Inconclusive)`）：**`Approved`**
 
 ## 审查结果
@@ -18,6 +18,7 @@
 | `Group 2`：`M1-R3` 设置中心 6 子页统一 `860px` 商业骨架、左栏一致页头、账号元数据直出、存储现代展开与零原生 `▶` 三角 | `frontend-experience-review` · Independent Stage 4 UX Reviewer (`subagent:c6e89e5c-295a-4dee-bcd3-21ba01ef43ff`) · 实施模式（Round 2 `retained`） | `pass` | 双视口逐页测量 6 个子页 `<h1>` 统一 `24px/700` 且与左栏词条 100% 一致，版心统一 `860px` 零横向溢出，6 子页 `detailsCount = 0`；账号页名片直出 `@nano`、角色、`u_xj4mdj` 与加入日期（`01`–`03`、`07a`–`07b`、`10`–`12`、`15`）。 |
 | `Group 2`：`M1-R4` 团队与成员页 dirty 感知保存降噪与「允许公开申请」现代胶囊拨动开关即时生效 | `frontend-experience-review` · Independent Stage 4 UX Reviewer (`subagent:c6e89e5c-295a-4dee-bcd3-21ba01ef43ff`) · 实施模式（Round 2 `retained`） | `pass` | 未改名时保存按钮置灰禁用不抢邀请链接主视觉，输入后即时激活为暖米黄主按钮；拨动「允许公开申请」胶囊开关即时保存并原位反馈绿色「已保存」（`06a`–`06c`、`14`）。 |
 | `Group 2`：`M1-R5` Agent 详情与「助手设置」分段胶囊二级子导航、「模型与推理」结构化引擎/易读模型摘要条与轻量「测试模型」触发 | `frontend-experience-review` · Independent Stage 4 UX Reviewer (`subagent:c6e89e5c-295a-4dee-bcd3-21ba01ef43ff`) · 实施模式（Round 2 `retained`） | `pass` | 双视口实测 `/settings/agents/daily-zen` 的 `config` / `abilities` / `automation` 二级导航均为圆润分段胶囊，运行摘要条以胶囊清晰展示 `内置 API` 与 `gpt-6.2-sol`，点击「测试模型」正常发起实时回复验证（`08a`–`08e`、`09a`–`09b`）。 |
+| 同步 `origin/develop`（`437bd3def`）后的集成代码与前端体验复审（含 `feat-1221` 三模式加入策略卡与模型超时/离线态兼容） | `change-code-review` + `change-merge`（`subagent:b65fb5cf-b168-4c4c-a6b6-bd71767670f1`）与 `frontend-experience-review`（`subagent:8e390e8d-8d41-47dc-a2c0-2965f4d55b64`） · `patch/delta` + Round 2 `closure` | `pass` | 独立核实 `3508d0a0a..9217cbef0` 保留 `feat-1221` 三模式 `TeamSettingsCard`（`仅限邀请`/`公开申请`/`开放加入` + `welcome_note`）与上游 `isTimeoutError`/`nodeOffline`/`statusFailed` 分支，全页 `<details>` 仍为 `0`；双视口（`1280×800` & `900×640`）活栈实测 `/settings/company` 在 `860px` 设置壳内协调无溢出（证据 `~/.cache/nano-evidence/feat-1207-stage4-delta-ux/`）。 |
 
 ### 五端关键场景复核
 
@@ -38,7 +39,7 @@
 - 重要目标和关键设计覆盖：[spec.md](spec.md) 全部 3 项 Requirement / 7 个 Scenario、[design.md](design.md) 5 项关键决策、4 项原型 `must-match` 与 `M1` 全部退出标准（`M1-R1`..`M1-R5`、`M1-W1`..`M1-W5`）均已兑现并通过独立验证。
 - 开放问题 / pending / inconclusive：无
 - 最终 delta 校对（适用时）：`no spec delta`（经 `Group 1` 独立核对 `docs/specs/im/agents-nodes.md`、`docs/specs/im/auth-tenancy.md`、`docs/specs/im/web-chat-ux.md` 确认）。
-- 版本变化后保留 / 补验的判断与依据：`3d9e12947..3508d0a0a` 仅修改 `src/IM/frontend/src/features/settings/models/` 下 5 个文件；`Group 1` 对该 patch 完成了独立代码复审，`Group 2` 在活栈复验了 `M1-R1` / `M1-R2`，其余未触及的 `M1-R3` / `M1-R4` / `M1-R5` 按版本无变化保留 Round 1 实测通过结论。
+- 版本变化后保留 / 补验的判断与依据：`3d9e12947..3508d0a0a` 经 Round 2 独立复审闭环；随后同步 `origin/develop`（`437bd3def`）至 `9217cbef0`，原 `M1-R4` 的单开关公开申请卡按集成检查被上游 `feat-1221` 三模式加入策略表单取代并完整保留其产品语义与 `保存设置` 原子提交，模型编辑器/账号/存储/Agent 设置零回退，经独立集成代码与前端体验复审通过（`Approved`）。
 - 关键旅程录屏（适用时）：已按 `1280×800` 真实运行环境录制并自检，原件保存于 `/Users/czj/.cache/nano-evidence/journeys/feat-1202-consumer-settings-ux/01-consumer-settings-journey.mp4`（时长 `0:28`，受审版本 `3508d0a0aa02f6d45dffcf511f12fe09a70bf70e`，章节说明见同目录 `/Users/czj/.cache/nano-evidence/journeys/feat-1202-consumer-settings-ux/README.md`）。
-- 测试资源回收结果 / 例外保留项、owner 与回收触发（适用时）：已在全部独立审查与录屏结束后执行 `./scripts/e2e-down.sh --wt /Users/czj/Repos/nano-multiagent/.worktrees/feat-1202-consumer-settings-ux` 停止隔离 `im-server` 与 `gateway` 进程并清理临时数据库侧文件；开发 worktree `.worktrees/feat-1202-consumer-settings-ux` 与基线 worktree `.worktrees/feat-1188-calm-commercial-palette` 按规范保留供用户审阅与后续合入。
-- 交付范围与剩余事项：遵照用户明确指示（在用户确认整体视觉与交互完全满意前暂不合入 `develop`），本 unit 保持 active 状态并留存于 `unit/feat-1202-consumer-settings-ux`（stacked on Draft PR #984 `unit/feat-1188-calm-commercial-palette`），连同全部修改页面「原版 vs 新版」双栏并排对比截图与关键旅程录屏交由用户总体验收；待用户确认满意后执行归档与合入 `develop`。
+- 测试资源回收结果 / 例外保留项、owner 与回收触发（适用时）：已在全部独立审查与录屏结束后执行 `./scripts/e2e-down.sh` 停止隔离 `im-server` 与 `gateway` 进程并清理临时运行文件（端口已释放）；开发 worktree `.worktrees/feat-1202-consumer-settings-ux` 按规范保留待 PR 合入后清理。
+- 交付范围与剩余事项：unit 归档至 `docs/changes/archive/feat-1202-consumer-settings-ux/`，推送分支 `unit/feat-1202-consumer-settings-ux` 并基于 `unit/feat-1188-calm-commercial-palette`（PR #984）提交叠栈 PR；等待远端 CI 通过并交用户审查合入。
