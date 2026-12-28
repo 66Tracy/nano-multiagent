@@ -471,6 +471,9 @@ const { operations, recoverAssistant, isRecovering, restorePending } = createAge
   get heartbeat() {
     return heartbeat;
   },
+  get agentLifecycle() {
+    return agentLifecycle;
+  },
   reportError,
   pendingGraceMs: 2_500,
   onConfigSettled: (result) => connection.reportConfigApplyResult(result),
