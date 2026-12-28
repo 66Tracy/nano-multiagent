@@ -42,6 +42,6 @@ Platform-Parity-Exempt: This fix updates only Web/Desktop shared WebView floatin
 
 ## Verification
 
-- Targeted Vitest suite (21 files, 236/236 passed): `anchored-popover-clipping.test.tsx`, `default-emoji.test.tsx`, `use-conversation-menu.test.tsx`, `slash-and-menu-fixes.test.tsx`, `ime-guard-modals.test.tsx`, `agent-activity-popover.test.tsx`, `agent-health-ui.test.tsx`, `thread-chat-parity.test.tsx`, `thread-column.test.tsx`, `four-pane-workspace.test.tsx`, `chat-workspace.integration.test.tsx`, `agent-lifecycle.test.tsx`, plus all `src/features/tasks/*.test.tsx` (10 files including updated `task-wait.test.tsx`).
+- Targeted Vitest suite (21 files, 238/238 passed): `anchored-popover-clipping.test.tsx`, `default-emoji.test.tsx`, `use-conversation-menu.test.tsx`, `slash-and-menu-fixes.test.tsx`, `ime-guard-modals.test.tsx`, `agent-activity-popover.test.tsx`, `agent-health-ui.test.tsx`, `thread-chat-parity.test.tsx`, `thread-column.test.tsx`, `four-pane-workspace.test.tsx`, `chat-workspace.integration.test.tsx`, `agent-lifecycle.test.tsx`, plus all `src/features/tasks/*.test.tsx` (9 files including `task-wait.test.tsx`).
 - `npm --prefix src/IM/frontend run build` (`tsc -b && vite build`): PASS
 - `python scripts/check_source_size.py`: PASS (0 blocking)
