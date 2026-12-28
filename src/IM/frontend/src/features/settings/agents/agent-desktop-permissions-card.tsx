@@ -43,7 +43,7 @@ export function resolveDesktopPermissionState(
   return perms.available ? "needs_permissions" : "start_failed";
 }
 
-/** Return true when the Mac desktop control layer requires user authorization or recovery. */
+/** Return true when the desktop control layer requires user authorization or recovery. */
 export function desktopPermissionsNeedAttention(
   perms: DesktopPermissions | null | undefined,
 ): boolean {
@@ -60,7 +60,7 @@ interface AgentDesktopPermissionsCardProps {
   onRefresh: () => Promise<void>;
 }
 
-/** Focused macOS Computer Use readiness card: separates web capability from missing Mac permissions. */
+/** Focused macOS / Windows Computer Use readiness card: separates web capability from local desktop readiness. */
 export function AgentDesktopPermissionsCard({
   agentName,
   nodeId,

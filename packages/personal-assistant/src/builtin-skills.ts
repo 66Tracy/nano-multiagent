@@ -193,7 +193,7 @@ const DESKTOP_ACTION_TABLE = `### Desktop action reference
 | \`scroll\` | \`{direction, amount?, x?, y?, delivery_mode?}\` | Scroll the bound window (\`up\`, \`down\`, \`left\`, \`right\`) |
 | \`move\` | \`{x, y}\` | Move the synthetic background cursor to screenshot coordinates |
 | \`key\` | \`{key, modifiers?, delivery_mode?}\` | Send a safe key (\`enter\`/\`escape\`/\`backspace\`/\`delete\`/\`space\`/\`tab\`/\`pageup\`/\`pagedown\`/\`home\`/\`end\`/arrows) or safe editing shortcut (\`cmd\`/\`ctrl\` + \`a\`/\`c\`/\`v\`/\`x\`/\`z\`/\`y\`/\`s\`/\`f\`) |
-| \`run_steps\` | \`{steps, observe?, delivery_mode?}\` | Run up to 16 validated steps (\`click\`/\`type\`/\`scroll\`/\`key\`/\`move\`) in order with optional incremental observation |
+| \`run_steps\` | \`{steps, observe?, delivery_mode?}\` | Run up to 16 flat step objects (\`[{action:"click", element_token}, {action:"type", element_token, text}, ...]\`, no nested \`input\`) in order with optional incremental observation |
 | \`read_clipboard\` | \`{}\` | Read system clipboard once on explicit owner clipboard request |`;
 
 /** Render the platform-specific `nano-computer-use` SKILL.md (frontmatter `description` + body). */

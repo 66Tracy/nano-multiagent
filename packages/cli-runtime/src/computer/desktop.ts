@@ -81,7 +81,7 @@ function descriptionsForPlatform(platform: NodeJS.Platform): Record<string, stri
     key:
       '{key, modifiers?, delivery_mode?}: send a safe key (enter/return/escape/backspace/delete/space/tab/pageup/pagedown/home/end/arrows) or safe editing shortcut (cmd/ctrl + a/c/v/x/z/y/s/f). OS window-switch/quit hotkeys are blocked.',
     run_steps:
-      '{steps, observe?, delivery_mode?}: execute up to 16 validated steps (click/type/scroll/key/move) in order on the bound window with optional incremental observation.',
+      '{steps, observe?, delivery_mode?}: execute up to 16 flat step objects in order on the bound window (e.g. [{action:"click", element_token}, {action:"type", element_token, text}, {action:"key", key, modifiers?}, {action:"scroll", direction}, {action:"move", x, y}] — do not nest fields under input) with optional incremental observation.',
     read_clipboard: '{}: read system clipboard text once on the node owner’s explicit clipboard assignment.',
   };
 }
@@ -129,6 +129,7 @@ type BoundWindow = WindowTarget & {
   foreground: number | undefined;
   pixels: boolean;
   snapshotId?: string;
+  priorIncrementalIds: Set<string>;
   rowLabels: Map<number, string>;
   refs: Map<string, string>;
 };
@@ -318,6 +319,11 @@ function updateBoundRefsFromState(
 
   if (!isIncremental) {
     bound.rowLabels.clear();
+    bound.priorIncrementalIds.clear();
+  } else if (bound.snapshotId && snapshotId && bound.snapshotId !== snapshotId) {
+    // Preserve prior snapshot IDs from the same non-reindexed incremental chain so callers holding
+    // a token from before a `since: "latest"` `no_change`/`diff` call can continue without a wasted re-snapshot.
+    bound.priorIncrementalIds.add(bound.snapshotId);
   }
 
   const removedList = Array.isArray(result.removed_rows)
@@ -365,6 +371,20 @@ function updateBoundRefsFromState(
     }
   }
   return elements;
+}
+
+function resolveElementToken(bound: BoundWindow, rawToken: string): { token: string; control: string } {
+  const direct = bound.refs.get(rawToken);
+  if (direct) return { token: rawToken, control: direct };
+  if (bound.snapshotId) {
+    const parsed = parseTokenRow(rawToken);
+    if (parsed && bound.priorIncrementalIds.has(parsed.snapshotId)) {
+      const upgraded = `${bound.snapshotId}:${parsed.rowIndex}`;
+      const control = bound.refs.get(upgraded);
+      if (control) return { token: upgraded, control };
+    }
+  }
+  throw new Error('Observe the target window again for a fresh element token.');
 }
 
 const clickInputSchema = z
@@ -871,6 +891,7 @@ export class DesktopBackend implements ComputerBackend {
             title,
             foreground,
             pixels: false,
+            priorIncrementalIds: new Set(),
             rowLabels: new Map(),
             refs: new Map(),
           };
@@ -1001,22 +1022,24 @@ export class DesktopBackend implements ComputerBackend {
             delivery_mode: stepMode,
           });
           let control: string | undefined;
+          let resolvedToken: string | undefined;
           if (valid.element_token) {
-            control = bound.refs.get(valid.element_token);
-            if (!control) throw new Error('Observe the target window again for a fresh element token.');
+            const resolved = resolveElementToken(bound, valid.element_token);
+            resolvedToken = resolved.token;
+            control = resolved.control;
           } else if (!bound.pixels) {
             throw new Error('Take a fresh window screenshot before clicking pixel coordinates.');
           }
           compiledSteps.push({
             tool: 'click',
             args: {
-              ...(valid.element_token ? { element_token: valid.element_token } : { x: valid.x, y: valid.y }),
+              ...(resolvedToken ? { element_token: resolvedToken } : { x: valid.x, y: valid.y }),
               ...(valid.button ? { button: valid.button } : {}),
               ...(valid.count ? { count: valid.count } : {}),
               target,
               delivery_mode: stepMode,
             },
-            token: valid.element_token,
+            token: resolvedToken,
             control,
           });
           continue;
@@ -1031,29 +1054,31 @@ export class DesktopBackend implements ComputerBackend {
             delivery_mode: stepMode,
           });
           let control: string | undefined;
+          let resolvedToken: string | undefined;
           if (valid.element_token) {
-            control = bound.refs.get(valid.element_token);
-            if (!control) throw new Error('Observe the target window again for a fresh element token.');
+            const resolved = resolveElementToken(bound, valid.element_token);
+            resolvedToken = resolved.token;
+            control = resolved.control;
           } else if (!bound.pixels) {
             throw new Error('Take a fresh window screenshot before typing at pixel coordinates.');
           }
-          if (valid.replace && valid.element_token) {
+          if (valid.replace && resolvedToken) {
             compiledSteps.push({
               tool: 'set_value',
-              args: { pid: bound.pid, element_token: valid.element_token, value: valid.text },
-              token: valid.element_token,
+              args: { pid: bound.pid, element_token: resolvedToken, value: valid.text },
+              token: resolvedToken,
               control,
             });
           } else {
             compiledSteps.push({
               tool: 'type_text',
               args: {
-                ...(valid.element_token ? { element_token: valid.element_token } : { x: valid.x, y: valid.y }),
+                ...(resolvedToken ? { element_token: resolvedToken } : { x: valid.x, y: valid.y }),
                 text: valid.text,
                 target,
                 delivery_mode: stepMode,
               },
-              token: valid.element_token,
+              token: resolvedToken,
               control,
             });
           }
@@ -1181,11 +1206,11 @@ export class DesktopBackend implements ComputerBackend {
         const values = clickInputSchema.parse(input);
         deliveryMode = values.delivery_mode ?? 'background';
         if (values.element_token) {
-          token = values.element_token;
-          control = bound.refs.get(values.element_token);
-          if (!control) throw new Error('Observe the target window again for a fresh element token.');
+          const resolved = resolveElementToken(bound, values.element_token);
+          token = resolved.token;
+          control = resolved.control;
           args = {
-            element_token: values.element_token,
+            element_token: resolved.token,
             ...(values.button ? { button: values.button } : {}),
             ...(values.count ? { count: values.count } : {}),
           };
@@ -1206,15 +1231,15 @@ export class DesktopBackend implements ComputerBackend {
         const values = typeInputSchema.parse(input);
         deliveryMode = values.delivery_mode ?? 'background';
         if (values.element_token) {
-          token = values.element_token;
-          control = bound.refs.get(values.element_token);
-          if (!control) throw new Error('Observe the target window again for a fresh element token.');
+          const resolved = resolveElementToken(bound, values.element_token);
+          token = resolved.token;
+          control = resolved.control;
           if (values.replace) {
             tool = 'set_value';
-            args = { pid: bound.pid, element_token: values.element_token, value: values.text };
+            args = { pid: bound.pid, element_token: resolved.token, value: values.text };
           } else {
             tool = 'type_text';
-            args = { element_token: values.element_token, text: values.text };
+            args = { element_token: resolved.token, text: values.text };
           }
         } else {
           if (!bound.pixels) throw new Error('Take a fresh window screenshot before typing at pixel coordinates.');

@@ -344,13 +344,21 @@ describe('feat-1218: desktop 0.87.0 protocol, Windows support, and foreground se
       // Bind multi-process Windows app window.
       await (await backend.prepare('bind', { app: 'notepad.exe', pid: 101, window_id: 5001 }, signal)).run(signal);
 
-      // Full snapshot followed by incremental since:"latest" (diff + no_change) keeps unchanged row 2 valid under s00000002!
+      // Full snapshot followed by incremental since:"latest" (diff + no_change) keeps unchanged row 2 valid under both s00000002:2 and prior s00000001:2 (upgraded transparently on the wire)!
       await (await backend.prepare('snapshot', {}, signal)).run(signal);
       await (await backend.prepare('snapshot', { since: 'latest' }, signal)).run(signal);
       await (await backend.prepare('snapshot', { since: 'latest' }, signal)).run(signal);
       const clickUnchanged = await backend.prepare('click', { element_token: 's00000002:2' }, signal);
       expect(clickUnchanged.access).toBe('review');
       expect(clickUnchanged.evidence).toContain('Save');
+      const clickPriorToken = await backend.prepare('click', { element_token: 's00000001:2' }, signal);
+      expect(clickPriorToken.evidence).toContain('Save');
+      await clickPriorToken.run(signal);
+      expect(call).toHaveBeenCalledWith(
+        'click',
+        expect.objectContaining({ element_token: 's00000002:2', delivery_mode: 'background' }),
+        signal,
+      );
 
       // Pixel actions require screenshot first.
       await expect(backend.prepare('click', { x: 10, y: 20 }, signal)).rejects.toThrow(/screenshot/i);
