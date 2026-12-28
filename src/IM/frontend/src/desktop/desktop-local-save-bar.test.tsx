@@ -96,4 +96,89 @@ describe("DesktopLocalSaveBar pending states", () => {
     expect(bar).toHaveTextContent("热更新耗时较长或正在回退重启本机服务（约 1 分钟）");
     expect(screen.getByRole("button", { name: "正在应用/重启…" })).toBeDisabled();
   });
+
+  it("suppresses stale error styling while retrying and does not flash warn after slow pending settles", () => {
+    vi.useFakeTimers();
+    const { rerender } = render(
+      <DesktopLocalSaveBar
+        local={makeLocalState({
+          saveError: "本机节点热更新响应超时（未重启本机服务）",
+          configMutation: { isPending: true, mutate: vi.fn() } as unknown as DesktopLocalNodeState["configMutation"],
+        })}
+        writeLocked={false}
+      />,
+    );
+
+    const bar = screen.getByTestId("desktop-local-save-bar");
+    expect(bar).not.toHaveClass("error");
+    expect(bar).toHaveAttribute("role", "status");
+    expect(bar).toHaveTextContent("免重启热更新中");
+
+    act(() => {
+      vi.advanceTimersByTime(4_000);
+    });
+    expect(bar).toHaveClass("warn");
+
+    // When mutation settles to saved, warn class must clear on the exact settlement render without a 1-frame flash.
+    rerender(
+      <DesktopLocalSaveBar
+        local={makeLocalState({
+          dirty: false,
+          saveError: null,
+          saveNotice: "已免重启热更新生效。",
+          configMutation: { isPending: false, mutate: vi.fn() } as unknown as DesktopLocalNodeState["configMutation"],
+        })}
+        writeLocked={false}
+      />,
+    );
+    expect(bar).not.toHaveClass("warn");
+    expect(bar).toHaveClass("saved");
+    expect(bar).toHaveTextContent("已免重启热更新生效。");
+  });
+
+  it("latches restart progress copy across mid-restart inspect polls where running transiently flips false", () => {
+    const { rerender } = render(
+      <DesktopLocalSaveBar
+        local={makeLocalState({
+          requiresRestart: true,
+          running: true,
+          configMutation: { isPending: true, mutate: vi.fn() } as unknown as DesktopLocalNodeState["configMutation"],
+        })}
+        writeLocked={false}
+      />,
+    );
+
+    const bar = screen.getByTestId("desktop-local-save-bar");
+    expect(bar).toHaveTextContent("正在重启本机服务");
+
+    // 10s inspect poll returns running=false while gateway is stopping/restarting.
+    rerender(
+      <DesktopLocalSaveBar
+        local={makeLocalState({
+          requiresRestart: false,
+          running: false,
+          configMutation: { isPending: true, mutate: vi.fn() } as unknown as DesktopLocalNodeState["configMutation"],
+        })}
+        writeLocked={false}
+      />,
+    );
+    expect(bar).toHaveTextContent("正在重启本机服务");
+    expect(screen.getByRole("button", { name: "正在重启…" })).toBeDisabled();
+  });
+
+  it("shows restart progress copy when confirming restart with active tasks", () => {
+    render(
+      <DesktopLocalSaveBar
+        local={makeLocalState({
+          confirmBusyCount: 2,
+          configMutation: { isPending: true, mutate: vi.fn() } as unknown as DesktopLocalNodeState["configMutation"],
+        })}
+        writeLocked={false}
+      />,
+    );
+
+    const bar = screen.getByTestId("desktop-local-save-bar");
+    expect(bar).toHaveTextContent("正在重启本机服务");
+    expect(screen.getByRole("button", { name: "正在重启…" })).toBeDisabled();
+  });
 });

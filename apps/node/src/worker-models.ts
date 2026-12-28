@@ -1497,12 +1497,22 @@ export class WorkerModelCatalogManager {
     return true;
   }
 
+  /** Return whether initial executable discovery has populated at least one probe snapshot. */
+  hasCachedProbes(): boolean {
+    return this.lastProbes.length > 0;
+  }
+
   private startColdWarmup(): void {
     if (this.coldWarmInFlight || this.deps.signal?.aborted) return;
+    const wasColdProbes = this.lastProbes.length === 0;
     const warm = this.snapshot()
       .then(items => {
         if (this.deps.signal?.aborted) return;
-        if (items.some(item => item.runtime !== 'dsh' && item.auth_status !== 'unknown')) {
+        if (
+          items.some(
+            item => item.runtime !== 'dsh' && (item.auth_status !== 'unknown' || (wasColdProbes && item.available)),
+          )
+        ) {
           this.onAuthChangedCallback?.();
         }
       })
@@ -1541,12 +1551,19 @@ export class WorkerModelCatalogManager {
     await this.ensureLoaded();
     const acpLaunches = await this.loadAcpLaunches();
     const probes = this.lastProbes;
-    if (probes.length === 0 || !this.hasWarmAuthCache(probes)) {
-      this.startColdWarmup();
+    if (probes.length > 0 && this.hasWarmAuthCache(probes)) {
+      const authStates = await this.ensureAuthProbed(probes, false, { allowStaleWhileRevalidate: true });
+      return buildWorkerRuntimeCatalog(this.nodeConfig(), probes, this.cache, this.fresh, this.failed, acpLaunches, authStates);
     }
-    const authStates = new Map<ExternalCliRuntime, CliAuthProbeOutcome>(
-      [...this.authCache.entries()].map(([rt, entry]) => [rt, entry.outcome]),
-    );
+    this.startColdWarmup();
+    const probeByRuntime = new Map<WorkerRuntime, DesktopWorkerProbeItem>(probes.map(item => [item.runtime, item]));
+    const authStates = new Map<ExternalCliRuntime, CliAuthProbeOutcome>();
+    for (const [rt, entry] of this.authCache.entries()) {
+      const probe = probeByRuntime.get(rt);
+      if (probe?.available && probe.resolved_path === entry.resolvedPath) {
+        authStates.set(rt, entry.outcome);
+      }
+    }
     return buildWorkerRuntimeCatalog(this.nodeConfig(), probes, this.cache, this.fresh, this.failed, acpLaunches, authStates);
   }
 

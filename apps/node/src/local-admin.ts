@@ -342,9 +342,10 @@ export async function requestBridgeUpdateRuntimeSettings(
       resolvePromise(value);
     };
     const socket = net.connect(endpoint);
+    socket.setEncoding('utf8');
     const timer = setTimeout(() => {
-      socket.destroy();
       finish({ kind: 'timeout' });
+      socket.destroy();
     }, timeoutMs);
     let buf = '';
     socket.once('connect', () => {
@@ -357,8 +358,8 @@ export async function requestBridgeUpdateRuntimeSettings(
         }) + '\n',
       );
     });
-    socket.on('data', chunk => {
-      buf += chunk.toString('utf8');
+    socket.on('data', (chunk: string) => {
+      buf += chunk;
       const nl = buf.indexOf('\n');
       if (nl !== -1) {
         try {

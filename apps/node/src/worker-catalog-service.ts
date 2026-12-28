@@ -86,10 +86,13 @@ interface WorkerOptions {
   partitionRpcTimeoutMs?: number;
   /** Optional bounded wait (ms) before returning from `applyNodeRuntimeSettings` while slow partitions finish asynchronously (default 1_500). */
   propagationWaitMs?: number;
+  /** Optional retry delay (ms) after a failed/timed-out partition settings RPC (default 1_500). */
+  partitionRetryDelayMs?: number;
 }
 
 const DEFAULT_PARTITION_SETTINGS_RPC_TIMEOUT_MS = 5_000;
 const DEFAULT_HOT_APPLY_PROPAGATION_WAIT_MS = 1_500;
+const DEFAULT_PARTITION_RETRY_DELAY_MS = 1_500;
 
 /** Share live settings mutations, probes and invalidation between IPC and IM. */
 export function installWorkerCatalog(options: WorkerOptions) {
@@ -106,6 +109,7 @@ export function installWorkerCatalog(options: WorkerOptions) {
   } = options;
   const partitionRpcTimeoutMs = options.partitionRpcTimeoutMs ?? DEFAULT_PARTITION_SETTINGS_RPC_TIMEOUT_MS;
   const propagationWaitMs = options.propagationWaitMs ?? DEFAULT_HOT_APPLY_PROPAGATION_WAIT_MS;
+  const partitionRetryDelayMs = options.partitionRetryDelayMs ?? DEFAULT_PARTITION_RETRY_DELAY_MS;
   const config = configuration.value;
   const workerModelCatalog = catalogState.manager;
   let catalogRevision = 0;
@@ -143,6 +147,7 @@ export function installWorkerCatalog(options: WorkerOptions) {
 
   function markPartitionWorkerCatalogStale(partitionKey: string) {
     clearPartitionRetry(partitionKey);
+    clearPartitionApprovalRetry(partitionKey);
     partitionSyncedRevision.delete(partitionKey);
   }
 
@@ -224,7 +229,7 @@ export function installWorkerCatalog(options: WorkerOptions) {
         const timer = setTimeout(() => {
           partitionApprovalRetryTimers.delete(partitionKey);
           void pushApprovalReviewerToPartition(partitionKey, revision, reviewer, attempt + 1).catch(reportError);
-        }, 1_500);
+        }, partitionRetryDelayMs);
         timer.unref();
         partitionApprovalRetryTimers.set(partitionKey, timer);
       }
@@ -259,7 +264,7 @@ export function installWorkerCatalog(options: WorkerOptions) {
         const timer = setTimeout(() => {
           partitionRetryTimers.delete(partitionKey);
           void syncPartitionWorkerCatalog(partitionKey, undefined, attempt + 1).catch(reportError);
-        }, 1_500);
+        }, partitionRetryDelayMs);
         timer.unref();
         partitionRetryTimers.set(partitionKey, timer);
       }
@@ -350,12 +355,12 @@ export function installWorkerCatalog(options: WorkerOptions) {
   async function refreshWorkerCatalogAndBroadcast(
     notifyMode: 'always' | 'if-changed' | 'never' = 'never',
     previousCatalog?: Awaited<ReturnType<typeof workerModelCatalog.snapshot>>,
-    options?: { forceAuth?: boolean },
+    options?: { forceAuth?: boolean; workerRuntimes?: WorkerRuntime[] },
   ) {
     const beforeFingerprint =
       notifyMode === 'if-changed' && previousCatalog ? workerCatalogChangeFingerprint(previousCatalog) : null;
     const catalog = await workerModelCatalog.refresh(undefined, undefined, options);
-    await fanOutWorkerCatalog(catalog);
+    await fanOutWorkerCatalog(catalog, options?.workerRuntimes);
     if (
       notifyMode === 'always' ||
       (notifyMode === 'if-changed' && beforeFingerprint !== workerCatalogChangeFingerprint(catalog))
@@ -412,9 +417,10 @@ export function installWorkerCatalog(options: WorkerOptions) {
         agentCfg.guardrailEnabled = agentCfg.mainRuntime && agentCfg.mainRuntime !== 'dsh' ? guardrail.enabled : true;
       }
       // Never block hot-apply on cold executable discovery or slow CLI auth probes.
+      const probesWarm = workerModelCatalog.hasCachedProbes();
       const catalog = await workerModelCatalog.immediateSnapshot();
       const propagationTasks: Promise<unknown>[] = [];
-      if (applied.workerRuntimesChanged) {
+      if (applied.workerRuntimesChanged && probesWarm) {
         propagationTasks.push(fanOutWorkerCatalog(catalog, applied.workerRuntimes).catch(reportError));
       }
       if (applied.approvalModelChanged) {
@@ -438,13 +444,20 @@ export function installWorkerCatalog(options: WorkerOptions) {
         // notify IM without invalidating the warm tool/skill inspector or aborting in-flight inspections.
         notifyImCapabilitiesChanged();
       }
-      const needsBackgroundProbe = applied.newlyEnabledRuntimes.some((rt) => {
-        if (rt === 'dsh') return false;
-        const item = catalog.find((entry) => entry.runtime === rt);
-        return Boolean(item?.available && item.model_probe_status === 'unprobed');
-      });
+      const needsBackgroundProbe =
+        (applied.workerRuntimesChanged && !probesWarm) ||
+        applied.newlyEnabledRuntimes.some((rt) => {
+          if (rt === 'dsh') return false;
+          if (!probesWarm) return true;
+          const item = catalog.find((entry) => entry.runtime === rt);
+          return Boolean(item?.available && item.model_probe_status === 'unprobed');
+        });
       if (needsBackgroundProbe) {
-        void refreshWorkerCatalogAndBroadcast('always').catch(reportError);
+        void refreshWorkerCatalogAndBroadcast(
+          'always',
+          undefined,
+          applied.workerRuntimesChanged ? { workerRuntimes: applied.workerRuntimes } : undefined,
+        ).catch(reportError);
       }
       return {
         worker_runtimes: catalog,

@@ -404,6 +404,10 @@ export function useDesktopLocalNode(nodes: NodeSettingsProfile[]) {
 
   const configMutation = useMutation({
     mutationFn: saveDesktopLocalNodeConfig,
+    onMutate: () => {
+      setSaveError(null);
+      setSaveNotice(null);
+    },
     onSuccess: (next) => {
       setSaveError(null);
       setConfirmBusyCount(null);
