@@ -60,7 +60,7 @@ Platform-Parity-Exempt: 本次修复仅涉及 Windows 安装器（`packaging/des
   - `apps/desktop/src/local_node/installer.rs`：新增 `start_windows_upgrade_with_parent_pid`（默认传入当前宿主 PID）。PowerShell 升级助手在启动 Setup 前通过 `GetProcessById` + 读取 `$parent.Handle` 显式固定旧宿主内核句柄防止 PID 复用；当 `$setup.ExitCode -ne 0` 且发起升级的旧宿主仍在运行时维持不重开（由旧宿主展示重试）；仅当旧宿主已退出且回滚后的原可执行文件仍存在时兜底重开原客户端并保留原非零退出码，`finally` 中释放 `$setup` 与 `$parent` 句柄。
 - **同步回归测试与 Windows 生命周期烟测**：
   - `packaging/desktop/windows/installer-lifecycle.ps1`：调整覆盖升级烟测与方案 B 对齐——先完成官方包覆盖安装与策略文件替换，再通过 `$cacheBlock` 阻塞新版 `--headless-host` 启动解包，经 `/desktop/internal/status`（`x-crewden-reload-token`）验证 `seed_error` 报错且原 `.desktop-active.json` 不被覆写，移除阻塞后经 `/desktop/v1/seed/retry` 重试恢复至 `ready: true`、指针切换与官方网关上线。
-  - `apps/desktop/src/local_node/tests.rs`：新增 `publish_version_reports_exact_missing_file_and_os_error` 与 `windows_upgrade_recovers_rolled_back_desktop_only_when_parent_host_already_exited`（覆盖父进程存活、父进程启动后被 Setup 停止并退出、父进程已提前退出三类分支）。
+  - `apps/desktop/src/local_node/installer_tests.rs`（从 `apps/desktop/src/local_node/tests.rs` 拆出独立安装与发布测试模块，满足单文件 800 行上限）：包含既有 `windows_upgrade_reopens_desktop_only_after_successful_setup` 及新增 `publish_version_reports_exact_missing_file_and_os_error`、`windows_upgrade_recovers_rolled_back_desktop_only_when_parent_host_already_exited`（覆盖父进程存活、父进程启动后被 Setup 停止并退出、父进程已提前退出三类分支）。
   - `tests/unit/test_desktop_packaging.py`：新增断言确保 `CrewdenDesktop.iss` 不再包含 `--prepare-seed`、`PrepareFailed` 或 `RedirectionGuard=no`。
 
 ## 验证

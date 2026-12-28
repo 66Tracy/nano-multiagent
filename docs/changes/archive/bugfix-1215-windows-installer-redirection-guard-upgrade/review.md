@@ -2,7 +2,7 @@
 
 ## 范围与版本
 
-- 审查范围见 [fix.md](fix.md)，涵盖 `packaging/desktop/windows/CrewdenDesktop.iss`、`packaging/desktop/windows/installer-lifecycle.ps1`、`apps/desktop/src/local_node/publication.rs`、`apps/desktop/src/local_node/installer.rs`、`apps/desktop/src/local_node/tests.rs` 与 `tests/unit/test_desktop_packaging.py`。
+- 审查范围见 [fix.md](fix.md)，涵盖 `packaging/desktop/windows/CrewdenDesktop.iss`、`packaging/desktop/windows/installer-lifecycle.ps1`、`apps/desktop/src/local_node.rs`、`apps/desktop/src/local_node/publication.rs`、`apps/desktop/src/local_node/installer.rs`、`apps/desktop/src/local_node/installer_tests.rs`、`apps/desktop/src/local_node/tests.rs` 与 `tests/unit/test_desktop_packaging.py`。
 - executed_base: f036f6da85d40885cb657c9a6aa5bbad88b768f1
 - validated_at: eef63684f29e25458a5f3aa901a96b5780089ec2
 - effective_base: f036f6da85d40885cb657c9a6aa5bbad88b768f1

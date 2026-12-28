@@ -636,6 +636,8 @@ pub fn run_local_admin_sync(
 
 
 #[cfg(test)]
+mod installer_tests;
+#[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod seed_tests;
