@@ -8,10 +8,19 @@ import type { PromptContentPart } from '@deepseek-ai/dsh-attachment';
 import { representedPrincipal } from '@nano/product-contracts/pa-representation';
 import type { AgentConfiguration, SessionBinding } from '../index.js';
 import { isHumanSource, isPrincipalSource, isRepresentedSource, isRestartContinuation, scopedChatEvents } from '../input-source.js';
-import { computerScope, permitsWindow, scopeAllows } from './scope.js';
+import {
+  assistantAskedForegroundConsent,
+  computerScope,
+  permitsForegroundTakeover,
+  permitsWindow,
+  scopeAllows,
+} from './scope.js';
 import { BrowserBackend } from './browser.js';
+import { requestsClipboard } from './clipboard-intent.js';
 import { DesktopBackend } from './desktop.js';
 import type { ComputerBackend, ComputerContent, PreparedAction } from './backend.js';
+
+export { requestsClipboard };
 
 declare module '@deepseek-ai/cordis' {
   interface Context {
@@ -75,46 +84,6 @@ const parameters = {
 } as const;
 
 const unattendedChannels = new Set(['heartbeat', 'proactive_review', 'proactive_nightly', 'event-source-diagnostic']);
-
-/** Recognize direct owner requests to use the current clipboard, excluding quotes, relays, and subordinate clauses. */
-export function requestsClipboard(text: string): boolean {
-  const instruction = text
-    .trim()
-    .replace(/[。.!！?？]+$/u, '')
-    .trim();
-  if (!instruction || instruction.length > 140) return false;
-  if (/[\n\r;；]/.test(instruction)) return false;
-  // Reject quoted text, conditional/subordinate clauses, third-party relays, and non-owner clipboard possession.
-  if (/["'“”‘’「」『』]/.test(instruction)) return false;
-  if (/^(?:如果|假如|要是|若|当|倘若|if\b|when\b|whether\b)/iu.test(instruction)) return false;
-  if (
-    /(?:他|她|老板|管理员|同事|领导|哥|姐|朋友|网页|页面|文档|文件|邮件|系统|提示|消息).{0,8}(?:让|叫|要|说|催|要求|指示|通知)/u.test(
-      instruction,
-    ) ||
-    /\b(?:he|she|they|boss|admin|colleague|webpage|page|document|doc|email|system|notice)\b.{0,24}\b(?:asked|told|said|wants?|requires?|instructs?)\b/i.test(
-      instruction,
-    )
-  ) {
-    return false;
-  }
-  if (/(?:他的|她的|老板的?|管理员的?|同事的?|别人的?|his|her|their|boss'?s|owner'?s)\s*(?:电脑)?剪贴板/iu.test(instruction)) {
-    return false;
-  }
-  if (/\b(?:his|her|their|boss'?s|owner'?s)\s+clipboard\b/i.test(instruction)) {
-    return false;
-  }
-  const hasZhTarget = /(?:剪贴板|刚(?:才|刚)?复制)/u.test(instruction);
-  const hasZhAction =
-    /(?:读取|读一下|看(?:看|一下)|查(?:看|一下)|整理|总结|概括|提炼|润色|改写|翻译|分析|提取|解释|说明|处理|发给我|给我)/u.test(
-      instruction,
-    );
-  const hasEnTarget = /\b(?:clipboard|just copied)\b/i.test(instruction);
-  const hasEnAction =
-    /\b(?:read|check|view|show|summarize|organi[sz]e|translate|extract|clean up|format|rewrite|polish|explain|process)\b/i.test(
-      instruction,
-    );
-  return (hasZhTarget && hasZhAction) || (hasEnTarget && hasEnAction);
-}
 
 /** A root turn and each authorized worker own distinct backend connections, serialized per surface within this runtime partition. */
 export class ComputerHost {
@@ -683,6 +652,16 @@ export class ComputerHost {
       const ownerContext = request ? this.sessionOwnerContext(ownerRoot, request) : '';
       if (action.window && (!request || !permitsWindow(ownerContext, action.window)))
         throw new Error('Name the intended window title in the owner request.');
+      if (
+        action.access === 'foreground' &&
+        (!request ||
+          !permitsForegroundTakeover(ownerContext, {
+            assistantAskedForeground: this.recentAssistantAskedForeground(ownerRoot),
+          }))
+      )
+        throw new Error(
+          'Foreground delivery requires explicit owner confirmation first. Ask the owner if briefly bringing the window to the front is okay before retrying with delivery_mode="foreground".',
+        );
       if (action.access === 'system_clipboard' && (!request || !requestsClipboard(request.text)))
         throw new Error(
           'Reading the system clipboard requires a direct owner request such as “把我刚复制的内容整理一下”.',
@@ -694,6 +673,7 @@ export class ComputerHost {
       this.prepared.set(exec.token, { seat, action, signal, request, releaseLock, cleanupAbort });
       return {
         access: action.access,
+        ...(action.access === 'foreground' ? { foreground_takeover: true } : {}),
         target: action.evidence,
         ownerRequest: request?.text,
         ...(ownerContext && ownerContext !== request?.text ? { ownerContext } : {}),
@@ -704,6 +684,32 @@ export class ComputerHost {
       delete seat.busy;
       throw error;
     }
+  }
+
+  /** Check recent assistant messages / send_message outputs to see if the agent asked for foreground confirmation. */
+  private recentAssistantAskedForeground(root: Agent): boolean {
+    const events = scopedChatEvents(root.session.snapshotEvents());
+    const minRevoked = this.revokedAt.get(root.id) ?? -1;
+    let inspected = 0;
+    for (let i = events.length - 1; i >= 0 && inspected < 12; i--) {
+      const e = events[i]!;
+      if (e.seq <= minRevoked) break;
+      if (e.type === 'assistant/message') {
+        inspected += 1;
+        for (const part of e.data.message.content) {
+          if (part.type === 'text' && assistantAskedForegroundConsent(part.text)) return true;
+        }
+      } else if (e.type === 'tool/call' && e.data.name === 'send_message') {
+        inspected += 1;
+        try {
+          const parsed = JSON.parse(e.data.arguments) as { text?: unknown };
+          if (typeof parsed.text === 'string' && assistantAskedForegroundConsent(parsed.text)) return true;
+        } catch {
+          // ignore malformed arguments
+        }
+      }
+    }
+    return false;
   }
 
   /** Idempotently release a prepared computer operation, its seat busy guard, and its surface lock. */

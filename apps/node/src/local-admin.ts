@@ -1221,16 +1221,24 @@ export async function inspectConfiguredLocalNode(input: LocalInspectInput, confi
   const environment = value.gateway?.environment;
   const workerPath = configuredWorkerPath(environment);
   const nodeName = value.node.node_name ?? value.node.node_id ?? hostname();
+  const includeLogs = input.includeLogs !== false;
+  const includeBrowser = input.includeBrowser !== false;
+  const probeChrome = includeBrowser && input.probeChrome !== false;
+  const includeWorkers = input.includeWorkers !== false;
+  const probeWorkers = input.inspectDeps?.probeDesktopWorkers ?? probeDesktopWorkers;
+  const inspectBrowser = input.inspectDeps?.inspectDailyBrowserStatus ?? inspectDailyBrowserStatus;
+  const readLogs = input.inspectDeps?.readLogTail ?? readLogTail;
+
   if (input.supervisionOnly && (!value.node.user_id || !value.im_service.token)) {
     return { ownership: 'unbound', node_name: nodeName };
   }
   if (!value.node.user_id || !value.im_service.token) {
-    const workers = await probeDesktopWorkers(workerPath);
+    const workers = includeWorkers ? await probeWorkers(workerPath) : undefined;
     return {
       ownership: 'unbound',
       node_id: value.node.node_id,
       node_name: nodeName,
-      workers,
+      ...(workers !== undefined ? { workers } : {}),
     };
   }
   if (!input.ownerId || value.node.user_id !== input.ownerId) {
@@ -1287,19 +1295,27 @@ export async function inspectConfiguredLocalNode(input: LocalInspectInput, confi
   if (input.supervisionOnly) return loginStatus;
   const activeTasks = live ? await pingBridgeActiveTasks(configPath) : 0;
   const { proxy, userEnvironment } = extractDesktopProxySettings(value.gateway?.environment);
-  const acpLaunches = await config.resolveAcpWorkerLaunchConfigs();
+  const acpLaunches = includeWorkers ? await config.resolveAcpWorkerLaunchConfigs() : [];
+  const browserDeps = probeChrome
+    ? input.browserDeps
+    : { ...input.browserDeps, skipChromeProcessProbe: true };
   const [liveCatalog, rawWorkers, cache, browser, logs, diagnostics] = await Promise.all([
-    live ? requestBridgeWorkerSnapshot(configPath, input.ownerId) : Promise.resolve(null),
-    probeDesktopWorkers(workerPath, acpLaunches),
-    readWorkerModelsCache(config.ownerRoot),
-    inspectDailyBrowserStatus(browserPairingFile(configPath, value.node), undefined, input.browserDeps),
-    readLogTail(configPath, input.logQuery),
+    includeWorkers && live ? requestBridgeWorkerSnapshot(configPath, input.ownerId) : Promise.resolve(null),
+    includeWorkers ? probeWorkers(workerPath, acpLaunches) : Promise.resolve(null),
+    includeWorkers ? readWorkerModelsCache(config.ownerRoot) : Promise.resolve(undefined),
+    includeBrowser
+      ? inspectBrowser(browserPairingFile(configPath, value.node), undefined, browserDeps)
+      : Promise.resolve(undefined),
+    includeLogs ? readLogs(configPath, input.logQuery) : Promise.resolve([]),
     live && desktopManaged && rawState ? readDiagnostics(configPath, input.ownerId, value.node.node_id, rawState.pid) : undefined,
   ]);
   const workerRuntimesList = config.enabledWorkerRuntimes();
-  const workers = liveCatalog
-    ? annotateRestartRequiredWorkers(liveCatalog, rawWorkers)
-    : catalogToDesktopProbeItems(buildWorkerRuntimeCatalog(value, rawWorkers, cache, new Set(), new Set(), acpLaunches));
+  const workers =
+    includeWorkers && rawWorkers && cache
+      ? liveCatalog
+        ? annotateRestartRequiredWorkers(liveCatalog, rawWorkers)
+        : catalogToDesktopProbeItems(buildWorkerRuntimeCatalog(value, rawWorkers, cache, new Set(), new Set(), acpLaunches))
+      : undefined;
   return {
     ...loginStatus,
     ...(diagnostics ? {diagnostics} : {}),
@@ -1313,8 +1329,8 @@ export async function inspectConfiguredLocalNode(input: LocalInspectInput, confi
     ...(live && rawState ? { pid: rawState.pid, ...(rawState.runtime_pid ? { runtime_pid: rawState.runtime_pid } : {}) } : {}),
     worker_runtime: workerRuntimesList[0] ?? 'dsh',
     worker_runtimes: workerRuntimesList,
-    workers,
-    browser,
+    ...(workers !== undefined ? { workers } : {}),
+    ...(browser !== undefined ? { browser } : {}),
     proxy,
     tool_approval_model: value.llm.tool_approval_model ?? null,
     guardrail: config.guardrailStatus(),

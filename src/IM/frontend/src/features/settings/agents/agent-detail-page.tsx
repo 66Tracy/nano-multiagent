@@ -21,7 +21,7 @@ import { PersonalAgentSettings } from '../../personal-agent/personal-agent-setti
 import { AgentFeatureField, CollaborationScopeField, type FeatureItemStatus } from "./agent-behavior-fields";
 import {
   AgentDesktopPermissionsCard,
-  desktopPermissionsNeedAttention,
+  desktopPermissionsBadgeKind,
 } from "./agent-desktop-permissions-card";
 import {
   projectOptimisticCapabilityConfig,
@@ -1444,7 +1444,8 @@ function AgentDetailPageContent({agentId, personal=false}: EditorProps & {agentI
         if (
           !wasComputerUse &&
           confirmed.features?.computer_use === true &&
-          capabilities?.desktop_permissions?.platform === "darwin" &&
+          (capabilities?.desktop_permissions?.platform === "darwin" ||
+            capabilities?.desktop_permissions?.platform === "win32") &&
           capabilities.desktop_permissions.available === false
         ) {
           void settings.refreshCapabilitiesNow();
@@ -1988,7 +1989,7 @@ function AgentDetailPageContent({agentId, personal=false}: EditorProps & {agentI
   );
   const effectiveDesktopPermissions =
     desktopPermissions &&
-    desktopPermissions.platform === "darwin" &&
+    (desktopPermissions.platform === "darwin" || desktopPermissions.platform === "win32") &&
     desktopPermissions.available === false &&
     computerUseEnablingInFlight
       ? { ...desktopPermissions, state: "starting" as const }
@@ -1996,8 +1997,11 @@ function AgentDetailPageContent({agentId, personal=false}: EditorProps & {agentI
   const computerUseEnabled = features.some(f => f.key === "computer_use")
     ? effectiveFeatures.computer_use === true
     : effectiveTools.includes("computer_use");
-  const desktopPermissionsNeedsAction = desktopPermissionsNeedAttention(effectiveDesktopPermissions);
-  const computerUseNeedsPermission = computerUseEnabled && displayedNodeStatus === "online" && desktopPermissionsNeedsAction;
+  const desktopPermissionsBadge = desktopPermissionsBadgeKind(effectiveDesktopPermissions);
+  const computerUseNeedsPermission =
+    computerUseEnabled && displayedNodeStatus === "online" && desktopPermissionsBadge === "needs_permissions";
+  const computerUseNeedsRecovery =
+    computerUseEnabled && displayedNodeStatus === "online" && desktopPermissionsBadge === "needs_recovery";
   const hasWaitingIdle =
     capQueueItems.some(item => item.phase === "waiting_idle") ||
     Boolean(serverPendingOp && serverPendingOp.reason !== "applying");
@@ -2057,6 +2061,7 @@ function AgentDetailPageContent({agentId, personal=false}: EditorProps & {agentI
       liveMode={activeSection === "abilities" || activeSection === "automation"}
       itemStates={derivedFeatureStates}
       needsPermissionKeys={computerUseNeedsPermission ? ["computer_use"] : []}
+      needsRecoveryKeys={computerUseNeedsRecovery ? ["computer_use"] : []}
       capabilitiesKnown={capabilitiesKnown}
       unknownFeatures={detailQuery.data?.display.data?.features.filter(feature => feature.enabled === null).map(feature => feature.key)}
       onRetryItem={(key) => {

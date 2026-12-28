@@ -153,6 +153,19 @@ async function authedDesktopJson<Result>(
 }
 
 import { getDesktopBootContext, updateDesktopBootContext } from "./desktop-context";
+import {
+  buildLocalInspectQuery,
+  type InspectDesktopLocalNodeOptions,
+  type ScopedDesktopLocalInspect,
+} from "./desktop-local-inspect";
+export {
+  DETAIL_LOCAL_INSPECT_OPTIONS,
+  LOGS_ONLY_LOCAL_INSPECT_OPTIONS,
+  mergeDesktopLocalInspect,
+  STATUS_ONLY_LOCAL_INSPECT_OPTIONS,
+  type InspectDesktopLocalNodeOptions,
+  type ScopedDesktopLocalInspect,
+} from "./desktop-local-inspect";
 
 /** Read current loopback host context (`im_origin`, `context_epoch`, `workspace_mode`, `storage_key`, `platform`). */
 export function getDesktopContext(): Promise<DesktopHostContextResponse> {
@@ -389,10 +402,15 @@ export function localInspectionScope() {
 }
 
 /** Inspect local node ownership, live status, proxy/env config, workers, and logs. */
-export async function inspectDesktopLocalNode(logQuery?: string): Promise<DesktopReply<'localInspect'> & {inspectionScope?: string}> {
+export async function inspectDesktopLocalNode(
+  input?: string | InspectDesktopLocalNodeOptions,
+): Promise<ScopedDesktopLocalInspect> {
   const inspectionScope = localInspectionScope();
   const request = desktopRequest('localInspect');
-  const result = await authedDesktopJson({ ...request, path: desktopQueryPath("localInspect", {log_query: logQuery?.trim() || undefined}) });
+  const result = await authedDesktopJson({
+    ...request,
+    path: desktopQueryPath("localInspect", buildLocalInspectQuery(input)),
+  });
   return { ...result, inspectionScope };
 }
 
@@ -658,6 +676,7 @@ export async function openDesktopSidebarBrowser(input: {
   conversation_id: string;
   url: string;
   bounds: DesktopSidebarBounds;
+  force_navigate?: boolean;
 }): Promise<DesktopSidebarBrowserOpenResponse> {
   const context_epoch = await systemActionEpoch();
   return hostFetchJson(desktopRequest("sidebarBrowserOpen", { ...input, context_epoch }));
@@ -721,9 +740,19 @@ export async function createDesktopSidebarTerminal(input: {
   agent_id?: string;
   cols: number;
   rows: number;
+  force_new?: boolean;
 }): Promise<DesktopSidebarTerminalCreateResponse> {
   const context_epoch = await systemActionEpoch();
-  return authedDesktopJson(desktopRequest("sidebarTerminalCreate", { ...input, context_epoch }));
+  const payload = {
+    tab_id: input.tab_id,
+    conversation_id: input.conversation_id,
+    ...(input.agent_id !== undefined ? { agent_id: input.agent_id } : {}),
+    cols: input.cols,
+    rows: input.rows,
+    ...(input.force_new !== undefined ? { force_new: input.force_new } : {}),
+    context_epoch,
+  };
+  return authedDesktopJson(desktopRequest("sidebarTerminalCreate", payload));
 }
 
 /** Build the loopback WebSocket path for a Desktop local terminal PTY stream. */

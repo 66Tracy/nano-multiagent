@@ -159,6 +159,10 @@ export function apply(ctx){
     const globalSteps = requests.filter((r) => r.session === 'global' && !r.system);
     const delegationSchema = (row: any) =>
       row.tools.find((t: any) => t.name === 'delegate_worker').parameters.properties;
+    // computer_use schema must NOT expose internal request_ref parameter to models.
+    const computerToolSchema = (row: any) =>
+      row.tools.find((t: any) => t.name === 'computer_use')?.parameters?.properties;
+    expect(computerToolSchema(globalSteps[0])).not.toHaveProperty('request_ref');
     // delegate_worker exposes zero capability-switch parameters regardless of computer_use state
     expect(delegationSchema(globalSteps[0])).not.toHaveProperty('computer_request_ref');
     expect(delegationSchema(globalSteps.at(-1))).not.toHaveProperty('computer_request_ref');

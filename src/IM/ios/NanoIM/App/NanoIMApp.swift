@@ -1170,7 +1170,7 @@ private struct RootTabs: View {
         guard state != "unsupported" && state != "ready" else { return nil }
         let appName = perms.displayAppName
         let host = (context?.computerName.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 }
-            ?? L("运行电脑", "your Mac")
+            ?? (perms.platform == "darwin" ? L("运行电脑", "your Mac") : L("运行电脑", "this computer"))
         if state == "needs_permissions" {
             let missing: [String] = [
                 perms.screen_recording == false ? L("屏幕录制", "Screen Recording") : nil,

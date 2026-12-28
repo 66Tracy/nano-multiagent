@@ -64,6 +64,11 @@ import {
 import { CliCatalogInspector, cliMainToolsForConfig } from './catalog-inspector.js';
 import { buildCliMainSystemPrompt } from './prompt-builder.js';
 import { LocalCliWorkers } from './cli-workers.js';
+import {
+  projectPersistedWorkChild,
+  projectPersistedWorkChildPage,
+  projectPersistedWorkChildren,
+} from './cli-worker-work.js';
 import { WorkerWarmPool, type WorkerWarmPoolPolicy } from './worker-warm-pool.js';
 import type { HostScheduler } from '../scheduler/host-scheduler.js';
 import {
@@ -137,6 +142,16 @@ interface PendingApprovalEntry {
   resolve: (decision: { outcome: HostApprovalOutcome; reason?: string }) => void;
 }
 
+type CliDriver = Awaited<ReturnType<typeof openCliWorker>>;
+
+interface RetiringSessionResources {
+  driver?: CliDriver;
+  process?: CliProcess;
+  gateway?: HostMcpGateway;
+  controller?: AbortController;
+  error?: unknown;
+}
+
 interface LiveSessionSlot {
   sessionId: string;
   agentId: string;
@@ -161,9 +176,10 @@ interface LiveSessionSlot {
   interrupting?: boolean;
   lastActivityAt?: number;
   closing?: Promise<void>;
-  driver?: Awaited<ReturnType<typeof openCliWorker>>;
+  driver?: CliDriver;
   acpLaunchSignature?: string;
   gateway?: HostMcpGateway;
+  retiring?: RetiringSessionResources;
   workers?: LocalCliWorkers;
   idleTimer?: ReturnType<typeof setTimeout>;
   queuedInputs: Array<{
@@ -346,10 +362,16 @@ export class CliMainRuntime {
           if (slot.acpLaunchSignature !== nextSig) {
             if (slot.state === 'running' || slot.activeTurn || (slot.controller && !slot.driver)) {
               this.ledgerFor(slot.agentId).setConfigDirty(slot.sessionId, true);
-            } else if (slot.driver || slot.process || slot.state === 'idle_warm') {
+            } else if (slot.driver || slot.process || slot.retiring || slot.state === 'idle_warm') {
               this.clearIdleTimer(slot);
-              if (slot.state !== 'degraded_paused') slot.state = 'hibernated';
-              void this.detachDriver(slot).catch(() => {});
+              void this.detachDriver(slot).then(
+                () => {
+                  this.markHibernatedIfDetached(slot);
+                },
+                error => {
+                  console.warn(`[CliMainRuntime] Failed to detach stale ACP runtime for session ${slot.sessionId}:`, error);
+                },
+              );
             }
           }
         }
@@ -435,7 +457,9 @@ export class CliMainRuntime {
           ledger.updateModelAndEffort(slot.sessionId, config.model || null, config.reasoningEffort ?? null);
           ledger.setConfigDirty(slot.sessionId, !!slot.controller);
           if (slot.state === 'idle_warm') {
-            void this.hibernateSession(slot).catch(() => {});
+            void this.hibernateSession(slot).catch(error => {
+              console.warn(`[CliMainRuntime] Failed to hibernate session ${slot.sessionId} after config update:`, error);
+            });
           }
         }
       }
@@ -603,7 +627,11 @@ export class CliMainRuntime {
     if (slot) return { agentId: slot.agentId, ledger: this.ledgerFor(slot.agentId) };
     for (const agentId of this.agents.keys()) {
       const ledger = this.ledgerFor(agentId);
-      if (ledger.getSession(rootSessionId) || ledger.listDreamingRuns(agentId, rootSessionId).length > 0) {
+      if (
+        ledger.getSession(rootSessionId)
+        || ledger.listDreamingRuns(agentId, rootSessionId).length > 0
+        || ledger.cliWorkers.hasWorkersForRoot(rootSessionId)
+      ) {
         return { agentId, ledger };
       }
     }
@@ -656,13 +684,19 @@ export class CliMainRuntime {
     return false;
   }
 
-  /** Recover the latest substantive activity time for `agentId` across live slots and durable SQLite events. */
-  getLastActivityAtForAgent(agentId: string): number | undefined {
+  /** Read the latest in-memory activity timestamp across live session slots without querying SQLite. */
+  getLiveLastActivityAtForAgent(agentId: string): number | undefined {
     let latest = 0;
     for (const slot of this.sessions.values()) {
       if (slot.agentId !== agentId) continue;
       if (slot.lastActivityAt && slot.lastActivityAt > latest) latest = slot.lastActivityAt;
     }
+    return latest > 0 ? latest : undefined;
+  }
+
+  /** Recover the latest substantive activity time for `agentId` across live slots and durable SQLite events. */
+  getLastActivityAtForAgent(agentId: string): number | undefined {
+    let latest = this.getLiveLastActivityAtForAgent(agentId) ?? 0;
     if (this.agents.has(agentId)) {
       const persisted = this.ledgerFor(agentId).latestBusinessEventTime(agentId);
       if (persisted && persisted > latest) latest = persisted;
@@ -768,8 +802,10 @@ export class CliMainRuntime {
       const turn = restartRoot && slot.activeTurn && !slot.interrupting ? slot.activeTurnNumber : undefined;
       await this.interruptMain(slot);
       if (slot.state === 'degraded_paused') {
-        await this.detachDriver(slot).catch(() => {});
-        slot.state = 'hibernated';
+        await this.detachDriver(slot);
+        if (!this.hasOwnedRuntime(slot)) {
+          slot.state = 'hibernated';
+        }
       }
       if (switching) {
         await slot.workers?.closeIdle().catch(() => {});
@@ -814,10 +850,19 @@ export class CliMainRuntime {
       if (pending.timer) clearTimeout(pending.timer);
       pending.resolve({ outcome: 'rejected' });
     }
-    for (const slot of [...this.sessions.values()]) {
-      await this.closeSessionSlot(slot);
+    let firstError: unknown;
+    for (const [sid, slot] of [...this.sessions.entries()]) {
+      try {
+        await this.closeSessionSlot(slot);
+        this.sessions.delete(sid);
+      } catch (error) {
+        firstError ??= error;
+      }
     }
     this.workerWarmPool.dispose();
+    if (firstError !== undefined) {
+      throw firstError;
+    }
     this.sessions.clear();
     for (const ledger of this.ledgers.values()) ledger.close();
     this.ledgers.clear();
@@ -1030,19 +1075,31 @@ export class CliMainRuntime {
       }
 
       case 'session.work.children': {
-        const slot = this.sessions.get(String(params.sessionId));
-        return slot?.workers?.listWorkChildren() ?? { children: [] };
+        const rootSessionId = String(params.sessionId);
+        const afterId = typeof params.afterId === 'string' && params.afterId ? params.afterId : undefined;
+        const slot = this.sessions.get(rootSessionId);
+        if (slot?.workers) {
+          return slot.workers.listWorkChildren(afterId);
+        }
+        const resolved = this.resolveLedgerForRootSession(rootSessionId);
+        if (resolved) {
+          return projectPersistedWorkChildren(resolved.ledger.cliWorkers, rootSessionId, afterId);
+        }
+        return { children: [] };
       }
 
       case 'session.work.targets': {
         const rootSessionId = String(params.sessionId);
         const childId = typeof params.childId === 'string' ? params.childId : undefined;
         const slot = this.sessions.get(rootSessionId);
-        const workerChildren = slot?.workers?.listWorkChildren().children ?? [];
+        const resolved = this.resolveLedgerForRootSession(rootSessionId);
         if (childId) {
-          const workerMatch = workerChildren.filter(child => child.id === childId);
+          const persistedWorker = resolved?.ledger.cliWorkers.getWorker(childId);
+          if (persistedWorker && persistedWorker.rootSessionId === rootSessionId) {
+            return { children: [projectPersistedWorkChild(persistedWorker)] };
+          }
+          const workerMatch = slot?.workers?.listWorkChildren().children.filter(child => child.id === childId) ?? [];
           if (workerMatch.length > 0) return { children: workerMatch };
-          const resolved = this.resolveLedgerForRootSession(rootSessionId);
           const run = resolved?.ledger.getDreamingRunByChild(childId);
           if (resolved && run && run.rootSessionId === rootSessionId) {
             return {
@@ -1061,7 +1118,9 @@ export class CliMainRuntime {
           }
           return { children: [] };
         }
-        return { children: workerChildren };
+        if (slot?.workers) return slot.workers.listWorkChildren();
+        if (resolved) return projectPersistedWorkChildren(resolved.ledger.cliWorkers, rootSessionId);
+        return { children: [] };
       }
 
       case 'session.work.child': {
@@ -1079,17 +1138,10 @@ export class CliMainRuntime {
         if (slot?.workers) {
           return slot.workers.workChildPage(childId, afterSeq);
         }
-        if (!resolved) {
-          throw new Error(`Unknown CLI session: ${rootSessionId}`);
+        if (resolved) {
+          return projectPersistedWorkChildPage(resolved.ledger.cliWorkers, rootSessionId, childId, afterSeq);
         }
-        return {
-          durable: true,
-          events: [],
-          modelRuns: [],
-          modelVersion: '0:0',
-          throughSeq: Math.max(-1, afterSeq),
-          more: false,
-        };
+        throw new Error(`Unknown CLI session: ${rootSessionId}`);
       }
 
       case 'session.work.workers.confirm': {
@@ -1450,9 +1502,16 @@ export class CliMainRuntime {
       case 'agent.disable': {
         const agentId = String(params.agentId);
         this.disabledAgents.add(agentId);
+        let firstError: unknown;
         for (const slot of this.sessions.values()) {
-          if (slot.agentId === agentId) await this.closeSessionSlot(slot);
+          if (slot.agentId !== agentId) continue;
+          try {
+            await this.closeSessionSlot(slot);
+          } catch (error) {
+            firstError ??= error;
+          }
         }
+        if (firstError !== undefined) throw firstError;
         return { confirmed: true };
       }
 
@@ -2218,7 +2277,9 @@ export class CliMainRuntime {
       slot.activeTurnPromptSent = false;
       slot.activeTurnHasModelOutput = false;
       slot.activeMediaPaths.clear();
-      await this.detachDriver(slot).catch(() => {});
+      await this.detachDriver(slot).catch(error => {
+        console.warn(`[CliMainRuntime] Failed to detach degraded CLI driver for session ${slot.sessionId}:`, error);
+      });
       this.options.onHealthSignal?.({
         agentId: slot.agentId,
         sessionId: slot.sessionId,
@@ -2293,19 +2354,43 @@ export class CliMainRuntime {
     this.emit('session.work.changed', { sessionId: slot.sessionId, rootSessionId: slot.sessionId, agentId: slot.agentId });
 
     const sessionRow = ledger.getSession(slot.sessionId);
+    let detachNeeded = false;
     if (sessionRow?.configDirty) {
       ledger.setConfigDirty(slot.sessionId, false);
-      void this.detachDriver(slot).catch(() => {});
+      detachNeeded = true;
     }
     if (!slot.interrupting && !this.recovering.has(slot.agentId) && slot.queuedInputs.length) {
+      if (detachNeeded) {
+        void this.detachDriver(slot).catch(error => {
+          console.warn(`[CliMainRuntime] Failed to detach dirty CLI driver for session ${slot.sessionId}:`, error);
+        });
+      }
       this.startQueuedTurn(slot);
       return;
     }
 
-    slot.state = slot.driver && !slot.driver.ended ? 'idle_warm' : 'hibernated';
+    const canStayWarm = !detachNeeded && Boolean(slot.driver && !slot.driver.ended && !slot.retiring && !slot.closing);
+    if (canStayWarm) {
+      slot.state = 'idle_warm';
+      this.emit('session.status', { sessionId: slot.sessionId, status: 'idle' });
+      this.scheduleIdleHibernation(slot);
+      return;
+    }
+
+    const hasActiveRuntime = Boolean(slot.driver || slot.process || slot.gateway || slot.controller);
+    const hasOwnedResources = hasActiveRuntime || Boolean(slot.retiring || slot.closing);
+    slot.state = hasOwnedResources ? 'idle_warm' : 'hibernated';
     this.emit('session.status', { sessionId: slot.sessionId, status: 'idle' });
-    if (slot.state === 'idle_warm') this.scheduleIdleHibernation(slot);
-    else if (!slot.interrupting) void this.detachDriver(slot).catch(() => {});
+    if (!slot.interrupting && hasActiveRuntime) {
+      void this.detachDriver(slot).then(
+        () => {
+          this.markHibernatedIfDetached(slot);
+        },
+        error => {
+          console.warn(`[CliMainRuntime] Failed to detach CLI driver for session ${slot.sessionId}:`, error);
+        },
+      );
+    }
   }
 
   private startQueuedTurn(slot: LiveSessionSlot): void {
@@ -2348,8 +2433,8 @@ export class CliMainRuntime {
   }
 
   private async ensureLiveDriver(slot: LiveSessionSlot, resumeCliSessionId?: string): Promise<void> {
-    if (slot.driver && !slot.driver.ended && !slot.process?.exited) return;
-    if (slot.controller || slot.closing) await this.detachDriver(slot);
+    if (slot.driver && !slot.driver.ended && !slot.process?.exited && !slot.retiring && !slot.closing) return;
+    if (this.hasOwnedRuntime(slot)) await this.detachDriver(slot);
     if (slot.interrupting) throw new Error('CLI turn interrupted');
     const controller = new AbortController();
     slot.controller = controller;
@@ -2557,7 +2642,9 @@ export class CliMainRuntime {
     const launchDriver = async (cliSessionId?: string) =>
       openCliWorker({
         signal, onActivity,
-        onSpawn: process => { slot.process = process; },
+        onSpawn: process => {
+          if (slot.controller === controller) slot.process = process;
+        },
         runtime,
         acpLaunch,
         redact: text => this.redaction.redactText(text),
@@ -3060,36 +3147,118 @@ export class CliMainRuntime {
     }
   }
 
+  private hasOwnedRuntime(slot: LiveSessionSlot): boolean {
+    return Boolean(
+      slot.driver || slot.process || slot.gateway || slot.controller || slot.retiring || slot.closing,
+    );
+  }
+
+  private markHibernatedIfDetached(slot: LiveSessionSlot): void {
+    if (slot.state !== 'running' && slot.state !== 'degraded_paused' && !this.hasOwnedRuntime(slot)) {
+      slot.state = 'hibernated';
+    }
+  }
+
   private scheduleIdleHibernation(slot: LiveSessionSlot): void {
     this.clearIdleTimer(slot);
     if (this.idleTimeoutMs <= 0) return;
     slot.idleTimer = setTimeout(() => {
-      void this.hibernateSession(slot).catch(() => {});
+      void this.hibernateSession(slot).catch(error => {
+        console.warn(`[CliMainRuntime] Idle hibernation failed for session ${slot.sessionId}:`, error);
+      });
     }, this.idleTimeoutMs);
     slot.idleTimer.unref();
   }
 
   private detachDriver(slot: LiveSessionSlot): Promise<void> {
     if (slot.closing) return slot.closing;
-    const { driver, gateway, controller, process } = slot;
+    const existing = slot.retiring;
+    const hasActive = Boolean(slot.driver || slot.process || slot.gateway || slot.controller);
+    if (!hasActive && !existing) {
+      slot.acpLaunchSignature = undefined;
+      slot.skippedHostToolCallIds?.clear();
+      return Promise.resolve();
+    }
+
+    // Revoke the old callback generation immediately before waiting for subprocess/gateway teardown.
+    slot.controller?.abort();
+    existing?.controller?.abort();
+
+    const retiring: RetiringSessionResources = {
+      driver: slot.driver ?? existing?.driver,
+      process: slot.process ?? existing?.process,
+      gateway: slot.gateway ?? existing?.gateway,
+      controller: slot.controller ?? existing?.controller,
+    };
+
     slot.process = undefined;
     slot.driver = undefined;
     slot.acpLaunchSignature = undefined;
     slot.gateway = undefined;
     slot.controller = undefined;
     slot.skippedHostToolCallIds?.clear();
-    // Revoke the old callback generation and MCP socket before admitting a successor.
-    controller?.abort();
-    const closing: Promise<void> = Promise.all([
-      driver ? driver.close() : process?.close(),
-      gateway?.close(),
-    ])
-      .then(() => undefined)
-      .finally(() => {
-        if (slot.closing === closing) {
-          slot.closing = undefined;
+    slot.retiring = retiring;
+
+    const closing: Promise<void> = (async () => {
+      const errors: unknown[] = [];
+
+      const closeRuntime = retiring.driver
+        ? Promise.resolve()
+            .then(() => retiring.driver!.close())
+            .then(
+              () => {
+                retiring.driver = undefined;
+                retiring.process = undefined;
+              },
+              error => {
+                errors.push(error);
+              },
+            )
+        : retiring.process
+          ? Promise.resolve()
+              .then(() => retiring.process!.close())
+              .then(
+                () => {
+                  retiring.process = undefined;
+                },
+                error => {
+                  errors.push(error);
+                },
+              )
+          : Promise.resolve();
+
+      const closeGateway = retiring.gateway
+        ? Promise.resolve()
+            .then(() => retiring.gateway!.close())
+            .then(
+              () => {
+                retiring.gateway = undefined;
+              },
+              error => {
+                errors.push(error);
+              },
+            )
+        : Promise.resolve();
+
+      await Promise.all([closeRuntime, closeGateway]);
+
+      if (!retiring.driver && !retiring.process && !retiring.gateway) {
+        retiring.controller = undefined;
+        retiring.error = undefined;
+        if (slot.retiring === retiring) {
+          slot.retiring = undefined;
         }
-      });
+        return;
+      }
+
+      const failure = errors[0] ?? new Error('Failed to confirm CLI runtime teardown');
+      retiring.error = failure;
+      throw failure;
+    })().finally(() => {
+      if (slot.closing === closing) {
+        slot.closing = undefined;
+      }
+    });
     void closing.catch(() => {});
     slot.closing = closing;
     return closing;
@@ -3104,8 +3273,12 @@ export class CliMainRuntime {
       }
       const closing = this.detachDriver(slot);
       slot.activeTurnDone?.resolve({ state: 'interrupted', text: 'CLI turn interrupted' });
-      await acknowledged(Promise.all([closing, slot.activeTurnPromise]), 'CLI recovery', 6000);
-      slot.state = 'hibernated';
+      const teardown = Promise.all([closing, slot.activeTurnPromise]);
+      void teardown.catch(() => {});
+      await acknowledged(teardown, 'CLI recovery', 6000);
+      if (!this.hasOwnedRuntime(slot)) {
+        slot.state = 'hibernated';
+      }
     } finally {
       slot.interrupting = false;
     }
@@ -3115,11 +3288,12 @@ export class CliMainRuntime {
   async hibernateSession(slot: LiveSessionSlot): Promise<void> {
     this.clearIdleTimer(slot);
     if (slot.state === 'running') return;
-    if (slot.state !== 'degraded_paused') slot.state = 'hibernated';
     await Promise.all([
       this.detachDriver(slot),
       slot.workers?.closeIdle().catch(() => {}),
     ]);
+    // Only mark hibernated after teardown is confirmed and no active or retiring runtime owns the slot.
+    this.markHibernatedIfDetached(slot);
     const ledger = this.ledgers.get(slot.agentId);
     if (ledger && !slot.activeTurn) {
       const staging = new InboxMediaStaging(this.agentHomeFor(slot.agentId));

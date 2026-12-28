@@ -1049,7 +1049,7 @@ struct AgentConfigView: View {
         }
         let effectivePerms: DesktopPermissions? = {
             guard var perms = capabilities?.desktop_permissions else { return nil }
-            if perms.platform == "darwin" && !perms.available && computerUseEnabling {
+            if perms.isSupportedPlatform && !perms.available && computerUseEnabling {
                 perms.state = "starting"
             }
             return perms
@@ -1057,7 +1057,12 @@ struct AgentConfigView: View {
         let computerUseNeedsPerm: Bool = {
             guard resolved["computer_use"] == true, nodeOnline,
                   let perms = effectivePerms else { return false }
-            return perms.needsAttention
+            return perms.needsPermissionBadge
+        }()
+        let computerUseNeedsRecovery: Bool = {
+            guard resolved["computer_use"] == true, nodeOnline,
+                  let perms = effectivePerms else { return false }
+            return perms.needsRecoveryBadge
         }()
         return VStack(alignment: .leading, spacing: 10) {
             AgentFeatureRows(
@@ -1068,6 +1073,7 @@ struct AgentConfigView: View {
                 workMode: draft.work_mode,
                 disabled: configurationDisabled,
                 needsPermissionKeys: computerUseNeedsPerm ? ["computer_use"] : [],
+                needsRecoveryKeys: computerUseNeedsRecovery ? ["computer_use"] : [],
                 itemStates: derivedFeatureStatuses,
                 onRetryItem: { key in
                     let targetKey = "feature:" + key
@@ -1157,7 +1163,7 @@ struct AgentConfigView: View {
             ? L("该助手", "This assistant")
             : agentName
         let host = computerName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            ? L("运行电脑", "your Mac")
+            ? (perms.platform == "darwin" ? L("运行电脑", "your Mac") : L("运行电脑", "this computer"))
             : computerName
         let appName = perms.displayAppName
 
@@ -1189,8 +1195,8 @@ struct AgentConfigView: View {
             }
             if state == "starting" {
                 return L(
-                    "\(agent)可以操作网页。正在自动准备 Mac 桌面控制组件…",
-                    "\(agent) can control web pages. Preparing Mac desktop control…"
+                    "\(agent)可以操作网页。正在自动准备桌面控制组件…",
+                    "\(agent) can control web pages. Preparing desktop control…"
                 )
             }
             return L(
@@ -1690,7 +1696,7 @@ struct AgentConfigView: View {
                 self.reprojectCapabilityDraft()
                 if !wasComputerUse,
                    updated.features["computer_use"] == true,
-                   self.capabilities?.desktop_permissions?.platform == "darwin",
+                   self.capabilities?.desktop_permissions?.isSupportedPlatform == true,
                    self.capabilities?.desktop_permissions?.available == false {
                     Task { await self.refreshPermissionsNow() }
                 }
@@ -1993,6 +1999,7 @@ private struct AgentFeatureRows: View {
     let workMode: String
     let disabled: Bool
     var needsPermissionKeys: Set<String> = []
+    var needsRecoveryKeys: Set<String> = []
     var itemStates: [String: LocalCapabilityOperation] = [:]
     var onRetryItem: ((String) -> Void)? = nil
     var onDismissError: ((String) -> Void)? = nil
@@ -2010,6 +2017,7 @@ private struct AgentFeatureRows: View {
                     let itemStatus = itemStates[feature.key]
                     let isItemWaiting = itemStatus?.phase == .waitingIdle || itemStatus?.phase == .verifying
                     let needsPerm = isOn && itemStatus == nil && needsPermissionKeys.contains(feature.key)
+                    let needsRecovery = isOn && itemStatus == nil && !needsPerm && needsRecoveryKeys.contains(feature.key)
                     VStack(alignment: .leading, spacing: 4) {
                         CrewdenToggleRow(
                             title: agentFeatureName(feature.key),
@@ -2057,6 +2065,12 @@ private struct AgentFeatureRows: View {
                             .padding(.bottom, 8)
                         } else if needsPerm {
                             Text(L("需本机授权", "Permission needed"))
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(Color.orange)
+                                .padding(.horizontal, 14)
+                                .padding(.bottom, 8)
+                        } else if needsRecovery {
+                            Text(L("待恢复", "Needs recovery"))
                                 .font(.caption.weight(.medium))
                                 .foregroundStyle(Color.orange)
                                 .padding(.horizontal, 14)

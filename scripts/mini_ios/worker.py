@@ -616,6 +616,13 @@ def main():
             job = request()
             if marker.exists():
                 sys.exit("Unconfirmed process group cleanup")
+            # Archive admission has a higher disk floor than an external release.
+            # Only advertise idle after the previous process group is gone.
+            if TASK == "archive":
+                if job or not idle:
+                    (OUT / "idle").unlink(missing_ok=True)
+                else:
+                    publish("idle", str(int(time.time())))
             if job:
                 ready.unlink(missing_ok=True)
                 nonce = job["nonce"]

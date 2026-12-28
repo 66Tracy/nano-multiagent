@@ -203,6 +203,7 @@ pub(super) async fn inspect_local_bridge(
     endpoint: &str,
     owner_id: &str,
     log_query: Option<&str>,
+    inspect_options: crate::local_node::LocalInspectOptions,
     timeout_dur: Duration,
 ) -> LocalBridgeCallOutcome {
     let deadline = tokio::time::Instant::now() + timeout_dur;
@@ -213,6 +214,18 @@ pub(super) async fn inspect_local_bridge(
     let mut fields = json!({ "id": "inspect", "ownerId": owner_id });
     if let Some(q) = log_query.filter(|s| !s.trim().is_empty()) {
         fields["logQuery"] = json!(q);
+    }
+    if let Some(v) = inspect_options.include_logs {
+        fields["includeLogs"] = json!(v);
+    }
+    if let Some(v) = inspect_options.include_browser {
+        fields["includeBrowser"] = json!(v);
+    }
+    if let Some(v) = inspect_options.probe_chrome {
+        fields["probeChrome"] = json!(v);
+    }
+    if let Some(v) = inspect_options.include_workers {
+        fields["includeWorkers"] = json!(v);
     }
     match tokio::time::timeout_at(deadline, write_local_bridge(&mut writer, LocalBridgeMethod::Inspect, fields)).await {
         Ok(Ok(())) => {}

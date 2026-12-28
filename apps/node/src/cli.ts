@@ -14,6 +14,10 @@ const { values, positionals } = parseArgs({
     origin: { type: "string" },
     "owner-id": { type: "string" },
     "log-query": { type: "string" },
+    "no-logs": { type: "boolean" },
+    "no-browser": { type: "boolean" },
+    "no-chrome-probe": { type: "boolean" },
+    "no-workers": { type: "boolean" },
     "source-root": {type: "string"},
     destination: {type: "string"},
     foreground: { type: "boolean" },
@@ -39,6 +43,10 @@ if (values.help) {
       const exitCode = await runLocalAdminCli(positionals.slice(1), {
         origin: values.origin ?? values["im-service-url"] ?? '', ownerId: values["owner-id"],
         configPath: values.config, logQuery: values["log-query"],
+        ...(values["no-logs"] ? { includeLogs: false } : {}),
+        ...(values["no-browser"] ? { includeBrowser: false } : {}),
+        ...(values["no-chrome-probe"] ? { probeChrome: false } : {}),
+        ...(values["no-workers"] ? { includeWorkers: false } : {}),
       });
       await new Promise<void>(done => process.stdout.write('', () => done()));
       process.exit(exitCode);

@@ -688,3 +688,120 @@ async fn local_bridge_timeout_returns_timeout_outcome_and_error_status_mapping_m
     #[cfg(unix)]
     let _ = fs::remove_file(&endpoint);
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn local_inspect_forwards_scoped_query_flags_to_local_bridge_and_rejects_invalid_booleans() {
+    let mock_im = Router::new().route(
+        "/im/v1/auth/me",
+        get(|| async {
+            Json(json!({
+                "id": "u-scope-1",
+                "username": "alice",
+                "display_name": "Alice",
+                "owner_id": "owner-scope-1",
+                "locale": "zh-CN",
+                "default_entry_node_id": null,
+                "owned_node_ids": [],
+                "created_at": "2026-12-28T00:00:00Z",
+                "membership_status": "active",
+                "team_role": "owner",
+                "is_company_admin": true
+            }))
+        }),
+    );
+    let im_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let im_origin = format!("http://127.0.0.1:{}", im_listener.local_addr().unwrap().port());
+    tokio::spawn(async move {
+        let _ = axum::serve(im_listener, mock_im).await;
+    });
+
+    let tmp = tempdir().unwrap();
+    let paths = DesktopPaths::resolve(&DesktopCliOptions {
+        isolated_root: Some(tmp.path().to_owned()),
+        ..Default::default()
+    })
+    .unwrap();
+    let host = start_host_server(paths.clone(), Some(&im_origin), None, Arc::new(NoopUiBridge::default()))
+        .await
+        .unwrap();
+    let host_origin = format!("http://127.0.0.1:{}", host.port);
+    let client = reqwest::Client::new();
+    let cap_cookie = format!("{CAP_COOKIE_NAME}={}", host.state.cap_token);
+
+    let storage_key = host.state.host_config.read().unwrap().storage_key();
+    let conn_dir = paths.connection_dir(&storage_key).unwrap();
+    fs::create_dir_all(&conn_dir).unwrap();
+    let config_path = paths.connection_config_path(&storage_key).unwrap();
+    fs::write(&config_path, "node:\n  node_id: node-scope-1\n").unwrap();
+    fs::write(conn_dir.join(".desktop-active.json"), "{\"active\":true}").unwrap();
+
+    let captured = Arc::new(Mutex::new(Vec::<Value>::new()));
+    let captured_ref = captured.clone();
+    let endpoint = local_node_bridge_endpoint(&config_path);
+    let bridge_task = spawn_mock_bridge_ipc(endpoint.clone(), move |req| {
+        captured_ref.lock().unwrap().push(req.clone());
+        let id = req["id"].as_str().unwrap_or("");
+        let mut payload = mock_inspect_payload(None);
+        if req.get("includeLogs").and_then(Value::as_bool) == Some(false) {
+            payload["logs"] = json!([]);
+        }
+        if req.get("includeBrowser").and_then(Value::as_bool) == Some(false) {
+            payload.as_object_mut().unwrap().remove("browser");
+        }
+        if req.get("includeWorkers").and_then(Value::as_bool) == Some(false) {
+            payload.as_object_mut().unwrap().remove("workers");
+        }
+        Some(json!({ "id": id, "ok": true, "result": payload }))
+    });
+
+    // 1. Scoped query params forward cleanly over local.inspect IPC.
+    let scoped = client
+        .get(format!(
+            "{host_origin}/desktop/v1/local-node/inspect?include_logs=false&include_browser=false&probe_chrome=false&include_workers=false"
+        ))
+        .header("Cookie", &cap_cookie)
+        .bearer_auth("tok-scope")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(scoped.status(), StatusCode::OK);
+    let scoped_json: Value = scoped.json().await.unwrap();
+    assert_eq!(scoped_json["logs"], json!([]));
+    assert!(scoped_json.get("browser").is_none());
+    assert!(scoped_json.get("workers").is_none());
+
+    // 2. Default request without flags omits optional scope fields on IPC.
+    let default_resp = client
+        .get(format!("{host_origin}/desktop/v1/local-node/inspect"))
+        .header("Cookie", &cap_cookie)
+        .bearer_auth("tok-scope")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(default_resp.status(), StatusCode::OK);
+
+    // 3. Invalid boolean query value returns 400 before touching IPC.
+    let bad = client
+        .get(format!("{host_origin}/desktop/v1/local-node/inspect?include_logs=maybe"))
+        .header("Cookie", &cap_cookie)
+        .bearer_auth("tok-scope")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(bad.status(), StatusCode::BAD_REQUEST);
+
+    let frames = captured.lock().unwrap().clone();
+    assert_eq!(frames.len(), 2);
+    assert_eq!(frames[0]["includeLogs"], json!(false));
+    assert_eq!(frames[0]["includeBrowser"], json!(false));
+    assert_eq!(frames[0]["probeChrome"], json!(false));
+    assert_eq!(frames[0]["includeWorkers"], json!(false));
+    assert!(frames[1].get("includeLogs").is_none());
+    assert!(frames[1].get("includeBrowser").is_none());
+    assert!(frames[1].get("probeChrome").is_none());
+    assert!(frames[1].get("includeWorkers").is_none());
+
+    bridge_task.abort();
+    #[cfg(unix)]
+    let _ = fs::remove_file(&endpoint);
+}

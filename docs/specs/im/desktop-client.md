@@ -1,6 +1,6 @@
 # IM - Desktop Client Specification
 
-> 对齐: feat-1219
+> 对齐: feat-1218
 > 上级: [IM Specification](spec.md)
 
 ## Purpose
@@ -553,6 +553,8 @@ Crewden Desktop（macOS 与 Windows）右侧工作台 SHALL 支持多标签本�
 - **WHEN** 用户切换标签、收起面板或切到会话 B 再切回；分别尝试关闭含活跃子进程的终端与处于空闲提示符的终端；在终端执行 `exit` 使 shell 自行退出；以及退出客户端并重启
 - **THEN** 切换标签/面板/会话期间终端保持运行不中断且会话 B 不可见会话 A 的终端；关闭空闲终端直接释放，关闭仍有活跃子进程的终端弹出轻量确认（取消保留运行、确认后终止并关闭）
 - **AND** shell 自行退出后保留历史输出并显示退出码与「重新启动 / 关闭」操作；关闭标签、退登、切号、会话失权与退出客户端时优雅终止全部本机终端进程不留孤儿，重启后不自动重跑旧终端
+- **AND** 持续高速输出时前后端按高/低水位背压（`pause` / `resume`）节流并分片写入，连接断开自动释放背压不卡死后台子进程；若仍发生流追赶或前端队列溢出跳步，客户端在终端正文流内写入一行暗色系统分隔提示而不静默丢日志、不增加顶部横幅占位
+- **AND** 同标签并发建连由宿主按标签单飞串行化并区分 `reattached` 复用与新建会话，重启通过 `force_new: true` 原子替换旧会话且受卸载/标签切换保护；切服、退登、会话失权或 teardown 期间迟到的创建请求在复查上下文与代次后返回 `409 desktop_session_changed` 拒绝复活孤儿 PTY
 
 ### Requirement: Desktop 侧边栏网页具备发声可控、无遮挡原生协同、有界保活、重启惰性恢复与账号安全隔离
 
@@ -586,13 +588,13 @@ Crewden Desktop 侧边栏原生网页标签 SHALL 按会话严格隔离，在同
 - **WHEN** 其他配置的进程仍在运行，或切换用户、工作区、进程或无法核验诊断
 - **THEN** 冲突时可重新检查，不停止其他进程。旧诊断不可见，已有授权与生命周期控制条件保持不变。
 
-### Requirement: macOS 桌面端随包分发桌面控制组件与安全系统设置直达
-#### Scenario: 随包种子分发与已有系统授权复用
-- **WHEN** 构建 macOS `arm64` 安装包并在目标 Mac 启动 Crewden Desktop
-- **THEN** 经 SHA-256 校验的官方签名公证 `CuaDriver.app` 以压缩包形态随 `Contents/Resources/seed-archives/` 分发，避免 `codesign --deep` 破坏其公证签名；启动时在已有 `/Applications/CuaDriver.app` 的设备上直接复用原有授权不解包副本，在全新 Mac 上以非阻塞方式加跨进程锁校验并解压至 `<desktop_home>/helpers/CuaDriver.app`（不主动清除 `com.apple.quarantine`，尊重 macOS Gatekeeper 校验边界），同时向受管 Node 传递种子与 helpers 目录环境变量。
+### Requirement: macOS 与 Windows 桌面端随包分发桌面控制组件与安全系统设置直达
+#### Scenario: 双平台随包种子分发与已有本机安装复用
+- **WHEN** 构建 macOS `arm64` 或 Windows 10/11 `x64` 安装包并在目标电脑启动 Crewden Desktop
+- **THEN** 经 SHA-256 校验的官方桌面控制组件压缩包随 `seed-archives/` 分发（macOS 为签名公证 `CuaDriver.app` 压缩包，避免 `codesign --deep` 破坏公证签名；Windows 为精简 CLI `cua-driver.exe` 压缩包，由 `CrewdenDesktop.exe` 在非安装器子进程上下文执行解压以遵守 Windows `RedirectionGuard` 约束）；启动时在已有本机安装的电脑上优先复用原有安装不解包副本（macOS 为 `/Applications/CuaDriver.app`，Windows 为本机已装 `cua-driver.exe`），在全新电脑上以非阻塞方式加跨进程锁校验并解压至 `<desktop_home>/helpers/`（macOS 保留 Gatekeeper 扩展属性不清除 `com.apple.quarantine`），同时向受管 Node 传递种子与 helpers 目录环境变量。
 #### Scenario: 本机系统设置隐私面板白名单直达
 - **WHEN** 本机 macOS Desktop WebView 调用 `POST /desktop/v1/system/open-desktop-permissions`
-- **THEN** 宿主校验 capability guard 后仅允许打开 `Privacy_ScreenCapture`、`Privacy_Accessibility`、`Privacy` 三个静态白名单深链，并按需静默确保桌面组件已就绪；非 macOS 平台返回确定性 `unsupported_platform` 错误。
+- **THEN** 宿主校验 capability guard 后仅允许打开 `Privacy_ScreenCapture`、`Privacy_Accessibility`、`Privacy` 三个静态白名单深链，并按需静默确保桌面组件已就绪；Windows 与其他非 macOS 平台返回确定性 `unsupported_platform` 错误。
 
 ### Requirement: Desktop 支持主聊天与话题图片的独立原生看图窗口及会话隔离生命周期
 
@@ -645,3 +647,14 @@ Crewden Desktop（macOS 与 Windows）SHALL 在 boot context 中声明可选宿�
 - **GIVEN** 一个系统目录选择窗口已经打开，或弹窗打开期间用户发生团队切换/登出导致 `context_epoch` 变化，或前端运行在不含该能力的旧版 Desktop 壳中
 - **WHEN** 收到并发目录选择请求、弹窗关闭时上下文已变化，或宿主返回 `404`/`405`/`503`
 - **THEN** 并发请求返回 `409 directory_picker_busy`（且不会因首请求 HTTP 断开提前释放锁）；上下文变化返回 `409 desktop_session_changed` 并由前端静默丢弃；旧版壳缺失能力或返回 `404`/`405`/`503` 时前端自动降级为可手输的自定义路径输入框，绝不阻塞创建助手
+
+### Requirement: Desktop 未登录认证页空间切换与本机团队入口
+
+Crewden Desktop 未登录认证页 SHALL 在已知当前团队名称时以空间身份替代裸服务地址与内网 HTTP 告警，并通过居中模态弹窗统一提供本机私密空间切换、已保存空间切换及跨服团队邀请直达。
+
+#### Scenario: 已知团队名称时呈现空间条并以模态弹窗切换空间或直达私密团队邀请
+- **GIVEN** Desktop 客户端已连接远端 IM 服务且认证页已取得 `team_name`
+- **WHEN** 未登录用户查看登录、注册或仅限邀请页
+- **THEN** 顶部空间条仅显示「当前空间：<团队名> · 切换空间」（未知团队名称的断网恢复页仍显示完整技术地址与内网 HTTP 标示便于排障）；登录页、非受邀注册页、仅限邀请页与待审批等待页底部提供轻量的本机团队切换入口（受邀注册页页脚不重复堆叠本机团队入口）
+- **WHEN** 用户点击「切换空间」
+- **THEN** 弹出独立居中模态弹窗，展示当前空间、「本机团队 · 私密独享」（明确说明不连接公共服务器、消息与数据留在自己电脑）与已保存空间列表，并在下方提供默认留空的「加入其他团队」输入框（同时接受服务根地址与完整邀请链接，粘贴含编码中文团队名时在保留 URL 结构字符转义的前提下解码展示，识别目标团队名并一键「前往加入」切服直达受邀注册页）；低频「网络代理设置」收置于弹窗页脚，且打开嵌套空间管理弹窗时按 `Escape` 不误关外层切换弹窗

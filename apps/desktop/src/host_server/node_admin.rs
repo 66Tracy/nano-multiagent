@@ -52,6 +52,20 @@ pub(super) async fn invoke_local_admin(
     .await
 }
 
+fn parse_optional_bool_query(name: &str, raw: Option<&str>) -> Result<Option<bool>, Response> {
+    let Some(val) = raw.map(str::trim).filter(|s| !s.is_empty()) else {
+        return Ok(None);
+    };
+    match val.to_ascii_lowercase().as_str() {
+        "1" | "true" => Ok(Some(true)),
+        "0" | "false" => Ok(Some(false)),
+        _ => Err(json_error(
+            StatusCode::BAD_REQUEST,
+            format!("Invalid boolean query parameter: {name}"),
+        )),
+    }
+}
+
 pub(super) async fn handle_local_inspect(
     State(state): State<Arc<HostSharedState>>,
     headers: HeaderMap,
@@ -61,6 +75,12 @@ pub(super) async fn handle_local_inspect(
         authenticate_local_session_caller(&state, &headers).await?;
     let owner_id = caller.owner_id;
     let log_query = query.log_query;
+    let inspect_options = crate::local_node::LocalInspectOptions {
+        include_logs: parse_optional_bool_query("include_logs", query.include_logs.as_deref())?,
+        include_browser: parse_optional_bool_query("include_browser", query.include_browser.as_deref())?,
+        probe_chrome: parse_optional_bool_query("probe_chrome", query.probe_chrome.as_deref())?,
+        include_workers: parse_optional_bool_query("include_workers", query.include_workers.as_deref())?,
+    };
 
     // Fast-path: query the running daemon directly over LocalNodeBridge (0 child processes on 10s polls).
     if state.host_config.read().unwrap().context_epoch != epoch {
@@ -80,6 +100,7 @@ pub(super) async fn handle_local_inspect(
                 &endpoint,
                 &owner_id,
                 log_query.as_deref(),
+                inspect_options,
                 Duration::from_secs(3),
             )
             .await
@@ -115,14 +136,13 @@ pub(super) async fn handle_local_inspect(
         }
         let bundle =
             resolve_active_bundle(&state.paths, &storage_key, state.dev_repo_root.as_deref())?;
-        let out = run_local_admin_sync(
+        let out = crate::local_node::run_local_admin_inspect_sync(
             &state.paths,
             &bundle,
             &runtime_origin,
-            LocalAdminCommand::Inspect,
             Some(&owner_id),
             log_query.as_deref(),
-            None,
+            inspect_options,
             Some(&storage_key),
         )?;
         if state.host_config.read().unwrap().context_epoch != epoch {

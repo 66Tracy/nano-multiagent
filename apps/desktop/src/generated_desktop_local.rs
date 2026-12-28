@@ -2,7 +2,7 @@
 
 use serde_json::Value;
 
-pub const CURRENT_DESKTOP_SHELL_PROTOCOL: u64 = if cfg!(target_os = "windows") { 12 } else { 11 };
+pub const CURRENT_DESKTOP_SHELL_PROTOCOL: u64 = if cfg!(target_os = "windows") { 15 } else { 14 };
 
 pub(crate) const DESKTOP_BOOT_GLOBAL: &str = "__CREWDEN_DESKTOP__";
 
@@ -900,7 +900,11 @@ fn ipc_inspect(v: &Value) -> bool {
         obj.get("method").is_some_and(|v| v.as_str() == Some("local.inspect"))
         && obj.get("id").is_none_or(|v| v.is_string())
         && obj.get("ownerId").is_some_and(|v| v.as_str().is_some_and(|s| !s.is_empty()))
-        && obj.get("logQuery").is_none_or(|v| v.is_string()))
+        && obj.get("logQuery").is_none_or(|v| v.is_string())
+        && obj.get("includeLogs").is_none_or(|v| v.is_boolean())
+        && obj.get("includeBrowser").is_none_or(|v| v.is_boolean())
+        && obj.get("probeChrome").is_none_or(|v| v.is_boolean())
+        && obj.get("includeWorkers").is_none_or(|v| v.is_boolean()))
 }
 
 fn ipc_hold_lan_move(v: &Value) -> bool {
