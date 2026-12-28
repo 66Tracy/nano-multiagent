@@ -532,7 +532,7 @@ export function ChatWorkspacePage() {
           onToggleMute={isOnlineAuth ? handleSidebarToggleMute : undefined}
           onMarkRead={isOnlineAuth ? handleSidebarMarkRead : undefined}
           onHide={handleHideConversation}
-          hideDisabled={!isOnlineAuth}
+          hideDisabled={!isOnlineAuth || isOffline}
           agents={publicAgents.map(a => ({
             agent_id: a.agent_id!,
             display_name: a.display_name,
@@ -638,7 +638,7 @@ export function ChatWorkspacePage() {
               return queryClient.invalidateQueries({ queryKey: ["chat", "conversations"] });
             }) : undefined}
             onHide={displayConversation.type === "direct" && displayConversation.id !== personalConversationId && !displayConversation.is_hidden ? () => handleHideConversation(displayConversation) : undefined}
-            hideDisabled={!isOnlineAuth}
+            hideDisabled={!isOnlineAuth || isOffline}
             onCredentialConverged={(messageId, credentialRequest) => {
               const cid = displayConversation.id;
               dispatch({ type: "converge_credential_request", conversationId: cid, messageId, credentialRequest });
