@@ -420,11 +420,9 @@ export function DesktopServerBar({
           <div className="desktop-server-editor-head" style={{ gap: 6 }}>
             <div className="desktop-action-row" style={{ gap: 6 }}>
               <strong>
-                {normalizedTeamName
-                  ? text("切换或加入其他空间", "Switch or join another crew")
-                  : soloAvailable
-                    ? text("服务地址", "Server")
-                    : text("连接到的 IM 服务地址", "Target IM server address")}
+                {soloAvailable
+                  ? text("服务地址", "Server")
+                  : text("连接到的 IM 服务地址", "Target IM server address")}
               </strong>
               <button
                 type="button"
@@ -437,6 +435,17 @@ export function DesktopServerBar({
               </button>
             </div>
             <div className="desktop-action-row" style={{ gap: 6 }}>
+              {soloAvailable && (
+                <button
+                  type="button"
+                  className="desktop-btn compact"
+                  data-testid="desktop-switch-to-solo-btn"
+                  disabled={saving}
+                  onClick={() => void switchToSolo()}
+                >
+                  {text("回到本机团队", "Local crew")}
+                </button>
+              )}
               <button
                 type="button"
                 className="desktop-btn compact"
@@ -463,91 +472,6 @@ export function DesktopServerBar({
               </button>
             </div>
           </div>
-
-          <div className="local-field" style={{ margin: "10px 0 0" }}>
-            <label className="desktop-server-input-label" htmlFor="desktop-server-origin-input">
-              {text(
-                "粘贴其他团队的邀请链接，或输入服务地址",
-                "Paste a crew invitation link or enter a server URL",
-              )}
-            </label>
-            <input
-              id="desktop-server-origin-input"
-              ref={inputRef}
-              className="desktop-text-input"
-              value={draft}
-              aria-label={text("IM 服务地址", "IM server address")}
-              placeholder={
-                normalizedTeamName
-                  ? text("粘贴邀请链接，或输入 http(s):// 服务地址", "Paste invite link or http(s):// server URL")
-                  : OFFICIAL_IM_ORIGIN
-              }
-              disabled={saving}
-              onKeyDown={(e) => {
-                if (isImeComposing(e)) return;
-                if (e.key === "Enter") {
-                  e.preventDefault();
-                  void save();
-                } else if (e.key === "Escape" && !saving) {
-                  setDraft(currentOrigin);
-                  setError(null);
-                  setEditing(false);
-                }
-              }}
-              onChange={(e) => {
-                setDraft(e.target.value);
-                setError(null);
-              }}
-            />
-          </div>
-
-          {draftInvite && !error && (
-            <div className="desktop-invite-detected" data-testid="desktop-server-bar-invite-preview">
-              <strong>
-                {inviteDisplayName
-                  ? text(`将前往「${inviteDisplayName}」并进入受邀注册`, `Going to "${inviteDisplayName}" to join`)
-                  : text(`将前往 ${new URL(draftInvite.origin).host} 并进入受邀注册`, `Going to ${new URL(draftInvite.origin).host} to join`)}
-              </strong>
-              {inviteDisplayName && <span>{new URL(draftInvite.origin).host}</span>}
-            </div>
-          )}
-
-          {draftSecurity.kind === "private_http" && !error && (
-            <p className="desktop-private-http-hint" data-testid="desktop-private-http-hint">
-              {text(
-                "内网 HTTP 未加密传输，仅建议在可信局域网环境连接。",
-                "Unencrypted private LAN HTTP — use only on a trusted local network.",
-              )}
-            </p>
-          )}
-          {error && (
-            <p className="node-form-error" role="alert" style={{ margin: "8px 0 0" }}>
-              {error}
-            </p>
-          )}
-
-          {soloAvailable && (
-            <div className="desktop-solo-option-card">
-              <div className="desktop-solo-option-copy">
-                <strong>{text("使用本机团队（本地独立运行）", "Use your local crew")}</strong>
-                <span>
-                  {text(
-                    "无需加入中心服务器，可在本机直接体验并随时邀请同事组建自己的小团队。",
-                    "Run independently on this computer and invite teammates into your own small crew anytime.",
-                  )}
-                </span>
-              </div>
-              <button
-                type="button"
-                className="desktop-btn compact"
-                data-testid="desktop-switch-to-solo-btn"
-                disabled={saving}
-                onClick={() => void switchToSolo()}
-              >
-                {text("进入本机团队", "Local crew")}
-              </button>
-            </div>
-          )}
 
           {otherSavedRemotes.length > 0 && (
             <div
@@ -580,6 +504,58 @@ export function DesktopServerBar({
                 {text("管理空间…", "Workspaces…")}
               </button>
             </div>
+          )}
+
+          <div className="local-field" style={{ margin: "8px 0 0" }}>
+            <input
+              id="desktop-server-origin-input"
+              ref={inputRef}
+              className="desktop-text-input"
+              value={draft}
+              aria-label={text("IM 服务地址", "IM server address")}
+              placeholder={OFFICIAL_IM_ORIGIN}
+              disabled={saving}
+              onKeyDown={(e) => {
+                if (isImeComposing(e)) return;
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  void save();
+                } else if (e.key === "Escape" && !saving) {
+                  setDraft(currentOrigin);
+                  setError(null);
+                  setEditing(false);
+                }
+              }}
+              onChange={(e) => {
+                setDraft(formatInviteInputDisplay(e.target.value));
+                setError(null);
+              }}
+            />
+          </div>
+
+          {draftInvite && !error && (
+            <div className="desktop-invite-detected" data-testid="desktop-server-bar-invite-preview">
+              <strong>
+                {inviteDisplayName
+                  ? text(`将前往「${inviteDisplayName}」并进入受邀注册`, `Going to "${inviteDisplayName}" to join`)
+                  : text(`将前往 ${new URL(draftInvite.origin).host} 并进入受邀注册`, `Going to ${new URL(draftInvite.origin).host} to join`)}
+              </strong>
+              {inviteDisplayName && <span>{new URL(draftInvite.origin).host}</span>}
+            </div>
+          )}
+
+          {draftSecurity.kind === "private_http" && !error && (
+            <p className="desktop-private-http-hint" data-testid="desktop-private-http-hint">
+              {text(
+                "内网 HTTP 未加密传输，仅建议在可信局域网环境连接。",
+                "Unencrypted private LAN HTTP — use only on a trusted local network.",
+              )}
+            </p>
+          )}
+          {error && (
+            <p className="node-form-error" role="alert" style={{ margin: "8px 0 0" }}>
+              {error}
+            </p>
           )}
         </div>
         <DesktopWorkspaceSwitchDialog
