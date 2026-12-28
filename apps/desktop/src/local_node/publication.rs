@@ -119,11 +119,25 @@ impl Drop for PublicationLock {
     }
 }
 
+fn ensure_staged_bundle_file(stage: &Path, rel: &str) -> Result<(), String> {
+    let path = stage.join(rel);
+    match fs::metadata(&path) {
+        Ok(meta) if meta.is_file() => Ok(()),
+        Ok(_) => Err(format!(
+            "Staged version bundle is missing required file {} (path exists but is not a regular file)",
+            path.display()
+        )),
+        Err(err) => Err(format!(
+            "Staged version bundle is missing required file {} ({err})",
+            path.display()
+        )),
+    }
+}
+
 // Caller holds versions.lock through publication and final verification.
 pub(crate) fn publish_version(stage: &Path, target: &Path, paths: &DesktopPaths) -> Result<PublicationLock, String> {
-    if !stage.join(node_rel_path()).is_file() || !stage.join("ui/frontend/index.html").is_file() {
-        return Err("Staged version bundle is missing ui/frontend/index.html or runtime".into());
-    }
+    ensure_staged_bundle_file(stage, node_rel_path())?;
+    ensure_staged_bundle_file(stage, "ui/frontend/index.html")?;
     let sha = target.file_name().and_then(|s| s.to_str()).unwrap_or_default();
     if seed_version_root(paths, sha)? != target {
         return Err("Invalid version directory".into());

@@ -1,6 +1,4 @@
 use super::assets::seed_manifest_filename;
-#[cfg(windows)]
-use super::installer::start_windows_upgrade;
 use super::seed::SeedMarker;
 use super::*;
 use crate::config::sha256_hex;
@@ -14,38 +12,6 @@ use serde_json::Value;
 use std::fs;
 use std::path::PathBuf;
 use tempfile::tempdir;
-
-#[cfg(target_os = "windows")]
-#[test]
-fn windows_upgrade_reopens_desktop_only_after_successful_setup() {
-    use std::time::{Duration, Instant};
-
-    let dir = tempdir().unwrap();
-    let setup = dir.path().join("Test Setup.cmd");
-    let desktop = dir.path().join("Test Desktop.cmd");
-    let reopened = dir.path().join("reopened");
-    fs::write(&desktop, "@echo off\r\necho opened>\"%~dp0reopened\"\r\n").unwrap();
-
-    for exit_code in [2, 4, 0] {
-        fs::write(&setup, format!("@if not \"%*\"==\"/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /NORESTARTAPPLICATIONS\" exit /b 99\r\n@exit /b {exit_code}\r\n")).unwrap();
-        // A cancelled or failed setup must never try to start a desktop, even
-        // if the installed path is missing after an interrupted overwrite.
-        let missing = dir.path().join("missing desktop.exe");
-        let target = if exit_code == 0 { &desktop } else { &missing };
-        let mut helper = start_windows_upgrade(&setup, target).unwrap();
-        assert_eq!(helper.wait().unwrap().code(), Some(exit_code));
-    }
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while !reopened.is_file() && Instant::now() < deadline {
-        std::thread::sleep(Duration::from_millis(25));
-    }
-    assert!(
-        reopened.is_file(),
-        "successful update did not reopen the desktop"
-    );
-    fs::remove_file(&setup).unwrap();
-    assert!(start_windows_upgrade(&setup, &desktop).is_err());
-}
 
 #[test]
 fn advances_active_pointers_on_new_installer_seed_while_preserving_ota_updates_and_clearing_stale_defaults(

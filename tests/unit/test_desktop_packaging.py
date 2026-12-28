@@ -108,6 +108,9 @@ def test_inno_setup_manifest_defines_default_checked_desktop_shortcut_and_close_
     assert "CloseApplications=yes" in iss_text
     assert "AppMutex=" not in iss_text
     assert "function PrepareToInstall" in iss_text
+    assert "--prepare-seed" not in iss_text
+    assert "PrepareFailed" not in iss_text
+    assert "RedirectionGuard=no" not in iss_text
     assert '#include "WindowsHostArgs.generated.iss"' in iss_text
     assert "PrepareOverwriteHostArgs(InstalledExe, DesktopHome(''))" in iss_text
     host_args = (
