@@ -27,6 +27,18 @@ pub async fn reconcile_or_inspect_solo_network(
     apply_changes: bool,
     previous_solo_port: Option<u16>,
 ) -> SoloNetworkStatus {
+    reconcile_or_inspect_solo_network_with_intent(state, apply_changes, previous_solo_port, false)
+        .await
+}
+
+/// Inspect or reconcile Solo LAN + Tailscale HTTPS exposure, surfacing probe/query errors when
+/// explicitly disabling a previously enabled or tracked Tailscale mapping.
+pub async fn reconcile_or_inspect_solo_network_with_intent(
+    state: &HostSharedState,
+    apply_changes: bool,
+    previous_solo_port: Option<u16>,
+    disabling_tailscale: bool,
+) -> SoloNetworkStatus {
     let (is_solo, lan_enabled, tailscale_enabled, cfg_port) = {
         let cfg = state.host_config.read().unwrap();
         (
@@ -64,8 +76,14 @@ pub async fn reconcile_or_inspect_solo_network(
     let mut tailscale_serve_active = false;
 
     if !probe.installed || !probe.running || probe.origin.is_none() {
+        let tracked = state.tailscale_served_port.lock().unwrap().is_some();
         if tailscale_enabled {
             tailscale_error = probe.status_error.clone();
+        } else if probe.installed && apply_changes && (disabling_tailscale || tracked) {
+            tailscale_error = probe
+                .status_error
+                .clone()
+                .or_else(|| Some("Tailscale 客户端未运行，无法关闭 HTTPS 映射。".to_string()));
         }
         if !probe.installed {
             *state.tailscale_served_port.lock().unwrap() = None;
@@ -73,7 +91,11 @@ pub async fn reconcile_or_inspect_solo_network(
     } else if let Some(ref bin) = probe.bin {
         match query_tailscale_serve_target(bin).await {
             Err(err) => {
-                if tailscale_enabled {
+                if tailscale_enabled
+                    || (apply_changes
+                        && (disabling_tailscale
+                            || state.tailscale_served_port.lock().unwrap().is_some()))
+                {
                     tailscale_error = Some(err);
                 }
             }
@@ -138,13 +160,37 @@ pub async fn reconcile_or_inspect_solo_network(
                         }
                     }
                 } else if apply_changes {
+                    let mut cleared = true;
                     if let Https443ServeTarget::LocalLoopbackPort(p) = target {
                         if owned_solo_ports.contains(&p) {
-                            let _ =
-                                run_tailscale_command(bin, &["serve", "--https=443", "off"]).await;
+                            match run_tailscale_command(bin, &["serve", "--https=443", "off"]).await
+                            {
+                                Ok(out) if out.status.success() => {}
+                                Ok(out) => {
+                                    cleared = false;
+                                    let stderr =
+                                        String::from_utf8_lossy(&out.stderr).trim().to_string();
+                                    let stdout =
+                                        String::from_utf8_lossy(&out.stdout).trim().to_string();
+                                    let detail = if !stderr.is_empty() { stderr } else { stdout };
+                                    tailscale_error = Some(if detail.is_empty() {
+                                        "关闭 Tailscale HTTPS 映射失败，请稍后重试。".to_string()
+                                    } else {
+                                        format!("关闭 Tailscale HTTPS 映射失败：{}", detail)
+                                    });
+                                    *state.tailscale_served_port.lock().unwrap() = Some(p);
+                                }
+                                Err(err) => {
+                                    cleared = false;
+                                    tailscale_error = Some(err);
+                                    *state.tailscale_served_port.lock().unwrap() = Some(p);
+                                }
+                            }
                         }
                     }
-                    *state.tailscale_served_port.lock().unwrap() = None;
+                    if cleared {
+                        *state.tailscale_served_port.lock().unwrap() = None;
+                    }
                 }
             }
         }

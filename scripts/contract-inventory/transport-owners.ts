@@ -4,7 +4,7 @@ import type { SourceFinding } from './source.js';
 // Wrappers using an established transport inherit its operation checks.
 const owners = {
   websocket: [
-    'apps/desktop/src/host_server/im_websocket.rs', 'apps/desktop/src/network_proxy/mod.rs', 'apps/desktop/src/notifications.rs',
+    'apps/desktop/src/host_server/im_websocket.rs', 'apps/desktop/src/network_proxy/ws_tunnel.rs', 'apps/desktop/src/notifications.rs',
     'apps/im-server/src/gateway.ts', 'apps/im-server/src/trajectory.ts',
     'apps/node/src/worker-catalog-service.ts',
     'apps/node/src/node-command-handlers.ts',
@@ -24,6 +24,7 @@ const owners = {
     'src/IM/ios/NanoIM/Client/UserStream.swift',
   ],
   ipc: [
+    'scripts/mini_ios/source_cache.py', // Per-job archive transfer checked by test_mini_source_cache.py.
     'scripts/mini_ios/release_worker.py', // Local release ticket verified by test_mini_release.py.
     'apps/node/src/local-bridge.ts', 'apps/node/src/logical-clock.ts', 'scripts/proactivity_evidence.py',
     'packages/dsh-integration/src/evaluation.ts', 'packages/dsh-integration/src/evaluation/control.ts',

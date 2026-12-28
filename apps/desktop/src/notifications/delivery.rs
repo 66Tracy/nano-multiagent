@@ -101,6 +101,13 @@ pub(super) fn deliver_os_notification(
 ) {
     #[cfg(test)]
     host.notification_center.record_delivered_notification(item.clone());
+    let is_zero_unread_alert = !host
+        .notification_center
+        .has_unread_for_route(&item.target_route);
+    host.with_notification_session(active, || {
+        host.ui_bridge
+            .request_taskbar_attention(Some(item.target_route.as_str()), is_zero_unread_alert);
+    });
     if !os_notification_center_allowed(&host.paths, true) {
         return;
     }
@@ -149,4 +156,43 @@ pub(super) fn dismiss_notifications(
             );
         }
     });
+}
+
+/// Remove a hidden conversation from the unread badge total and withdraw all its OS banners.
+pub(super) fn handle_conversation_hidden(
+    host: &crate::host_server::HostSharedState,
+    active: &ActiveDaemonSession,
+    scope: &str,
+    cid: &str,
+) {
+    host.with_notification_session(active, || {
+        host.notification_center
+            .remove_conversation(cid, host.ui_bridge.as_ref());
+    });
+    dismiss_notifications(
+        host,
+        active,
+        DismissFilter::ConversationAll {
+            scope: scope.to_string(),
+            conversation_id: cid.to_string(),
+        },
+    );
+}
+
+/// Respect an explicit client-side language choice persisted on this machine so
+/// notification stream reconnects never overwrite the native menu language.
+pub(crate) fn apply_stream_locale_if_unset(
+    host_state: &crate::host_server::HostSharedState,
+    ui: &dyn super::DesktopUiBridge,
+    server_locale: &str,
+) {
+    let explicit_display_locale = host_state
+        .host_config
+        .read()
+        .unwrap()
+        .display_locale
+        .clone();
+    if explicit_display_locale.is_none() {
+        ui.set_locale(server_locale);
+    }
 }

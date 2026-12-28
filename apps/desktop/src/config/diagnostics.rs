@@ -86,7 +86,7 @@ pub fn append_host_log(paths: Option<&DesktopPaths>, level: &str, message: &str)
 /// Show a native OS alert dialog when `windows_subsystem = "windows"` hides stderr on fatal startup errors.
 pub fn show_fatal_startup_dialog(message: &str, log_path: &Path) {
     let full_msg = format!(
-        "Crewden Desktop 启动失败：{}\n\n诊断日志已写入：\n{}",
+        "Crewden 启动失败：{}\n\n诊断日志已写入：\n{}",
         message,
         log_path.display()
     );
@@ -106,20 +106,34 @@ pub(crate) fn show_error_dialog(full_msg: &str) {
     }
     #[cfg(target_os = "windows")]
     {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        let _ = std::process::Command::new("powershell.exe")
-            .creation_flags(CREATE_NO_WINDOW)
-            .args([
-                "-NoProfile",
-                "-NonInteractive",
-                "-WindowStyle",
-                "Hidden",
-                "-Command",
-                "Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.MessageBox]::Show($env:CREWDEN_FATAL_MSG, 'Crewden Desktop', 'OK', 'Error') | Out-Null",
-            ])
-            .env("CREWDEN_FATAL_MSG", &full_msg)
-            .status();
+        use std::os::windows::ffi::OsStrExt;
+        #[link(name = "user32")]
+        extern "system" {
+            fn MessageBoxW(
+                hwnd: *mut core::ffi::c_void,
+                lp_text: *const u16,
+                lp_caption: *const u16,
+                u_type: u32,
+            ) -> i32;
+        }
+        const MB_OK: u32 = 0x0000_0000;
+        const MB_ICONERROR: u32 = 0x0000_0010;
+        let text: Vec<u16> = std::ffi::OsStr::new(full_msg)
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect();
+        let caption: Vec<u16> = std::ffi::OsStr::new("Crewden")
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect();
+        unsafe {
+            let _ = MessageBoxW(
+                std::ptr::null_mut(),
+                text.as_ptr(),
+                caption.as_ptr(),
+                MB_OK | MB_ICONERROR,
+            );
+        }
     }
     #[cfg(target_os = "macos")]
     {
@@ -128,7 +142,7 @@ pub(crate) fn show_error_dialog(full_msg: &str) {
                 "-e",
                 "on run argv",
                 "-e",
-                "display alert \"Crewden Desktop\" message (item 1 of argv) as critical",
+                "display alert \"Crewden\" message (item 1 of argv) as critical",
                 "-e",
                 "end run",
                 "--",

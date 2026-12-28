@@ -53,6 +53,21 @@ pub struct DesktopCliOptions {
 }
 
 impl DesktopCliOptions {
+    /// Return true for non-interactive CLI invocations that must never block on a modal OS dialog.
+    pub fn is_unattended(&self) -> bool {
+        self.prepare_seed || self.stop || self.headless_host
+    }
+
+    /// Inspect raw CLI arguments for unattended flags even when argument parsing fails.
+    pub fn has_unattended_flag<S: AsRef<str>>(args: &[S]) -> bool {
+        args.iter().skip(1).any(|arg| {
+            matches!(
+                arg.as_ref(),
+                "--prepare-seed" | "--stop" | "--headless-host"
+            )
+        })
+    }
+
     pub fn parse_from<I, S>(args: I) -> Result<Self, String>
     where
         I: IntoIterator<Item = S>,
@@ -102,7 +117,11 @@ impl DesktopCliOptions {
                         .ok_or_else(|| "--dev-repo-root requires a path".to_string())?;
                     opts.dev_repo_root = Some(PathBuf::from(val));
                 }
-                other if other.starts_with("crewden-desktop://") => {
+                other
+                    if other
+                        .get(..18)
+                        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("crewden-desktop://")) =>
+                {
                     opts.deep_link_url = Some(other.to_string());
                 }
                 _ => {}

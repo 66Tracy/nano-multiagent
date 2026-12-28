@@ -12,44 +12,54 @@ struct TopicEntryButton: View {
 
     var body: some View {
         Button(action: open) {
-            HStack(spacing: 6) {
-                HStack(spacing: -5) {
-                    ForEach((summary.participants ?? []).prefix(3), id: \.id) { person in
-                        AvatarView(id: .threadParticipant(person), size: 18)
-                    }
-                }.accessibilityHidden(true)
-                if unreadCount > 0 {
-                    HStack(spacing: 5) {
-                        Circle()
-                            .fill(NanoTheme.accent)
-                            .frame(width: 6, height: 6)
-                            .accessibilityHidden(true)
-                        Text(L(
-                            "\(summary.reply_count) 条回复 · \(unreadCount) 条新回复",
-                            "\(summary.reply_count) \(summary.reply_count == 1 ? "reply" : "replies") · \(unreadCount) new"
-                        ))
-                        .font(.caption.weight(.bold))
-                        .foregroundStyle(NanoTheme.accent)
-                        .fixedSize()
-                    }
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 3)
-                    .background(NanoTheme.accent.opacity(0.14), in: Capsule())
-                } else {
-                    Text(L("\(summary.reply_count) 条回复", summary.reply_count == 1 ? "1 reply" : "\(summary.reply_count) replies"))
-                        .font(.caption.weight(.semibold)).foregroundStyle(NanoTheme.accent).fixedSize()
+            VStack(alignment: trailing ? .trailing : .leading, spacing: 3) {
+                if let title = summary.title, !title.isEmpty,
+                   summary.title_source == "manual" || summary.title_source == "auto" {
+                    Text(title)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(NanoTheme.ink)
+                        .lineLimit(1)
+                        .accessibilityIdentifier("thread.entryTitle")
                 }
-                if let rawPreview = summary.latest_preview, !rawPreview.isEmpty {
-                    let cleaned = ChatText.plainPreview(rawPreview, participants: participants)
-                    if !cleaned.isEmpty {
-                        Text(cleaned).font(.caption2).foregroundStyle(NanoTheme.muted).lineLimit(1)
+                HStack(spacing: 6) {
+                    HStack(spacing: -5) {
+                        ForEach((summary.participants ?? []).prefix(3), id: \.id) { person in
+                            AvatarView(id: .threadParticipant(person), size: 18)
+                        }
+                    }.accessibilityHidden(true)
+                    if unreadCount > 0 {
+                        HStack(spacing: 5) {
+                            Circle()
+                                .fill(NanoTheme.accent)
+                                .frame(width: 6, height: 6)
+                                .accessibilityHidden(true)
+                            Text(L(
+                                "\(summary.reply_count) 条回复 · \(unreadCount) 条新回复",
+                                "\(summary.reply_count) \(summary.reply_count == 1 ? "reply" : "replies") · \(unreadCount) new"
+                            ))
+                            .font(.caption.weight(.bold))
+                            .foregroundStyle(NanoTheme.accent)
+                            .fixedSize()
+                        }
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(NanoTheme.accent.opacity(0.14), in: Capsule())
+                    } else {
+                        Text(L("\(summary.reply_count) 条回复", summary.reply_count == 1 ? "1 reply" : "\(summary.reply_count) replies"))
+                            .font(.caption.weight(.semibold)).foregroundStyle(NanoTheme.accent).fixedSize()
+                    }
+                    if let rawPreview = summary.latest_preview, !rawPreview.isEmpty {
+                        let cleaned = ChatText.plainPreview(rawPreview, participants: participants)
+                        if !cleaned.isEmpty {
+                            Text(cleaned).font(.caption2).foregroundStyle(NanoTheme.muted).lineLimit(1)
+                        } else if let latest = summary.latest_at {
+                            NanoTimestamp(value: latest)
+                        }
                     } else if let latest = summary.latest_at {
                         NanoTimestamp(value: latest)
                     }
-                } else if let latest = summary.latest_at {
-                    NanoTimestamp(value: latest)
+                    Image(systemName: "chevron.forward").font(.caption2).foregroundStyle(NanoTheme.muted)
                 }
-                Image(systemName: "chevron.forward").font(.caption2).foregroundStyle(NanoTheme.muted)
             }.frame(maxWidth: .infinity, alignment: trailing ? .trailing : .leading)
         }.buttonStyle(.plain)
     }
@@ -182,6 +192,10 @@ struct ThreadView: View {
     @State private var previewDraftImage: UIImage?
     @State private var confirmReeditKey: String?
     @State private var changingFollow = false
+    @State private var showingRenameAlert = false
+    @State private var renameDraft = ""
+    @State private var savingRename = false
+    @State private var scrollToStartToken: UUID?
     @State private var followsTail: Bool
     @State private var userScrolling = false
     @State private var error: String?
@@ -276,6 +290,28 @@ struct ThreadView: View {
     }
     private var canFollow: Bool {
         isConfirmedLive && canCompose && !offline && conversation.type == "group"
+    }
+    private var canRenameTitle: Bool {
+        isConfirmedLive && canCompose && !offline
+    }
+    private var resolvedHeaderTitle: (text: String, isDefault: Bool) {
+        if let liveTitle = window.title, !liveTitle.isEmpty,
+           window.titleSource == "manual" || window.titleSource == "auto" {
+            return (liveTitle, false)
+        }
+        let timelineRoot = store.history.timelines[conversation.id]?.first(where: { $0.message?.id == root.id })?.message
+        if let summaryTitle = timelineRoot?.thread?.title ?? root.thread?.title, !summaryTitle.isEmpty,
+           let src = timelineRoot?.thread?.title_source ?? root.thread?.title_source,
+           src == "manual" || src == "auto" {
+            return (summaryTitle, false)
+        }
+        let fallback = ChatText.deriveRootFallbackTitle(
+            root: displayRootAndSummary.message,
+            participants: liveConversation.participants
+        )
+        if !fallback.isEmpty { return (fallback, false) }
+        if let liveTitle = window.title, !liveTitle.isEmpty { return (liveTitle, false) }
+        return (L("话题", "Thread"), true)
     }
     private var hasActiveAgent: Bool {
         liveConversation.participants.contains { $0.type == "agent" && $0.is_deleted != true }
@@ -458,10 +494,40 @@ struct ThreadView: View {
                 ImagePreview(image: previewDraftImage)
             }
         }
-        .navigationTitle(L("话题", "Thread"))
+        .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.hidden, for: .tabBar)
         .toolbar {
+            ToolbarItem(placement: .principal) {
+                Button {
+                    unreadAnchor.tripUserScroll()
+                    followsTail = false
+                    scrollToStartToken = UUID()
+                } label: {
+                    Text(resolvedHeaderTitle.text)
+                        .font(.headline)
+                        .foregroundStyle(NanoTheme.ink)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(resolvedHeaderTitle.text)
+                .accessibilityHint(L("点击回到话题开头", "Tap to scroll to the start of the thread"))
+                .accessibilityIdentifier("thread.headerTitle")
+            }
+            if canRenameTitle {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        renameDraft = resolvedHeaderTitle.isDefault ? "" : resolvedHeaderTitle.text
+                        showingRenameAlert = true
+                    } label: {
+                        Image(systemName: "pencil")
+                    }
+                    .disabled(savingRename)
+                    .accessibilityLabel(L("修改话题标题", "Rename thread"))
+                    .accessibilityIdentifier("thread.renameTitle")
+                }
+            }
             if canFollow {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button(window.following == true ? L("关注中", "Following") : L("关注", "Follow")) {
@@ -469,6 +535,15 @@ struct ThreadView: View {
                     }.disabled(window.following == nil || changingFollow).accessibilityIdentifier("thread.follow")
                 }
             }
+        }
+        .alert(L("修改话题标题", "Rename thread"), isPresented: $showingRenameAlert) {
+            TextField(L("输入话题标题（最多 60 字）", "Enter thread title (max 60 chars)"), text: $renameDraft)
+            Button(L("保存", "Save")) {
+                Task { await saveThreadRename() }
+            }
+            Button(L("取消", "Cancel"), role: .cancel) {}
+        } message: {
+            Text(L("手动修改后的标题将永久保留，不再被自动覆盖。", "Manual titles stay locked and won't be overwritten automatically."))
         }
         .onChange(of: store.connection.isOnline) { _, isOnline in
             if isOnline && !confirmed {
@@ -574,6 +649,7 @@ struct ThreadView: View {
             // iOS LazyVStack recycling/height-estimation feedback loops with dynamic Markdown, task cards, and WebViews.
             VStack(alignment: .leading, spacing: 14) {
                 row(rootPair.message, showTimestamp: true, cachedInteractiveSummary: rootPair.interactiveSummary)
+                    .id(rootPair.message.id)
                 if showDivider {
                     HStack {
                         line
@@ -772,6 +848,12 @@ struct ThreadView: View {
         .onChange(of: Tail(isLive: window.root != nil, messageID: tailOptimistic.last?.key ?? replies.last?.id), initial: true) { _, tail in
             if followsTail, window.hasCapturedInitialUnread, !unreadAnchor.shouldDeferBottomAnchor, (targetReply == nil || destination != nil), let id = tail.messageID {
                 proxy.scrollTo(id, anchor: .bottom)
+            }
+        }
+        .onChange(of: scrollToStartToken) { _, token in
+            guard token != nil else { return }
+            withAnimation(.easeOut(duration: 0.25)) {
+                proxy.scrollTo(rootPair.message.id, anchor: .top)
             }
         }
         .onChange(of: initialTailScrollToken) { _, token in
@@ -1715,5 +1797,23 @@ struct ThreadView: View {
             error = nil
             store.threadRevision += 1
         } catch { self.error = error.localizedDescription }
+    }
+
+    private func saveThreadRename() async {
+        guard canRenameTitle, !savingRename else { return }
+        guard let valid = ChatText.validateManualThreadTitle(renameDraft) else {
+            error = L("请输入 1 至 60 字的单行标题。", "Enter a single-line title (1–60 characters).")
+            return
+        }
+        savingRename = true
+        defer { savingRename = false }
+        do {
+            let reply = try await store.client.updateThreadTitle(conversation.id, root: root.id, title: valid)
+            window.updateTitle(reply.title, source: reply.title_source)
+            store.history.updateThreadTitle(in: conversation.id, root: root.id, title: reply.title, source: reply.title_source)
+            error = nil
+        } catch {
+            self.error = error.localizedDescription
+        }
     }
 }

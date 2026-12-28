@@ -773,7 +773,7 @@ describe("Sidebar Agent Work & Popover integration", () => {
     });
     fireEvent.click(await screen.findByTestId("identity-card-open-work-sidebar"));
     const notice3 = await screen.findByTestId("sidebar-work-permission-readonly");
-    expect(notice3).toHaveTextContent(/等待管理者审批：bash（将由助手管理者在其私聊处理）/);
+    expect(notice3).toHaveTextContent(/等待管理者审批 · 申请执行命令.*（将由助手管理者在其私聊处理）/);
     expect(screen.queryByTestId("sidebar-work-permission-go-dm")).not.toBeInTheDocument();
     third.unmount();
 
@@ -795,7 +795,7 @@ describe("Sidebar Agent Work & Popover integration", () => {
     });
     fireEvent.click(await screen.findByTestId("identity-card-open-work-sidebar"));
     const notice3b = await screen.findByTestId("sidebar-work-permission-readonly");
-    expect(notice3b).toHaveTextContent(/等待管理者审批：bash（将由助手管理者在其私聊处理）/);
+    expect(notice3b).toHaveTextContent(/等待管理者审批 · 申请执行命令.*（将由助手管理者在其私聊处理）/);
     expect(notice3b).not.toHaveTextContent(/请在左侧聊天处理/);
     expect(screen.queryByTestId("sidebar-work-permission-go-dm")).not.toBeInTheDocument();
     thirdB.unmount();
@@ -831,7 +831,7 @@ describe("Sidebar Agent Work & Popover integration", () => {
     fireEvent.click(await screen.findByTestId("identity-card-open-work-sidebar"));
     const notice4 = await screen.findByTestId("sidebar-work-permission-readonly");
     expect(notice4).not.toHaveClass("saw-readonly-notice--pending");
-    expect(notice4).toHaveTextContent(/历史未结算审批记录：bash/);
+    expect(notice4).toHaveTextContent(/历史未结算审批 · 申请执行命令/);
     expect(screen.queryByTestId("sidebar-work-permission-go-dm")).not.toBeInTheDocument();
     fourth.unmount();
   });

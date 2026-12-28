@@ -38,6 +38,15 @@ internal static class GatewayHost {
         } catch (UnauthorizedAccessException) { }
     }
 
+    static string StripVerbatimPrefix(string path) {
+        if (String.IsNullOrEmpty(path)) return path;
+        if (path.StartsWith(@"\\?\UNC\", StringComparison.OrdinalIgnoreCase))
+            return @"\\" + path.Substring(8);
+        if (path.StartsWith(@"\\?\", StringComparison.Ordinal) && path.Length >= 6 && path[5] == ':')
+            return path.Substring(4);
+        return path;
+    }
+
     static int Main(string[] args) {
         Console.SetOut(new StreamWriter(Console.OpenStandardOutput(), Utf8) {AutoFlush = true});
         Console.SetError(new StreamWriter(Console.OpenStandardError(), Utf8) {AutoFlush = true});
@@ -62,7 +71,7 @@ internal static class GatewayHost {
                     acl.SetAccessRuleProtection(true, false);
                     acl.AddAccessRule(new FileSystemAccessRule(User, FileSystemRights.FullControl,
                         InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, PropagationFlags.None, AccessControlType.Allow));
-                    var dir = new DirectoryInfo(call.ArgDirectory);
+                    var dir = new DirectoryInfo(StripVerbatimPrefix(call.ArgDirectory));
                     if (!dir.Exists) dir.Create(acl);
                     else if (call.ArgRepair == "managed") {
                         // Repair existing product connection roots, never an explicit shared config parent.
@@ -74,10 +83,10 @@ internal static class GatewayHost {
                     }
                     return 0;
             }
-            string config = Path.GetFullPath(call.ArgConfig);
+            string config = Path.GetFullPath(StripVerbatimPrefix(call.ArgConfig));
             string key = Key(config);
             if (call.Name == WindowsHostCall.Serve) return Serve(config, key, Int32.Parse(call.ArgGraceMs), call.ArgEncodedOrigin);
-            if (call.Name == WindowsHostCall.Worker) return Worker(config, call.ArgOperation, call.ArgPackage);
+            if (call.Name == WindowsHostCall.Worker) return Worker(config, call.ArgOperation, StripVerbatimPrefix(call.ArgPackage));
             if (call.Name == WindowsHostCall.LaunchWorker) {
                 Request(key, WindowsPipeCall.Worker(call.ArgPid, call.ArgBirth, call.ArgOperation));
                 return 0;
@@ -89,7 +98,15 @@ internal static class GatewayHost {
             switch (call.Name) {
                 case WindowsHostCall.Stop:
                     if (call.ArgPid != "0" || (task != null && task.GetInstances(0).Count != 0)) {
-                        Request(key, WindowsPipeCall.Stop(call.ArgPid, call.ArgBirth));
+                        try {
+                            Request(key, WindowsPipeCall.Stop(call.ArgPid, call.ArgBirth));
+                        } catch (TimeoutException) {
+                            TerminateMatchingProcess(call.ArgPid, call.ArgBirth);
+                            if (task != null) task.Stop(0);
+                        } catch (IOException) {
+                            TerminateMatchingProcess(call.ArgPid, call.ArgBirth);
+                            if (task != null) task.Stop(0);
+                        }
                         // Wait for the scheduler to release its instance before an immediate restart.
                         for (int i = 0; i < 100 && task != null && task.GetInstances(0).Count != 0; i++) Thread.Sleep(100);
                         if (task != null && task.GetInstances(0).Count != 0) throw new Exception("Windows task did not finish");
@@ -118,12 +135,28 @@ internal static class GatewayHost {
         } catch (Exception ex) {
             Console.Error.WriteLine(ex.Message);
             if (args.Length > 1 && (args[0] == "serve" || args[0] == "worker")) {
-                string errLog = Path.Combine(Path.GetDirectoryName(args[1]), "gateway.log");
-                RotateLogIfNeeded(errLog);
-                File.AppendAllText(errLog, ex.ToString() + Environment.NewLine);
+                string errDir = Path.GetDirectoryName(StripVerbatimPrefix(args[1]));
+                if (!String.IsNullOrEmpty(errDir)) {
+                    string errLog = Path.Combine(errDir, "gateway.log");
+                    RotateLogIfNeeded(errLog);
+                    File.AppendAllText(errLog, ex.ToString() + Environment.NewLine);
+                }
             }
             return 1;
         }
+    }
+
+    static void TerminateMatchingProcess(string rawPid, string expectedBirth) {
+        int pid;
+        if (!Int32.TryParse(rawPid, out pid) || pid <= 0 || String.IsNullOrEmpty(expectedBirth)) return;
+        IntPtr handle = OpenProcess(0x101001, false, pid); // SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_TERMINATE
+        if (handle == IntPtr.Zero) return;
+        try {
+            if (WaitForSingleObject(handle, 0) == 258 && Birth(handle) == expectedBirth) {
+                TerminateProcess(handle, 0);
+                WaitForSingleObject(handle, 5000);
+            }
+        } finally { CloseHandle(handle); }
     }
 
     static string Key(string config) {
@@ -146,6 +179,7 @@ internal static class GatewayHost {
         def.Principal.UserId = User.Value;
         def.Principal.LogonType = 3; // TASK_LOGON_INTERACTIVE_TOKEN
         def.Principal.RunLevel = 0;
+        def.Settings.Priority = 4;
         def.Settings.ExecutionTimeLimit = "PT0S";
         def.Settings.StopIfGoingOnBatteries = false;
         def.Settings.DisallowStartIfOnBatteries = false;
@@ -162,57 +196,155 @@ internal static class GatewayHost {
         action.WorkingDirectory = Package;
         return folder.RegisterTaskDefinition(name, def, 6, User.Value, null, 3); // create or update
     }
+    static string UpdateTaskName(string key, Guid operationId) {
+        return key + "-Update-" + operationId.ToString("N");
+    }
+    static bool IsUpdateTaskForBase(string taskName, string expectedBase) {
+        return String.Equals(taskName, expectedBase + "-Update", StringComparison.OrdinalIgnoreCase) ||
+            Regex.IsMatch(taskName, "^" + Regex.Escape(expectedBase) + @"-Update-[0-9a-f]{32}$", RegexOptions.IgnoreCase);
+    }
+    static void DeleteTaskIfPresent(dynamic folder, string name) {
+        try { folder.DeleteTask(name, 0); }
+        catch (Exception ex) {
+            if (ex.HResult != unchecked((int)0x80070002)) throw;
+        }
+    }
+    static void DeleteLegacyUpdateTaskIfMatches(dynamic folder, string key, Guid opId) {
+        string legacyName = key + "-Update";
+        dynamic task = FindTask(folder, legacyName);
+        if (task == null) return;
+        try {
+            string opD = opId.ToString("D");
+            string opN = opId.ToString("N");
+            bool matches = false;
+            foreach (dynamic action in task.Definition.Actions) {
+                try {
+                    string args = Convert.ToString(action.Arguments);
+                    if (!String.IsNullOrEmpty(args) &&
+                        (args.IndexOf(opD, StringComparison.OrdinalIgnoreCase) >= 0 ||
+                         args.IndexOf(opN, StringComparison.OrdinalIgnoreCase) >= 0)) {
+                        matches = true;
+                        break;
+                    }
+                } catch { }
+            }
+            if (matches) DeleteTaskIfPresent(folder, legacyName);
+        } catch { }
+    }
+    static void CleanupFinishedUpdateTasks(dynamic folder, string key, string keepName) {
+        try {
+            foreach (dynamic existing in folder.GetTasks(0)) {
+                string existingName = existing.Name;
+                if (String.Equals(existingName, keepName, StringComparison.OrdinalIgnoreCase)) continue;
+                if (!IsUpdateTaskForBase(existingName, key)) continue;
+                try {
+                    if (existing.GetInstances(0).Count == 0) DeleteTaskIfPresent(folder, existingName);
+                } catch { }
+            }
+        } catch { }
+    }
     static void ScheduleWorker(string config, string key, string operation, string package) {
+        Guid opId = Guid.Parse(operation);
         dynamic service = Activator.CreateInstance(Type.GetTypeFromProgID("Schedule.Service"));
         service.Connect();
         dynamic folder = service.GetFolder("\\");
-        // A separate on-demand task survives both the Gateway job and the gateway's scheduler instance.
-        string name = key + "-Update";
+        // Scope update tasks per operationId so a finishing task can never drop or delete a newer operation.
+        string name = UpdateTaskName(key, opId);
+        CleanupFinishedUpdateTasks(folder, key, name);
         dynamic task = FindTask(folder, name);
         if (task != null && task.GetInstances(0).Count > 0) return;
-        task = Register(service, folder, name, false, WindowsHostCall.WorkerArguments(config: Quote(config), operation: Guid.Parse(operation).ToString(), package: Quote(package)), "Crewden update coordinator");
+        task = Register(service, folder, name, false, WindowsHostCall.WorkerArguments(config: Quote(config), operation: opId.ToString(), package: Quote(package)), "Crewden update coordinator");
         task.Run(null);
     }
     static int Worker(string config, string operation, string package) {
+        Guid opId = Guid.Parse(operation);
         var start = new ProcessStartInfo(Path.Combine(package, @"runtime\node.exe"),
-            Quote(Path.Combine(package, @"apps\node\lib\update-worker.js")) + " " + Quote(config) + " " + Guid.Parse(operation).ToString()) {
-            UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = package, RedirectStandardOutput = true, RedirectStandardError = true
+            Quote(Path.Combine(package, @"apps\node\lib\update-worker.js")) + " " + Quote(config) + " " + opId.ToString()) {
+            UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = package,
+            RedirectStandardOutput = true, RedirectStandardError = true,
+            StandardOutputEncoding = Utf8, StandardErrorEncoding = Utf8
         };
         string updateLogPath = Path.Combine(Path.GetDirectoryName(config), "node-update.log");
         RotateLogIfNeeded(updateLogPath);
-        using (var log = TextWriter.Synchronized(File.AppendText(updateLogPath)))
+        using (var log = TextWriter.Synchronized(new StreamWriter(updateLogPath, true, Utf8)))
         using (var worker = new Process {StartInfo = start}) {
             worker.OutputDataReceived += (s, e) => { if (e.Data != null) { log.WriteLine(e.Data); log.Flush(); } };
             worker.ErrorDataReceived += (s, e) => { if (e.Data != null) { log.WriteLine(e.Data); log.Flush(); } };
             worker.Start(); worker.BeginOutputReadLine(); worker.BeginErrorReadLine(); worker.WaitForExit();
             int code = worker.ExitCode;
-            // The coordinator is already gone. Retire the one-shot task's reference to its old release.
+            // The coordinator is already gone. Retire only this operation's one-shot task
+            // (and any legacy `<key>-Update` task that launched this exact operationId).
             dynamic service = Activator.CreateInstance(Type.GetTypeFromProgID("Schedule.Service"));
             service.Connect();
-            service.GetFolder("\\").DeleteTask(Key(config) + "-Update", 0);
+            dynamic folder = service.GetFolder("\\");
+            string taskKey = Key(config);
+            DeleteTaskIfPresent(folder, UpdateTaskName(taskKey, opId));
+            DeleteLegacyUpdateTaskIfMatches(folder, taskKey, opId);
             return code;
         }
     }
     static Dictionary<string, object> Read(string folder, string file) {
+        if (String.IsNullOrEmpty(folder)) return null;
         string path = Path.Combine(folder, file);
-        try { return Json.Deserialize<Dictionary<string, object>>(File.ReadAllText(path)); }
-        catch (FileNotFoundException) { return null; }
+        for (int attempt = 0; attempt < 5; attempt++) {
+            try {
+                using (var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                using (var reader = new StreamReader(stream, Utf8)) {
+                    return Json.Deserialize<Dictionary<string, object>>(reader.ReadToEnd());
+                }
+            } catch (FileNotFoundException) {
+                return null;
+            } catch (DirectoryNotFoundException) {
+                return null;
+            } catch (ArgumentException) {
+                return null;
+            } catch (InvalidOperationException) {
+                return null;
+            } catch (IOException) {
+                if (attempt == 4) return null;
+                Thread.Sleep(25 * (attempt + 1));
+            }
+        }
+        return null;
+    }
+    static string GetString(Dictionary<string, object> dict, string key) {
+        object val;
+        return dict != null && dict.TryGetValue(key, out val) ? val as string : null;
+    }
+    static bool TryGetInt64(Dictionary<string, object> dict, string key, out long result) {
+        result = 0;
+        object val;
+        if (dict == null || !dict.TryGetValue(key, out val) || val == null) return false;
+        try { result = Convert.ToInt64(val, CultureInfo.InvariantCulture); return true; }
+        catch { return false; }
     }
     static string SelectedPackage(string config) {
         string folder = Path.GetDirectoryName(config);
         var active = Read(folder, ".windows-active.json");
         var change = Read(folder, ".windows-switch.json");
-        string sha = active != null ? (string)active["sha256"] : change != null ? (string)change["previous_sha256"] : Path.GetFileName(Package);
+        string sha = GetString(active, "sha256") ?? GetString(change, "previous_sha256") ?? Path.GetFileName(Package);
         if (change != null) {
             var lease = Read(folder, ".node-update.json");
-            if (lease != null && Equals(change["operation_id"], lease["operation_id"]) &&
-                Equals(change["worker_birth"], lease["worker_birth"]) && Equals(change["worker_pid"], lease["worker_pid"]) &&
-                Birth(Convert.ToInt32(lease["worker_pid"])) == (string)lease["worker_birth"] &&
-                DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - Convert.ToInt64(lease["heartbeat"]) < 15000 &&
-                (Equals(lease["state"], "switching") || Equals(lease["state"], "verifying")))
-                sha = (string)change["target_sha256"];
+            long changePid, leasePid, heartbeat;
+            string changeOp = GetString(change, "operation_id");
+            string leaseOp = GetString(lease, "operation_id");
+            string changeBirth = GetString(change, "worker_birth");
+            string leaseBirth = GetString(lease, "worker_birth");
+            string leaseState = GetString(lease, "state");
+            string targetSha = GetString(change, "target_sha256");
+            if (lease != null && !String.IsNullOrEmpty(changeOp) && changeOp == leaseOp &&
+                !String.IsNullOrEmpty(changeBirth) && changeBirth == leaseBirth &&
+                !String.IsNullOrEmpty(targetSha) &&
+                TryGetInt64(change, "worker_pid", out changePid) &&
+                TryGetInt64(lease, "worker_pid", out leasePid) &&
+                changePid == leasePid && leasePid > 0 && leasePid <= Int32.MaxValue &&
+                TryGetInt64(lease, "heartbeat", out heartbeat) &&
+                Birth((int)leasePid) == leaseBirth &&
+                DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - heartbeat < 15000 &&
+                (leaseState == "switching" || leaseState == "verifying"))
+                sha = targetSha;
         }
-        if (!Regex.IsMatch(sha, @"\A[a-f0-9]{64}\z")) throw new Exception("Invalid active Windows release identity");
+        if (sha == null || !Regex.IsMatch(sha, @"\A[a-f0-9]{64}\z")) throw new Exception("Invalid active Windows release identity");
         string selected = Path.Combine(Path.GetDirectoryName(Package), sha);
         if (File.ReadAllText(Path.Combine(selected, ".ready")).Trim() != sha)
             throw new Exception("Windows release has not finished preparation");
@@ -222,7 +354,8 @@ internal static class GatewayHost {
         IntPtr handle = OpenProcess(0x101000, false, pid); // SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION
         if (handle == IntPtr.Zero) {
             int error = Marshal.GetLastWin32Error();
-            if (error == 87) return ""; // The process no longer exists.
+            // 87=ERROR_INVALID_PARAMETER (exited), 5=ERROR_ACCESS_DENIED (PID reused by SYSTEM/elevated/PPL).
+            if (error == 87 || error == 5) return "";
             throw new Win32Exception(error);
         }
         try {
@@ -244,7 +377,8 @@ internal static class GatewayHost {
             using (var reader = new StreamReader(pipe, Utf8, false, 1024, true)) {
                 writer.WriteLine(command.Encode()); writer.Flush();
                 string reply = reader.ReadLine();
-                if (reply != WindowsPipeCall.Acknowledged) throw new Exception(reply ?? "Gateway control channel closed");
+                if (reply == null) throw new IOException("Gateway control channel closed");
+                if (reply != WindowsPipeCall.Acknowledged) throw new Exception(reply);
             }
         }
     }
@@ -253,7 +387,7 @@ internal static class GatewayHost {
         acl.SetAccessRuleProtection(true, false);
         acl.AddAccessRule(new PipeAccessRule(new SecurityIdentifier(WellKnownSidType.NetworkSid, null), PipeAccessRights.FullControl, AccessControlType.Deny));
         acl.AddAccessRule(new PipeAccessRule(User, PipeAccessRights.FullControl, AccessControlType.Allow));
-        return new NamedPipeServerStream(key, PipeDirection.InOut, 1, PipeTransmissionMode.Byte, PipeOptions.None, 4096, 4096, acl);
+        return new NamedPipeServerStream(key, PipeDirection.InOut, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous, 4096, 4096, acl);
     }
     static int Serve(string config, string key, int grace, string encodedOrigin) {
         string package = SelectedPackage(config);
@@ -266,56 +400,71 @@ internal static class GatewayHost {
             var gate = new object();
             GatewayJob child = null;
             var control = new Thread(() => {
-                while (true) {
-                    try {
-                        pipe.WaitForConnection();
-                        using (var reader = new StreamReader(pipe, Utf8, false, 1024, true))
-                        using (var writer = new StreamWriter(pipe, Utf8, 1024, true)) {
-                            try {
-                                var request = WindowsPipeCall.Decode(reader.ReadLine());
-                                bool stop = request.StopsGateway;
-                                lock (gate) {
-                                    if (!(stop && request.Pid == 0) && (child == null || request.Pid != child.Pid || request.Birth != child.Birth))
-                                        throw new Exception("Gateway process identity changed");
-                                    if (stop) {
-                                        graceful.Set();
-                                        if (child != null) child.Stop(grace);
-                                    } else ScheduleWorker(config, key, request.Operation.Value.ToString(), package);
-                                }
-                                writer.WriteLine(WindowsPipeCall.Acknowledged);
-                            } catch (Exception e) { writer.WriteLine(e.Message); }
-                            writer.Flush();
+                try {
+                    while (!graceful.WaitOne(0)) {
+                        try {
+                            IAsyncResult pending = pipe.BeginWaitForConnection(null, null);
+                            if (WaitHandle.WaitAny(new WaitHandle[] { pending.AsyncWaitHandle, graceful }) == 1) return;
+                            pipe.EndWaitForConnection(pending);
+                            using (var reader = new StreamReader(pipe, Utf8, false, 1024, true))
+                            using (var writer = new StreamWriter(pipe, Utf8, 1024, true)) {
+                                try {
+                                    var request = WindowsPipeCall.Decode(reader.ReadLine());
+                                    bool stop = request.StopsGateway;
+                                    lock (gate) {
+                                        if (!(stop && request.Pid == 0) && (child == null || request.Pid != child.Pid || request.Birth != child.Birth))
+                                            throw new Exception("Gateway process identity changed");
+                                        if (stop) {
+                                            graceful.Set();
+                                            if (child != null) child.Stop(grace);
+                                        } else ScheduleWorker(config, key, request.Operation.Value.ToString(), package);
+                                    }
+                                    writer.WriteLine(WindowsPipeCall.Acknowledged);
+                                } catch (Exception e) { writer.WriteLine(e.Message); }
+                                writer.Flush();
+                            }
+                            try { pipe.Disconnect(); } catch { }
+                            if (graceful.WaitOne(0)) return;
+                        } catch (ObjectDisposedException) { return; }
+                        catch (IOException) {
+                            // Unconditionally call Disconnect() so PipeState.Broken (IsConnected == false) resets cleanly.
+                            try { pipe.Disconnect(); } catch { }
+                            if (graceful.WaitOne(0)) return;
+                        } catch (InvalidOperationException) {
+                            try { pipe.Disconnect(); } catch { }
+                            if (graceful.WaitOne(0)) return;
                         }
-                        pipe.Disconnect();
-                        if (graceful.WaitOne(0)) return;
-                    } catch (ObjectDisposedException) { return; }
-                    catch (IOException) { if (pipe.IsConnected) pipe.Disconnect(); }
-                }
+                    }
+                } catch (ObjectDisposedException) { }
             });
             control.IsBackground = true;
             control.Start();
-            while (true) {
-                lock (gate) {
+            try {
+                while (true) {
+                    lock (gate) {
+                        if (graceful.WaitOne(0)) break;
+                        child = new GatewayJob(node, args, package, Path.Combine(Path.GetDirectoryName(config), "gateway.log"));
+                    }
+                    try { child.Wait(); }
+                    finally { lock (gate) { child.Dispose(); child = null; } }
                     if (graceful.WaitOne(0)) break;
-                    child = new GatewayJob(node, args, package, Path.Combine(Path.GetDirectoryName(config), "gateway.log"));
+                    // A task started on demand can finish with exit code 1 without a scheduler retry.
+                    // Keep its control pipe available during recovery so Stop and updates still work.
+                    dynamic scheduler = Activator.CreateInstance(Type.GetTypeFromProgID("Schedule.Service"));
+                    scheduler.Connect();
+                    dynamic folder = scheduler.GetFolder("\\");
+                    dynamic task = FindTask(folder, key);
+                    if (task == null) return 1;
+                    if (!Enabled(task)) return 0;
+                    // The terminated Gateway's runtime lock expires after ten seconds.
+                    if (graceful.WaitOne(15000)) break;
+                    if (!Enabled(FindTask(folder, key))) return 0;
                 }
-                try { child.Wait(); }
-                finally { lock (gate) { child.Dispose(); child = null; } }
-                if (graceful.WaitOne(0)) break;
-                // A task started on demand can finish with exit code 1 without a scheduler retry.
-                // Keep its control pipe available during recovery so Stop and updates still work.
-                dynamic scheduler = Activator.CreateInstance(Type.GetTypeFromProgID("Schedule.Service"));
-                scheduler.Connect();
-                dynamic folder = scheduler.GetFolder("\\");
-                dynamic task = FindTask(folder, key);
-                if (task == null) return 1;
-                if (!Enabled(task)) return 0;
-                // The terminated Gateway's runtime lock expires after ten seconds.
-                if (graceful.WaitOne(15000)) break;
-                if (!Enabled(FindTask(folder, key))) return 0;
+                return 0;
+            } finally {
+                graceful.Set();
+                control.Join(5000);
             }
-            control.Join();
-            return 0;
         }
     }
 

@@ -5,6 +5,11 @@ import { lstat, mkdir, readdir, readFile, realpath, rm, writeFile } from 'node:f
 import { homedir, hostname } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { dump, load } from 'js-yaml';
+import {
+  buildIsolatedGitEnv,
+  privateGitConfigArgs,
+  resolvePrivateGitBinary,
+} from '@nano/cli-runtime';
 import { isCollaborationScope, parseAgentConfigurationFields } from '@nano/product-contracts';
 import {
   definitionsForRole,
@@ -740,23 +745,28 @@ export async function copyCleanMemorySnapshot(
   const indexContent = await buildExpertMemoryIndex(targetMemoryRoot);
   await writeFile(join(targetMemoryRoot, MEMORY_INDEX_FILENAME), indexContent, 'utf8');
 
-  const cleanGitEnv: NodeJS.ProcessEnv = Object.fromEntries(
-    Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_')),
-  );
-  const gitBin = options.gitBinary ?? 'git';
+  const resolvedGit = options.gitBinary
+    ? { binary: options.gitBinary, source: 'env' as const }
+    : resolvePrivateGitBinary();
+  const cleanGitEnv = buildIsolatedGitEnv({
+    execPathDir: resolvedGit.execPathDir,
+    source: resolvedGit.source,
+  });
+  const cfgArgs = [...privateGitConfigArgs(), '-c', 'core.autocrlf=false'];
   try {
-    execFileSync(gitBin, ['init', '--quiet'], { cwd: targetMemoryRoot, env: cleanGitEnv, stdio: 'pipe', windowsHide: true });
-    execFileSync(gitBin, ['add', '-A'], { cwd: targetMemoryRoot, env: cleanGitEnv, stdio: 'pipe', windowsHide: true });
+    execFileSync(resolvedGit.binary, [...cfgArgs, 'init', '--quiet', '--template='], { cwd: targetMemoryRoot, env: cleanGitEnv, stdio: 'pipe', windowsHide: true });
+    execFileSync(resolvedGit.binary, [...cfgArgs, 'config', '--local', 'core.autocrlf', 'false'], { cwd: targetMemoryRoot, env: cleanGitEnv, stdio: 'pipe', windowsHide: true });
+    execFileSync(resolvedGit.binary, [...cfgArgs, 'add', '-A'], { cwd: targetMemoryRoot, env: cleanGitEnv, stdio: 'pipe', windowsHide: true });
     execFileSync(
-      gitBin,
+      resolvedGit.binary,
       [
+        ...cfgArgs,
         '-c',
         'user.name=Crewden',
         '-c',
         'user.email=memory@crewden.local',
-        '-c',
-        'commit.gpgsign=false',
         'commit',
+        '--no-verify',
         '--quiet',
         '-m',
         'Import memory snapshot',
@@ -764,7 +774,7 @@ export async function copyCleanMemorySnapshot(
       { cwd: targetMemoryRoot, env: cleanGitEnv, stdio: 'pipe', windowsHide: true },
     );
   } catch {
-    // Consumer Windows installations may not have git.exe; MemoryDocuments degrades cleanly without .git.
+    // Development / non-bundled installations may not have git; MemoryDocuments degrades cleanly without .git.
     await rm(join(targetMemoryRoot, '.git'), { recursive: true, force: true }).catch(() => {});
   }
 }
@@ -1469,7 +1479,9 @@ export async function prepareSoloAgentClone(
           command: launch.command,
           args: launch.args,
           ...(launch.mode ? { mode: launch.mode } : {}),
-          ...(launch.env && Object.keys(launch.env).length > 0 ? { env: launch.env } : {}),
+          ...(launch.env && Object.keys(launch.env).length > 0
+            ? { env_updates: Object.entries(launch.env).map(([key, value]) => ({ key, value })) }
+            : {}),
         },
       });
     }
@@ -1485,11 +1497,17 @@ export async function prepareSoloAgentClone(
     const bridged = await requestBridgeUpdateRuntimeSettings(teamConfig.path, opts.ownerId!, {
       worker_runtimes: unionRuntimes,
     });
-    if (bridged) {
-      if (!bridged.ok) {
-        throw new LocalAdminHttpError(bridged.status, bridged.code, bridged.message);
-      }
-    } else {
+    if (bridged.kind === 'error') {
+      throw new LocalAdminHttpError(bridged.status, bridged.code, bridged.message);
+    }
+    if (bridged.kind === 'timeout') {
+      throw new LocalAdminHttpError(
+        504,
+        'runtime_settings_bridge_timeout',
+        '本机节点热更新设置超时，未覆盖磁盘配置，请稍后重试',
+      );
+    }
+    if (bridged.kind === 'unreachable') {
       await teamConfig.persistNodeSettings({
         ...teamConfig.value,
         gateway: {

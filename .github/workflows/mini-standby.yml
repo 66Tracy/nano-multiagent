@@ -84,6 +84,15 @@ jobs:
           node-version: '24.22.1'
       - uses: dtolnay/rust-toolchain@stable
         if: steps.grant.outputs.lane == 'desktop'
+      - name: Prepare iOS simulator
+        if: steps.grant.outputs.lane == 'ios'
+        env:
+          DEVELOPER_DIR: /Applications/Xcode_26.4.1.app/Contents/Developer
+          MERGE_SHA: ${{ steps.grant.outputs.sha }}
+        run: |
+          set -euo pipefail
+          [[ $(git rev-parse HEAD) == "$MERGE_SHA" ]]
+          ./src/IM/ios/scripts/ci-test.sh prepare
       - name: Execute selected Mac checks
         shell: bash
         env:
@@ -97,13 +106,13 @@ jobs:
             exec bash .github/scripts/mac-wire.sh "$FLAG"
           fi
           export DEVELOPER_DIR=/Applications/Xcode_26.4.1.app/Contents/Developer
-          if [[ $LANE == ios ]]; then ./src/IM/ios/scripts/ci-test.sh prepare; fi
           pnpm install --frozen-lockfile
           npm --prefix src/IM/frontend ci
           if [[ $LANE == archive ]]; then
             exec ./src/IM/ios/scripts/build.sh archive
           fi
           [[ $LANE == ios ]]
+          : "${NANO_IOS_SIMULATOR_ID:?Missing prepared simulator}"
           NANO_IOS_JOURNEY="$FLAG" ./src/IM/ios/scripts/build.sh ci-build
       - name: Exercise iOS simulator
         if: steps.grant.outputs.lane == 'ios'

@@ -1,6 +1,7 @@
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { terminateRuntimeTree } from '@nano/cli-runtime';
 import { prepareModelProbeProfile, RpcError, RuntimeClient, type RpcDiagnosticData } from '@nano/dsh-integration/client';
 import { ModelSetupError, type ModelSetupErrorCode } from './model-types.js';
 
@@ -92,7 +93,17 @@ export async function probeModels(
   let phase: Phase = 'startup';
   let expiredPhase: Phase | undefined;
   let currentModel: string | undefined;
-  const abort = () => { client?.process.kill('SIGKILL'); };
+  let treeKill: Promise<void> | undefined;
+  const terminateClient = () => {
+    const proc = client?.process;
+    if (!proc || proc.exitCode !== null || proc.signalCode !== null) return;
+    if (proc.pid) {
+      treeKill ??= terminateRuntimeTree(proc.pid).catch(() => { proc.kill('SIGKILL'); });
+    } else {
+      proc.kill('SIGKILL');
+    }
+  };
+  const abort = () => { terminateClient(); };
   const armDeadline = (nextPhase: Phase, ms: number) => {
     clearTimeout(timer);
     phase = nextPhase;
@@ -110,6 +121,7 @@ export async function probeModels(
     const localDeadlineMs = process.platform === 'win32' ? 120_000 : 30_000;
     armDeadline('startup', localDeadlineMs);
     await Promise.race([client.rpc.request('model.probe.ready', {}), client.exited.then(() => { throw new Error('Verifier exited before initialization'); })]);
+    if (expiredPhase) throw new Error(`Model probe deadline expired during ${expiredPhase}`);
     armDeadline('preparation', localDeadlineMs);
     client.rpc.onNotification((method, notice) => {
       if (expiredPhase || method !== 'model.setup.notice' || notice.id !== 'probe' || notice.state !== 'testing') return;
@@ -119,6 +131,7 @@ export async function probeModels(
     });
     const result = await client.rpc.request('model.setup.test', { id: 'probe', ...candidate }) as ProbeResult | undefined;
     signal.throwIfAborted();
+    if (expiredPhase) throw new Error(`Model probe deadline expired during ${expiredPhase}`);
     return result ?? {};
   } catch (error) {
     signal.throwIfAborted();
@@ -133,9 +146,13 @@ export async function probeModels(
     clearTimeout(timer);
     signal.removeEventListener('abort', abort);
     try {
-      if (client) { client.process.kill('SIGKILL'); await client.exited.catch(() => {}); }
+      if (client) {
+        terminateClient();
+        await treeKill;
+        await client.exited.catch(() => {});
+      }
     } finally {
-      if (home) await rm(home, { recursive: true, force: true });
+      if (home) await rm(home, { recursive: true, force: true, maxRetries: 6, retryDelay: 50 }).catch(() => {});
     }
   }
 }

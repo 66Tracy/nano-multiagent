@@ -36,8 +36,10 @@ it('recovers a persisted configuration after runtime failure without losing the 
     expect(await operations.handle('apply', intent)).toMatchObject({ status: 'applied' });
     expect(verified).toBe(1);
     expect(await operations.handle('apply',{...intent,operation_id:'late',authorization_deadline:Date.now()-1})).toMatchObject({status:'rejected',error_code:'runtime_verification_expired'});
-    expect(verified).toBe(1);
-    expect([persisted, applied, prepared, released]).toEqual([1, 1, 2, 1]);
+    expect(await operations.handle('apply',{...intent,operation_id:'late-rel',authorization_deadline:Date.now()+60_000,authorization_timeout_ms:0})).toMatchObject({status:'rejected',error_code:'runtime_verification_expired'});
+    expect(await operations.handle('apply',{...intent,operation_id:'skew-ok',authorization_deadline:Date.now()-120_000,authorization_timeout_ms:45_000})).toMatchObject({status:'applied'});
+    expect(verified).toBe(2);
+    expect([persisted, applied, prepared, released]).toEqual([1, 2, 3, 2]);
     expect(await operations.handle('apply', { ...intent, candidate_fingerprint: 'different' })).toMatchObject({ error_code: 'operation_id_reused' });
     expect(await operations.handle('apply', { ...intent, operation_id: 'stale', agent: { ...next, display_name: 'third' }, candidate_fingerprint: agentConfigurationFingerprint({ ...next, display_name: 'third' }) })).toMatchObject({ error_code: 'operation_conflict' });
   } finally { await operations.close(); await rm(directory, { recursive: true, force: true }); }

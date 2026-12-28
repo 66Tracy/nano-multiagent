@@ -52,12 +52,13 @@ interface PreparedMemory {
 function scrubSignalsFromResult<T extends { isError?: boolean; value?: unknown }>(result: T): T {
   if (result.isError || !result.value || typeof result.value !== 'object') return result;
   const val = result.value as { matches?: Array<{ path?: string }>; paths?: unknown[] };
+  const isSignalsPath = (candidate: string) => candidate.toLowerCase().endsWith('proactivity-signals.md');
   if (Array.isArray(val.matches)) {
-    const matches = val.matches.filter(item => typeof item?.path !== 'string' || !item.path.endsWith('proactivity-signals.md'));
+    const matches = val.matches.filter(item => typeof item?.path !== 'string' || !isSignalsPath(item.path));
     return matches.length === val.matches.length ? result : { ...result, value: { ...val, matches } };
   }
   if (Array.isArray(val.paths)) {
-    const paths = val.paths.filter(item => typeof item !== 'string' || !item.endsWith('proactivity-signals.md'));
+    const paths = val.paths.filter(item => typeof item !== 'string' || !isSignalsPath(item));
     return paths.length === val.paths.length ? result : { ...result, value: { ...val, paths } };
   }
   return result;
@@ -265,7 +266,7 @@ export class DocumentMemory {
       const arg = exec.arguments as { file_path?: string; path?: string; command?: string; input?: unknown };
       const nonDreamingProactive = (!!config.personal || config.mode === 'global') && !String(agent.id).startsWith('dreaming-');
       const signalsError = 'knowledge/proactivity-signals.md is an offline Dreaming observation pool and cannot be read during foreground or worker turns. Rely on confirmed preferences in MEMORY.md.';
-      if (nonDreamingProactive && exec.name === 'bash' && typeof arg.command === 'string' && arg.command.includes('proactivity-signals.md')) {
+      if (nonDreamingProactive && (exec.name === 'bash' || exec.name === 'pwsh') && typeof arg.command === 'string' && /proactivity-signals\.md/i.test(arg.command)) {
         throw new Error(signalsError);
       }
       const baseCwd = ctx.get('workingDirectory')?.get(agent.session) || agent.session.header.cwd;
@@ -303,12 +304,12 @@ export class DocumentMemory {
         return next();
       }
       const absolute = resolve(baseCwd, rawPath);
-      if (exec.name === 'read' && this.roleAgents.has(agent) && absolute === rolePath(documents.agentHome) && !await resolveRoleFile(ctx.fs, documents.agentHome)) {
+      if (exec.name === 'read' && this.roleAgents.has(agent) && sameCanonicalPath(absolute, rolePath(documents.agentHome)) && !await resolveRoleFile(ctx.fs, documents.agentHome)) {
         throw new Error('The role path is not a regular file in the assigned Agent Home.');
       }
       const target = await ctx.fs.resolve(absolute); const canonical = ctx.fs.processPath(target);
       const signalsPath = join(documents.root, 'knowledge', 'proactivity-signals.md');
-      if (nonDreamingProactive && (absolute === signalsPath || canonical === signalsPath)) {
+      if (nonDreamingProactive && (sameCanonicalPath(absolute, signalsPath) || sameCanonicalPath(canonical, signalsPath))) {
         throw new Error(signalsError);
       }
       if (nonDreamingProactive && (exec.name === 'grep' || exec.name === 'glob') && (inside(absolute, signalsPath) || inside(canonical, signalsPath))) {
@@ -341,9 +342,9 @@ export class DocumentMemory {
     await mkdir(configured, { recursive: true });
     const agentHome = await realpath(configured);
     const existing = this.libraries.get(config.agentId);
-    if (existing && existing.workspace !== agentHome) throw new Error('Stop the prior memory owner before changing its Agent Home.');
+    if (existing && !sameCanonicalPath(existing.workspace, agentHome)) throw new Error('Stop the prior memory owner before changing its Agent Home.');
     if (existing) return existing.value;
-    for (const [id, library] of this.libraries) if (id !== config.agentId && library.workspace === agentHome) throw new Error('Independent Agents cannot share a writable memory library.');
+    for (const [id, library] of this.libraries) if (id !== config.agentId && sameCanonicalPath(library.workspace, agentHome)) throw new Error('Independent Agents cannot share a writable memory library.');
     const value = MemoryDocuments.open(agentHome, resolveMemoryConsolidationRole(config), this.ctx.fs);
     this.libraries.set(config.agentId, { workspace: agentHome, value });
     try { const library = await value; if (config.personal) library.markSourcesPending(); return library; } catch (error) { this.libraries.delete(config.agentId); throw error; }
@@ -358,8 +359,8 @@ export class DocumentMemory {
     const canonAuth = await canonicalAgentPath(authorizedHome).catch(() => null);
     if (!canonHome || !canonAuth) return;
     const legacyWorkspaceMatch = !config.agentHome && !!config.workspace
-      && await canonicalAgentPath(config.workspace).catch(() => null) === canonAuth;
-    if (canonHome !== canonAuth && !legacyWorkspaceMatch) return;
+      && sameCanonicalPath(await canonicalAgentPath(config.workspace).catch(() => ''), canonAuth);
+    if (!sameCanonicalPath(canonHome, canonAuth) && !legacyWorkspaceMatch) return;
     return roleDocument(this.ctx.fs, canonHome, undefined, initialize);
   }
   /** Register only in normal task presets; isolated Dreaming completes under host control. */
@@ -478,6 +479,15 @@ export class DocumentMemory {
     }
     if (latest.policyBody === body) return undefined;
     return { body, renderedTag: `<proactive-policy>\n${body}\n</proactive-policy>` };
+  }
+  /** Close and release one Agent's open document library and filesystem watcher. */
+  async closeAgent(agentId: string): Promise<void> {
+    const entry = this.libraries.get(agentId);
+    if (!entry) return;
+    this.libraries.delete(agentId);
+    try {
+      await (await entry.value).close();
+    } catch { /* Opening may have already failed. */ }
   }
   async stop() { await Promise.allSettled(this.pending); for (const library of this.libraries.values()) await (await library.value).close(); this.libraries.clear(); }
 }

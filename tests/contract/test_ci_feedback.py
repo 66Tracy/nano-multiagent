@@ -106,8 +106,8 @@ def test_develop_batch_and_release_scopes(tmp_path):
         git("commit", "--allow-empty", "-qm", str(i))
         commits.append(git("rev-parse", "HEAD"))
     assert develop_diff_base(tmp_path, commits[0], commits[8]) == commits[0]
+    assert develop_diff_base(tmp_path, commits[0], "HEAD") == commits[0]
     for base, head in [
-        (commits[0], "HEAD"),
         (commits[9], commits[8]),
         (commits[8], commits[8]),
         ("invalid", "HEAD"),

@@ -650,13 +650,38 @@ def classify_changed_paths(
     return ScopeDecision(**flags, reasons=tuple(reasons))
 
 
+def needs_windows_smoke(
+    decision: ScopeDecision, package_paths: list[str] | None
+) -> bool:
+    """Select Windows integration checks for the same paths before and after merge."""
+    # Keep Windows selection additive, including both sides of moves and uncertain diffs.
+    return all(decision.as_dict().values()) or any(
+        Path(path)
+        .as_posix()
+        .startswith(
+            (
+                "apps/desktop/",
+                "apps/im-server/",
+                "apps/node/",
+                "packages/",
+                "packaging/",
+                "scripts/build-desktop",
+                "scripts/build-windows",
+                "tests/integration/windows",
+                "tests/contract/test_windows_regression",
+                ".github/workflows/windows-",
+            )
+        )
+        for path in (package_paths or [])
+    )
+
+
 def develop_diff_base(repo_root: Path, base: str, head: str) -> str | None:
-    """Return a green first-parent baseline within this ten-commit window."""
+    """Accept only a previous first-parent baseline, regardless of commit count."""
     history = subprocess.check_output(
         ["git", "rev-list", "--first-parent", head], cwd=repo_root, text=True
     ).splitlines()
-    # The last full checkpoint itself can be the base, never the current head.
-    if base in history[1 : 1 + len(history) % 10]:
+    if base in history[1:]:
         return base
     return None
 
@@ -894,7 +919,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.event_name == "push" and args.develop_base:
         base = develop_diff_base(repo_root, args.develop_base, args.head_sha)
         print(
-            f"develop baseline: {base or 'full checkpoint or invalid history'}",
+            f"develop baseline: {base or 'missing or invalid history'}",
             file=sys.stderr,
         )
 
@@ -940,26 +965,7 @@ def main(argv: list[str] | None = None) -> int:
             if package_paths is not None and not decision.unclassified
             else dict.fromkeys(packages, True)
         )
-    # Keep Windows selection additive, including both sides of moves and uncertain diffs.
-    windows_smoke = all(decision.as_dict().values()) or any(
-        Path(path)
-        .as_posix()
-        .startswith(
-            (
-                "apps/desktop/",
-                "apps/im-server/",
-                "apps/node/",
-                "packages/",
-                "packaging/",
-                "scripts/build-desktop",
-                "scripts/build-windows",
-                "tests/integration/windows",
-                "tests/contract/test_windows_regression",
-                ".github/workflows/windows-",
-            )
-        )
-        for path in (package_paths or [])
-    )
+    windows_smoke = needs_windows_smoke(decision, package_paths)
     outputs = {**decision.as_dict(), **packages, "windows_smoke": windows_smoke}
     if args.github_output:
         _write_github_output(Path(args.github_output), outputs)

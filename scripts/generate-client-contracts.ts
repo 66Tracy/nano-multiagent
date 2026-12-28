@@ -304,12 +304,15 @@ const outputs: ReadonlyArray<readonly [string, string]> = [
   [RUST_OUT, renderRust()],
 ];
 
+const normalizeEol = (text: string): string => text.replace(/\r\n/g, '\n');
+
 const checkOnly = process.argv.includes('--check');
-for (const [targetPath, expected] of outputs) {
+for (const [targetPath, rawExpected] of outputs) {
+  const expected = normalizeEol(rawExpected);
   if (checkOnly) {
     let actual = '';
     try {
-      actual = await readFile(targetPath, 'utf8');
+      actual = normalizeEol(await readFile(targetPath, 'utf8'));
     } catch {
       throw new Error(
         `Missing generated client contract ${targetPath}. Run pnpm exec tsx scripts/generate-client-contracts.ts`,

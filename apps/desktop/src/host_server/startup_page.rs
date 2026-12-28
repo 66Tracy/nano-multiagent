@@ -66,7 +66,7 @@ pub(super) fn render_seed_preparation_html(state: &HostSharedState) -> String {
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8" />
-<title>Crewden Desktop</title>
+<title>Crewden</title>
 <style>
   * { box-sizing: border-box; }
   html, body {
@@ -231,7 +231,7 @@ pub(super) fn render_seed_preparation_html(state: &HostSharedState) -> String {
           </g>
         </svg>
       </div>
-      <span class="brand-name">crewden desktop</span>
+      <span class="brand-name">crewden</span>
     </div>
     <h1 id="heading">正在准备运行环境…</h1>
     <p id="desc">首次启动正在解压内置运行环境，无需打开命令行，准备完成后将自动进入工作台。</p>

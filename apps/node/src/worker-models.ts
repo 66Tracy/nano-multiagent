@@ -21,6 +21,7 @@ import {
   type CustomAcpWorkerProbeInput,
   type CustomAcpWorkerProbeResult,
   type CustomAcpWorkerRuntime,
+  type CustomAcpWorkerUpsertInput,
   type DesktopWorkerProbeItem,
   type RegisteredDshModelDescriptor,
   type ResolvedAcpWorkerLaunchConfig,
@@ -818,7 +819,19 @@ export async function probeAcpV1Models(
         })));
       };
 
-      const proc = spawnForProbe(executable, args, probeDir, env, options?.signal);
+      let proc: ChildProcess;
+      try {
+        proc = spawnForProbe(executable, args, probeDir, env, options?.signal);
+      } catch (error) {
+        settled = true;
+        resolvePromise({
+          outcome: 'handshake_failed',
+          default_model: null,
+          models: [],
+          detail: scrubProbeText(error instanceof Error ? error.message : String(error), options?.secretValues ?? []),
+        });
+        return;
+      }
       const pending = new Map<number, { resolve: (value: Record<string, unknown>) => void; reject: (err: Error & { code?: number }) => void }>();
       let nextId = 1;
 
@@ -1282,7 +1295,8 @@ export class WorkerModelCatalogManager {
   private readonly authCache = new Map<ExternalCliRuntime, { outcome: CliAuthProbeOutcome; checkedAtMs: number; resolvedPath: string }>();
   private readonly authGeneration = new Map<ExternalCliRuntime, number>();
   private readonly authInFlight = new Map<ExternalCliRuntime, Promise<void>>();
-  private readonly inFlight = new Map<ExternalCliRuntime, Promise<void>>();
+  private readonly inFlight = new Map<string, Promise<void>>();
+  private readonly customGeneration = new Map<ExternalCliRuntime, number>();
   private writeChain: Promise<void> = Promise.resolve();
   private lastProbes: DesktopWorkerProbeItem[] = [];
   private probesInFlight?: Promise<DesktopWorkerProbeItem[]>;
@@ -1307,6 +1321,12 @@ export class WorkerModelCatalogManager {
   private bumpAuthGeneration(runtime: ExternalCliRuntime): number {
     const next = (this.authGeneration.get(runtime) ?? 0) + 1;
     this.authGeneration.set(runtime, next);
+    return next;
+  }
+
+  private bumpCustomGeneration(runtime: ExternalCliRuntime): number {
+    const next = (this.customGeneration.get(runtime) ?? 0) + 1;
+    this.customGeneration.set(runtime, next);
     return next;
   }
 
@@ -1477,12 +1497,22 @@ export class WorkerModelCatalogManager {
     return true;
   }
 
+  /** Return whether initial executable discovery has populated at least one probe snapshot. */
+  hasCachedProbes(): boolean {
+    return this.lastProbes.length > 0;
+  }
+
   private startColdWarmup(): void {
     if (this.coldWarmInFlight || this.deps.signal?.aborted) return;
+    const wasColdProbes = this.lastProbes.length === 0;
     const warm = this.snapshot()
       .then(items => {
         if (this.deps.signal?.aborted) return;
-        if (items.some(item => item.runtime !== 'dsh' && item.auth_status !== 'unknown')) {
+        if (
+          items.some(
+            item => item.runtime !== 'dsh' && (item.auth_status !== 'unknown' || (wasColdProbes && item.available)),
+          )
+        ) {
           this.onAuthChangedCallback?.();
         }
       })
@@ -1516,6 +1546,27 @@ export class WorkerModelCatalogManager {
     return buildWorkerRuntimeCatalog(this.nodeConfig(), probes, this.cache, this.fresh, this.failed, acpLaunches, authStates);
   }
 
+  /** Return a non-blocking catalog snapshot from in-memory and disk cache, triggering background warmup if cold. */
+  async immediateSnapshot(): Promise<WorkerRuntimeCatalogItem[]> {
+    await this.ensureLoaded();
+    const acpLaunches = await this.loadAcpLaunches();
+    const probes = this.lastProbes;
+    if (probes.length > 0 && this.hasWarmAuthCache(probes)) {
+      const authStates = await this.ensureAuthProbed(probes, false, { allowStaleWhileRevalidate: true });
+      return buildWorkerRuntimeCatalog(this.nodeConfig(), probes, this.cache, this.fresh, this.failed, acpLaunches, authStates);
+    }
+    this.startColdWarmup();
+    const probeByRuntime = new Map<WorkerRuntime, DesktopWorkerProbeItem>(probes.map(item => [item.runtime, item]));
+    const authStates = new Map<ExternalCliRuntime, CliAuthProbeOutcome>();
+    for (const [rt, entry] of this.authCache.entries()) {
+      const probe = probeByRuntime.get(rt);
+      if (probe?.available && probe.resolved_path === entry.resolvedPath) {
+        authStates.set(rt, entry.outcome);
+      }
+    }
+    return buildWorkerRuntimeCatalog(this.nodeConfig(), probes, this.cache, this.fresh, this.failed, acpLaunches, authStates);
+  }
+
   /** Fast catalog snapshot using SWR (<=60s) zero-token auth check + disk/memory model cache. */
   async snapshot(probes?: DesktopWorkerProbeItem[]): Promise<WorkerRuntimeCatalogItem[]> {
     await this.ensureLoaded();
@@ -1525,13 +1576,22 @@ export class WorkerModelCatalogManager {
     ]);
     if (probes) this.lastProbes = probes;
     const authStates = await this.ensureAuthProbed(resolvedProbes, false, { allowStaleWhileRevalidate: true });
-    return buildWorkerRuntimeCatalog(this.nodeConfig(), resolvedProbes, this.cache, this.fresh, this.failed, acpLaunches, authStates);
+    return buildWorkerRuntimeCatalog(
+      this.nodeConfig(),
+      resolvedProbes,
+      this.cache,
+      this.fresh,
+      this.failed,
+      await this.loadAcpLaunches(),
+      authStates,
+    );
   }
 
   /** Drop cached probe state when a custom ACP worker is removed from the node. */
   async removeRuntime(runtime: ExternalCliRuntime): Promise<void> {
     await this.ensureLoaded();
     this.bumpAuthGeneration(runtime);
+    this.bumpCustomGeneration(runtime);
     this.fresh.delete(runtime);
     this.failed.delete(runtime);
     this.authCache.delete(runtime);
@@ -1549,12 +1609,21 @@ export class WorkerModelCatalogManager {
     options?: { forceAuth?: boolean },
   ): Promise<WorkerRuntimeCatalogItem[]> {
     await this.ensureLoaded();
-    const [resolvedProbes, acpLaunches] = await Promise.all([
+    const [initialProbes, initialLaunches] = await Promise.all([
       probes ? Promise.resolve(probes) : this.probeExecutables(),
       this.loadAcpLaunches(),
     ]);
+    this.lastProbes = initialProbes;
+    const authStates = await this.ensureAuthProbed(initialProbes, options?.forceAuth ?? true);
+    // Re-read custom ACP configs after potentially slow executable/auth probes so a superseded
+    // refresh never spawns or commits stale config A over a newer config B.
+    const acpLaunches = await this.loadAcpLaunches();
+    const customConfigChanged = !probes && acpLaunches.some(launch => {
+      const prev = initialLaunches.find(item => item.id === launch.id);
+      return !prev || acpWorkerConfigFingerprint(prev) !== acpWorkerConfigFingerprint(launch);
+    });
+    const resolvedProbes = customConfigChanged ? await this.probeExecutables() : initialProbes;
     this.lastProbes = resolvedProbes;
-    const authStates = await this.ensureAuthProbed(resolvedProbes, options?.forceAuth ?? true);
     const probeFn = this.deps.probeCli ?? ((rt, exe, e, t) => probeExternalCliModels(rt, exe, e, t, this.deps.signal));
     const probeCustomFn = this.deps.probeCustomAcp;
     const timeoutMs = this.deps.timeoutMs ?? DEFAULT_CLI_MODEL_PROBE_TIMEOUT_MS;
@@ -1607,9 +1676,17 @@ export class WorkerModelCatalogManager {
         const runtime = launch.id;
         const probe = resolvedProbes.find(item => item.runtime === runtime);
         const fingerprint = acpWorkerConfigFingerprint(launch);
+        const startGeneration = this.customGeneration.get(runtime) ?? 0;
+        const isCurrentConfig = async () => {
+          if ((this.customGeneration.get(runtime) ?? 0) !== startGeneration) return false;
+          const latest = await this.loadAcpLaunches();
+          const current = latest.find(item => item.id === runtime);
+          return Boolean(current && acpWorkerConfigFingerprint(current) === fingerprint);
+        };
         const privatePath = configuredWorkerPath(launch.env);
         const executable = privatePath === undefined ? probe?.resolved_path : await resolveWorkerExecutable(launch.command, privatePath);
         if (!probe?.available || !executable) {
+          if (!(await isCurrentConfig())) return;
           this.cache.runtimes[runtime] = {
             resolved_path: null,
             default_model: null,
@@ -1624,7 +1701,8 @@ export class WorkerModelCatalogManager {
           await this.persist();
           return;
         }
-        const existing = this.inFlight.get(runtime);
+        const flightKey = `${runtime}\0${fingerprint}`;
+        const existing = this.inFlight.get(flightKey);
         if (existing) {
           await existing;
           return;
@@ -1647,8 +1725,16 @@ export class WorkerModelCatalogManager {
                 signal: this.deps.signal,
                 secretValues,
                 mode: launch.mode ?? undefined,
-              });
+              }).catch(
+                (error): AcpModelProbeOutcome => ({
+                  outcome: 'handshake_failed',
+                  default_model: null,
+                  models: [],
+                  detail: scrubProbeText(error instanceof Error ? error.message : String(error), secretValues),
+                }),
+              );
           if (this.deps.signal?.aborted) return;
+          if (!(await isCurrentConfig())) return;
           const cleanedModes = outcome.available_modes ? cleanModeOptions(outcome.available_modes, secretValues) : [];
           this.cache.runtimes[runtime] = {
             resolved_path: probe.resolved_path,
@@ -1674,14 +1760,22 @@ export class WorkerModelCatalogManager {
           }
           await this.persist();
         })().finally(() => {
-          if (this.inFlight.get(runtime) === run) this.inFlight.delete(runtime);
+          if (this.inFlight.get(flightKey) === run) this.inFlight.delete(flightKey);
         });
-        this.inFlight.set(runtime, run);
+        this.inFlight.set(flightKey, run);
         await run;
       }),
     ]);
 
-    return buildWorkerRuntimeCatalog(this.nodeConfig(), resolvedProbes, this.cache, this.fresh, this.failed, acpLaunches, authStates);
+    return buildWorkerRuntimeCatalog(
+      this.nodeConfig(),
+      resolvedProbes,
+      this.cache,
+      this.fresh,
+      this.failed,
+      await this.loadAcpLaunches(),
+      authStates,
+    );
   }
 
   /** Merge models observed during a live worker handshake into the node-owned cache. */
@@ -1690,6 +1784,7 @@ export class WorkerModelCatalogManager {
     models: readonly WorkerModelOption[],
     defaultModel: string | null,
     resolvedPath?: string | null,
+    observedFingerprint?: string,
   ): Promise<boolean> {
     await this.ensureLoaded();
     const cleaned = cleanModelOptions(models);
@@ -1699,7 +1794,12 @@ export class WorkerModelCatalogManager {
     if (isCustomAcpWorkerRuntime(runtime)) {
       const launches = await this.loadAcpLaunches();
       const matched = launches.find(item => item.id === runtime);
-      if (matched) configFingerprint = acpWorkerConfigFingerprint(matched);
+      if (!matched) return false;
+      const currentFingerprint = acpWorkerConfigFingerprint(matched);
+      // Fence custom ACP observations by launch config fingerprint so late handshakes from a
+      // superseded configuration can never stamp the new config ready or overwrite its models.
+      if (!observedFingerprint || observedFingerprint !== currentFingerprint) return false;
+      configFingerprint = currentFingerprint;
     }
     const preserveModes = Boolean(
       isCustomAcpWorkerRuntime(runtime) &&
@@ -1739,6 +1839,7 @@ export class WorkerModelCatalogManager {
     },
   ): Promise<WorkerRuntimeCatalogItem[]> {
     await this.ensureLoaded();
+    this.bumpCustomGeneration(runtime);
     const probes = await this.probeExecutables();
     this.lastProbes = probes;
     const probe = probes.find(item => item.runtime === runtime);
@@ -1775,6 +1876,113 @@ export class WorkerModelCatalogManager {
     await this.persist();
     return this.snapshot(probes);
   }
+
+  /** Record an already-verified live ACP probe result without re-spawning the external CLI. */
+  async recordVerifiedProbe(
+    runtime: CustomAcpWorkerRuntime,
+    launch: ResolvedAcpWorkerLaunchConfig,
+    probe: CustomAcpWorkerProbeResult,
+  ): Promise<WorkerRuntimeCatalogItem[]> {
+    if (!probe.available || (probe.outcome !== 'ready' && probe.outcome !== 'no_models')) {
+      throw new Error(`Cannot record non-available probe outcome "${probe.outcome}" as verified`);
+    }
+    await this.ensureLoaded();
+    this.bumpCustomGeneration(runtime);
+    const probes = await this.probeExecutables();
+    this.lastProbes = probes;
+    const currentProbe = probes.find(item => item.runtime === runtime);
+    const fingerprint = acpWorkerConfigFingerprint(launch);
+    const privatePath = configuredWorkerPath(launch.env);
+    const executable =
+      privatePath === undefined
+        ? currentProbe?.resolved_path ?? probe.resolved_path
+        : await resolveWorkerExecutable(launch.command, privatePath);
+    const secretValues = Object.values(launch.env);
+    if (privatePath !== undefined) {
+      if (executable) secretValues.push(executable);
+      secretValues.push(...privatePath.split(delimiter));
+    }
+    const cleanedModes = cleanModeOptions(probe.available_modes ?? [], secretValues);
+    const scrubbedDetail = probe.detail ? scrubProbeText(probe.detail, secretValues) : undefined;
+    const resolvedPath =
+      privatePath !== undefined
+        ? (executable ? launch.command : probe.resolved_path ?? null)
+        : (currentProbe?.resolved_path ?? probe.resolved_path ?? null);
+    this.cache.runtimes[runtime] = {
+      resolved_path: resolvedPath,
+      default_model: probe.default_model ?? null,
+      models: cleanModelOptions(probe.models),
+      checked_at: probe.checked_at || (this.deps.now ?? (() => new Date()))().toISOString(),
+      config_fingerprint: fingerprint,
+      probe_outcome: probe.outcome,
+      ...(scrubbedDetail ? { probe_detail: scrubbedDetail } : {}),
+      ...(cleanedModes.length > 0 ? { available_modes: cleanedModes } : {}),
+      ...(cleanedModes.length > 0 || probe.default_mode ? { default_mode: probe.default_mode ?? null } : {}),
+    };
+    if (probe.outcome === 'ready') {
+      this.fresh.add(runtime);
+    } else {
+      this.fresh.delete(runtime);
+    }
+    this.failed.delete(runtime);
+    await this.persist();
+    return this.snapshot(probes);
+  }
+
+  /** Refresh executable snapshot after a metadata-only ACP edit (display name / disable) without spawning a live probe. */
+  async syncAfterMetadataEdit(): Promise<WorkerRuntimeCatalogItem[]> {
+    await this.ensureLoaded();
+    const probes = await this.probeExecutables();
+    this.lastProbes = probes;
+    return this.snapshot(probes);
+  }
+}
+
+/** Decide whether a custom ACP upsert is a metadata-only or disable-only edit that may skip live probing. */
+export function shouldSkipAcpSaveProbe(
+  existing: StoredAcpWorkerConfig | undefined,
+  currentlyEnabled: boolean,
+  input: CustomAcpWorkerUpsertInput,
+): boolean {
+  if (!existing) return false;
+  if (input.enable === true && !currentlyEnabled) return false;
+  if (input.command !== existing.command) return false;
+  if (input.args.length !== existing.args.length) return false;
+  for (let i = 0; i < input.args.length; i++) {
+    if (input.args[i] !== existing.args[i]) return false;
+  }
+  const nextMode = input.mode ?? undefined;
+  const prevMode = existing.mode ?? undefined;
+  if (nextMode !== prevMode) return false;
+  if (input.env_updates && input.env_updates.length > 0) return false;
+  const displayNameChanged = input.display_name !== existing.display_name;
+  const disablingNow = input.enable === false && currentlyEnabled;
+  return displayNameChanged || disablingNow;
+}
+
+/** Compute the exact launch config fingerprint that `probeAcpWorkerDraft` probes for a candidate ACP upsert. */
+export function computeCandidateAcpFingerprint(
+  runtimeId: CustomAcpWorkerRuntime,
+  input: CustomAcpWorkerUpsertInput,
+  existingLaunches?: readonly ResolvedAcpWorkerLaunchConfig[],
+): string {
+  const matched = existingLaunches?.find(item => item.id === runtimeId);
+  const mergedEnv: Record<string, string> = { ...(matched?.env ?? {}) };
+  for (const update of input.env_updates ?? []) {
+    if (update.value === null) {
+      delete mergedEnv[update.key];
+    } else {
+      mergedEnv[update.key] = update.value;
+    }
+  }
+  return acpWorkerConfigFingerprint({
+    id: runtimeId,
+    display_name: input.display_name,
+    command: input.command,
+    args: [...input.args],
+    ...(input.mode ? { mode: input.mode } : {}),
+    env: mergedEnv,
+  });
 }
 
 /** Run a read-only zero-token ACP v1 probe without modifying node config, secrets, or disk cache. */
@@ -1857,7 +2065,14 @@ export async function probeAcpWorkerDraft(options: {
         signal: options.signal,
         secretValues,
         mode: normalized.mode ?? undefined,
-      });
+      }).catch(
+        (error): AcpModelProbeOutcome => ({
+          outcome: 'handshake_failed',
+          default_model: null,
+          models: [],
+          detail: scrubProbeText(error instanceof Error ? error.message : String(error), secretValues),
+        }),
+      );
   const available = outcome.outcome === 'ready' || outcome.outcome === 'no_models';
   const defaultDetail =
     outcome.outcome === 'ready'

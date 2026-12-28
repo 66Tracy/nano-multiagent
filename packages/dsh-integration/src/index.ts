@@ -37,7 +37,7 @@ import { scheduleEvidence } from './schedule-evidence.js';
 import { nodeShutdown } from './input-evidence.js';
 import { isHumanSource, isIdleRestartNotice, isPrincipalSource } from './input-source.js';
 import { CapabilityState, capabilityDraft, needsSchedules, configurationBlocks, requiresCapabilityPreparation } from './capability-state.js';
-import {workObject, type ProactiveSyncObservationsResult, type RuntimeEvent} from '@nano/product-contracts';
+import {isMachinePlaceholderReason, presentPermissionRequest, workObject, type ProactiveSyncObservationsResult, type RuntimeEvent} from '@nano/product-contracts';
 import { shouldDeferProactiveNightly, type DreamingHandoffSnapshot } from '@nano/cli-runtime';
 import type {
   AgentConfiguration as ProductAgentConfiguration, PersonalAgentIdentity,
@@ -140,7 +140,7 @@ export default class NanoRuntime {
   private readonly configurations = new Map<string, AgentConfiguration>();
   private readonly inputs = new Map<string, ReturnType<NanoRuntime['submit']>>();
   private readonly approvals = new Map<string, (answer: ApprovalOutcome, reason?: string) => void>();
-  private readonly unregisterPresets: (() => Promise<void>)[] = [];
+  private readonly unregisterPresets = new Map<string, (() => Promise<void>)[]>();
   private accepting = false;
   private markRecovery = false;
   private readonly lifecycle: ColdLifecycleBarrier;
@@ -239,10 +239,38 @@ export default class NanoRuntime {
           runtime: row.runtime,
           ...(row.runtimeDisplayName ? { runtimeDisplayName: row.runtimeDisplayName } : {}),
         };
-        const runtimeTag = worker.runtimeDisplayName ? `${worker.runtimeDisplayName} (${worker.runtime})` : worker.runtime;
-        const reason = `${JSON.stringify(worker.label)} (${runtimeTag}, ${worker.workerId}) · ${toolName}\n${JSON.stringify(safeSummary)}\n${safeEscalation}`;
-        const result = await this.waitForApproval({sessionId:root.id, callId, toolName, worker, reason,
-          toolInput:{arguments:safeSummary}}, signal, timeout);
+        const actionKind = typeof safeSummary.kind === 'string' && safeSummary.kind.trim() ? safeSummary.kind.trim() : undefined;
+        const actionTitle = typeof safeSummary.title === 'string' && safeSummary.title.trim() ? safeSummary.title.trim() : undefined;
+        const locations = Array.isArray(safeSummary.locations)
+          ? safeSummary.locations.filter((loc): loc is string => typeof loc === 'string' && loc.trim().length > 0)
+          : undefined;
+        const requestReason = safeEscalation && !isMachinePlaceholderReason(safeEscalation, toolName)
+          ? safeEscalation
+          : undefined;
+        const presentation = presentPermissionRequest(
+          {
+            tool_name: toolName,
+            tool_input: safeSummary,
+            action_kind: actionKind,
+            action_title: actionTitle,
+            locations,
+            request_reason: requestReason,
+          },
+          'zh',
+        );
+        const reason = presentation.target ? `${presentation.title}：${presentation.target}` : presentation.title;
+        const result = await this.waitForApproval({
+          sessionId: root.id,
+          callId,
+          toolName,
+          worker,
+          reason,
+          ...(actionKind ? { actionKind } : {}),
+          ...(actionTitle ? { actionTitle } : {}),
+          ...(locations?.length ? { locations } : {}),
+          ...(requestReason ? { requestReason } : {}),
+          toolInput: { arguments: safeSummary },
+        }, signal, timeout);
         return {allow:result.outcome === 'allowed-once', reason:result.reason || result.outcome};
       };
     workers=new LocalWorkers(ctx,async(root,worker,event,text)=>{
@@ -728,11 +756,12 @@ export default class NanoRuntime {
         if (!rootConfig) throw new Error('Missing root configuration for pinned DSH worker model');
         await history.pinSubagentModel(workerId, rootConfig, route);
       };
-      workers.onModelsObserved = (runtime, observedModels, defaultModel) => {
+      workers.onModelsObserved = (runtime, observedModels, defaultModel, configFingerprint) => {
         this.peer.notify('runtime.workers.models.observed', {
           runtime,
           models: observedModels,
           defaultModel,
+          ...(configFingerprint ? { configFingerprint } : {}),
         });
       };
       if (config.ownerTimezone) this.ownerTimezone = config.ownerTimezone;
@@ -819,7 +848,7 @@ export default class NanoRuntime {
         for (const revision of revisions) {
         const id = `nano:${agent.agentId}:${revision}`;
         this.configurations.set(id, agent);
-        this.unregisterPresets.push(await ctx.agentPresets.register({ id, plugins: [{ id: 'nano-agent-config', name: '@nano/dsh-integration/agent-config', config: { agentId: agent.agentId } }] }));
+        this.unregisterPresets.set(agent.agentId, [...(this.unregisterPresets.get(agent.agentId) ?? []), await ctx.agentPresets.register({ id, plugins: [{ id: 'nano-agent-config', name: '@nano/dsh-integration/agent-config', config: { agentId: agent.agentId } }] })]);
         }
       }
       for(const stop of config.taskStopFences??[]) {
@@ -931,9 +960,9 @@ export default class NanoRuntime {
           () => handle?.dispose(),
           () => unregister?.(),
           () => this.cron.disposeAgent(previewId,true),
-          ...(isolatedAgentHome ? [() => rm(isolatedAgentHome, { recursive: true, force: true })] : []),
+          ...(isolatedAgentHome ? [() => rm(isolatedAgentHome, { recursive: true, force: true, maxRetries: 6, retryDelay: 50 })] : []),
           ...(inspection && process.env.DSH_HOME
-            ? [() => rm(join(process.env.DSH_HOME!, 'sessions', previewId), { recursive: true, force: true })]
+            ? [() => rm(join(process.env.DSH_HOME!, 'sessions', previewId), { recursive: true, force: true, maxRetries: 6, retryDelay: 50 })]
             : []),
         ]) {
           try {await dispose();} catch (error) {errors.push(error);}
@@ -1081,6 +1110,46 @@ export default class NanoRuntime {
       const blocks = assembly.blocks();
       if (assembly.finish.kind !== 'stop' || blocks.some(block => block.type === 'tool-call')) throw new Error('Signature unavailable');
       return {text:blocks.filter(block => block.type === 'text').map(block => block.text).join('')};
+    });
+    handle('runtime.oneshot_text', async value => {
+      const {agentId, revision, system, data, timeoutMs} = value as {
+        agentId: string; revision: string; system: string; data: string; timeoutMs?: number;
+      };
+      const config = this.configurations.get(`nano:${agentId}:${revision}`);
+      if (!config || config.revision !== revision)
+        throw new Error('Oneshot text unavailable');
+      lifecycle.assertEnabled(agentId);
+      const {provider, model, reasoningEffort} = config;
+      const clampedTimeout = typeof timeoutMs === 'number' && Number.isFinite(timeoutMs)
+        ? Math.min(55_000, Math.max(5_000, Math.trunc(timeoutMs)))
+        : 45_000;
+      const signal = AbortSignal.timeout(clampedTimeout);
+      let resolvedEffort = reasoningEffort ? ReasoningEffortId(reasoningEffort) : undefined;
+      try {
+        const info = await ctx.llm.resolveModelInfo(provider, model, signal);
+        const lowEffort = info.reasoning?.efforts.find(effort => effort.id === 'low')?.id
+          ?? info.reasoning?.defaultEffort
+          ?? info.reasoning?.efforts[0]?.id;
+        if (lowEffort) resolvedEffort = ReasoningEffortId(lowEffort);
+      } catch {
+        // Fallback to configured reasoningEffort when provider metadata lookup is unavailable.
+      }
+      const assembly = new BlockAssembler();
+      // Direct model call only. No Agent Loop, session, workspace prompt or tools.
+      for await (const chunk of ctx.llm.stream({
+        provider,
+        model,
+        system,
+        reasoningEffort: resolvedEffort,
+        messages: [{role: 'user', content: [{type: 'text', text: data}]}],
+        maxTokens: 2048,
+        signal,
+      })) assembly.push(chunk);
+      const blocks = assembly.blocks();
+      if (assembly.finish.kind !== 'stop' || blocks.some(block => block.type === 'tool-call')) {
+        throw new Error('Oneshot text unavailable');
+      }
+      return {text: blocks.filter(block => block.type === 'text').map(block => block.text).join('')};
     });
     handle('configuration.role', async value => {
       const { agentId, agentHome, workspace, update } = value as { agentId: string; agentHome?: string; workspace?: string; update?: {content: string; version: string | null} };
@@ -1319,7 +1388,7 @@ export default class NanoRuntime {
       const id = `nano:${next.agentId}:${next.revision}`;
       if (!this.configurations.has(id)) {
         this.configurations.set(id, previous ?? next);
-        this.unregisterPresets.push(await ctx.agentPresets.register({ id, plugins: [{ id: 'nano-agent-config', name: '@nano/dsh-integration/agent-config', config: { agentId: next.agentId } }] }));
+        this.unregisterPresets.set(next.agentId, [...(this.unregisterPresets.get(next.agentId) ?? []), await ctx.agentPresets.register({ id, plugins: [{ id: 'nano-agent-config', name: '@nano/dsh-integration/agent-config', config: { agentId: next.agentId } }] })]);
       }
       await this.configureSchedules(next);
       this.peer.notify('heartbeat.subscription', { agentId: next.agentId, enabled: next.features?.heartbeat === true });
@@ -2034,8 +2103,8 @@ export default class NanoRuntime {
     }
     const deleting = new Set<string>();
     const removeAgentExecution = async (value: unknown, purge: boolean) => {
-      const {agentId, revision, operationId, plan, knownSessionIds = []} = value as {
-        agentId: string; revision: number; operationId: string; plan: unknown; knownSessionIds?: string[];
+      const {agentId, revision, operationId, plan, knownSessionIds = [], agentHome} = value as {
+        agentId: string; revision: number; operationId: string; plan: unknown; knownSessionIds?: string[]; agentHome?: string;
       };
       if (!this.accepting || !deletion) throw new Error('Scoped Agent deletion is unavailable');
       if (!agentId || !Number.isSafeInteger(revision) || !Array.isArray(knownSessionIds)) throw new Error('Invalid Agent deletion identity');
@@ -2061,21 +2130,20 @@ export default class NanoRuntime {
           const {known, links} = ownedLinks(ctx, agentId);
           return await deletion.plan(agentId, revision, this.bindings, [...knownSessionIds, ...known], preset => this.configurations.get(preset)?.agentId, links);
         }
+        const targetHome = agentHome ?? (config ? resolveAgentHome(config) : undefined);
         const sessionIds = await deletion.purge(agentId, revision, operationId, plan);
         const ids = new Set(sessionIds);
-        await Promise.all([
-          (await models).fallback.forget(ids),
-          inboxDelivery.forget(ids), this.chatScope.forget(ids), workers.forget(ids),
-          ctx.nanoTrajectoryRuns.forget(ids),
-          ctx.nanoTrajectoryAttachments.settle(ids),
-          toolViews.purge(ids),
-        ]);
+        await Promise.all([(await models).fallback.forget(ids), inboxDelivery.forget(ids), this.chatScope.forget(ids), workers.forget(ids), ctx.nanoTrajectoryRuns.forget(ids), ctx.nanoTrajectoryAttachments.settle(ids), toolViews.purge(ids)]);
         await purgeDerived(ctx, process.env.DSH_HOME!, agentId, sessionIds);
         await (await redactionReady).purgeAgent(agentId);
         descendantReader.forget(ids);
         (await workflow).forgetWorkChildren(ids);
         for (const id of ids) await catalogs.forget(id);
         await this.cron.disposeAgent(agentId, true);
+        const unregisters = this.unregisterPresets.get(agentId) ?? []; this.unregisterPresets.delete(agentId);
+        for (const unregister of unregisters) await unregister();
+        await (await knowledge).documents.closeAgent(agentId);
+        await (await configuration).disposeAgent(agentId, targetHome);
         for (const id of sessionIds) {
           if (this.bindings.get(id)?.agentId === agentId) this.bindings.delete(id);
           if (this.historicalBindings.get(id)?.agentId === agentId) this.historicalBindings.delete(id);
@@ -2273,31 +2341,34 @@ export default class NanoRuntime {
       await Promise.all(agents.map(async agent => { await agent.whenIdle(); await this.flush(agent); }));
       await history.stop();
       await this.controller.dispose();
-      for (const unregister of this.unregisterPresets) await unregister();
+      for (const list of this.unregisterPresets.values()) for (const unregister of list) await unregister();
+      this.unregisterPresets.clear();
       return { stopped: true };
     });
   }
 
   private waitForApproval(request: {sessionId:string; toolName:string; callId?:string; reason?:string; toolInput?:unknown;
-    worker?:{workerId:string; label:string; runtime:string}}, signal: AbortSignal | undefined, timeoutSec: number) {
+    actionKind?:string; actionTitle?:string; locations?:string[]; reasonCode?:string; requestReason?:string;
+    worker?:{workerId:string; label:string; runtime:string; runtimeDisplayName?:string}}, signal: AbortSignal | undefined, timeoutSec: number) {
     const requestId = randomUUID();
     const expiresAt = Date.now() + Math.max(0, timeoutSec * 1000);
     return new Promise<{outcome:ApprovalOutcome; reason?:string; requestId:string}>(resolve => {
-      const finish = (answer: ApprovalOutcome, reason?: string) => {
+      const finish = (answer: ApprovalOutcome, reason?: string, timedOut = false) => {
         if (!this.approvals.delete(requestId)) return;
         clearTimeout(timer);
         signal?.removeEventListener('abort', cancel);
-        const expired = !!request.worker && Date.now() >= expiresAt;
-        const outcome = expired ? 'unavailable' : answer;
-        resolve({outcome, requestId, reason:expired ? 'Worker approval timed out.' : reason});
-        this.peer.notify('approval.resolved', {requestId, sessionId:request.sessionId, outcome:expired ? 'timed_out' : outcome});
+        const expired = timedOut || (!!request.worker && Date.now() >= expiresAt);
+        const outcome: ApprovalOutcome = expired ? 'unavailable' : answer;
+        resolve({outcome, requestId, reason: expired ? 'Owner approval timed out; the action was not executed.' : reason});
+        this.peer.notify('approval.resolved', {requestId, sessionId:request.sessionId, outcome: expired ? 'timed_out' : outcome});
       };
       const cancel = () => finish('cancelled');
-      const timer = setTimeout(() => finish('unavailable'), Math.max(0, expiresAt - Date.now()));
-      this.approvals.set(requestId, finish);
+      const timer = setTimeout(() => finish('unavailable', undefined, true), Math.max(0, expiresAt - Date.now()));
+      timer.unref?.();
+      this.approvals.set(requestId, (answer, reason) => finish(answer, reason, false));
       if (signal?.aborted) return cancel();
       signal?.addEventListener('abort', cancel, {once:true});
-      this.peer.notify('approval.request', {...request, requestId, ...(request.worker ? {expiresAt} : {})});
+      this.peer.notify('approval.request', {...request, requestId, expiresAt});
     });
   }
 

@@ -24,7 +24,7 @@ export interface ConfigurationConflictDiagnostic {
 interface Receipt { transition?: ArchitectureTransition; kind: string; intent: Intent; candidate: CanonicalAgentConfiguration; status: 'pending' | 'applied' | 'rejected'; error_code?: string; message?: string; blocks?: CapabilityBlock[] }
 interface Options {
   current(agentId: string): Record<string, unknown> | undefined;
-  resolve(candidate: CanonicalAgentConfiguration, creating: boolean): Promise<CanonicalAgentConfiguration>;
+  resolve(candidate: CanonicalAgentConfiguration, creating: boolean, intent?: Intent): Promise<CanonicalAgentConfiguration>;
   verify?(candidate: CanonicalAgentConfiguration, intent: Intent): Promise<void>;
   persist(candidate: CanonicalAgentConfiguration): Promise<void>;
   prepare?(candidate: CanonicalAgentConfiguration, intent: Intent, transition?: ArchitectureTransition): Promise<ConfigurationPreparation>;
@@ -94,7 +94,7 @@ export class ConfigurationOperations {
   private readonly chains = new Map<string, Promise<unknown>>();
   constructor(path: string, private readonly options: Options) {
     this.db = new DatabaseSync(path);
-    this.db.exec('PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; CREATE TABLE IF NOT EXISTS operations(id TEXT PRIMARY KEY, receipt TEXT NOT NULL)');
+    this.db.exec('PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; CREATE TABLE IF NOT EXISTS operations(id TEXT PRIMARY KEY, receipt TEXT NOT NULL)');
   }
   /** Includes write-ahead operations that have not yet reached the runtime. */
   get busy(): boolean { return this.chains.size > 0 || !!this.db.prepare("SELECT 1 FROM operations WHERE json_extract(receipt,'$.status')='pending' LIMIT 1").get(); }
@@ -223,11 +223,20 @@ export class ConfigurationOperations {
       try {
         if (agentConfigurationFingerprint(intent.agent) !== intent.candidate_fingerprint) return reject('invalid_agent_config', 'Candidate fingerprint does not match');
         if (kind === 'apply' && !intent.expected_previous_fingerprint || kind === 'create' && intent.expected_previous_fingerprint != null) return reject('invalid_agent_config', 'Invalid expected previous fingerprint');
-        if (intent.authorization_deadline !== undefined && Date.now() >= intent.authorization_deadline)
+        const effectiveAuthorizationDeadline = intent.authorization_timeout_ms !== undefined
+          ? Date.now() + intent.authorization_timeout_ms
+          : intent.authorization_deadline;
+        if (effectiveAuthorizationDeadline !== undefined && Date.now() >= effectiveAuthorizationDeadline)
           return reject('runtime_verification_expired','Verification expired. Verify again.');
-        const candidate = await this.options.resolve(canonicalAgentConfiguration(intent.agent), kind === 'create');
-        await this.options.verify?.(candidate,intent);
-        receipt = { kind, intent: { ...intent, agent: canonicalAgentConfiguration(intent.agent) }, candidate, status: 'pending' };
+        const canonical = canonicalAgentConfiguration(intent.agent);
+        const normalizedIntent: Intent = {
+          ...intent,
+          ...(effectiveAuthorizationDeadline !== undefined ? { authorization_deadline: effectiveAuthorizationDeadline } : {}),
+          agent: canonical,
+        };
+        const candidate = await this.options.resolve(canonical, kind === 'create', normalizedIntent);
+        await this.options.verify?.(candidate, normalizedIntent);
+        receipt = { kind, intent: normalizedIntent, candidate, status: 'pending' };
         this.save(receipt);
       } catch (error) { const failure = error as {error_code?: string; blocks?: unknown[]}; return {...reject(failure.error_code ?? 'invalid_agent_config', String(error)), ...(failure.blocks ? {blocks: capabilityBlock.array().parse(failure.blocks)} : {})}; }
     }

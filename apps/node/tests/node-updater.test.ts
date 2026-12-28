@@ -29,8 +29,9 @@ it.each([
     const target = {...manifest(), platform, package: descriptor, download_url: base + descriptor,
       size: 12, shell_protocol: protocol, installer: {download_url: base + installerName, size: 20, sha256: 'e'.repeat(64)}} as ReleaseManifest;
     const versionRoot = join(root, 'versions', target.sha256);
-    await mkdir(versionRoot, {recursive: true});
-    await writeFile(join(versionRoot, '.ready'), '');
+    await mkdir(join(versionRoot, 'apps/node/lib'), {recursive: true});
+    await writeFile(join(versionRoot, 'apps/node/lib/cli.js'), '');
+    await writeFile(join(versionRoot, '.ready'), `${target.sha256}\n`);
     await writeFile(join(versionRoot, '.release-manifest.json'), JSON.stringify(target));
     await writeFile(join(versionRoot, '.nano-release.json'), JSON.stringify(target));
     const oldEntry = join(root, 'versions/old/apps/node/lib/cli.js');

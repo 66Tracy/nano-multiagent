@@ -90,7 +90,8 @@ pub(super) async fn handle_put_server(
             return Json(build_context_payload(&state)).into_response();
         }
         if !was_solo && !prev_keep_alive {
-            stop_managed_node_for_storage_key_async(&state, &prev_key).await;
+            let outcome = stop_managed_node_for_storage_key_async(&state, &prev_key).await;
+            outcome.log_if_not_stopped(&state.paths, "switch_to_solo", &prev_key);
         }
 
         // Sub-second hot switch if background ManagedSoloImProcess is already running & healthy!
@@ -280,13 +281,21 @@ pub(super) async fn handle_put_server(
             let _ = tx.send(true);
         }
         let guard = state.solo_transition_lock.lock().await;
-        stop_solo_node_only(&state).await;
+        let solo_stop = stop_solo_node_only(&state).await;
+        solo_stop.log_if_not_stopped(&state.paths, "switch_from_solo", SOLO_STORAGE_KEY);
         stop_active_solo_im(&state).await;
-        disable_tailscale_serve_for_solo(&state).await;
+        if let Err(err) = disable_tailscale_serve_for_solo(&state).await {
+            append_host_log(
+                Some(&state.paths),
+                "WARN",
+                &format!("disable_tailscale_serve_for_solo failed during server switch: {err}"),
+            );
+        }
         Some(guard)
     } else {
         if !was_solo && state.host_config.read().unwrap().origin_for_key(&prev_key) != normalized_target && !keep_prev_remote_alive {
-            stop_managed_node_for_storage_key_async(&state, &prev_key).await;
+            let outcome = stop_managed_node_for_storage_key_async(&state, &prev_key).await;
+            outcome.log_if_not_stopped(&state.paths, "switch_remote", &prev_key);
         }
         None
     };

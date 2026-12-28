@@ -1,6 +1,7 @@
 import { readdir, readFile, realpath } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { MemoryConsolidationRole } from './memory-documents.js';
+import { sameCanonicalPath } from './role-document.js';
 
 /** Host-maintained on-demand Markdown catalog at the formal memory root. */
 export const MEMORY_INDEX_FILENAME = '_index.md';
@@ -191,7 +192,7 @@ async function collectCatalogMarkdown(root: string, topDirs: readonly string[]):
       if (item.isDirectory()) {
         await walk(rel);
       } else if (item.isFile() && rel.endsWith('.md')) {
-        const isReal = await realpath(abs).then(real => real === abs, () => false);
+        const isReal = await realpath(abs).then(real => sameCanonicalPath(real, abs), () => false);
         if (isReal) results.push(rel);
       }
     }

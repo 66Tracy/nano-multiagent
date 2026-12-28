@@ -86,6 +86,9 @@ extension ChatStore {
             previews.invalidateMessagePreviews()
             directory.contactsChanged(event.contact_delta)
             if event.contact_delta == nil { _ = try? await client.session.updateUser() }
+            if event.contact_delta == nil || !(event.contact_delta?.removed_user_ids.isEmpty ?? true) {
+                NotificationCenter.default.post(name: .crewdenContactsInvalidated, object: client)
+            }
             return
         }
         if ["team.settings_changed", "team.join_requests_changed"].contains(event.event_type) {
@@ -144,6 +147,16 @@ extension ChatStore {
             }
             return
         }
+        if event.event_type == "conversation.hidden" {
+            if let chat { await conversationUpdates.applyHidden(chat) }
+            return
+        }
+        if event.event_type == "conversation.unhidden" {
+            if let chat { inbox.setInspectedHidden(false, for: chat) }
+            journal.needsList = true
+            scheduleRefresh()
+            return
+        }
         if event.event_type == "conversation.membership_changed" || event.event_type == "conversation.deleted" {
             previews.invalidateMessagePreviews(conversationID: chat)
             NotificationCenter.default.post(name: .nanoTaskAccessReset, object: client)
@@ -179,6 +192,18 @@ extension ChatStore {
             let update = UserProfileUpdate(viewerUserID: user.id, userID: uid, displayName: nextName, avatarVersion: nextAvatar, hasAvatarVersion: hasAvatarKey)
             directory.updateProfile(update, for: uid)
             NotificationCenter.default.post(name: UserProfileUpdate.notification, object: client, userInfo: ["update": update])
+            return
+        }
+        if event.event_type == "thread.title_updated",
+           let chat,
+           let rootID = data["root_message_id"].stringValue,
+           let nextTitle = data["title"].stringValue,
+           !nextTitle.isEmpty {
+            let source = data["title_source"].stringValue ?? "auto"
+            history.updateThreadTitle(in: chat, root: rootID, title: nextTitle, source: source)
+            if openThreadRoot == rootID {
+                threadRevision += 1
+            }
             return
         }
         if event.event_type == "conversation.updated", let chat, let nextTitle = data["title"].stringValue, !nextTitle.isEmpty {
@@ -252,7 +277,12 @@ extension ChatStore {
         }
         if let chat, !convergedOwnEchoInPlace { journal.dirtyChats.insert(chat) }
         let hasLoadedList = inbox.listPhase != .loadingFirst || !inbox.conversations.isEmpty || inbox.inspectedConversation != nil
-        if ChatEventProcessor.shouldRefreshConversationList(for: event, hasLoadedList: hasLoadedList) {
+        let isRunningPlaceholderForUnlisted =
+            event.event_type == "message.created"
+            && data["delivery_status"].stringValue == "running"
+            && chat != nil
+            && !inbox.conversations.contains(where: { $0.id == chat })
+        if !isRunningPlaceholderForUnlisted && ChatEventProcessor.shouldRefreshConversationList(for: event, hasLoadedList: hasLoadedList) {
             journal.needsList = true
         }
         let receiptsChangedForSelectedChat = event.event_type == "message.receipts_changed" && chat != nil && chat == selectedID
@@ -286,7 +316,8 @@ extension ChatStore {
                     conversationID: chat,
                     threadRootID: targetRoot,
                     kind: hint.kind?.knownValue,
-                    fallbackTitle: hint.conversation_title ?? hint.sender_name
+                    fallbackTitle: hint.conversation_title ?? hint.sender_name,
+                    threadTitle: hint.thread_title
                 )
             }
         } else {

@@ -1,4 +1,5 @@
 use super::*;
+use tokio::net::TcpStream;
 use crate::config::{DesktopCliOptions, DesktopPaths, PersistedHostConfig};
 use crate::network_proxy::os_proxy::{parse_windows_internet_settings, SystemProxySnapshot};
 use crate::network_proxy::parse::{

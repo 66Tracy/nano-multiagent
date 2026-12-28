@@ -1,4 +1,11 @@
 import type { ComputerContent } from './backend.js';
+import { terminateRuntimeTree } from '../drivers/process-tree.js';
+
+async function terminateStdioTree(transport: { pid?: number | null }) {
+  if (process.platform === 'win32' && typeof transport.pid === 'number' && transport.pid > 0) {
+    await terminateRuntimeTree(transport.pid).catch(() => {});
+  }
+}
 
 /** Connect one seat to a host-selected stdio server with a minimal child environment. */
 export async function openMcp(command: string, args: string[], env?: Record<string, string>, cwd?: string) {
@@ -12,7 +19,8 @@ export async function openMcp(command: string, args: string[], env?: Record<stri
     await client.connect(transport);
     await client.listTools();
   } catch (error) {
-    await transport.close();
+    await terminateStdioTree(transport);
+    await transport.close().catch(() => {});
     throw error;
   }
   async function request(name: string, input: Record<string, unknown>, signal: AbortSignal) {
@@ -44,6 +52,9 @@ export async function openMcp(command: string, args: string[], env?: Record<stri
         throw new Error('Computer backend returned no structured state');
       return value as Record<string, unknown>;
     },
-    close: () => client.close(),
+    close: async () => {
+      await terminateStdioTree(transport);
+      await client.close();
+    },
   };
 }

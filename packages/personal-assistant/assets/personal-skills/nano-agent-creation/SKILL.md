@@ -40,4 +40,4 @@ configuration 的字段、合法值和默认草稿以 options 为准。将确认
 
 workspace_root 为 null 时使用目标电脑默认路径。已有目录要求确认时，先说明精确路径与使用既有内容的影响，取得主人明确同意后，才对更正后的请求设置 confirm_existing_workspace=true；不覆盖已有文件。
 
-Skill 加载不会启用额外工具或改变工具定义。主人可在 PA 配置页独立关闭 agent_creation；工具不可用时说明需要在配置页开启，不使用其他工具绕过关闭选择。当前能力只负责创建与确认本次结果；查看或修改主人名下已有独立 Agent 请使用 `agent_management`（配合 `nano-agent-management` Skill）；删除或跨机迁移请前往设置页。
+Skill 加载不会启用额外工具或改变工具定义。主人可在 PA 配置页独立关闭 agent_creation；工具不可用时说明需要在配置页开启，不使用其他工具绕过关闭选择。当前能力只负责创建与确认本次结果；查看或修改主人名下已有独立 Agent 请使用 `agent_management`（配合 `nano-agent-management` Skill）；删除助手（含个人助手，运行中可直接停删）请前往客户端助手详情页头「管理 ▾ → 删除助手」或设置页底部「删除助手」（更换个人助手运行电脑可先删除再重建）。

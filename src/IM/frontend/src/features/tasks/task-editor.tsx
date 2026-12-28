@@ -5,6 +5,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useRef, useState } from "react";
 import { useTranslation } from "../../i18n";
 import { getConversation, listConversations } from "../chat/chat-api";
+import { AnchoredPortal } from "../chat/components/anchored-portal";
 import {
   getTaskGraph,
   TaskGraphReadError,
@@ -66,6 +67,7 @@ export function TaskEditor({
   const [note, setNote] = useState("");
   const [hoveredAssigneeHelp, setHoveredAssigneeHelp] = useState(false);
   const [pinnedAssigneeHelp, setPinnedAssigneeHelp] = useState(false);
+  const assigneeHelpBtnRef = useRef<HTMLButtonElement | null>(null);
   const showAssigneeHelp = hoveredAssigneeHelp || pinnedAssigneeHelp;
   const [revision, setRevision] = useState(graph?.revision);
   const [requestKey, setRequestKey] = useState(() => randomUuid());
@@ -313,6 +315,7 @@ export function TaskEditor({
                       onMouseLeave={() => setHoveredAssigneeHelp(false)}
                     >
                       <button
+                        ref={assigneeHelpBtnRef}
                         type="button"
                         className="tasks-field-help-btn"
                         aria-label={t("tasks.assigneeHelpAria")}
@@ -330,9 +333,16 @@ export function TaskEditor({
                         ?
                       </button>
                       {showAssigneeHelp && (
-                        <span role="tooltip" className="tasks-field-help-tip">
+                        <AnchoredPortal
+                          anchorRef={assigneeHelpBtnRef}
+                          placement="below"
+                          gap={6}
+                          viewportPadding={8}
+                          role="tooltip"
+                          className="tasks-field-help-tip"
+                        >
                           {t("tasks.membersOnly")}
-                        </span>
+                        </AnchoredPortal>
                       )}
                     </span>
                   </div>

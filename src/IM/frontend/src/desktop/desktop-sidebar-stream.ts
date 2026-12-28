@@ -171,7 +171,13 @@ export class DesktopSidebarEventsClient {
     const y = Math.max(0, Math.round(bounds.y));
     const width = Math.max(1, Math.round(bounds.width));
     const height = Math.max(1, Math.round(bounds.height));
-    const sig = `${x},${y},${width},${height}`;
+    const dpr =
+      typeof window !== "undefined" &&
+      Number.isFinite(window.devicePixelRatio) &&
+      window.devicePixelRatio > 0
+        ? Math.round(window.devicePixelRatio * 1000) / 1000
+        : 1;
+    const sig = `${x},${y},${width},${height}@${dpr}`;
     if (this.lastBoundsSig.get(tabId) === sig) return;
     this.lastBoundsSig.set(tabId, sig);
     this.sendJson({ type: "bounds", tab_id: tabId, x, y, width, height });

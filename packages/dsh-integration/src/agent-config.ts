@@ -131,6 +131,10 @@ export class ConfigurationScopes extends Service {
   managePlugins(config: AgentConfiguration, command: PluginCommand) {
     return this.extensions.manage(config, command, (agentId, job) => this.maintain(agentId, job));
   }
+  /** Release per-Agent workspace plugin watchers and mounts before Agent Home removal. */
+  disposeAgent(agentId: string, agentHome?: string): Promise<void> {
+    return this.extensions.disposeAgent(agentId, agentHome);
+  }
   /** Return active custom plugin tool names (Agent-private + Node-shared), excluding built-in contextTools. */
   pluginToolsForAgent(agentId: string): ReadonlySet<string> {
     return new Set([

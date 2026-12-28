@@ -78,6 +78,10 @@ async fn real_im_node_update_requests() {
     let cancelled = request_node_cancellation(&client, origin, "workstation", token, &current.id).await.unwrap();
     assert_eq!(cancelled.id, current.id);
     assert!(cancelled.cancel_requested);
+    // Keep an unfinished connection open through teardown. The fixture must
+    // release it itself, even if the peer never completes its HTTP headers.
+    let mut pending = tokio::net::TcpStream::connect(origin.strip_prefix("http://").unwrap()).await.unwrap();
+    tokio::io::AsyncWriteExt::write_all(&mut pending, b"GET / HTTP/1.1\r\nHost: localhost\r\n").await.unwrap();
     drop(child.stdin.take());
     assert!(tokio::time::timeout(Duration::from_secs(10), child.wait()).await.unwrap().unwrap().success());
 
@@ -156,7 +160,7 @@ fn sample_manifest(platform: &str, pkg: &str, inst_name: &str, shell_protocol: u
 fn validates_manifests_and_classifies_hot_bundle_vs_installer_across_platforms() {
     assert_eq!(
         CURRENT_DESKTOP_SHELL_PROTOCOL,
-        if cfg!(target_os = "windows") { 9 } else { 8 }
+        if cfg!(target_os = "windows") { 12 } else { 11 }
     );
     let trusted = TrustedReleaseConfig::default();
     let mac_v1 = sample_manifest("desktop-darwin-arm64", "desktop-darwin-arm64.json", "Crewden-Desktop-arm64.dmg", CURRENT_DESKTOP_SHELL_PROTOCOL);

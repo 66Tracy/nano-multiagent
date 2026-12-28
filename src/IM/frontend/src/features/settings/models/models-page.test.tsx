@@ -879,3 +879,19 @@ it('shows timeout/unconfirmed review copy instead of misleading conflict copy wh
   expect(screen.queryByText(/Another page may have changed this configuration/i)).not.toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Compare latest configuration' })).toBeInTheDocument();
 });
+
+it('distinguishes online node status timeout from offline node and allows retrying status load', async () => {
+  vi.mocked(setupNode).mockRejectedValueOnce(
+    Object.assign(new Error('POST /im/v1/nodes/computer/setup failed: 504 (node response timeout)'), { status: 504 }),
+  );
+  mount();
+
+  expect(await screen.findByText('Model status request timed out')).toBeInTheDocument();
+  expect(screen.getByText(/This node is online, but reading its model status timed out/i)).toBeInTheDocument();
+  expect(screen.queryByText('Node unavailable')).not.toBeInTheDocument();
+  expect(screen.queryByText(/Open Crewden on this node/i)).not.toBeInTheDocument();
+
+  vi.mocked(setupNode).mockResolvedValueOnce(snapshot);
+  await userEvent.click(screen.getByRole('button', { name: 'Retry loading status' }));
+  expect(await screen.findByRole('heading', { name: 'Team service' })).toBeInTheDocument();
+});

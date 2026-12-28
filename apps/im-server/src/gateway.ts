@@ -55,6 +55,7 @@ export type Connection = {
   managedWindows?: boolean;
   agent_lifecycle_v1?: boolean;
   agent_deletion_v1?: boolean;
+  pa_deletion_v1?: boolean;
   workEdgeRelay?: boolean;
 };
 export { closeUserStream } from './gateway-user-stream.js';
@@ -85,6 +86,11 @@ export class Gateway {
       this.lastLateReplyRequestId = event.requestId;
       nodeProcess.stderr.write(
         `[im-gateway] node=${event.nodeId} late_reply command=${event.command} type=${event.responseType} request_id=${event.requestId} reason=${event.reason} timeout_ms=${event.timeoutMs} late_by_ms=${event.ageMs}\n`,
+      );
+    },
+    onUncorrelatedReply: (connection, event) => {
+      nodeProcess.stderr.write(
+        `[im-gateway] node=${connection.node_id} uncorrelated_reply type=${event.responseType} request_id=${event.requestId}\n`,
       );
     },
   });
@@ -121,7 +127,9 @@ export class Gateway {
       },
       groupReply: (id, options) => this.groupReply(id, options),
       publishCommitted: (frame) => ctx.messaging.publishCommitted(frame),
+      publishUnhidden: (conversationId, userIds) => ctx.messaging.publishUnhidden(conversationId, userIds),
       wakePersonalEvent: (eventId) => ctx.messaging.wakePersonalEvent(eventId),
+      onThreadReply: (messageId) => ctx.threadTitles?.onThreadReply(messageId),
       deliverRelays: (relays) => ctx.messaging.deliverRelays(relays),
     });
     this.work = new Work(ctx);

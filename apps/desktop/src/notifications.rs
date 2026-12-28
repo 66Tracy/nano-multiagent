@@ -13,7 +13,7 @@ pub use classification::{
     parse_frame_notification_hint, unwrap_user_stream_frame, DesktopNotificationRecord,
 };
 use classification::{
-    has_interactive_card, is_thread_audience_allowed, is_viewing_conversation_route,
+    has_interactive_card, is_thread_audience_allowed, is_viewing_notification_target,
     non_empty_str, normalize_user_id,
 };
 pub use ui::{DesktopUiBridge, NoopUiBridge, WindowAttentionState};
@@ -30,8 +30,13 @@ mod toast;
 mod windows_notify;
 
 pub use delivery::ActiveDaemonSession;
-pub(crate) use delivery::{clear_stale_notifications, delivered_notification_summaries};
-use delivery::{deliver_os_notification, dismiss_notifications, matches_notification_scope};
+pub(crate) use delivery::{
+    apply_stream_locale_if_unset, clear_stale_notifications, delivered_notification_summaries,
+};
+use delivery::{
+    deliver_os_notification, dismiss_notifications, handle_conversation_hidden,
+    matches_notification_scope,
+};
 use dismiss::{
     dismiss_filter_for_conversation_read, dismiss_filter_for_conversation_updated,
     dismiss_filter_for_sync_items, extract_permission_request_id,
@@ -47,12 +52,11 @@ pub(crate) use reads::stream_credentials as stream_credentials_for_test;
 #[cfg(test)]
 use retry::backoff_base_delay;
 use retry::{
-    StreamRetry, DEFAULT_429_COOLDOWN, HEALTHY_STREAM_UPTIME, TICKET_COOLDOWN_POLL,
-    WS_1013_COOLDOWN, WS_4009_REPLACED_COOLDOWN,
+    send_ws_text_bounded, StreamRetry, WsLivenessConfig, DEFAULT_429_COOLDOWN, WS_1013_COOLDOWN,
 };
 
 use crate::host_server::desktop_http;
-use futures_util::{SinkExt, StreamExt};
+use futures_util::StreamExt;
 use serde_json::{json, Value};
 use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
@@ -230,7 +234,7 @@ async fn run_single_session_stream(
     tracker: &mut SessionCursorTracker,
     retry: &mut StreamRetry,
 ) {
-    run_single_session_stream_with_receipts(host_state, active, tracker, retry, None).await
+    run_single_session_stream_with_config(host_state, active, tracker, retry, None, WsLivenessConfig::default()).await
 }
 
 async fn run_single_session_stream_with_receipts(
@@ -239,6 +243,17 @@ async fn run_single_session_stream_with_receipts(
     tracker: &mut SessionCursorTracker,
     retry: &mut StreamRetry,
     delivery_queue: Option<&delivery_receipts::DeliveryReceiptQueue>,
+) {
+    run_single_session_stream_with_config(host_state, active, tracker, retry, delivery_queue, WsLivenessConfig::default()).await
+}
+
+async fn run_single_session_stream_with_config(
+    host_state: &Arc<crate::host_server::HostSharedState>,
+    active: &ActiveDaemonSession,
+    tracker: &mut SessionCursorTracker,
+    retry: &mut StreamRetry,
+    delivery_queue: Option<&delivery_receipts::DeliveryReceiptQueue>,
+    liveness: WsLivenessConfig,
 ) {
     let http_client = host_state.im_api_client(&active.storage_key);
     let center = &host_state.notification_center;
@@ -395,11 +410,7 @@ async fn run_single_session_stream_with_receipts(
         "after_event_id": resume_cursor,
     })
     .to_string();
-    if ws_stream
-        .send(TungsteniteMsg::Text(resume_frame))
-        .await
-        .is_err()
-    {
+    if !send_ws_text_bounded(&mut ws_stream, resume_frame, liveness.write_timeout).await {
         retry.record_failure();
         return;
     }
@@ -407,6 +418,7 @@ async fn run_single_session_stream_with_receipts(
     retry.verified_user = None;
     let connected_at = tokio::time::Instant::now();
     let mut saw_healthy_frame = false;
+    let mut liveness_failed = false;
     let mut ws_cooldown = false;
     let mut ws_replaced = false;
     let mut policy_close = false;
@@ -418,32 +430,38 @@ async fn run_single_session_stream_with_receipts(
 
     let mut pending_agent_senders: HashMap<String, String> = HashMap::new();
     let mut pending_agent_cards: std::collections::HashSet<String> = std::collections::HashSet::new();
-    let mut ping_interval = tokio::time::interval(Duration::from_secs(25));
+    let mut ping_interval = tokio::time::interval(liveness.ping_interval);
     ping_interval.tick().await;
-    let legacy_ready_probe = tokio::time::sleep(Duration::from_millis(1500));
+    let legacy_ready_probe = tokio::time::sleep(liveness.legacy_ready_probe);
     tokio::pin!(legacy_ready_probe);
     let mut legacy_probe_sent = false;
+    let mut pong_deadline: Option<tokio::time::Instant> = None;
 
     loop {
         tokio::select! {
+            _ = async {
+                if let Some(deadline) = pong_deadline {
+                    tokio::time::sleep_until(deadline).await;
+                }
+            }, if pong_deadline.is_some() => {
+                liveness_failed = true;
+                let _ = tokio::time::timeout(Duration::from_millis(500), ws_stream.close(None)).await;
+                break;
+            }
             _ = &mut legacy_ready_probe, if !saw_healthy_frame && !legacy_probe_sent => {
                 legacy_probe_sent = true;
-                if ws_stream
-                    .send(TungsteniteMsg::Text("{\"op\":\"ping\"}".to_string()))
-                    .await
-                    .is_err()
-                {
+                if !send_ws_text_bounded(&mut ws_stream, "{\"op\":\"ping\"}".to_string(), liveness.write_timeout).await {
+                    liveness_failed = true;
                     break;
                 }
+                pong_deadline.get_or_insert_with(|| tokio::time::Instant::now() + liveness.pong_timeout);
             }
             _ = ping_interval.tick() => {
-                if ws_stream
-                    .send(TungsteniteMsg::Text("{\"op\":\"ping\"}".to_string()))
-                    .await
-                    .is_err()
-                {
+                if !send_ws_text_bounded(&mut ws_stream, "{\"op\":\"ping\"}".to_string(), liveness.write_timeout).await {
+                    liveness_failed = true;
                     break;
                 }
+                pong_deadline.get_or_insert_with(|| tokio::time::Instant::now() + liveness.pong_timeout);
             }
             next_msg = ws_stream.next() => {
                 let Some(Ok(msg)) = next_msg else {
@@ -451,16 +469,16 @@ async fn run_single_session_stream_with_receipts(
                 };
                 if let TungsteniteMsg::Close(frame) = msg {
                     if let Some(code) = frame.as_ref().map(|f| u16::from(f.code)) {
-                        if code == 1013 {
-                            ws_cooldown = true;
-                        } else if code == 4009 {
-                            ws_replaced = true;
-                        } else if code == 1008 {
-                            policy_close = true;
+                        match code {
+                            1013 => ws_cooldown = true,
+                            4009 => ws_replaced = true,
+                            1008 => policy_close = true,
+                            _ => {}
                         }
                     }
                     break;
                 }
+                pong_deadline = None;
                 let Ok(text) = msg.into_text() else {
                     continue;
                 };
@@ -522,6 +540,20 @@ async fn run_single_session_stream_with_receipts(
                     }
                     "conversation.preference_updated" => {
                         host_state.with_notification_session(active, || center.upsert_conversation(&payload, ui.as_ref()));
+                    }
+                    "conversation.hidden" => {
+                        if let Some(cid) = non_empty_str(&payload["conversation_id"]) {
+                            handle_conversation_hidden(host_state, active, &scope, cid);
+                        }
+                    }
+                    "conversation.unhidden" => {
+                        let _ = sync_conversations_and_cursor_with_receipts(
+                            host_state,
+                            active,
+                            &mut access_token,
+                            delivery_queue,
+                        )
+                        .await;
                     }
                     "permission.submitted" | "permission.resolved" | "relay.failed" => {
                         dismiss_permission_events(host_state, active, &scope, &event_type, &payload, &mut tracker.pending_permissions);
@@ -593,8 +625,14 @@ async fn run_single_session_stream_with_receipts(
                             }
                         }
                         let attention_now = ui.window_attention();
+                        let thread_root = frame_hint
+                            .as_ref()
+                            .and_then(|h| h.thread_root_message_id.as_deref())
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                            .or_else(|| non_empty_str(&payload["thread_root_message_id"]));
                         let focused_here = attention_now.visible_and_focused
-                            && is_viewing_conversation_route(&attention_now.current_route, cid);
+                            && is_viewing_notification_target(&attention_now.current_route, cid, thread_root);
                         if let Some(ref hint) = frame_hint {
                             host_state.with_notification_session(active, || apply_hint_conversation_unread(
                                 center,
@@ -722,44 +760,18 @@ async fn run_single_session_stream_with_receipts(
             }
         }
     }
-    if ws_cooldown || ws_replaced {
-        let cooldown = if ws_replaced {
-            WS_4009_REPLACED_COOLDOWN
-        } else {
-            WS_1013_COOLDOWN
-        };
-        retry.token = Some(access_token);
-        retry.verified_user = Some(user);
-        retry.ticket_after = Some(tokio::time::Instant::now() + cooldown);
-        retry.reset_failures();
-        return;
-    }
-    if !membership_changed && !policy_close {
-        retry.token = Some(access_token);
-    }
-    if saw_healthy_frame || connected_at.elapsed() >= HEALTHY_STREAM_UPTIME {
-        retry.reset_failures();
-    } else {
-        retry.record_failure();
-    }
-}
-
-/// Respect an explicit client-side language choice persisted on this machine so
-/// notification stream reconnects never overwrite the native menu language.
-pub(crate) fn apply_stream_locale_if_unset(
-    host_state: &crate::host_server::HostSharedState,
-    ui: &dyn DesktopUiBridge,
-    server_locale: &str,
-) {
-    let explicit_display_locale = host_state
-        .host_config
-        .read()
-        .unwrap()
-        .display_locale
-        .clone();
-    if explicit_display_locale.is_none() {
-        ui.set_locale(server_locale);
-    }
+    retry.finalize_stream_disconnect(
+        access_token,
+        user,
+        ws_cooldown,
+        ws_replaced,
+        membership_changed,
+        policy_close,
+        saw_healthy_frame,
+        liveness_failed,
+        connected_at.elapsed(),
+        liveness.healthy_uptime,
+    );
 }
 
 #[cfg(test)]
@@ -778,17 +790,5 @@ mod http_timeout_tests;
 mod stream_tests;
 #[cfg(test)]
 mod unread_tests;
-
 #[cfg(test)]
-async fn isolated_session(origin: String) -> (
-    tempfile::TempDir, crate::host_server::RunningHostServer, ActiveDaemonSession,
-) {
-    use crate::config::{DesktopCliOptions, DesktopPaths, StoredSessionEntry};
-    let tmp = tempfile::tempdir().unwrap();
-    let paths = DesktopPaths::resolve(&DesktopCliOptions {isolated_root:Some(tmp.path().to_owned()),..Default::default()}).unwrap();
-    let host = crate::host_server::start_host_server(paths, Some(&origin), None, Arc::new(NoopUiBridge::default())).await.unwrap();
-    let session = StoredSessionEntry {user_id:"owner".into(),owner_id:"owner".into(),username:"owner".into(),refresh_token:"valid-refresh".into(),updated_at:0,cached_user:None};
-    host.state.sessions.write().unwrap().by_origin.insert(origin.clone(),session.clone());
-    let active = ActiveDaemonSession {storage_key:origin.clone(),im_origin:origin,session};
-    (tmp, host, active)
-}
+use stream_tests::isolated_session;

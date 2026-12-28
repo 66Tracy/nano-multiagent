@@ -4,6 +4,9 @@ import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { randomUUID } from 'node:crypto';
+import { setTimeout as delay } from 'node:timers/promises';
+
+const WINDOWS_LOCK_CODES = new Set(['EBUSY', 'EPERM', 'EACCES']);
 
 const exec = promisify(execFile);
 const extensionId = 'mmlmfjhmonkocbjadbfplnigmagldckm';
@@ -54,9 +57,18 @@ export async function recordCheck(id: string, state: 'verified' | 'reconnect') {
   const temp = file + '.' + randomUUID() + '.tmp';
   try {
     await writeFile(temp, JSON.stringify({ id, state, at: new Date().toISOString() }), { flag: 'wx', mode: 0o600 });
-    await rename(temp, file + '.status');
+    for (let attempt = 0; ; attempt++) {
+      try {
+        await rename(temp, file + '.status');
+        break;
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException).code ?? '';
+        if (process.platform !== 'win32' || attempt >= 5 || !WINDOWS_LOCK_CODES.has(code)) throw error;
+        await delay(25 * 2 ** attempt);
+      }
+    }
   } finally {
-    await rm(temp, { force: true });
+    await rm(temp, { force: true, maxRetries: 4, retryDelay: 25 }).catch(() => {});
   }
 }
 
@@ -105,16 +117,23 @@ export async function dailyPrerequisites(profile: string) {
   try {
     if (windows) {
       // A product version from a live process also establishes that opening the connect page will not cold-start Chrome.
+      const powershell = join(
+        process.env.SystemRoot || process.env.WINDIR || 'C:\\Windows',
+        'System32',
+        'WindowsPowerShell',
+        'v1.0',
+        'powershell.exe',
+      );
       version = (
         await exec(
-          'powershell.exe',
+          powershell,
           [
             '-NoProfile',
             '-NonInteractive',
             '-Command',
             '(Get-Process chrome -ErrorAction Stop | Where-Object { $_.Path -eq $env:NANO_CHROME_EXE } | Select-Object -First 1 -ExpandProperty ProductVersion)',
           ],
-          { env: { ...process.env, NANO_CHROME_EXE: exe }, windowsHide: true },
+          { env: { ...process.env, NANO_CHROME_EXE: exe }, windowsHide: true, timeout: 10_000 },
         )
       ).stdout.trim();
       if (!version) throw new Error();
@@ -168,15 +187,25 @@ export async function seatDirectory() {
     const pid = /^([1-9]\d*)-[a-zA-Z0-9]{6}$/.exec(dir.name)?.[1];
     if (!dir.isDirectory() || !pid || processAlive(Number(pid))) continue;
     const path = join(root, dir.name);
-    let lock: string | undefined;
-    try {
-      lock = await readlink(join(path, 'profile', 'SingletonLock'));
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') continue;
+    if (process.platform !== 'win32') {
+      let lock: string | undefined;
+      try {
+        lock = await readlink(join(path, 'profile', 'SingletonLock'));
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code !== 'ENOENT') continue;
+      }
+      const browserPid = lock && /-([1-9]\d*)$/.exec(lock)?.[1];
+      if (lock && (!browserPid || processAlive(Number(browserPid)))) continue;
     }
-    const browserPid = lock && /-([1-9]\d*)$/.exec(lock)?.[1];
-    if (lock && (!browserPid || processAlive(Number(browserPid)))) continue;
-    await rm(path, { recursive: true, force: true });
+    try {
+      // On Windows, Chrome locks `profile/lockfile` instead of a POSIX SingletonLock symlink;
+      // treat EBUSY/EPERM as an active browser seat and skip instead of failing new seat creation.
+      await rm(path, { recursive: true, force: true, maxRetries: 4, retryDelay: 50 });
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException).code ?? '';
+      if (process.platform === 'win32' && ['EBUSY', 'EPERM', 'EACCES', 'ENOTEMPTY'].includes(code)) continue;
+      throw err;
+    }
   }
   return mkdtemp(join(root, process.pid + '-'));
 }

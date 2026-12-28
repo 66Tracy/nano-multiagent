@@ -315,3 +315,74 @@ def test_session_rechecks_ticket_before_build(tmp_path, monkeypatch):
                     worker.serve(api, root, release)
             assert client.recv(1) == (b"1" if key == req[0] else b"")
     release.execute.assert_called_once_with(api, root, req)
+
+
+def test_mac_pr_joins_release_build_and_preserves_failures(tmp_path):
+    import os
+    from pathlib import Path
+    import subprocess
+
+    script = (
+        Path(__file__).resolve().parents[2] / "packaging/desktop/macos/mac-candidate.sh"
+    )
+    for cmd in ("cargo", "pnpm", "npm"):
+        tool = tmp_path / cmd
+        tool.write_text("""#!/bin/bash
+echo "${0##*/} $1" >> calls
+if [[ "${0##*/} $1" == "$FAIL" ]]; then exit 37; fi
+""")
+        tool.chmod(0o755)
+    for event, fail in (
+        ("pull_request", "cargo build"),
+        ("pull_request", "cargo test"),
+        ("pull_request", ""),
+        ("workflow_call", ""),
+    ):
+        (tmp_path / "calls").write_text("")
+        result = subprocess.run(
+            ["bash", script, "build"],
+            cwd=tmp_path,
+            env=dict(
+                os.environ,
+                PATH=f"{tmp_path}:" + os.environ["PATH"],
+                GITHUB_EVENT_NAME=event,
+                FAIL=fail,
+            ),
+            timeout=10,
+        )
+        assert result.returncode == (37 if fail else 0)
+        calls = (tmp_path / "calls").read_text().splitlines()
+        assert calls.count("cargo build") == 1
+        if fail != "cargo build":
+            assert calls.count("cargo test") == 1
+        if event == "workflow_call":
+            assert calls[-2:] == ["cargo test", "cargo build"]
+
+
+def test_desktop_dependency_caches_are_seeded_from_develop():
+    from pathlib import Path
+    import yaml
+
+    root = Path(__file__).resolve().parents[2] / ".github/workflows"
+    warm = yaml.load(
+        (root / "desktop-rust-cache.yml").read_text(), Loader=yaml.BaseLoader
+    )
+    assert set(warm["on"]) == {"push", "workflow_call"}
+    assert warm["on"]["push"]["branches"] == ["develop"]
+    matrix = warm["jobs"]["warm"]["strategy"]["matrix"]["include"]
+    jobs = yaml.safe_load((root / "desktop-candidate.yml").read_text())["jobs"]
+    for job, os, key in (
+        ("macos-arm64", "macos-26", "macos-arm64"),
+        ("windows-x64", "windows-2022", "windows-x64"),
+        ("windows-host", "windows-2022", "windows-x64"),
+    ):
+        config = next(
+            s["with"]
+            for s in jobs[job]["steps"]
+            if s.get("uses") == "Swatinem/rust-cache@v2"
+        )
+        assert config.get("shared-key", job) == key
+        assert config["save-if"] == "${{ github.event_name != 'pull_request' }}"
+        entry = next(x for x in matrix if x["os"] == os)
+        assert entry["key"] == key
+        assert Path(entry["root"]) / "apps/desktop" == Path(config["workspaces"])

@@ -184,3 +184,104 @@ def test_standalone_windows_installer_supports_clean_uninstall() -> None:
     assert uninstall_body.index("Package.RemoveTree(") < uninstall_body.index(
         "DeleteSubKeyTree(Scheme, false)"
     )
+
+
+def test_windows_host_long_path_configs_async_pipe_and_package_integrity() -> None:
+    manifest_xml = (ROOT / "packaging/windows-host/long-path.manifest").read_text(
+        encoding="utf-8"
+    )
+    assert "<longPathAware" in manifest_xml
+    assert ">true</longPathAware>" in manifest_xml
+
+    for cfg_rel in (
+        "packaging/desktop/windows/DesktopGatewayHost.exe.config",
+        "packaging/windows-host/GatewayHost.exe.config",
+    ):
+        cfg = (ROOT / cfg_rel).read_text(encoding="utf-8")
+        assert "Switch.System.IO.UseLegacyPathHandling=false" in cfg
+        assert "Switch.System.IO.BlockLongPaths=false" in cfg
+
+    for script_rel in (
+        "scripts/build-desktop-windows.ps1",
+        "scripts/build-windows-installer.ps1",
+        "tests/integration/windows/build-helpers.ps1",
+        "packaging/windows/smoke.ps1",
+        ".github/workflows/ci.yml",
+    ):
+        script = (ROOT / script_rel).read_text(encoding="utf-8")
+        assert "/win32manifest:packaging\\windows-host\\long-path.manifest" in script
+
+    installer_ps1 = (ROOT / "scripts/build-windows-installer.ps1").read_text(
+        encoding="utf-8"
+    )
+    assert "Programs/Inno Setup 6/ISCC.exe" in installer_ps1
+    desktop_ps1 = (ROOT / "scripts/build-desktop-windows.ps1").read_text(
+        encoding="utf-8"
+    )
+    assert "Get-Content -Raw -Encoding UTF8" in desktop_ps1
+
+    for host_rel in (
+        "packaging/windows-host/GatewayHost.cs",
+        "packaging/desktop/windows/DesktopGatewayHost.cs",
+    ):
+        host_cs = (ROOT / host_rel).read_text(encoding="utf-8")
+        assert "PipeOptions.Asynchronous" in host_cs
+        assert "BeginWaitForConnection(null, null)" in host_cs
+        assert "StandardOutputEncoding = Utf8, StandardErrorEncoding = Utf8" in host_cs
+        # Must call pipe.Disconnect() unconditionally so PipeState.Broken resets cleanly.
+        assert "if (pipe.IsConnected) pipe.Disconnect();" not in host_cs
+    gateway_cs = (ROOT / "packaging/windows-host/GatewayHost.cs").read_text(
+        encoding="utf-8"
+    )
+    assert 'return key + "-Update-" + operationId.ToString("N");' in gateway_cs
+
+    package_cs = (ROOT / "packaging/windows/Package.cs").read_text(encoding="utf-8")
+    assert "static bool IsCacheComplete(" in package_cs
+    assert "static bool IsVersionReady(" in package_cs
+    assert "ReplaceDirectoryWithRetry(stage, final);" in package_cs
+    assert "ReplaceDirectoryWithRetry(stage, version);" in package_cs
+    assert 'Path.Combine(final, "dependencies.json")' in package_cs
+    # Ensure pure C# 5.0 compatibility for Windows inbox v4.0.30319 csc.exe (no C# 6 catch-when).
+    assert "} catch (" in package_cs
+    assert ") when (" not in package_cs
+
+
+def test_windows_pr_build_and_host_checks_run_in_parallel():
+    import yaml
+
+    jobs = yaml.safe_load(
+        (ROOT / ".github/workflows/desktop-candidate.yml").read_text()
+    )["jobs"]
+    host, package = jobs["windows-host"], jobs["windows-x64"]
+    assert host["if"] == "github.event_name == 'pull_request' && inputs.package_win"
+    for job in (host, package):
+        assert job["runs-on"] == "windows-2022"
+        assert "needs" not in job and "continue-on-error" not in job
+        assert all("continue-on-error" not in step for step in job["steps"])
+    assert host["steps"][:7] == package["steps"][:7]
+    assert host["steps"][-2]["run"].endswith(" -CompileOnly")
+    probe = host["steps"][-1]["run"]
+    assert 'compile_error!("installer freshness probe")' in probe
+    assert "error: installer freshness probe" in probe
+    assert "$LASTEXITCODE -eq 0" in probe
+    assert "git restore apps/desktop/src/main.rs" in probe
+    body = "\n".join(step.get("run", "") for step in package["steps"])
+    assert "if ($env:GITHUB_EVENT_NAME -eq 'pull_request')" in body
+    assert "-SkipHostTests -PrivateInstallerPath" in body
+    assert "else {\n  ./scripts/build-desktop-windows.ps1\n}" in body
+    assert "verify-usage.py" in body and "smoke.ps1" in body
+    assert "installer-lifecycle.ps1" in body
+    assert "compile_error!" not in body
+
+
+def test_private_overwrite_runner_builds_standalone_gateway_even_when_host_tests_move():
+    build = (ROOT / "scripts/build-desktop-windows.ps1").read_text()
+    lifecycle = (ROOT / "packaging/desktop/windows/installer-lifecycle.ps1").read_text()
+    assert "Resolve-Path 'dist/windows-build/GatewayHost.exe'" in lifecycle
+    setup, tests = build.split("if (!$SkipHostTests) {")
+    fixture = setup.split("if (!$SkipHostTests -or $PrivateInstallerPath) {")[1].split(
+        "}"
+    )[0]
+    assert r"/out:dist\windows-build\GatewayHost.exe'" in fixture
+    assert r"dist\windows-build\GatewayHost.exe.config" in fixture
+    assert "desktop-windows-host.test.mjs" in tests

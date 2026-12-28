@@ -11,10 +11,10 @@
   (literal (string-append (param "TOOLS") "/sync_inputs.py")))
 (deny network-outbound (remote tcp "*:8011") (remote tcp "*:4000"))
 ; Node checks the inherited stdout/stderr descriptor at startup.
-(allow file-read-metadata (literal (string-append (param "TOOLS") "/out/last.log")))
+(allow file-read-metadata (literal (string-append (param "TOOLS") "/out/last.log") (string-append (param "TOOLS") "/out/second.log")))
 ; Node resolves each ancestor with lstat. Do not grant directory listing.
 (allow file-read-metadata
-  (literal "/Users" "/Users/Shared" (param "TOOLS") "/Volumes" "/Volumes/NanoCI"))
+  (literal "/Users" "/Users/Shared" (param "TOOLS") "/Volumes" "/Volumes/NanoCI" "/Volumes/NanoCI/desktop"))
 ; Xcode stages atomic writes in the build account's per-volume directory.
 (allow file-read-metadata (literal "/Volumes/NanoCI/.TemporaryItems" (param "TEMP_USER")))
 (allow file-write-create (literal (param "TEMP_USER")))

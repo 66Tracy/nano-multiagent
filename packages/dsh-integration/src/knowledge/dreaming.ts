@@ -1086,7 +1086,7 @@ export class Dreaming {
       const manifest=JSON.parse(await readFile(join(root,'manifest.json'),'utf8')) as {agentId:string;workspace:string;files:Record<string,{kind:string;sha256?:string}>};
       if(manifest.agentId!==run.agentId||manifest.workspace!==library.workspace)continue;
       for(const [path,info] of Object.entries(manifest.files)){
-        if(info.kind!=='file'||!path.endsWith('.md')||path.split('/').some(part=>part==='..'||part.startsWith('.')))continue;
+        if(info.kind!=='file'||!path.endsWith('.md')||path.split(/[\\/]/).some(part=>part==='..'||part.startsWith('.')))continue;
         const content=await readFile(join(root,'memory',path),'utf8');if(memoryDigest(content)!==info.sha256)throw new Error('Legacy backup differs from its registered manifest.');
         const target=join(run.directory,'legacy',entry.name,path);await mkdir(join(target,'..'),{recursive:true,mode:0o700});await writeFile(target,content,{mode:0o600});result.push(target);
       }

@@ -33,6 +33,14 @@ export interface LiftedModelPrimaryAction {
   disabled: boolean;
 }
 
+function isTimeoutError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const status = 'status' in err ? (err as { status?: unknown }).status : undefined;
+  if (status === 504 || status === 408) return true;
+  const message = err instanceof Error ? err.message : '';
+  return /\b504\b|timeout/i.test(message);
+}
+
 /** Manage one computer's services while keeping editable drafts independent of polling. */
 export function ModelServicesPanel({ node, initialAdd = false, proxyContainer, formId, onPrimaryActionChange, onEditingChange, onConnectionBusy, onConnected, heading, children }: {
   node: OnboardingNode;
@@ -87,7 +95,10 @@ export function ModelServicesPanel({ node, initialAdd = false, proxyContainer, f
   }, [error]);
 
   const data = status.data;
-  const offline = node.status !== 'online' || status.isError;
+  const nodeOffline = node.status !== 'online';
+  const statusFailed = !nodeOffline && status.isError;
+  const statusTimedOut = statusFailed && isTimeoutError(status.error);
+  const offline = nodeOffline || statusFailed;
   const catalog = (data?.catalog ?? []).filter(p => p.provider !== 'openai-codex');
   const availableCatalog = catalog.filter(p => !data?.services.some(s => s.provider === p.provider));
   const operation = data?.operation;
@@ -123,10 +134,15 @@ export function ModelServicesPanel({ node, initialAdd = false, proxyContainer, f
       setError(null);
       if (result.operation && input.action !== 'cancel') setTracked({ id: result.operation.id, action: input.action, onConnected: submitted?.onConnected });
     },
-    onError: (_,input) => {
+    onError: (caught, input) => {
       if (input.action === "verify_save" && pendingSave.current !== input.operation_id) return;
       pendingSave.current = null;
-      setError({ code: 'unavailable', message: text('节点尚未确认结果。草稿已保留，请检查连接后重试。', 'Your node has not confirmed the result. Your draft is preserved; check the connection and retry.') });
+      setError({
+        code: 'unavailable',
+        message: isTimeoutError(caught)
+          ? text('请求超时，节点尚未确认结果。草稿已保留，可重试或刷新核对最新配置。', 'The request timed out before the node confirmed the result. Your draft is preserved; retry or refresh to check the latest configuration.')
+          : text('节点尚未确认结果。草稿已保留，请检查连接后重试。', 'Your node has not confirmed the result. Your draft is preserved; check the connection and retry.'),
+      });
       setReviewReason('unconfirmed');
       void status.refetch();
     },
@@ -401,14 +417,16 @@ export function ModelServicesPanel({ node, initialAdd = false, proxyContainer, f
     ))}
   </>;
   const feedback = <>
-    {offline && !proxyOpen && <div className="model-notice model-error" role="alert"><strong>{text('节点暂时无法连接', 'Node unavailable')}</strong><p>{text('请在该节点设备上打开 Crewden。你的草稿和已保存配置都已保留。', 'Open Crewden on this node. Your draft and saved configuration are preserved.')}</p><button type="button" onClick={() => void status.refetch()}>{text('重新检查连接', 'Check connection again')}</button> <Link to="/onboarding">{text('查看连接指引', 'Connection guide')}</Link></div>}
+    {nodeOffline && !proxyOpen && <div className="model-notice model-error" role="alert"><strong>{text('节点暂时无法连接', 'Node unavailable')}</strong><p>{text('请在该节点设备上打开 Crewden。你的草稿和已保存配置都已保留。', 'Open Crewden on this node. Your draft and saved configuration are preserved.')}</p><button type="button" onClick={() => void status.refetch()}>{text('重新检查连接', 'Check connection again')}</button> <Link to="/onboarding">{text('查看连接指引', 'Connection guide')}</Link></div>}
+    {statusFailed && !proxyOpen && <div className="model-notice model-error" role="alert"><strong>{statusTimedOut ? text('读取节点模型状态超时', 'Model status request timed out') : text('暂时无法读取节点模型状态', 'Unable to read model status from this node')}</strong><p>{text('节点当前在线，但状态接口响应超时或正在启动恢复中。你的草稿和已保存配置都已保留，请稍后重试。', 'This node is online, but reading its model status timed out or the node is still starting or recovering. Your draft and saved configuration are preserved; retry shortly.')}</p><button type="button" onClick={() => void status.refetch()}>{text('重新读取状态', 'Retry loading status')}</button></div>}
     {!authorization && operationFeedback}
     {data?.catalog_error && <div className="model-notice" role="status"><p>{text('服务商目录暂不可用。可继续使用自定义 API，或重试读取目录。', 'The provider catalog is unavailable. Use a custom API or retry loading the catalog.')}</p><button type="button" onClick={() => void status.refetch()}>{text('重新读取目录', 'Retry catalog')}</button></div>}
   </>;
   const addButton = <button className="model-primary" disabled={!canWrite || !!removing} onClick={add}>{text('＋ 添加服务', '+ Add service')}</button>;
   const renderSubscriptionFields = (compactDrawer: boolean) => <>
     {authorization && operationFeedback}
-    {offline && <p className="model-notice model-error" role="alert">{text('节点暂时无法连接，请恢复连接后重试。', 'Your node is unavailable. Reconnect and retry.')}</p>}
+    {nodeOffline && <p className="model-notice model-error" role="alert">{text('节点暂时无法连接，请恢复连接后重试。', 'Your node is unavailable. Reconnect and retry.')}</p>}
+    {statusFailed && <p className="model-notice model-error" role="alert">{text('节点在线，但模型状态读取超时或失败，请重新读取后重试。', 'This node is online, but loading model status timed out or failed. Reload status and retry.')}</p>}
     {!running && <div className={`model-subscription-card${compactDrawer ? ' is-drawer' : ''}`}>
       {!compactDrawer && (
         <div className="model-subscription-hero">
@@ -550,7 +568,7 @@ export function ModelServicesPanel({ node, initialAdd = false, proxyContainer, f
           : <span>{text('在「助手设置」里选择该节点上已配置的模型。', 'Choose a model configured on this node in assistant settings.')}</span>}
       </div>}
       <div className="model-card">
-        {!data ? <p>{offline ? text('连接后即可读取模型服务。', 'Reconnect to load model services.') : text('正在读取模型服务…', 'Loading model services…')}</p> : data.services.length ? data.services.map(service => {
+        {!data ? <p>{nodeOffline ? text('连接后即可读取模型服务。', 'Reconnect to load model services.') : statusFailed ? text('节点在线，但暂时无法读取模型服务，请点击上方「重新读取状态」重试。', 'This node is online, but model services could not be loaded yet. Use "Retry loading status" above.') : text('正在读取模型服务…', 'Loading model services…')}</p> : data.services.length ? data.services.map(service => {
           const serviceTitle = service.provider === 'openai-codex' && (!service.display_name || service.display_name === 'openai-codex' || /codex/i.test(service.display_name))
             ? 'ChatGPT'
             : service.display_name === service.provider

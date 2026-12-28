@@ -1,7 +1,10 @@
 //! macOS WKWebView native adapter for sidebar browser tabs (100% public WebKit/AppKit APIs, zero private SPI).
 #![allow(non_snake_case)]
 
-use super::{unique_downloads_destination, SidebarBrowserManager, TrackedDownload, SIDEBAR_WEBVIEW_PREFIX};
+use super::{
+    unique_downloads_destination, DownloadCancelOutcome, SidebarBrowserManager, TrackedDownload,
+    SIDEBAR_WEBVIEW_PREFIX,
+};
 use crate::sidebar_state::{is_loopback_host, SidebarStore};
 use crate::tray::{MAIN_WEBVIEW_LABEL, MAIN_WINDOW_LABEL};
 use block2::RcBlock;
@@ -622,7 +625,7 @@ define_class!(
                             None,
                             title,
                             fav,
-                            Some(false),
+                            None,
                             None,
                             None,
                             None,
@@ -682,15 +685,14 @@ fn emit_navigation_failure(
         .unwrap_or_default();
     let is_loopback = url::Url::parse(&url).map(|u| is_loopback_host(&u)).unwrap_or(false);
     let message = error.localizedDescription().to_string();
-    manager.emit_event(json!({
-        "type": "navigation_failed",
-        "tab_id": tab_id,
-        "conversation_id": conversation_id,
-        "url": url,
-        "code": code,
-        "message": message,
-        "is_loopback": is_loopback,
-    }));
+    manager.record_nav_failure(
+        tab_id,
+        conversation_id,
+        url,
+        code as i64,
+        message,
+        is_loopback,
+    );
 }
 
 fn build_isolated_world_script(nonce: &str) -> String {
@@ -1125,29 +1127,44 @@ pub fn capture_snapshot_png(wv: &Webview, tx: oneshot::Sender<Option<Vec<u8>>>) 
     }
 }
 
-pub fn cancel_download(app: &AppHandle, download_id: &str) {
+pub fn cancel_download(
+    app: &AppHandle,
+    manager: Arc<SidebarBrowserManager>,
+    download_id: &str,
+) -> Result<DownloadCancelOutcome, String> {
     let dl_id = download_id.to_string();
-    let _ = app.run_on_main_thread(move || {
+    let (tx, rx) = std::sync::mpsc::channel();
+    app.run_on_main_thread(move || {
+        // Keep `DOWNLOAD_ID_BY_PTR` intact until either `downloadDidFinish:` wins or the cancel
+        // completion block runs so a racing finish still marks "completed" and preserves the file.
         let dl = ACTIVE_DOWNLOADS.with(|m| m.borrow_mut().remove(&dl_id));
         if let Some(download) = dl {
             let ptr_key = Retained::as_ptr(&download) as usize;
-            DOWNLOAD_ID_BY_PTR.with(|m| {
-                m.borrow_mut().remove(&ptr_key);
+            let mgr_cb = manager.clone();
+            let id_cb = dl_id.clone();
+            let block = RcBlock::new(move |_resume_data: *mut NSData| {
+                DOWNLOAD_ID_BY_PTR.with(|m| {
+                    if m.borrow().get(&ptr_key).is_some_and(|v| v == &id_cb) { m.borrow_mut().remove(&ptr_key); }
+                });
+                mgr_cb.finalize_download_cancelled(&id_cb, None);
             });
-            unsafe {
-                download.cancel(None);
-            }
+            unsafe { download.cancel(Some(&block)); }
+            let _ = tx.send(DownloadCancelOutcome::CancelInitiated);
+        } else {
+            let _ = tx.send(DownloadCancelOutcome::NotActive);
         }
-    });
+    })
+    .map_err(|e| format!("无法在主线程取消下载: {e}"))?;
+    rx.recv_timeout(std::time::Duration::from_secs(2)).map_err(|_| "取消下载超时".to_string())
+}
+
+pub(super) fn cleanup_tab_delegates_on_main_thread(tab_id: &str) {
+    TAB_DELEGATES.with(|m| { m.borrow_mut().remove(tab_id); });
 }
 
 pub fn cleanup_tab_delegates(app: &AppHandle, tab_id: &str) {
     let tid = tab_id.to_string();
-    let _ = app.run_on_main_thread(move || {
-        TAB_DELEGATES.with(|m| {
-            m.borrow_mut().remove(&tid);
-        });
-    });
+    let _ = app.run_on_main_thread(move || cleanup_tab_delegates_on_main_thread(&tid));
 }
 
 pub fn cleanup_all_tab_delegates(app: &AppHandle) {
@@ -1335,7 +1352,7 @@ fn is_descendant_of_main_ui(app: &AppHandle, view_ptr: *const NSView) -> bool {
 }
 
 /// Map whitelisted AppKit `KeyDown` shortcuts when firstResponder is inside a sidebar child `WKWebView`.
-fn match_macos_sidebar_shortcut(
+pub(super) fn match_macos_sidebar_shortcut(
     cmd: bool,
     ctrl: bool,
     shift: bool,
@@ -1480,37 +1497,4 @@ pub fn install_global_event_monitors(app: AppHandle, store: Arc<Mutex<SidebarSto
             GLOBAL_MONITORS.with(|m| m.borrow_mut().push(mon));
         }
     });
-}
-
-#[cfg(test)]
-mod tests {
-    use super::match_macos_sidebar_shortcut;
-    use serde_json::json;
-
-    #[test]
-    fn macos_sidebar_shortcut_whitelist_forwards_workspace_and_search_keys() {
-        assert_eq!(
-            match_macos_sidebar_shortcut(true, false, false, false, "k"),
-            Some(json!({ "type": "shortcut", "action": "global_search" }))
-        );
-        assert_eq!(
-            match_macos_sidebar_shortcut(true, false, true, false, "s"),
-            Some(json!({ "type": "shortcut", "action": "toggle_conversation_list" }))
-        );
-        assert_eq!(
-            match_macos_sidebar_shortcut(true, false, true, false, "e"),
-            Some(json!({ "type": "shortcut", "action": "toggle_thread_focus" }))
-        );
-        assert_eq!(
-            match_macos_sidebar_shortcut(true, false, false, false, "\\"),
-            Some(json!({ "type": "shortcut", "action": "toggle_sidebar" }))
-        );
-        assert_eq!(
-            match_macos_sidebar_shortcut(true, false, false, false, "w"),
-            Some(json!({ "type": "shortcut", "action": "close_tab" }))
-        );
-        // Unshifted Cmd+S / Cmd+E must pass through to the embedded webpage untouched.
-        assert_eq!(match_macos_sidebar_shortcut(true, false, false, false, "s"), None);
-        assert_eq!(match_macos_sidebar_shortcut(true, false, false, false, "e"), None);
-    }
 }

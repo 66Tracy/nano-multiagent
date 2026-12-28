@@ -1118,11 +1118,12 @@ export function ChatComposer({
       pasteComposerFiles(event, onAddFiles);
       return;
     }
-    const pastedText =
+    const rawPastedText =
       typeof event.clipboardData?.getData === "function"
         ? (event.clipboardData.getData("text/plain") ?? "")
         : "";
-    if (!pastedText) return;
+    if (!rawPastedText) return;
+    const pastedText = rawPastedText.replace(/\r\n?/g, "\n");
     const el = event.currentTarget;
     const selStart = el.selectionStart ?? currentSelection.start;
     const selEnd = el.selectionEnd ?? currentSelection.end;
@@ -1259,21 +1260,23 @@ export function ChatComposer({
             </div>
           )}
           <div className="chat-pane-composer-row">
-            <ComposerAttachmentButton onAdd={onAddFiles} disabled={disabled} />
-            <button
-              ref={emojiTriggerRef}
-              type="button"
-              className={`chat-composer-emoji-btn${emojiOpen ? " chat-composer-emoji-btn--active" : ""}`}
-              title={t("chat.emoji.buttonLabel")}
-              aria-label={t("chat.emoji.buttonLabel")}
-              aria-expanded={emojiOpen}
-              aria-haspopup="dialog"
-              data-testid="composer-emoji-trigger"
-              disabled={disabled}
-              onClick={() => setEmojiOpen((prev) => !prev)}
-            >
-              <Smile size={18} aria-hidden="true" />
-            </button>
+            <div className="chat-composer-leading-actions">
+              <ComposerAttachmentButton onAdd={onAddFiles} disabled={disabled} />
+              <button
+                ref={emojiTriggerRef}
+                type="button"
+                className={`chat-composer-emoji-btn${emojiOpen ? " chat-composer-emoji-btn--active" : ""}`}
+                title={t("chat.emoji.buttonLabel")}
+                aria-label={t("chat.emoji.buttonLabel")}
+                aria-expanded={emojiOpen}
+                aria-haspopup="dialog"
+                data-testid="composer-emoji-trigger"
+                disabled={disabled}
+                onClick={() => setEmojiOpen((prev) => !prev)}
+              >
+                <Smile size={18} aria-hidden="true" />
+              </button>
+            </div>
             <EmojiPicker
               open={emojiOpen && !disabled}
               isMobile={isMobile}

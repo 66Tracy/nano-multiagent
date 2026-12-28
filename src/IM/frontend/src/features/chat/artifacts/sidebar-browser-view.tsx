@@ -266,30 +266,21 @@ export function SidebarBrowserView({
       const bounds = measureViewportBounds();
       const shouldOpen = forceCreate || !isLive || liveInitializedTabRef.current !== tabId;
 
-      const applyLiveTabState = () => {
+      const applyLiveTabState = (postAwait = false) => {
         cb.onUpdateTab(prev => {
           if (prev.source.kind !== "browser") return prev;
+          if (postAwait && prev.source.runtimeState === "error" && prev.source.url === targetUrl) return prev;
           const isDefaultTitle = !prev.title || prev.title === "浏览器" || prev.title === "Browser";
           const urlChanged = prev.source.url !== targetUrl;
           let nextTitle = prev.title;
           if (isDefaultTitle || urlChanged) {
-            try {
-              nextTitle = new URL(targetUrl).host || targetUrl;
-            } catch {
-              nextTitle = targetUrl;
-            }
+            try { nextTitle = new URL(targetUrl).host || targetUrl; } catch { nextTitle = targetUrl; }
           }
           return {
             ...prev,
             title: nextTitle,
-            isLoading: urlChanged,
-            source: {
-              ...prev.source,
-              url: targetUrl,
-              runtimeState: "live",
-              errorMessage: null,
-              isLoopbackError: false,
-            },
+            isLoading: prev.isLoading || urlChanged || prev.source.runtimeState === "error" || prev.source.runtimeState === "crashed" || prev.source.runtimeState === "lazy_restore",
+            source: { ...prev.source, url: targetUrl, runtimeState: "live", errorMessage: null, isLoopbackError: false },
           };
         });
       };
@@ -301,14 +292,17 @@ export function SidebarBrowserView({
 
       try {
         if (shouldOpen) {
+          const optimisticPreOpen = !isBlank && forceCreate;
           liveInitializedTabRef.current = tabId;
+          // Retries/restores enter live+loading before awaiting HTTP so fast WS failures are never clobbered.
+          if (optimisticPreOpen) applyLiveTabState(false);
           const reply = await openDesktopSidebarBrowser({
             tab_id: tabId,
             conversation_id: conversationId,
             url: targetUrl,
             bounds,
           });
-          applyLiveTabState();
+          if (!optimisticPreOpen) applyLiveTabState(true);
           cb.eventsClient?.clearCachedBounds(tabId);
           window.requestAnimationFrame(syncBoundsNow);
           if (reply.evicted_tab_ids.length > 0) {
@@ -364,7 +358,7 @@ export function SidebarBrowserView({
         }
       }
     },
-    [conversationId, isLive, measureViewportBounds, syncBoundsNow, tabId],
+    [conversationId, isBlank, isLive, measureViewportBounds, syncBoundsNow, tabId],
   );
 
   // Mount/activate live native WebView ONCE per `(tabId, runtimeState)` transition (never re-open on callback re-renders).

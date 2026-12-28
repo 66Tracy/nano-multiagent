@@ -14,8 +14,16 @@ export const passwordResetModes = z.enum(['email', 'admin']);
 export const oauthClients = z.enum(['web', 'ios']);
 
 export const teamRole = z.enum(['owner', 'admin', 'member']).nullable();
-export const teamSettings = z.object({name: z.string(), public_application_enabled: z.boolean()});
-export const teamProjection = teamSettings.extend({active_member_count: z.number().int().nonnegative(), invite_enabled: z.boolean(), pending_request_count: z.number().int().nonnegative()});
+export const authAdmissionModes = z.enum(['invite_only', 'approval_required', 'open_instant']);
+export type AuthAdmissionMode = z.output<typeof authAdmissionModes>;
+const teamProjectionBase = z.object({name: z.string(), public_application_enabled: z.boolean()});
+export const teamSettings = teamProjectionBase.extend({
+  welcome_note: z.string().nullable().optional(),
+  open_join_enabled: z.boolean().optional(),
+  open_join_max_members: z.number().int().min(1).nullable().optional(),
+  open_join_max_members_ceiling: z.number().int().min(1).nullable().optional(),
+});
+export const teamProjection = teamProjectionBase.extend({active_member_count: z.number().int().nonnegative(), invite_enabled: z.boolean(), pending_request_count: z.number().int().nonnegative()});
 
 const member = z.object({
   id: z.string(), username: z.string(), display_name: z.string(), avatar_version: z.string().nullable().optional(),
@@ -163,7 +171,10 @@ export const authConfigResponse = z.object({
   setup_required: z.boolean().default(false),
   solo_mode: z.boolean().optional(),
   team_name: z.string(),
+  team_welcome_note: z.string().nullable().optional(),
   public_application_enabled: z.boolean(),
+  admission_mode: authAdmissionModes.optional(),
+  open_join_capacity_reached: z.boolean().optional(),
 });
 export type AuthConfig = z.output<typeof authConfigResponse>;
 
@@ -273,7 +284,17 @@ export type InvitePreviewAgent = z.output<typeof invitePreviewAgent>;
 /** Bind Fastify registrations, request inputs and successful response decoders to identity operations. */
 export const identityHttp = {
   teamSettings: {route: route('/im/v1/team/settings','GET'), response: teamSettings},
-  updateTeamSettings: {route: route('/im/v1/team/settings','PUT'), body: z.object({name: textField(1, 128).optional(), public_application_enabled: z.boolean().optional()}), response: teamSettings},
+  updateTeamSettings: {
+    route: route('/im/v1/team/settings','PUT'),
+    body: z.object({
+      name: textField(1, 128).optional(),
+      welcome_note: textField(0, 200).nullable().optional(),
+      public_application_enabled: z.boolean().optional(),
+      open_join_enabled: z.boolean().optional(),
+      open_join_max_members: z.number().int().min(1).max(100000).nullable().optional(),
+    }),
+    response: teamSettings,
+  },
   invitePreview: {
     route: route('/im/v1/auth/invite-preview','GET'),
     query: z.object({code:z.string().max(128),agent:z.string().max(128).optional()}),

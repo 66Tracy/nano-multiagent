@@ -4,28 +4,37 @@
 //! storage partitions, OAuth `NewWindowResponse::Create` popups, snapshot-before-hide, downloads,
 //! and platform delegates) are encapsulated behind this module.
 
+pub(crate) mod downloads;
+mod geometry;
 #[cfg(target_os = "macos")]
 pub(crate) mod macos;
 #[cfg(target_os = "macos")]
 pub(crate) mod macos_bounds;
 #[cfg(target_os = "windows")]
+mod profile_cleanup;
+#[cfg(target_os = "windows")]
 pub(crate) mod windows;
 
+pub use downloads::{unique_downloads_destination, unique_path_in_dir, DownloadCancelOutcome};
+pub use geometry::{is_oauth_popup_request, pick_lru_eviction_candidate, LogicalBounds};
+use geometry::resolve_child_bounds_on_main_thread;
+
 use crate::config::{append_host_log, DesktopPaths};
-use crate::local_node::{open_external_scheme_url, open_or_reveal_workspace_path};
+use crate::local_node::open_external_scheme_url;
 use crate::sidebar_state::{
     validate_sidebar_url, SidebarAudioItem, SidebarStore, SidebarUrlDecision,
 };
 use crate::tray::MAIN_WINDOW_LABEL;
 use serde_json::{json, Value};
 use std::collections::HashMap;
+#[cfg(target_os = "windows")]
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tauri::webview::{NewWindowResponse, WebviewBuilder};
-use tauri::{AppHandle, LogicalPosition, LogicalSize, Manager, Rect, WebviewUrl, WebviewWindowBuilder};
+use tauri::{AppHandle, LogicalPosition, LogicalSize, Manager, WebviewUrl, WebviewWindowBuilder};
 use url::Url;
 use uuid::Uuid;
 
@@ -33,59 +42,6 @@ pub const MAX_LIVE_BROWSER_WEBVIEWS: usize = 6;
 pub const SNAPSHOT_TIMEOUT: Duration = Duration::from_millis(120);
 pub const SIDEBAR_WEBVIEW_PREFIX: &str = "sidebar-web-";
 pub const SIDEBAR_POPUP_PREFIX: &str = "sidebar-popup-";
-
-#[derive(Debug, Clone, Copy)]
-pub struct LogicalBounds {
-    pub x: f64,
-    pub y: f64,
-    pub width: f64,
-    pub height: f64,
-}
-
-impl LogicalBounds {
-    pub fn clamped(self) -> Self {
-        Self {
-            x: self.x.max(0.0),
-            y: self.y.max(0.0),
-            width: self.width.max(1.0),
-            height: self.height.max(1.0),
-        }
-    }
-
-    /// Shift DOM-relative `y` downward by a non-negative finite top content inset (macOS titlebar).
-    pub fn with_top_inset(self, top_inset: f64) -> Self {
-        let clamped = self.clamped();
-        let offset = if top_inset.is_finite() && top_inset > 0.0 {
-            top_inset
-        } else {
-            0.0
-        };
-        Self {
-            y: clamped.y + offset,
-            ..clamped
-        }
-    }
-
-    pub fn to_tauri_rect(self) -> Rect {
-        let c = self.clamped();
-        Rect {
-            position: LogicalPosition::new(c.x, c.y).into(),
-            size: LogicalSize::new(c.width, c.height).into(),
-        }
-    }
-}
-
-fn resolve_child_bounds_on_main_thread(app: &AppHandle, bounds: LogicalBounds) -> LogicalBounds {
-    #[cfg(target_os = "macos")]
-    {
-        macos_bounds::resolve_native_bounds(app, bounds)
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        let _ = app;
-        bounds.clamped()
-    }
-}
 
 #[derive(Debug, Clone)]
 pub struct LiveBrowserTab {
@@ -105,7 +61,9 @@ pub struct LiveBrowserTab {
     pub can_go_back: bool,
     pub can_go_forward: bool,
     pub last_http_status: Option<u16>,
+    pub last_nav_failed: bool,
     pub visibility_gen: u64,
+    pub last_bounds: Option<LogicalBounds>,
 }
 
 #[derive(Debug, Clone)]
@@ -129,129 +87,23 @@ struct TrackedPopup {
 }
 
 #[derive(Default)]
-struct BrowserManagerInner {
-    app: Option<AppHandle>,
-    bootstrap_port: u16,
-    blocked_solo_ports: Vec<u16>,
-    live_tabs: HashMap<String, LiveBrowserTab>,
+pub(super) struct BrowserManagerInner {
+    pub(super) app: Option<AppHandle>,
+    pub(super) bootstrap_port: u16,
+    pub(super) blocked_solo_ports: Vec<u16>,
+    pub(super) live_tabs: HashMap<String, LiveBrowserTab>,
     popups: HashMap<String, TrackedPopup>,
-    downloads: HashMap<String, TrackedDownload>,
-    snapshots: HashMap<String, (u64, Vec<u8>)>,
+    pub(super) downloads: HashMap<String, TrackedDownload>,
+    pub(super) snapshots: HashMap<String, (u64, Vec<u8>)>,
     /// Tracks whether the active right-sidebar panel currently holds focus (either in main-ui DOM or child WebView).
-    sidebar_has_focus: bool,
+    pub(super) sidebar_has_focus: bool,
 }
 
 pub struct SidebarBrowserManager {
-    paths: DesktopPaths,
-    inner: Mutex<BrowserManagerInner>,
+    pub(super) paths: DesktopPaths,
+    pub(super) inner: Mutex<BrowserManagerInner>,
     seq: AtomicU64,
     store: Arc<Mutex<SidebarStore>>,
-}
-
-/// Classify whether a `window.open` / `target="_blank"` request should open in a controlled isolated OAuth popup
-/// rather than a new sidebar tab.
-pub fn is_oauth_popup_request(url: &Url, has_explicit_size: bool) -> bool {
-    if has_explicit_size {
-        return true;
-    }
-    let raw = url.as_str();
-    if raw.eq_ignore_ascii_case("about:blank") {
-        return true;
-    }
-    let host = url.host_str().unwrap_or("").to_ascii_lowercase();
-    let path = url.path().to_ascii_lowercase();
-    if matches!(
-        host.as_str(),
-        "accounts.google.com"
-            | "login.microsoftonline.com"
-            | "appleid.apple.com"
-            | "passport.feishu.cn"
-            | "passport.larksuite.com"
-            | "open.feishu.cn"
-            | "open.larksuite.com"
-    ) {
-        return true;
-    }
-    if host == "github.com" && path.starts_with("/login/oauth") {
-        return true;
-    }
-    path.contains("/oauth") || path.contains("/authorize") || path.contains("/login/oauth")
-}
-
-/// Sanitize a suggested filename and generate a unique non-overwriting destination inside OS Downloads.
-pub fn unique_downloads_destination(suggested: &str) -> Result<(String, PathBuf), String> {
-    let base_dir = dirs::download_dir()
-        .or_else(|| dirs::home_dir().map(|h| h.join("Downloads")))
-        .ok_or_else(|| "无法确定系统下载目录".to_string())?;
-    fs::create_dir_all(&base_dir).map_err(|e| format!("无法准备系统下载目录: {e}"))?;
-    unique_path_in_dir(&base_dir, suggested)
-}
-
-pub fn unique_path_in_dir(base_dir: &Path, suggested: &str) -> Result<(String, PathBuf), String> {
-    let raw_leaf = Path::new(suggested)
-        .file_name()
-        .and_then(|s| s.to_str())
-        .unwrap_or("download")
-        .trim();
-    let sanitized: String = raw_leaf
-        .chars()
-        .map(|c| {
-            if matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') || c.is_control() {
-                '_'
-            } else {
-                c
-            }
-        })
-        .collect();
-    let sanitized = sanitized.trim_matches('.').trim();
-    let clean_name = if sanitized.is_empty() {
-        "download".to_string()
-    } else {
-        sanitized.to_string()
-    };
-
-    let candidate = base_dir.join(&clean_name);
-    if !candidate.exists() {
-        return Ok((clean_name, candidate));
-    }
-
-    let path_obj = Path::new(&clean_name);
-    let stem = path_obj
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .unwrap_or("download");
-    let ext = path_obj.extension().and_then(|s| s.to_str());
-    for n in 1..=9999 {
-        let numbered = match ext {
-            Some(e) if !e.is_empty() => format!("{stem} ({n}).{e}"),
-            _ => format!("{stem} ({n})"),
-        };
-        let next = base_dir.join(&numbered);
-        if !next.exists() {
-            return Ok((numbered, next));
-        }
-    }
-    Err("下载目录存在过多同名文件".into())
-}
-
-/// Select least-recently-used tab to evict when live count exceeds `MAX_LIVE_BROWSER_WEBVIEWS`.
-/// Prefers non-audible tabs before audible tabs, never evicting `protect_tab_id`.
-pub fn pick_lru_eviction_candidate(
-    tabs: &HashMap<String, LiveBrowserTab>,
-    protect_tab_id: &str,
-) -> Option<String> {
-    let non_audible = tabs
-        .values()
-        .filter(|t| t.tab_id != protect_tab_id && !t.is_playing_audio)
-        .min_by_key(|t| t.last_used_seq)
-        .map(|t| t.tab_id.clone());
-    if non_audible.is_some() {
-        return non_audible;
-    }
-    tabs.values()
-        .filter(|t| t.tab_id != protect_tab_id)
-        .min_by_key(|t| t.last_used_seq)
-        .map(|t| t.tab_id.clone())
 }
 
 impl SidebarBrowserManager {
@@ -353,6 +205,38 @@ impl SidebarBrowserManager {
         }
     }
 
+    pub fn record_nav_failure(
+        &self,
+        tab_id: &str,
+        conversation_id: &str,
+        url: String,
+        code: i64,
+        message: String,
+        is_loopback: bool,
+    ) {
+        let resolved_url = {
+            let mut guard = self.inner.lock().unwrap();
+            if let Some(tab) = guard.live_tabs.get_mut(tab_id) {
+                tab.last_nav_failed = true;
+                if !url.is_empty() {
+                    tab.url = url.clone();
+                }
+                tab.url.clone()
+            } else {
+                url
+            }
+        };
+        self.emit_event(json!({
+            "type": "navigation_failed",
+            "tab_id": tab_id,
+            "conversation_id": conversation_id,
+            "url": resolved_url,
+            "code": code,
+            "message": message,
+            "is_loopback": is_loopback,
+        }));
+    }
+
     pub fn record_nav_update(
         &self,
         tab_id: &str,
@@ -369,6 +253,15 @@ impl SidebarBrowserManager {
             let Some(tab) = guard.live_tabs.get_mut(tab_id) else {
                 return;
             };
+            // While a tab is in a failed-navigation state, ignore passive error-page callbacks
+            // (`DocumentTitleChanged`, `HistoryChanged`, `FaviconChanged`) so they do not clobber
+            // the error card back to `"live"`. Only explicit load start/completion clears failure.
+            if tab.last_nav_failed {
+                if is_loading.is_none() {
+                    return;
+                }
+                tab.last_nav_failed = false;
+            }
             if let Some(u) = url {
                 tab.url = u;
             }
@@ -455,114 +348,25 @@ impl SidebarBrowserManager {
         self.emit_event(event_payload);
     }
 
-    pub fn register_download(&self, dl: TrackedDownload) {
-        let payload = json!({
-            "type": "download_updated",
-            "download_id": dl.download_id,
-            "tab_id": dl.tab_id,
-            "file_name": dl.file_name,
-            "status": dl.status,
-            "received_bytes": dl.received_bytes,
-            "total_bytes": dl.total_bytes,
-        });
+    fn rollback_pending_tab(&self, tab_id: &str, expected_seq: u64) {
+        let mut guard = self.inner.lock().unwrap();
+        let matches_seq = guard
+            .live_tabs
+            .get(tab_id)
+            .is_some_and(|t| t.last_used_seq == expected_seq);
+        if matches_seq {
+            guard.live_tabs.remove(tab_id);
+            guard.snapshots.remove(tab_id);
+        }
+    }
+
+    fn is_tab_live_with_seq(&self, tab_id: &str, expected_seq: u64) -> bool {
         self.inner
             .lock()
             .unwrap()
-            .downloads
-            .insert(dl.download_id.clone(), dl);
-        self.emit_event(payload);
-    }
-
-    pub fn update_download_progress(
-        &self,
-        download_id: &str,
-        status: &str,
-        received_bytes: u64,
-        total_bytes: Option<u64>,
-        error: Option<&str>,
-    ) {
-        let payload = {
-            let mut guard = self.inner.lock().unwrap();
-            let Some(dl) = guard.downloads.get_mut(download_id) else {
-                return;
-            };
-            dl.status = status.to_string();
-            dl.received_bytes = received_bytes;
-            if total_bytes.is_some() {
-                dl.total_bytes = total_bytes;
-            }
-            json!({
-                "type": "download_updated",
-                "download_id": dl.download_id,
-                "tab_id": dl.tab_id,
-                "file_name": dl.file_name,
-                "status": dl.status,
-                "received_bytes": dl.received_bytes,
-                "total_bytes": dl.total_bytes,
-                "error": error,
-            })
-        };
-        self.emit_event(payload);
-    }
-
-    pub fn handle_download_action(
-        &self,
-        download_id: &str,
-        action: &str,
-        storage_key: &str,
-        user_id: &str,
-    ) -> Result<(), (u16, &'static str, String)> {
-        let dl = {
-            let guard = self.inner.lock().unwrap();
-            guard
-                .downloads
-                .get(download_id)
-                .filter(|d| d.storage_key == storage_key && d.user_id == user_id)
-                .cloned()
-        }
-        .ok_or_else(|| (404, "download_missing", "未找到对应下载记录".to_string()))?;
-
-        match action {
-            "reveal" => {
-                if !dl.dest_path.exists() {
-                    return Err((404, "download_missing", "已下载文件已被移动或删除".into()));
-                }
-                open_or_reveal_workspace_path(&self.paths, &dl.dest_path, true)
-                    .map_err(|e| (500, "desktop_launch_failed", e))
-            }
-            "cancel" => {
-                let app = self.inner.lock().unwrap().app.clone();
-                if let Some(app_ref) = app.as_ref() {
-                    #[cfg(target_os = "macos")]
-                    macos::cancel_download(app_ref, download_id);
-                    #[cfg(target_os = "windows")]
-                    windows::cancel_download(app_ref, download_id);
-                    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-                    let _ = app_ref;
-                }
-                let _ = fs::remove_file(&dl.dest_path);
-                self.update_download_progress(download_id, "cancelled", dl.received_bytes, dl.total_bytes, None);
-                Ok(())
-            }
-            "retry" => {
-                let app = self.inner.lock().unwrap().app.clone();
-                let label = format!("{SIDEBAR_WEBVIEW_PREFIX}{}", dl.tab_id);
-                let Some(app) = app else {
-                    return Err((409, "download_retry_unavailable", "窗口不可用".into()));
-                };
-                if app.get_webview(&label).is_none() {
-                    return Err((409, "download_retry_unavailable", "原网页标签已关闭，请在浏览器中重新下载".into()));
-                }
-                #[cfg(target_os = "macos")]
-                macos::retry_download(&app, &label, &dl.source_url)
-                    .map_err(|e| (500, "download_retry_failed", e))?;
-                #[cfg(target_os = "windows")]
-                windows::retry_download(&app, &label, &dl.source_url)
-                    .map_err(|e| (500, "download_retry_failed", e))?;
-                Ok(())
-            }
-            _ => Err((400, "download_invalid", "不支持的下载操作".into())),
-        }
+            .live_tabs
+            .get(tab_id)
+            .is_some_and(|t| t.last_used_seq == expected_seq)
     }
 
     pub fn open_or_activate_tab(
@@ -577,7 +381,7 @@ impl SidebarBrowserManager {
         let now_seq = self.seq.fetch_add(1, Ordering::Relaxed);
         let label = format!("{SIDEBAR_WEBVIEW_PREFIX}{tab_id}");
 
-        let (app, bootstrap_port, blocked_ports, existing_snapshot, evicted) = {
+        let (app, bootstrap_port, blocked_ports, existing_activation, evicted) = {
             let mut guard = self.inner.lock().unwrap();
             let app = guard.app.clone();
             let bootstrap_port = guard.bootstrap_port;
@@ -610,6 +414,15 @@ impl SidebarBrowserManager {
                 existing.last_used_seq = now_seq;
                 existing.visible = true;
                 existing.visibility_gen = existing.visibility_gen.wrapping_add(1);
+                existing.last_bounds = Some(bounds.clamped());
+                let retry_nav = if existing.last_nav_failed {
+                    existing.last_nav_failed = false;
+                    existing.last_http_status = None;
+                    existing.url = parsed_url.to_string();
+                    Some(parsed_url.clone())
+                } else {
+                    None
+                };
                 let snap = json!({
                     "type": "nav_state",
                     "tab_id": existing.tab_id,
@@ -617,12 +430,12 @@ impl SidebarBrowserManager {
                     "url": existing.url,
                     "title": existing.title,
                     "favicon_url": existing.favicon_url,
-                    "is_loading": false,
+                    "is_loading": retry_nav.is_some(),
                     "can_go_back": existing.can_go_back,
                     "can_go_forward": existing.can_go_forward,
                     "http_status": existing.last_http_status,
                 });
-                (app, bootstrap_port, blocked_ports, Some(snap), Vec::new())
+                (app, bootstrap_port, blocked_ports, Some((snap, retry_nav)), Vec::new())
             } else {
                 let mut evicted_ids = Vec::new();
                 while guard.live_tabs.len() >= MAX_LIVE_BROWSER_WEBVIEWS {
@@ -675,7 +488,9 @@ impl SidebarBrowserManager {
                         can_go_back: false,
                         can_go_forward: false,
                         last_http_status: None,
+                        last_nav_failed: false,
                         visibility_gen: 1,
+                        last_bounds: Some(bounds.clamped()),
                     },
                 );
                 (app, bootstrap_port, blocked_ports, None, evicted_ids)
@@ -684,24 +499,29 @@ impl SidebarBrowserManager {
 
         // Headless test mode (no Tauri AppHandle attached): logical state is updated above.
         let Some(app) = app else {
-            if let Some(snap) = existing_snapshot {
+            if let Some((snap, _)) = existing_activation {
                 self.emit_event(snap);
             }
             return Ok(evicted);
         };
 
-        if let Some(snap) = existing_snapshot {
+        if let Some((snap, retry_nav)) = existing_activation {
             let app_c = app.clone();
             let label_c = label.clone();
             let mgr_c = self.clone();
-            // Do NOT force re-navigation on an already-live tab so SPA pushState/hash, scroll, and forms stay intact.
+            // Healthy live tabs preserve SPA pushState/hash, scroll, and forms; failed tabs
+            // explicitly re-navigate to `retry_nav` so clicking Retry actually reloads the URL.
             let _ = app.run_on_main_thread(move || {
+                // Emit loading state before initiating navigation so a fast failure callback never precedes it.
+                mgr_c.emit_event(snap);
                 if let Some(wv) = app_c.get_webview(&label_c) {
                     let rect = resolve_child_bounds_on_main_thread(&app_c, bounds).to_tauri_rect();
                     let _ = wv.set_bounds(rect);
                     let _ = wv.show();
+                    if let Some(target) = retry_nav {
+                        let _ = wv.navigate(target);
+                    }
                 }
-                mgr_c.emit_event(snap);
             });
             return Ok(evicted);
         }
@@ -709,10 +529,18 @@ impl SidebarBrowserManager {
         let partition_uuid = if user_id.is_empty() {
             Uuid::new_v4()
         } else {
-            self.store
+            match self
+                .store
                 .lock()
                 .unwrap()
-                .ensure_partition_uuid(storage_key, user_id)?
+                .ensure_partition_uuid(storage_key, user_id)
+            {
+                Ok(id) => id,
+                Err(e) => {
+                    self.rollback_pending_tab(tab_id, now_seq);
+                    return Err(e);
+                }
+            }
         };
         let profile_dir = self.store.lock().unwrap().profile_dir_for_uuid(partition_uuid);
 
@@ -728,7 +556,7 @@ impl SidebarBrowserManager {
         let schedule_res = app.run_on_main_thread(move || {
             let result = create_native_child_webview(
                 &app_for_main,
-                manager,
+                manager.clone(),
                 &label,
                 &tab_id_owned,
                 &conv_id_owned,
@@ -741,32 +569,80 @@ impl SidebarBrowserManager {
                 bootstrap_port,
                 blocked_ports,
             );
+            // If the caller timed out and rolled back `live_tabs`, close any late-arriving view.
+            if result.is_ok() && !manager.is_tab_live_with_seq(&tab_id_owned, now_seq) {
+                if let Some(wv) = app_for_main.get_webview(&label) {
+                    let _ = wv.close();
+                }
+                #[cfg(target_os = "macos")]
+                macos::cleanup_tab_delegates_on_main_thread(&tab_id_owned);
+            }
             let _ = tx.send(result);
         });
         if let Err(err) = schedule_res {
+            self.rollback_pending_tab(tab_id, now_seq);
             return Err(format!("无法在主线程创建侧栏浏览器: {err}"));
         }
         match rx.recv_timeout(Duration::from_secs(5)) {
             Ok(Ok(())) => Ok(evicted),
-            Ok(Err(e)) => Err(e),
-            Err(_) => Err("创建侧栏浏览器视图超时".into()),
+            Ok(Err(e)) => {
+                self.rollback_pending_tab(tab_id, now_seq);
+                Err(e)
+            }
+            Err(_) => {
+                self.rollback_pending_tab(tab_id, now_seq);
+                Err("创建侧栏浏览器视图超时".into())
+            }
         }
     }
 
     pub fn set_bounds(&self, tab_id: &str, bounds: LogicalBounds) {
+        let clamped = bounds.clamped();
         let (app, label) = {
-            let guard = self.inner.lock().unwrap();
-            let Some(tab) = guard.live_tabs.get(tab_id) else {
-                return;
+            let mut guard = self.inner.lock().unwrap();
+            let label = {
+                let Some(tab) = guard.live_tabs.get_mut(tab_id) else {
+                    return;
+                };
+                tab.last_bounds = Some(clamped);
+                tab.label.clone()
             };
-            (guard.app.clone(), tab.label.clone())
+            (guard.app.clone(), label)
         };
         let Some(app) = app else { return; };
         let app_c = app.clone();
         let _ = app.run_on_main_thread(move || {
             if let Some(wv) = app_c.get_webview(&label) {
-                let rect = resolve_child_bounds_on_main_thread(&app_c, bounds).to_tauri_rect();
+                let rect = resolve_child_bounds_on_main_thread(&app_c, clamped).to_tauri_rect();
                 let _ = wv.set_bounds(rect);
+            }
+        });
+    }
+
+    /// Re-apply the active visible sidebar tab bounds using `scale_factor` after a Windows
+    /// mixed-DPI multi-monitor move (`WindowEvent::ScaleFactorChanged`).
+    #[cfg(target_os = "windows")]
+    pub fn resync_visible_bounds_for_scale_factor(&self, scale_factor: f64) {
+        let (app, targets) = {
+            let guard = self.inner.lock().unwrap();
+            let targets: Vec<(String, LogicalBounds)> = guard
+                .live_tabs
+                .values()
+                .filter(|t| t.visible)
+                .filter_map(|t| t.last_bounds.map(|b| (t.label.clone(), b)))
+                .collect();
+            (guard.app.clone(), targets)
+        };
+        let Some(app) = app else { return; };
+        if targets.is_empty() {
+            return;
+        }
+        let app_c = app.clone();
+        let _ = app.run_on_main_thread(move || {
+            for (label, bounds) in targets {
+                if let Some(wv) = app_c.get_webview(&label) {
+                    let _ = wv.set_bounds(bounds.to_physical_rect(scale_factor));
+                }
             }
         });
     }
@@ -780,7 +656,7 @@ impl SidebarBrowserManager {
         zoom_percent: Option<i64>,
         query: Option<&str>,
     ) -> Result<(Option<i64>, Option<bool>), (u16, &'static str, String)> {
-        let (app, label, bootstrap_port, blocked_ports, cur_zoom, cur_muted) = {
+        let (app, label, bootstrap_port, blocked_ports, cur_zoom, cur_muted, failed_reload_url) = {
             let mut guard = self.inner.lock().unwrap();
             let app = guard.app.clone();
             let bp = guard.bootstrap_port;
@@ -830,6 +706,13 @@ impl SidebarBrowserManager {
                 tab.visible = false;
                 tab.visibility_gen = tab.visibility_gen.wrapping_add(1);
             }
+            let failed_reload_url = if action == "reload" && tab.last_nav_failed {
+                tab.last_nav_failed = false;
+                tab.last_http_status = None;
+                Url::parse(&tab.url).ok()
+            } else {
+                None
+            };
             if action == "set_zoom" {
                 if let Some(z) = zoom_percent {
                     tab.zoom_percent = z.clamp(50, 200);
@@ -840,7 +723,7 @@ impl SidebarBrowserManager {
                     tab.is_muted = m;
                 }
             }
-            (app, tab.label.clone(), bp, sp, tab.zoom_percent, tab.is_muted)
+            (app, tab.label.clone(), bp, sp, tab.zoom_percent, tab.is_muted, failed_reload_url)
         };
 
         if action == "set_muted" {
@@ -872,7 +755,13 @@ impl SidebarBrowserManager {
         let validated_nav_url = if action == "navigate" {
             let raw = url.ok_or_else(|| (400, "invalid_scheme", "缺少目标网址".to_string()))?;
             match validate_sidebar_url(raw, bootstrap_port, &blocked_ports) {
-                SidebarUrlDecision::Allow(u) => Some(u),
+                SidebarUrlDecision::Allow(u) => {
+                    if let Some(tab) = self.inner.lock().unwrap().live_tabs.get_mut(tab_id) {
+                        tab.last_nav_failed = false;
+                        tab.last_http_status = None;
+                    }
+                    Some(u)
+                }
                 SidebarUrlDecision::BlockedInternalPort(_) => {
                     return Err((403, "blocked_internal_port", "无法在侧边栏浏览应用内部受保护端口".into()));
                 }
@@ -915,7 +804,11 @@ impl SidebarBrowserManager {
                     let _ = wv.hide();
                 }
                 "reload" => {
-                    let _ = wv.reload();
+                    if let Some(target) = failed_reload_url {
+                        let _ = wv.navigate(target);
+                    } else {
+                        let _ = wv.reload();
+                    }
                 }
                 "set_zoom" => {
                     let _ = wv.set_zoom((cur_zoom as f64) / 100.0);
@@ -1074,7 +967,7 @@ impl SidebarBrowserManager {
                 "is_muted": false,
             }));
         }
-        close_native_views(app, labels_to_close, popups_to_close, false);
+        close_native_views(app, labels_to_close, popups_to_close, false, None);
     }
 
     /// Tear down all live child webviews and OAuth popups (used on team switch & app quit).
@@ -1090,7 +983,7 @@ impl SidebarBrowserManager {
             guard.sidebar_has_focus = false;
             (app, labels, popups)
         };
-        close_native_views(app.clone(), labels, popups, false);
+        close_native_views(app.clone(), labels, popups, false, None);
         #[cfg(target_os = "macos")]
         if let Some(app_handle) = app {
             macos::cleanup_all_tab_delegates(&app_handle);
@@ -1110,14 +1003,19 @@ impl SidebarBrowserManager {
             guard.sidebar_has_focus = false;
             (app, labels, popups)
         };
-        close_native_views(app.clone(), labels, popups, true);
+        #[cfg(target_os = "windows")]
+        let after_close = self.build_windows_profile_cleanup(retired_uuids.clone(), app.is_some());
+        #[cfg(not(target_os = "windows"))]
+        let after_close: Option<Box<dyn FnOnce() + Send + 'static>> = None;
+
+        close_native_views(app.clone(), labels, popups, true, after_close);
 
         #[cfg(target_os = "macos")]
         if let Some(app_handle) = app {
             macos::cleanup_all_tab_delegates(&app_handle);
             macos::remove_data_stores(&app_handle, retired_uuids);
         }
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(not(any(target_os = "macos", target_os = "windows")))]
         let _ = retired_uuids;
     }
 
@@ -1148,14 +1046,39 @@ impl SidebarBrowserManager {
             };
             (app, labels, popups)
         };
-        close_native_views(app.clone(), labels, popups, true);
+        #[cfg(target_os = "windows")]
+        let after_close = self.build_windows_profile_cleanup(retired_uuids.clone(), app.is_some());
+        #[cfg(not(target_os = "windows"))]
+        let after_close: Option<Box<dyn FnOnce() + Send + 'static>> = None;
+
+        close_native_views(app.clone(), labels, popups, true, after_close);
 
         #[cfg(target_os = "macos")]
         if let Some(app_handle) = app {
             macos::remove_data_stores(&app_handle, retired_uuids);
         }
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(not(any(target_os = "macos", target_os = "windows")))]
         let _ = retired_uuids;
+    }
+
+    #[cfg(target_os = "windows")]
+    fn build_windows_profile_cleanup(
+        &self,
+        retired_uuids: Vec<Uuid>,
+        run_in_background: bool,
+    ) -> Option<Box<dyn FnOnce() + Send + 'static>> {
+        if retired_uuids.is_empty() {
+            return None;
+        }
+        // Persist immediately before closing views so any crash/exit leaves UUIDs queued for cold-start sweep.
+        self.store
+            .lock()
+            .unwrap()
+            .record_pending_cleanup_uuids(&retired_uuids);
+        let store = self.store.clone();
+        Some(Box::new(move || {
+            profile_cleanup::cleanup_retired_profiles(store, retired_uuids, run_in_background);
+        }))
     }
 
     pub fn track_popup(&self, label: String, conversation_id: String) {
@@ -1178,9 +1101,18 @@ fn close_native_views(
     webview_labels: Vec<String>,
     popup_labels: Vec<String>,
     clear_browsing_data: bool,
+    after_close: Option<Box<dyn FnOnce() + Send + 'static>>,
 ) {
-    let Some(app) = app else { return; };
+    let Some(app) = app else {
+        if let Some(cb) = after_close {
+            cb();
+        }
+        return;
+    };
     if webview_labels.is_empty() && popup_labels.is_empty() {
+        if let Some(cb) = after_close {
+            cb();
+        }
         return;
     }
     #[cfg(target_os = "macos")]
@@ -1211,6 +1143,9 @@ fn close_native_views(
                 }
                 let _ = win.close();
             }
+        }
+        if let Some(cb) = after_close {
+            cb();
         }
     });
 }
@@ -1435,105 +1370,4 @@ fn create_native_child_webview(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use tempfile::TempDir;
-
-    #[test]
-    fn logical_bounds_with_top_inset_shifts_only_y_and_guards_invalid_offsets() {
-        let b = LogicalBounds {
-            x: 870.0,
-            y: 74.0,
-            width: 600.0,
-            height: 759.0,
-        };
-        let shifted = b.with_top_inset(28.0);
-        assert_eq!(shifted.x, 870.0);
-        assert_eq!(shifted.y, 102.0);
-        assert_eq!(shifted.width, 600.0);
-        assert_eq!(shifted.height, 759.0);
-
-        let unchanged = b.with_top_inset(-12.0);
-        assert_eq!(unchanged.y, 74.0);
-        let nan_safe = b.with_top_inset(f64::NAN);
-        assert_eq!(nan_safe.y, 74.0);
-    }
-
-    #[test]
-    fn oauth_popup_classifier_distinguishes_normal_target_blank_from_login_popups() {
-        let doc = Url::parse("https://v2.tauri.app/develop/").unwrap();
-        assert!(!is_oauth_popup_request(&doc, false));
-        assert!(is_oauth_popup_request(&doc, true));
-
-        let google = Url::parse("https://accounts.google.com/o/oauth2/v2/auth?client_id=1").unwrap();
-        assert!(is_oauth_popup_request(&google, false));
-
-        let gh = Url::parse("https://github.com/login/oauth/authorize?client_id=1").unwrap();
-        assert!(is_oauth_popup_request(&gh, false));
-
-        let blank = Url::parse("about:blank").unwrap();
-        assert!(is_oauth_popup_request(&blank, false));
-    }
-
-    #[test]
-    fn unique_path_in_dir_numbers_duplicates_and_blocks_traversal() {
-        let dir = TempDir::new().unwrap();
-        let (n1, p1) = unique_path_in_dir(dir.path(), "../../report.pdf").unwrap();
-        assert_eq!(n1, "report.pdf");
-        assert_eq!(p1, dir.path().join("report.pdf"));
-        fs::write(&p1, b"first").unwrap();
-
-        let (n2, p2) = unique_path_in_dir(dir.path(), "report.pdf").unwrap();
-        assert_eq!(n2, "report (1).pdf");
-        assert_eq!(p2, dir.path().join("report (1).pdf"));
-    }
-
-    #[test]
-    fn lru_eviction_prefers_oldest_non_audible_before_audible() {
-        let mut map = HashMap::new();
-        for (idx, (id, audible)) in [("a", true), ("b", false), ("c", false)].into_iter().enumerate() {
-            map.insert(
-                id.to_string(),
-                LiveBrowserTab {
-                    tab_id: id.to_string(),
-                    label: format!("sidebar-web-{id}"),
-                    conversation_id: "c1".into(),
-                    storage_key: "sk".into(),
-                    user_id: "u1".into(),
-                    url: "https://example.com".into(),
-                    title: id.into(),
-                    favicon_url: None,
-                    last_used_seq: idx as u64,
-                    visible: false,
-                    is_playing_audio: audible,
-                    is_muted: false,
-                    zoom_percent: 100,
-                    can_go_back: false,
-                    can_go_forward: false,
-                    last_http_status: Some(200),
-                    visibility_gen: 0,
-                },
-            );
-        }
-        // "a" is oldest (seq 0) but audible, so "b" (seq 1, non-audible) is evicted first.
-        assert_eq!(pick_lru_eviction_candidate(&map, "c").as_deref(), Some("b"));
-        map.remove("b");
-        // Now only audible "a" remains besides protected "c", so "a" is evicted.
-        assert_eq!(pick_lru_eviction_candidate(&map, "c").as_deref(), Some("a"));
-    }
-
-    #[test]
-    fn open_external_scheme_allows_mailto_and_rejects_dangerous_schemes() {
-        let dir = TempDir::new().unwrap();
-        let paths = DesktopPaths::resolve(&crate::config::DesktopCliOptions {
-            isolated_root: Some(dir.path().to_path_buf()),
-            ..Default::default()
-        })
-        .unwrap();
-        std::env::set_var("CREWDEN_SUPPRESS_OS_OPEN", "1");
-        assert!(open_external_scheme_url(&paths, "mailto:test@example.com").is_ok());
-        assert!(open_external_scheme_url(&paths, "file:///etc/passwd").is_err());
-        assert!(open_external_scheme_url(&paths, "javascript:alert(1)").is_err());
-        assert!(open_external_scheme_url(&paths, "https://example.com").is_err());
-    }
-}
+mod tests;
