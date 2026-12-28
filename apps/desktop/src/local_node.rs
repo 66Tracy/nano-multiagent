@@ -425,6 +425,16 @@ pub struct LocalAdminResult {
     pub body: Value,
 }
 
+/// Optional diagnostic scopes for `local-admin inspect` and direct `local.inspect` IPC.
+/// `None` preserves full default backward-compatible behavior.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct LocalInspectOptions {
+    pub include_logs: Option<bool>,
+    pub include_browser: Option<bool>,
+    pub probe_chrome: Option<bool>,
+    pub include_workers: Option<bool>,
+}
+
 fn local_admin_runtime_timeout_for_os(subcommand: LocalAdminCommand, is_windows: bool) -> std::time::Duration {
     match subcommand {
         // Connect (up to 45s bindDevice + Gateway cold start), Lifecycle (120s Win / 60s macOS
@@ -453,6 +463,53 @@ pub fn run_local_admin_sync(
     subcommand: LocalAdminCommand,
     owner_id: Option<&str>,
     log_query: Option<&str>,
+    stdin_payload: Option<&Value>,
+    storage_key: Option<&str>,
+) -> Result<LocalAdminResult, String> {
+    run_local_admin_with_inspect_options_sync(
+        paths,
+        bundle,
+        im_origin,
+        subcommand,
+        owner_id,
+        log_query,
+        LocalInspectOptions::default(),
+        stdin_payload,
+        storage_key,
+    )
+}
+
+/// Invoke `apps/node/lib/cli.js local-admin inspect` with optional scoped diagnostic flags.
+pub fn run_local_admin_inspect_sync(
+    paths: &DesktopPaths,
+    bundle: &ActiveBundlePaths,
+    im_origin: &str,
+    owner_id: Option<&str>,
+    log_query: Option<&str>,
+    inspect_options: LocalInspectOptions,
+    storage_key: Option<&str>,
+) -> Result<LocalAdminResult, String> {
+    run_local_admin_with_inspect_options_sync(
+        paths,
+        bundle,
+        im_origin,
+        LocalAdminCommand::Inspect,
+        owner_id,
+        log_query,
+        inspect_options,
+        None,
+        storage_key,
+    )
+}
+
+fn run_local_admin_with_inspect_options_sync(
+    paths: &DesktopPaths,
+    bundle: &ActiveBundlePaths,
+    im_origin: &str,
+    subcommand: LocalAdminCommand,
+    owner_id: Option<&str>,
+    log_query: Option<&str>,
+    inspect_options: LocalInspectOptions,
     stdin_payload: Option<&Value>,
     storage_key: Option<&str>,
 ) -> Result<LocalAdminResult, String> {
@@ -500,6 +557,20 @@ pub fn run_local_admin_sync(
     if let Some(q) = log_query {
         if !q.trim().is_empty() {
             cmd.arg("--log-query").arg(q);
+        }
+    }
+    if matches!(subcommand, LocalAdminCommand::Inspect) {
+        if inspect_options.include_logs == Some(false) {
+            cmd.arg("--no-logs");
+        }
+        if inspect_options.include_browser == Some(false) {
+            cmd.arg("--no-browser");
+        }
+        if inspect_options.probe_chrome == Some(false) {
+            cmd.arg("--no-chrome-probe");
+        }
+        if inspect_options.include_workers == Some(false) {
+            cmd.arg("--no-workers");
         }
     }
     cmd.env("CREWDEN_DESKTOP_HOME", &paths.desktop_home)
@@ -636,6 +707,8 @@ pub fn run_local_admin_sync(
 }
 
 
+#[cfg(test)]
+mod inspect_tests;
 #[cfg(test)]
 mod installer_tests;
 #[cfg(test)]

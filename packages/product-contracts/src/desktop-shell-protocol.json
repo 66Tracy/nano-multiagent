@@ -1,10 +1,10 @@
 {
   "platforms": {
     "desktop-darwin-arm64": {
-      "shell_protocol": 12
+      "shell_protocol": 13
     },
     "desktop-win32-x64": {
-      "shell_protocol": 13
+      "shell_protocol": 14
     }
   },
   "optional_capabilities": {
@@ -31,5 +31,5 @@
       "fallback": "keep manual custom path text input in AgentCreatePage when host lacks directoryPicker capability or returns 404/405/unavailable"
     }
   },
-  "contract_fingerprint": "2cbcda44cb3b7bc00f0f332488e56145815c39541b5f5a22f1e013e0de4fb6c7"
+  "contract_fingerprint": "c273b96037423be2e7dc2f3bf4cb3987e40d54987f3c361a9aa4706e243790f2"
 }
