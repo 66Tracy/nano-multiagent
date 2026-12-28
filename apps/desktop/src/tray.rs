@@ -95,12 +95,16 @@ pub struct TauriUiCoordinator {
     pending_route: Mutex<Option<String>>,
     pub explicit_quit: AtomicBool,
     tray_unread: Mutex<u64>,
+    latest_unread_route: Mutex<Option<String>>,
+    pending_alert_route: Arc<Mutex<Option<String>>>,
     locale: Mutex<String>,
     display_zoom_percent: Mutex<u16>,
     #[cfg(target_os = "macos")]
     display_zoom_menu: Mutex<Option<crate::display_zoom::DisplayZoomMenuHandles>>,
     #[cfg(target_os = "windows")]
     taskbar_attention: Arc<Mutex<crate::taskbar_badge::WindowsTaskbarAttentionTracker>>,
+    #[cfg(target_os = "windows")]
+    tray_dot_shown: Arc<Mutex<bool>>,
     updater_phase: Mutex<String>,
     updater_target_version: Mutex<Option<String>>,
     tray_icon: Mutex<Option<TrayIcon>>,
@@ -184,6 +188,8 @@ impl Default for TauriUiCoordinator {
             pending_route: Mutex::new(None),
             explicit_quit: AtomicBool::new(false),
             tray_unread: Mutex::new(0),
+            latest_unread_route: Mutex::new(None),
+            pending_alert_route: Arc::new(Mutex::new(None)),
             locale: Mutex::new("zh".to_string()),
             display_zoom_percent: Mutex::new(crate::display_zoom::DEFAULT_DISPLAY_ZOOM_PERCENT),
             #[cfg(target_os = "macos")]
@@ -192,6 +198,8 @@ impl Default for TauriUiCoordinator {
             taskbar_attention: Arc::new(Mutex::new(
                 crate::taskbar_badge::WindowsTaskbarAttentionTracker::default(),
             )),
+            #[cfg(target_os = "windows")]
+            tray_dot_shown: Arc::new(Mutex::new(false)),
             updater_phase: Mutex::new("idle".to_string()),
             updater_target_version: Mutex::new(None),
             tray_icon: Mutex::new(None),
@@ -410,6 +418,7 @@ impl TauriUiCoordinator {
                 let _ = win.unminimize();
             }
             let _ = win.set_focus();
+            *self.pending_alert_route.lock().unwrap() = None;
             #[cfg(not(target_os = "windows"))]
             {
                 let current_unread = *self.tray_unread.lock().unwrap();
@@ -417,8 +426,14 @@ impl TauriUiCoordinator {
             }
             #[cfg(target_os = "windows")]
             {
-                let action = self.taskbar_attention.lock().unwrap().on_window_focused();
+                let (action, show_dot) = {
+                    let mut tracker = self.taskbar_attention.lock().unwrap();
+                    let action = tracker.on_window_focused();
+                    (action, tracker.show_tray_unread_dot())
+                };
                 crate::taskbar_badge::apply_windows_taskbar_attention(&win, action);
+                let tray_icon = self.tray_icon.lock().unwrap().clone();
+                sync_windows_tray_icon_dot(tray_icon.as_ref(), &self.tray_dot_shown, show_dot);
             }
             if let Some(ref route) = effective_route {
                 self.set_current_route(route.clone());
@@ -551,6 +566,7 @@ impl TauriUiCoordinator {
         let minimum = MainWindowMinimum::default();
         let _ = minimum.update(&win);
 
+        *self.pending_alert_route.lock().unwrap() = None;
         #[cfg(not(target_os = "windows"))]
         {
             // Apply any unread count accumulated while running silently in `--background` mode.
@@ -559,7 +575,13 @@ impl TauriUiCoordinator {
         }
         #[cfg(target_os = "windows")]
         {
-            let _ = self.taskbar_attention.lock().unwrap().on_window_focused();
+            let show_dot = {
+                let mut tracker = self.taskbar_attention.lock().unwrap();
+                let _ = tracker.on_window_focused();
+                tracker.show_tray_unread_dot()
+            };
+            let tray_icon = self.tray_icon.lock().unwrap().clone();
+            sync_windows_tray_icon_dot(tray_icon.as_ref(), &self.tray_dot_shown, show_dot);
         }
 
         let state_for_hide = app.try_state::<Arc<HostSharedState>>().map(|s| s.inner().clone());
@@ -606,15 +628,24 @@ impl TauriUiCoordinator {
             }
             WindowEvent::Focused(focused) => {
                 coord_clone.set_window_focused(*focused);
-                #[cfg(target_os = "windows")]
                 if *focused {
-                    let action = coord_clone
-                        .taskbar_attention
-                        .lock()
-                        .unwrap()
-                        .on_window_focused();
-                    if let Some(window) = app_for_window.get_window(MAIN_WINDOW_LABEL) {
-                        crate::taskbar_badge::apply_windows_taskbar_attention(&window, action);
+                    *coord_clone.pending_alert_route.lock().unwrap() = None;
+                    #[cfg(target_os = "windows")]
+                    {
+                        let (action, show_dot) = {
+                            let mut tracker = coord_clone.taskbar_attention.lock().unwrap();
+                            let action = tracker.on_window_focused();
+                            (action, tracker.show_tray_unread_dot())
+                        };
+                        if let Some(window) = app_for_window.get_window(MAIN_WINDOW_LABEL) {
+                            crate::taskbar_badge::apply_windows_taskbar_attention(&window, action);
+                        }
+                        let tray_icon = coord_clone.tray_icon.lock().unwrap().clone();
+                        sync_windows_tray_icon_dot(
+                            tray_icon.as_ref(),
+                            &coord_clone.tray_dot_shown,
+                            show_dot,
+                        );
                     }
                 }
             }
@@ -635,6 +666,26 @@ impl TauriUiCoordinator {
             show_fatal_startup_dialog_async(err, log_path);
         }
     }
+    /// Select and consume the best unread target route when the user left-clicks the tray icon.
+    ///
+    /// Prioritizes an unconsumed zero-unread background alert route (muted `@mention`, pending
+    /// approval, or join request) and falls back to the latest still-unread conversation route.
+    /// Returns `None` when idle so clicking the tray preserves the user's current page.
+    pub(crate) fn take_tray_click_target_route(&self) -> Option<String> {
+        if let Some(alert) = self.pending_alert_route.lock().unwrap().take() {
+            return Some(alert);
+        }
+        self.latest_unread_route.lock().unwrap().clone()
+    }
+}
+
+fn sanitize_tray_target_route(route: &str) -> Option<String> {
+    let trimmed = route.trim();
+    if trimmed.starts_with('/') && !trimmed.starts_with("//") {
+        Some(trimmed.to_string())
+    } else {
+        None
+    }
 }
 
 /// Read live Windows taskbar visibility (`is_visible` remains true while minimized, false when
@@ -644,6 +695,30 @@ fn windows_taskbar_window_state(win: &tauri::Window) -> (bool, bool) {
     let has_taskbar_button = win.is_visible().unwrap_or(false);
     let is_focused = win.is_focused().unwrap_or(false) && !win.is_minimized().unwrap_or(false);
     (has_taskbar_button, is_focused)
+}
+
+/// Update the Windows system tray icon only when the unread red-dot state actually transitions.
+#[cfg(target_os = "windows")]
+fn sync_windows_tray_icon_dot(
+    tray_icon: Option<&TrayIcon>,
+    dot_shown: &Mutex<bool>,
+    show_dot: bool,
+) {
+    let Some(tray) = tray_icon else {
+        return;
+    };
+    {
+        let mut shown = dot_shown.lock().unwrap();
+        if *shown == show_dot {
+            return;
+        }
+        *shown = show_dot;
+    }
+    if let Ok((rgba, width, height)) =
+        crate::taskbar_badge::render_windows_tray_icon_rgba(TRAY_COLOR_PNG, show_dot)
+    {
+        let _ = tray.set_icon(Some(Image::new_owned(rgba, width, height)));
+    }
 }
 
 impl DesktopUiBridge for TauriUiCoordinator {
@@ -700,6 +775,12 @@ impl DesktopUiBridge for TauriUiCoordinator {
         if !route.starts_with('/') {
             return None;
         }
+        {
+            let mut alert = self.pending_alert_route.lock().unwrap();
+            if alert.as_deref() == Some(route) {
+                *alert = None;
+            }
+        }
         if let Some(target) = self.pending_route.lock().unwrap().take() {
             if target != route {
                 self.set_current_route(target.clone());
@@ -708,6 +789,11 @@ impl DesktopUiBridge for TauriUiCoordinator {
         }
         self.set_current_route(route.to_string());
         None
+    }
+
+    fn update_unread_target(&self, latest_route: Option<&str>) {
+        *self.latest_unread_route.lock().unwrap() =
+            latest_route.and_then(sanitize_tray_target_route);
     }
 
     fn update_unread_badge(&self, total_unread: u64) {
@@ -727,25 +813,34 @@ impl DesktopUiBridge for TauriUiCoordinator {
         let tray_icon = self.tray_icon.lock().unwrap().clone();
         #[cfg(target_os = "windows")]
         let taskbar_attention = self.taskbar_attention.clone();
+        #[cfg(target_os = "windows")]
+        let tray_dot_shown = self.tray_dot_shown.clone();
         let _ = app.run_on_main_thread(move || {
             #[cfg(not(target_os = "windows"))]
             if let Some(win) = app_clone.get_window(MAIN_WINDOW_LABEL) {
                 crate::taskbar_badge::apply_macos_dock_badge(&win, total_unread);
             }
             #[cfg(target_os = "windows")]
-            if let Some(win) = app_clone.get_window(MAIN_WINDOW_LABEL) {
-                let (has_taskbar_button, is_focused) = windows_taskbar_window_state(&win);
-                let action = taskbar_attention.lock().unwrap().on_unread_updated(
-                    total_unread,
-                    has_taskbar_button,
-                    is_focused,
-                );
-                crate::taskbar_badge::apply_windows_taskbar_attention(&win, action);
-            } else {
-                let _ = taskbar_attention
-                    .lock()
-                    .unwrap()
-                    .on_unread_updated(total_unread, false, false);
+            {
+                let show_dot = if let Some(win) = app_clone.get_window(MAIN_WINDOW_LABEL) {
+                    let (has_taskbar_button, is_focused) = windows_taskbar_window_state(&win);
+                    let (action, show_dot) = {
+                        let mut tracker = taskbar_attention.lock().unwrap();
+                        let action = tracker.on_unread_updated(
+                            total_unread,
+                            has_taskbar_button,
+                            is_focused,
+                        );
+                        (action, tracker.show_tray_unread_dot())
+                    };
+                    crate::taskbar_badge::apply_windows_taskbar_attention(&win, action);
+                    show_dot
+                } else {
+                    let mut tracker = taskbar_attention.lock().unwrap();
+                    let _ = tracker.on_unread_updated(total_unread, false, false);
+                    tracker.show_tray_unread_dot()
+                };
+                sync_windows_tray_icon_dot(tray_icon.as_ref(), &tray_dot_shown, show_dot);
             }
             if let Some(item) = status_item {
                 let _ = item.set_text(format_status_label(zh, total_unread));
@@ -758,6 +853,8 @@ impl DesktopUiBridge for TauriUiCoordinator {
 
     fn clear_unread_badge(&self) {
         *self.tray_unread.lock().unwrap() = 0;
+        *self.latest_unread_route.lock().unwrap() = None;
+        *self.pending_alert_route.lock().unwrap() = None;
         let zh = self.locale.lock().unwrap().starts_with("zh");
         let Some(app) = self.app_handle.lock().unwrap().clone() else {
             #[cfg(target_os = "windows")]
@@ -769,21 +866,30 @@ impl DesktopUiBridge for TauriUiCoordinator {
         let tray_icon = self.tray_icon.lock().unwrap().clone();
         #[cfg(target_os = "windows")]
         let taskbar_attention = self.taskbar_attention.clone();
+        #[cfg(target_os = "windows")]
+        let tray_dot_shown = self.tray_dot_shown.clone();
         let _ = app.run_on_main_thread(move || {
             #[cfg(not(target_os = "windows"))]
             if let Some(win) = app_clone.get_window(MAIN_WINDOW_LABEL) {
                 crate::taskbar_badge::apply_macos_dock_badge(&win, 0);
             }
             #[cfg(target_os = "windows")]
-            if let Some(win) = app_clone.get_window(MAIN_WINDOW_LABEL) {
-                let has_taskbar_button = win.is_visible().unwrap_or(false);
-                let action = taskbar_attention
-                    .lock()
-                    .unwrap()
-                    .on_session_cleared(has_taskbar_button);
-                crate::taskbar_badge::apply_windows_taskbar_attention(&win, action);
-            } else {
-                let _ = taskbar_attention.lock().unwrap().on_session_cleared(false);
+            {
+                let show_dot = if let Some(win) = app_clone.get_window(MAIN_WINDOW_LABEL) {
+                    let has_taskbar_button = win.is_visible().unwrap_or(false);
+                    let (action, show_dot) = {
+                        let mut tracker = taskbar_attention.lock().unwrap();
+                        let action = tracker.on_session_cleared(has_taskbar_button);
+                        (action, tracker.show_tray_unread_dot())
+                    };
+                    crate::taskbar_badge::apply_windows_taskbar_attention(&win, action);
+                    show_dot
+                } else {
+                    let mut tracker = taskbar_attention.lock().unwrap();
+                    let _ = tracker.on_session_cleared(false);
+                    tracker.show_tray_unread_dot()
+                };
+                sync_windows_tray_icon_dot(tray_icon.as_ref(), &tray_dot_shown, show_dot);
             }
             if let Some(item) = status_item {
                 let _ = item.set_text(format_status_label(zh, 0));
@@ -794,25 +900,62 @@ impl DesktopUiBridge for TauriUiCoordinator {
         });
     }
 
-    fn request_taskbar_attention(&self) {
-        #[cfg(target_os = "windows")]
-        {
-            let Some(app) = self.app_handle.lock().unwrap().clone() else {
-                return;
-            };
-            let app_clone = app.clone();
-            let taskbar_attention = self.taskbar_attention.clone();
-            let _ = app.run_on_main_thread(move || {
-                if let Some(win) = app_clone.get_window(MAIN_WINDOW_LABEL) {
-                    let (has_taskbar_button, is_focused) = windows_taskbar_window_state(&win);
-                    let action = taskbar_attention
-                        .lock()
-                        .unwrap()
-                        .on_eligible_notification(has_taskbar_button, is_focused);
-                    crate::taskbar_badge::apply_windows_taskbar_attention(&win, action);
+    fn request_taskbar_attention(&self, target_route: Option<&str>, is_zero_unread_alert: bool) {
+        let sanitized_route = target_route.and_then(sanitize_tray_target_route);
+        let Some(app) = self.app_handle.lock().unwrap().clone() else {
+            if is_zero_unread_alert {
+                if let Some(route) = sanitized_route {
+                    *self.pending_alert_route.lock().unwrap() = Some(route);
                 }
+            }
+            #[cfg(target_os = "windows")]
+            let _ = self
+                .taskbar_attention
+                .lock()
+                .unwrap()
+                .on_eligible_notification(false, false);
+            return;
+        };
+        let app_clone = app.clone();
+        let pending_alert_route = self.pending_alert_route.clone();
+        #[cfg(target_os = "windows")]
+        let taskbar_attention = self.taskbar_attention.clone();
+        #[cfg(target_os = "windows")]
+        let tray_icon = self.tray_icon.lock().unwrap().clone();
+        #[cfg(target_os = "windows")]
+        let tray_dot_shown = self.tray_dot_shown.clone();
+        let _ = app.run_on_main_thread(move || {
+            let win_opt = app_clone.get_window(MAIN_WINDOW_LABEL);
+            let is_focused = win_opt.as_ref().is_some_and(|win| {
+                win.is_visible().unwrap_or(false)
+                    && win.is_focused().unwrap_or(false)
+                    && !win.is_minimized().unwrap_or(false)
             });
-        }
+            if is_zero_unread_alert && !is_focused {
+                if let Some(route) = sanitized_route {
+                    *pending_alert_route.lock().unwrap() = Some(route);
+                }
+            }
+            #[cfg(target_os = "windows")]
+            {
+                let show_dot = if let Some(win) = win_opt {
+                    let (has_taskbar_button, win_focused) = windows_taskbar_window_state(&win);
+                    let (action, show_dot) = {
+                        let mut tracker = taskbar_attention.lock().unwrap();
+                        let action =
+                            tracker.on_eligible_notification(has_taskbar_button, win_focused);
+                        (action, tracker.show_tray_unread_dot())
+                    };
+                    crate::taskbar_badge::apply_windows_taskbar_attention(&win, action);
+                    show_dot
+                } else {
+                    let mut tracker = taskbar_attention.lock().unwrap();
+                    let _ = tracker.on_eligible_notification(false, false);
+                    tracker.show_tray_unread_dot()
+                };
+                sync_windows_tray_icon_dot(tray_icon.as_ref(), &tray_dot_shown, show_dot);
+            }
+        });
     }
 
     fn login_autostart_changed(&self, enabled: bool) {
@@ -900,6 +1043,8 @@ impl DesktopUiBridge for TauriUiCoordinator {
     fn clear_session_navigation(&self) {
         self.pending_route.lock().unwrap().take();
         self.attention.write().unwrap().current_route.clear();
+        *self.latest_unread_route.lock().unwrap() = None;
+        *self.pending_alert_route.lock().unwrap() = None;
         #[cfg(target_os = "windows")]
         {
             let Some(app) = self.app_handle.lock().unwrap().clone() else {
@@ -908,17 +1053,24 @@ impl DesktopUiBridge for TauriUiCoordinator {
             };
             let app_clone = app.clone();
             let taskbar_attention = self.taskbar_attention.clone();
+            let tray_icon = self.tray_icon.lock().unwrap().clone();
+            let tray_dot_shown = self.tray_dot_shown.clone();
             let _ = app.run_on_main_thread(move || {
-                if let Some(win) = app_clone.get_window(MAIN_WINDOW_LABEL) {
+                let show_dot = if let Some(win) = app_clone.get_window(MAIN_WINDOW_LABEL) {
                     let has_taskbar_button = win.is_visible().unwrap_or(false);
-                    let action = taskbar_attention
-                        .lock()
-                        .unwrap()
-                        .on_session_cleared(has_taskbar_button);
+                    let (action, show_dot) = {
+                        let mut tracker = taskbar_attention.lock().unwrap();
+                        let action = tracker.on_session_cleared(has_taskbar_button);
+                        (action, tracker.show_tray_unread_dot())
+                    };
                     crate::taskbar_badge::apply_windows_taskbar_attention(&win, action);
+                    show_dot
                 } else {
-                    let _ = taskbar_attention.lock().unwrap().on_session_cleared(false);
-                }
+                    let mut tracker = taskbar_attention.lock().unwrap();
+                    let _ = tracker.on_session_cleared(false);
+                    tracker.show_tray_unread_dot()
+                };
+                sync_windows_tray_icon_dot(tray_icon.as_ref(), &tray_dot_shown, show_dot);
             });
         }
     }
@@ -1150,6 +1302,15 @@ pub fn install_system_tray(
     .map_err(|e| e.to_string())?;
 
     let (icon_bytes, use_template) = tray_icon_bytes_and_template(std::env::consts::OS);
+    #[cfg(target_os = "windows")]
+    let icon = {
+        let initial_dot = coord.taskbar_attention.lock().unwrap().show_tray_unread_dot();
+        *coord.tray_dot_shown.lock().unwrap() = initial_dot;
+        let (rgba, width, height) =
+            crate::taskbar_badge::render_windows_tray_icon_rgba(icon_bytes, initial_dot)?;
+        Image::new_owned(rgba, width, height)
+    };
+    #[cfg(not(target_os = "windows"))]
     let icon = Image::from_bytes(icon_bytes).map_err(|e| e.to_string())?;
     let coord_for_menu = coord.clone();
     let coord_for_click = coord.clone();
@@ -1168,7 +1329,9 @@ pub fn install_system_tray(
                 ..
             } = event
             {
-                coord_for_click.ensure_main_window_or_report(tray.app_handle(), None);
+                let target_route = coord_for_click.take_tray_click_target_route();
+                coord_for_click
+                    .ensure_main_window_or_report(tray.app_handle(), target_route.as_deref());
             }
         })
         .on_menu_event(move |app_handle, event| {

@@ -18,12 +18,15 @@ pub trait DesktopUiBridge: Send + Sync {
     fn window_attention(&self) -> WindowAttentionState;
     fn update_current_route(&self, route: &str) -> Option<String>;
     fn update_unread_badge(&self, total_unread: u64);
+    /// Sync the most recently updated still-unread conversation route for tray left-click navigation.
+    fn update_unread_target(&self, _latest_route: Option<&str>) {}
     /// Reset unread badge/attention state during logout, account switch, or server switch.
     fn clear_unread_badge(&self) {
         self.update_unread_badge(0);
     }
-    /// Request platform taskbar attention (Windows taskbar highlight) for an eligible background alert.
-    fn request_taskbar_attention(&self) {}
+    /// Request platform taskbar attention (Windows taskbar highlight / tray dot) and record a
+    /// pending alert route when `is_zero_unread_alert` is true.
+    fn request_taskbar_attention(&self, _target_route: Option<&str>, _is_zero_unread_alert: bool) {}
     fn activate_route(&self, target_route: &str);
     fn clear_session_navigation(&self) {}
     fn focus_window(&self) {}
@@ -58,7 +61,9 @@ pub type DirectoryPickerHook = Box<
 #[derive(Default)]
 pub struct NoopUiBridge {
     pub badge_count: Mutex<u64>,
+    pub latest_unread_route: Mutex<Option<String>>,
     pub taskbar_attention_count: Mutex<u64>,
+    pub last_attention_route: Mutex<Option<String>>,
     pub activated_routes: Mutex<Vec<String>>,
     pub focus_count: Mutex<u64>,
     pub context_update_count: Mutex<u64>,
@@ -111,8 +116,13 @@ impl DesktopUiBridge for NoopUiBridge {
         *self.badge_count.lock().unwrap() = total_unread;
     }
 
-    fn request_taskbar_attention(&self) {
+    fn update_unread_target(&self, latest_route: Option<&str>) {
+        *self.latest_unread_route.lock().unwrap() = latest_route.map(str::to_string);
+    }
+
+    fn request_taskbar_attention(&self, target_route: Option<&str>, _is_zero_unread_alert: bool) {
         *self.taskbar_attention_count.lock().unwrap() += 1;
+        *self.last_attention_route.lock().unwrap() = target_route.map(str::to_string);
     }
 
     fn activate_route(&self, target_route: &str) {
