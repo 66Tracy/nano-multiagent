@@ -2570,8 +2570,9 @@ describe("MessagePane", () => {
       const fetch = vi.spyOn(globalThis, "fetch").mockResolvedValue(Response.json({status: "submitted", decision: "allow_once"}));
       try {
         const view = render(<MessagePane {...props} messages={[message]} />);
-        const region = within(screen.getByRole("region", {name: /command/i}));
-        expect(region.getByText(question)).toBeVisible();
+        const region = within(screen.getByRole("region", {name: /Request to run command/i}));
+        expect(region.getByTestId("permission-target")).toHaveTextContent("chmod +x /tmp/check");
+        await userEvent.click(region.getByTestId("permission-details-toggle"));
         expect(region.getByTestId("permission-tool-input")).toHaveTextContent("chmod +x /tmp/check");
         await userEvent.click(region.getByRole("button", {name: /allow once/i}));
         expect(fetch).toHaveBeenCalledWith(expect.stringContaining("/c1/permissions/worker-approval"), expect.objectContaining({
@@ -2580,15 +2581,15 @@ describe("MessagePane", () => {
         view.unmount();
         render(<MessagePane {...props} messages={[{...message, content: question + "\n\n已取消",
           permission_requests: [{...card, status: "resolved", decision: "cancelled"}]}]} />);
-        expect(screen.getByText(question)).toBeVisible();
-        expect(screen.getByText("已取消")).toBeVisible();
+        expect(screen.getByTestId("permission-status-badge")).toHaveTextContent(/Cancelled · Not run/i);
+        expect(screen.getByTestId("permission-target")).toHaveTextContent("chmod +x /tmp/check");
         expect(screen.queryByRole("button", {name: /allow once/i})).not.toBeInTheDocument();
       } finally { fetch.mockRestore(); }
     });
 
     it("renders the pending PermissionCard INSIDE the bubble (feat-434 合一气泡)", () => {
       const { container } = render(pane(DIRECT_CONV, { messages: [AGENT_MSG_WITH_PERM] }));
-      expect(screen.getByText(/Allow bash to run this command/i)).toBeInTheDocument();
+      expect(screen.getByTestId("permission-title")).toHaveTextContent("Request to run command");
       expect(screen.getByRole("button", { name: /allow once/i })).toBeInTheDocument();
       expect(screen.getByRole("button", { name: /deny/i })).toBeInTheDocument();
       // feat-434 决策 1/3: the card now lives inside the agent bubble card, not as a
@@ -3133,4 +3134,49 @@ it("keeps ordinary non-task links out of inline task tag styling and excludes ta
   expect(copied).toContain(`整理发布说明 (${window.location.origin}/tasks/tg_1?scope=n1&node=n1)`);
   expect(copied).not.toContain("任务 ·");
   expect(copied).not.toContain("Task ·");
+});
+
+it("suppresses duplicate fallback preview text above standalone permission card even when summary history returns an all-zero process_summary", () => {
+  const standaloneMsg: Message = {
+    ...SAMPLE_MESSAGES[1]!,
+    id: "m-standalone-perm-zero-summary",
+    content: "[权限审批 · 已超时] 申请写入文件：…/trial-event-extensions/brief.md（未执行）",
+    process_summary: {
+      tool_count: 0,
+      thinking_count: 0,
+      background_return_count: 0,
+      has_running_tool: false,
+      approval_allow_count: 0,
+      approval_deny_count: 0,
+      reply_process_counts: {},
+    },
+    permission_requests: [
+      {
+        request_id: "req-zero-summary-1",
+        tool_name: "write_file",
+        action_kind: "edit",
+        locations: ["/Users/czj/.nanoassistant/design-council/trial-event-extensions/brief.md"],
+        tool_input: { Path: "/Users/czj/.nanoassistant/design-council/trial-event-extensions/brief.md" },
+        question: "申请写入文件：/Users/czj/.nanoassistant/design-council/trial-event-extensions/brief.md",
+        options: [
+          { id: "allow_once", label: "Allow once", description: "" },
+          { id: "deny", label: "Deny", description: "" },
+        ],
+        status: "resolved",
+        decision: "timed_out",
+        worker: {
+          workerId: "sess-1",
+          label: "设计主席",
+          runtime: "antigravity",
+          runtime_display_name: "Antigravity CLI",
+          isMainAgent: true,
+        },
+      },
+    ],
+  };
+  render(pane(DIRECT_CONV, { messages: [standaloneMsg] }));
+  const bubble = screen.getByTestId("message-bubble-m-standalone-perm-zero-summary");
+  expect(bubble.querySelector(".chat-message-body")).toBeNull();
+  expect(within(bubble).getByTestId("permission-card")).toBeInTheDocument();
+  expect(within(bubble).queryByText(/\[权限审批 · 已超时\]/)).toBeNull();
 });

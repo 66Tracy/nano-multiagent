@@ -483,8 +483,10 @@ async function startAcpV1Attempt(params: AcpV1DriverParams, hosted: HostedMcpSer
           .filter(Boolean);
         const target = actionTarget(rawInput);
         const path = target.Path ?? target.path ?? target.file_path;
+        const cleanTitle = typeof title === 'string' && title.trim() ? title.trim() : undefined;
         const summary = {
           kind,
+          ...(cleanTitle ? { title: cleanTitle } : {}),
           input: target,
           ...(locations.length && !(locations.length === 1 && locations[0] === path) ? { locations } : {}),
         };

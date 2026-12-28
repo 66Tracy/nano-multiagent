@@ -5433,6 +5433,15 @@ a.im-md-link--in-app:hover {
   color: #b42318;
 }
 
+.chat-tool-call-gate--timed_out {
+  color: #b45309;
+}
+
+.chat-tool-call-gate--cancelled,
+.chat-tool-call-gate--unavailable {
+  color: #64748b;
+}
+
 /* feat-434-M1: 拒绝的工具没有执行结果，结果区标「未执行」（中性灰，非报错红）。 */
 .chat-tool-call-not-executed,
 .chat-tool-call-duration {
@@ -6713,64 +6722,172 @@ a.im-md-link--in-app:hover {
   font-weight: 800;
 }
 
-/* ============================================================ * Permission card (feat-333 auto_mode_gate ask flow)
- *
- * Visual scheme: 方案 B — 深色卡，对齐 chat-tool-calls-list 体系。
- * 权限请求与工具调用同属"agent 技术动作"，共用深色视觉基调。
- * Reference: docs/changes/archive/feat-333-auto-mode-classifier/permission-card-mockup.html .pcB* 系列
- *
- * Class prefix: chat-permission-* (follows chat-tool-calls-* / chat-bubble-* convention).
- * All styles live here; no inline Tailwind utilities in the component.
+/* ===================================================================
+ * Permission card (feat-1208: unified light Crewden card system)
+ * Aligns visually with CredentialRequestCard & EventSourceProposalCard,
+ * keeping pending high-clarity and terminal states compact & calm.
  * =================================================================== */
 
-/* Container — 与 chat-tool-calls-list 同色系深色面 */
 .chat-permission-card {
-  background: oklch(0.14 0.015 240);
-  border: 1px solid oklch(0.24 0.02 240);
-  border-radius: 0.6rem;
-  box-shadow: 0 4px 16px oklch(0.05 0.01 240 / 0.5);
-  padding: 11px 13px;
+  background: var(--im-surface, #ffffff);
+  border: 1px solid var(--im-border, #e2e8f0);
+  border-radius: 1rem;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+  padding: 14px 16px;
   margin-top: 0.5rem;
-  max-width: 470px;
+  max-width: 480px;
+  width: 100%;
+  box-sizing: border-box;
   display: flex;
   flex-direction: column;
-  gap: 9px;
+  gap: 10px;
 }
 
-/* Header row: tool name (mono, accent) + hint (warning uppercase + pulse).
-   feat-434 决策 Q3: 待决卡无锁图标，提示用脉冲圆点强调「需要确认」（对齐原型 .pend-hint）。 */
+@media (min-width: 640px) {
+  .chat-permission-card {
+    min-width: min(360px, 100%);
+  }
+}
+
+.chat-permission-card--pending {
+  border-color: rgba(217, 119, 6, 0.35);
+  box-shadow: 0 2px 10px rgba(15, 23, 42, 0.05);
+}
+
+.chat-permission-card--submitted {
+  border-color: rgba(37, 99, 235, 0.28);
+}
+
+.chat-permission-card--settled {
+  background: var(--im-surface-subtle, #f8fafc);
+  border-color: var(--im-border, #e2e8f0);
+  box-shadow: none;
+  padding: 12px 14px;
+  gap: 8px;
+}
+
+.chat-permission-card--invalidated {
+  border-style: dashed;
+}
+
 .chat-permission-header {
   display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.chat-permission-title-group {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  min-width: 0;
+  flex: 1 1 200px;
+}
+
+.chat-permission-lead-icon {
+  width: 26px;
+  height: 26px;
+  border-radius: 8px;
+  display: inline-flex;
   align-items: center;
-  gap: 7px;
+  justify-content: center;
+  flex-shrink: 0;
+  margin-top: 1px;
 }
 
-.chat-permission-tool-name {
-  font-family: var(--im-font-mono);
-  font-size: 0.78rem;
+.chat-permission-lead-icon--pending,
+.chat-permission-lead-icon--timed_out {
+  background: #fef3c7;
+  color: #b45309;
+}
+
+.chat-permission-lead-icon--submitted {
+  background: #dbeafe;
+  color: #1d4ed8;
+}
+
+.chat-permission-lead-icon--allowed {
+  background: #dcfce7;
+  color: #15803d;
+}
+
+.chat-permission-lead-icon--denied {
+  background: #ffe4e6;
+  color: #be123c;
+}
+
+.chat-permission-lead-icon--neutral {
+  background: #f1f5f9;
+  color: #475569;
+}
+
+.chat-permission-heading {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.chat-permission-title {
+  font-size: 0.875rem;
   font-weight: 600;
-  /* accent cyan — same as chat-tool-call-name */
-  color: oklch(0.85 0.09 180);
+  line-height: 1.35;
+  color: var(--im-text, #0f172a);
 }
 
-/* "需要确认" uppercase hint in warning color, with a pulsing dot (原型 .pend-hint) */
-.chat-permission-hint {
-  font-size: 0.66rem;
-  font-weight: 700;
-  letter-spacing: 0.05em;
-  text-transform: uppercase;
-  color: oklch(0.74 0.13 80);
-  margin-left: auto;
+.chat-permission-worker-badge {
+  font-size: 0.72rem;
+  line-height: 1.3;
+  color: var(--im-text-muted, #64748b);
+  word-break: break-word;
+}
+
+.chat-permission-badge {
   display: inline-flex;
   align-items: center;
   gap: 5px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 0.7rem;
+  font-weight: 600;
+  line-height: 1.4;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.chat-permission-badge--pending,
+.chat-permission-badge--timed_out {
+  background: #fef3c7;
+  color: #92400e;
+}
+
+.chat-permission-badge--submitted {
+  background: #dbeafe;
+  color: #1d4ed8;
+}
+
+.chat-permission-badge--allowed {
+  background: #dcfce7;
+  color: #166534;
+}
+
+.chat-permission-badge--denied {
+  background: #ffe4e6;
+  color: #be123c;
+}
+
+.chat-permission-badge--neutral {
+  background: #e2e8f0;
+  color: #475569;
 }
 
 .chat-permission-pulse {
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: oklch(0.74 0.16 80);
+  background: #d97706;
   flex-shrink: 0;
   animation: chat-permission-pulse 1.3s infinite;
 }
@@ -6785,165 +6902,263 @@ a.im-md-link--in-app:hover {
   }
 }
 
-/* Question text */
-.chat-permission-question {
-  font-size: 0.84rem;
-  line-height: 1.5;
-  margin: 0;
-  color: oklch(0.86 0.02 240);
+.chat-permission-target {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--im-border, #e2e8f0);
+  background: #f8fafc;
 }
 
-/* bugfix-367: human-readable description summary (bash/task/agent tool_input.description) */
+.chat-permission-card--settled .chat-permission-target {
+  background: #ffffff;
+}
+
+.chat-permission-target-label {
+  font-size: 0.68rem;
+  font-weight: 600;
+  color: var(--im-text-muted, #64748b);
+}
+
+.chat-permission-target-value {
+  font-family: var(--im-font-mono);
+  font-size: 0.76rem;
+  line-height: 1.45;
+  color: var(--im-text, #0f172a);
+  overflow-wrap: anywhere;
+  word-break: normal;
+}
+
 .chat-permission-desc {
-  font-size: 0.84rem;
+  font-size: 0.78rem;
+  line-height: 1.45;
+  margin: 0;
+  padding: 6px 10px;
+  background: #fffbeb;
+  border: 1px solid #fde68a;
+  border-radius: 8px;
+  color: #92400e;
+}
+
+.chat-permission-card--settled .chat-permission-desc {
+  background: transparent;
+  border: 0;
+  padding: 0;
+  color: var(--im-text-muted, #64748b);
+}
+
+.chat-permission-decision-note {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  font-size: 0.76rem;
+  line-height: 1.45;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: #fff1f2;
+  border: 1px solid #fecdd3;
+  color: #9f1239;
+}
+
+.chat-permission-decision-note-label {
+  font-weight: 600;
+}
+
+.chat-permission-expiry {
+  font-size: 0.72rem;
+  line-height: 1.35;
+  margin: 0;
+  color: var(--im-text-muted, #64748b);
+}
+
+.chat-permission-expiry--expired {
+  color: #b45309;
+  font-weight: 500;
+}
+
+.chat-permission-submitted-note {
+  font-size: 0.76rem;
   line-height: 1.4;
   margin: 0;
-  padding: 5px 8px;
-  background: oklch(0.18 0.02 240);
-  border-left: 2px solid oklch(0.7 0.13 80);
-  border-radius: 0.3rem;
-  color: oklch(0.86 0.02 240);
+  color: #1d4ed8;
 }
 
-/* Read-only invalidated permission card (bugfix-875): neutral light surface distinct from dark active pending cards */
-.chat-permission-card--invalidated {
-  background: var(--im-surface, #ffffff);
-  border: 1px dashed var(--im-border-strong, #dad6e0);
-  box-shadow: none;
-  padding: 9px 12px;
+.chat-permission-details {
+  display: flex;
+  flex-direction: column;
   gap: 6px;
 }
 
-.chat-permission-card--invalidated .chat-permission-header {
-  flex-wrap: wrap;
-  column-gap: 10px;
-  row-gap: 4px;
-}
-
-.chat-permission-card--invalidated .chat-permission-tool-name {
-  color: var(--im-text-muted, #6d6676);
-}
-
-.chat-permission-hint.chat-permission-hint--invalidated {
-  color: var(--im-text-muted, #6d6676);
-  font-size: 0.72rem;
-  font-weight: 500;
-  text-transform: none;
-  letter-spacing: 0;
-}
-
-.chat-permission-card--invalidated .chat-permission-desc {
+.chat-permission-details-toggle {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 0;
+  border: 0;
   background: transparent;
-  border-left: 0;
-  border-radius: 0;
-  padding: 0;
-  margin: 0;
-  color: var(--im-text-muted, #6d6676);
-  font-size: 0.8rem;
-  line-height: 1.45;
+  font: inherit;
+  font-size: 0.74rem;
+  font-weight: 500;
+  color: var(--im-text-muted, #64748b);
+  cursor: pointer;
 }
 
-/* Tool-input projection — dark mono block, mirrors chat-tool-call-pre */
+.chat-permission-details-toggle:hover {
+  color: var(--im-text, #0f172a);
+}
+
+.chat-permission-details-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--im-border, #e2e8f0);
+  background: #f8fafc;
+}
+
+.chat-permission-meta-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  font-family: var(--im-font-mono);
+  font-size: 0.7rem;
+  color: var(--im-text-muted, #64748b);
+}
+
+.chat-permission-tool-name {
+  font-weight: 600;
+  color: var(--im-text, #334155);
+}
+
 .chat-permission-cmd {
   font-family: var(--im-font-mono);
-  font-size: 0.76rem;
-  background: oklch(0.09 0.01 240);
-  border: 1px solid oklch(0.22 0.015 240);
-  border-radius: 0.4rem;
-  padding: 5px 8px;
+  font-size: 0.73rem;
+  background: #ffffff;
+  border: 1px solid var(--im-border, #e2e8f0);
+  border-radius: 6px;
+  padding: 7px 9px;
   margin: 0;
-  color: oklch(0.8 0.04 180);
+  color: #334155;
   word-break: break-all;
   white-space: pre-wrap;
-  /* bugfix-367: 长 content / 多参 JSON 需要可滚动 — 与 chat-tool-call-pre 对齐 */
-  max-height: 200px;
+  max-height: 180px;
   overflow: auto;
 }
 
-/* feat-440-M1: 常驻选填拒绝理由框 — 与 chat-permission-cmd 同一 dark mono 体系 */
 .chat-permission-reason {
   font: inherit;
   font-size: 0.78rem;
   width: 100%;
   box-sizing: border-box;
-  resize: vertical;
-  background: oklch(0.09 0.01 240);
-  border: 1px solid oklch(0.22 0.015 240);
-  border-radius: 0.4rem;
-  padding: 6px 8px;
-  margin: 6px 0 2px;
-  color: oklch(0.85 0.02 200);
+  background: #ffffff;
+  border: 1px solid var(--im-border-strong, #cbd5e1);
+  border-radius: 8px;
+  padding: 7px 10px;
+  color: var(--im-text, #0f172a);
 }
 
 .chat-permission-reason::placeholder {
-  color: oklch(0.5 0.02 240);
+  color: var(--im-text-muted, #94a3b8);
 }
 
 .chat-permission-reason:focus {
   outline: none;
-  border-color: oklch(0.45 0.05 200);
+  border-color: var(--im-accent, #2563eb);
+  box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.12);
 }
 
 .chat-permission-reason:disabled {
   opacity: 0.55;
 }
 
-/* Options button group */
+.chat-permission-actions-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
 .chat-permission-options {
   display: flex;
   flex-wrap: wrap;
-  gap: 7px;
-  margin-top: 1px;
+  gap: 8px;
 }
 
-/* Base button */
 .chat-permission-btn {
-  border: 1px solid oklch(0.3 0.02 240);
-  border-radius: 0.45rem;
-  padding: 5px 12px;
+  border: 1px solid var(--im-border-strong, #cbd5e1);
+  border-radius: 8px;
+  padding: 6px 14px;
   font: inherit;
   font-size: 0.78rem;
   font-weight: 600;
-  background: oklch(0.2 0.015 240);
-  color: oklch(0.82 0.01 240);
+  background: #ffffff;
+  color: var(--im-text, #334155);
   cursor: pointer;
-  transition: all 0.12s;
+  transition: background-color 0.12s, border-color 0.12s, opacity 0.12s;
 }
 
 .chat-permission-btn:hover:not(:disabled) {
-  background: oklch(0.25 0.018 240);
+  background: #f8fafc;
 }
 
 .chat-permission-btn:disabled {
-  opacity: 0.4;
+  opacity: 0.45;
   cursor: not-allowed;
 }
 
-/* Primary (allow_once) — accent solid fill */
 .chat-permission-btn--primary {
-  background: var(--im-accent);
-  color: var(--im-accent-fg);
-  border-color: var(--im-accent);
+  background: var(--im-accent, #2563eb);
+  color: var(--im-accent-fg, #ffffff);
+  border-color: var(--im-accent, #2563eb);
 }
 
-/* Danger (deny) — danger-tinted border + bg */
+.chat-permission-btn--primary:hover:not(:disabled) {
+  opacity: 0.94;
+  background: var(--im-accent, #2563eb);
+}
+
 .chat-permission-btn--danger {
-  color: oklch(0.72 0.14 25);
-  border-color: oklch(0.4 0.1 25);
-  background: oklch(0.18 0.02 25);
+  color: #be123c;
+  border-color: #fecdd3;
+  background: #fff1f2;
 }
 
-/* feat-434 决策 3: resolved 形态已取消（已决并入工具行闸门区），原
-   .chat-permission-resolved-label / .chat-permission-card--resolved 样式随之删除。 */
+.chat-permission-btn--danger:hover:not(:disabled) {
+  background: #ffe4e6;
+}
 
-/* Error strip */
-.chat-permission-error {
-  background: oklch(0.18 0.03 25);
-  border: 1px solid oklch(0.4 0.1 25);
-  color: oklch(0.78 0.13 25);
+.chat-permission-reason-toggle {
+  border: 0;
+  background: transparent;
+  padding: 4px 2px;
+  font: inherit;
   font-size: 0.74rem;
-  border-radius: 0.4rem;
-  padding: 5px 8px;
+  font-weight: 500;
+  color: var(--im-text-muted, #64748b);
+  cursor: pointer;
+}
+
+.chat-permission-reason-toggle:hover:not(:disabled) {
+  color: var(--im-text, #0f172a);
+}
+
+.chat-permission-reason-toggle:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.chat-permission-error {
+  font-size: 0.76rem;
+  padding: 7px 10px;
+  border-radius: 8px;
+  background: #fff1f2;
+  border: 1px solid #fecdd3;
+  color: #be123c;
 }
 
 /* Mobile sidebar full-width */
