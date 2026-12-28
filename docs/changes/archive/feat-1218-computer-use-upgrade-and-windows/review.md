@@ -7,11 +7,10 @@
   - 技术设计（Gate 2 Round 1 `Approved`）：[`design.md`](design.md) / [`design-review.md`](design-review.md)
   - 4 份增量规范：[`specs/gateway/agent-capabilities.md`](specs/gateway/agent-capabilities.md)、[`specs/gateway/tool-approval.md`](specs/gateway/tool-approval.md)、[`specs/im/desktop-client.md`](specs/im/desktop-client.md)、[`specs/im/agents-nodes.md`](specs/im/agents-nodes.md)
   - 实机验收证据：[`M1-core-upgrade-and-cross-platform/evidence/macos-real-e2e.md`](M1-core-upgrade-and-cross-platform/evidence/macos-real-e2e.md)、[`M2-windows-bundle-and-dual-device-acceptance/evidence/windows-real-e2e.md`](M2-windows-bundle-and-dual-device-acceptance/evidence/windows-real-e2e.md)
-- **实际 `executed_base` / `validated_at`**：
-  - Stage 4 Round 1：`executed_base = f99394e57`（`origin/develop` 当时基线），`validated_at = ba20b1a2d`
-  - Stage 4 Round 2 独立复审收口：`validated_at = d83c30d60`（`d83c30d602e45f0367ac640eb73a2719c80085ad`）
-- **最终 `effective_base` / `effective_through` 与保留依据**：
-  - 同步后 `effective_base = 11e49b4a0`（最新 `origin/develop`，合入提交 `e38533309`）
+- `executed_base`: `f99394e57`（`origin/develop` 初次执行基线）
+- `validated_at`: `d83c30d602e45f0367ac640eb73a2719c80085ad`（Stage 4 Round 2 独立复审收口 SHA；Round 1 为 `ba20b1a2d`）
+- `effective_base`: `11e49b4a0`（同步最新 `origin/develop`）
+- `effective_through`: `e38533309`（含 `origin/develop` 同步与 `feat-1208` `HostApprovalDecision` 语义对齐）
   - 合并审计结论（`change-merge`）：`f99394e57..11e49b4a0` 共推进 5 个 PR（`feat-1208`、`bugfix-1217`、`feat-1216`、`feat-1217`、`bugfix-1218`），自动合并无文本冲突；经逐文件业务语义核查，识别出 `feat-1208` 在 `packages/cli-runtime/src/computer/computer-gate-executor.ts` 将 `requestHumanApproval` 升级为 `normalizeHostApprovalDecision` + `timed-out` + `requestReason` 结构化返回。已在合入提交 `e38533309` 中将本单新增的 `prepared.access === 'foreground'` 两个人工确认分支同步对齐 `feat-1208` 契约并补充单测覆盖（`{ outcome: 'allowed-once' | 'timed-out' }`、`requestReason`、`input.surface`/`input.action`），`pnpm build`、后端 29/29、前端 8/8、Python 契约与打包 34/34 全部通过；其余 8 个重叠文件改动（`feat-1216` 删除 UX、`bugfix-1217`/`1218` 节点控制面稳定性）与本单桌面控制升级业务语义正交无冲突，Round 2 独立审查结论完整保留。
 - **整体结论**：**`Approved`**
 
@@ -29,9 +28,9 @@
 | 能力面 / 端 | 处置状态 | 依据 / 覆盖位置 | 说明 |
 |---|---|---|---|
 | creation/Web | retained | `src/IM/frontend/src/features/settings/agents/cli-main-runtime.test.tsx` | 本单仅变更已有 Agent 详情页 `Capabilities` 的桌面权限/恢复态文案与徽标拆分，未改变 Web 端新建 Agent 流程或表单契约，既有创建行为完整保留。 |
-| settings/Web & Desktop | updated | `src/IM/frontend/src/features/settings/agents/agent-desktop-permissions-card.tsx`、`agent-desktop-permissions-card.test.tsx` | 支持 `win32` 桌面控制状态、`needs_permissions` 与 `needs_recovery` 徽标拆分及平台中性就绪/准备文案。 |
-| settings/iOS | updated | `src/IM/ios/NanoIM/Features/Agents/AgentModels.swift`、`AgentConfigView.swift`、`AgentCapabilityQueueStoreTests.swift` | 同步支持 `win32` 平台判断、`needsPermissionBadge` vs `needsRecoveryBadge` 拆分及非 Mac 主机中性文案。 |
-| desktop-shell/macOS & Windows | updated | `apps/desktop/src/host_server.rs`、`apps/desktop/src/local_node/desktop_driver.rs`、`apps/desktop/src/local_node/archive.rs` | 双平台随包 `seed-archives/` 分发与非安装器上下文校验解压，macOS 保留 Gatekeeper 扩展属性，Windows 使用内置 `tar.exe -xf` 并校验双可执行文件。 |
+| settings/Web & Desktop | pass | `src/IM/frontend/src/features/settings/agents/agent-desktop-permissions-card.tsx`、`agent-desktop-permissions-card.test.tsx` | 支持 `win32` 桌面控制状态、`needs_permissions` 与 `needs_recovery` 徽标拆分及平台中性就绪/准备文案。 |
+| settings/iOS | pass | `src/IM/ios/NanoIM/Features/Agents/AgentModels.swift`、`AgentConfigView.swift`、`AgentCapabilityQueueStoreTests.swift` | 同步支持 `win32` 平台判断、`needsPermissionBadge` vs `needsRecoveryBadge` 拆分及非 Mac 主机中性文案。 |
+| desktop-shell/macOS & Windows | pass | `apps/desktop/src/host_server.rs`、`apps/desktop/src/local_node/desktop_driver.rs`、`apps/desktop/src/local_node/archive.rs` | 双平台随包 `seed-archives/` 分发与非安装器上下文校验解压，macOS 保留 Gatekeeper 扩展属性，Windows 使用内置 `tar.exe -xf` 并校验双可执行文件。 |
 
 ## Findings 与关闭
 
