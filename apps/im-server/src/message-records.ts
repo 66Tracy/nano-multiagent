@@ -450,7 +450,6 @@ export class MessageRecords {
           SELECT json_group_array(json(CASE
             WHEN permission.value->>'status'='resolved'
               AND permission.value->>'worker' IS NULL
-              AND coalesce(scoped.tool_calls_json,'[]')!='[]'
               AND NOT EXISTS(SELECT 1 FROM worker_permission_cards wpc WHERE wpc.message_id=scoped.id)
             THEN json_object('request_id',permission.value->>'request_id','call_id',permission.value->>'call_id',
               'status','resolved','decision',permission.value->>'decision','decided_by',permission.value->>'decided_by')

@@ -482,7 +482,7 @@ export function registerConversationActions(app: FastifyInstance, ctx: ImContext
       decided_by: user.id,
       request_reason: preservedRequestReason,
       decision_reason: decisionReason,
-      ...(decisionReason ? { reason: decisionReason } : {}),
+      reason: decisionReason ?? card.reason ?? null,
     });
     db.prepare("UPDATE messages SET permission_request_json=? WHERE id=?").run(
       JSON.stringify(m.permission_requests),

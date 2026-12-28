@@ -247,19 +247,25 @@ export function buildNotificationCandidate(event: UserStreamEvent): Notification
     const reqId = normalizeText(nested.request_id) ?? normalizeText(payload.request_id) ?? normalizeText(payload.message_id);
     if (!reqId) return null;
     const locale = i18n.language.startsWith("en") ? "en" : "zh";
-    const presentation = presentPermissionRequest(
-      {
-        ...(nested as unknown as ChatPermission),
-        tool_name: normalizeText(nested.tool_name) ?? normalizeText(payload.tool_name) ?? undefined,
-        question: normalizeText(nested.question) ?? normalizeText(payload.question) ?? undefined,
-        status,
-      },
-      locale,
-    );
+    const toolName = normalizeText(nested.tool_name) ?? normalizeText(payload.tool_name) ?? undefined;
+    const actionKind = normalizeText(nested.action_kind) ?? normalizeText(payload.action_kind) ?? undefined;
+    const question = normalizeText(nested.question) ?? normalizeText(payload.question) ?? undefined;
+    const preview =
+      !toolName && !actionKind && question && !question.includes('{"')
+        ? question
+        : presentPermissionRequest(
+            {
+              ...(nested as unknown as ChatPermission),
+              tool_name: toolName,
+              question,
+              status,
+            },
+            locale,
+          ).previewText;
     return {
       messageKey: `perm:${reqId}`,
       senderName: extractSenderName(payload),
-      preview: presentation.previewText,
+      preview,
       createdAt: normalizeText(payload.created_at) ?? undefined
     };
   }
