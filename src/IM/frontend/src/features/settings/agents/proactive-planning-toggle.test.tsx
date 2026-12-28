@@ -58,9 +58,12 @@ vi.mock("./agent-lifecycle", () => ({
 }));
 
 vi.mock("./agent-deletion", () => ({
-  useAgentDeletion: () => ({ query: { data: null } }),
+  useAgentDeletion: () => ({ query: { data: null, isError: false }, mutation: { isPending: false, isError: false, reset: () => {}, mutate: () => {} } }),
+  AgentDeletionCard: () => null,
+  AgentDeletionDialog: () => null,
   AgentDeletionControls: () => null,
   AgentDeletionStatus: () => null,
+  deletionUnavailableReason: () => null,
 }));
 
 function buildMockCapabilities() {

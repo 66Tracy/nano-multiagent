@@ -154,6 +154,26 @@ export class RuntimePartitions {
       this.sessions.delete(id);
     }
   }
+  /** Unregister a dedicated partition once its runtime has been shut down during deletion. */
+  removePartition(partitionKey: string): void {
+    const partition = this.partitions.get(partitionKey);
+    if (!partition) return;
+    this.awaitingModelSnapshot.delete(partition);
+    this.starting.delete(partitionKey);
+    this.partitions.delete(partitionKey);
+    for (const [id, current] of this.agents) {
+      if (current === partition) this.agents.delete(id);
+    }
+    for (const [id, current] of this.sessions) {
+      if (current === partition) this.sessions.delete(id);
+    }
+    for (const [id, observer] of this.observers) {
+      if (observer.partition === partition) this.observers.delete(id);
+    }
+    for (const [id, owner] of this.approvals) {
+      if (owner.partition === partition) this.approvals.delete(id);
+    }
+  }
   forAgent(agentId: string): RuntimePartition {
     const partition = this.agents.get(agentId);
     if (!partition) throw new Error(`Unknown runtime Agent: ${agentId}`);
@@ -278,7 +298,9 @@ export class RuntimePartitions {
       await main;
       await this.startPartition(cliMain);
     }
-    const personal = [...this.partitions.values()].filter(p => p.key.startsWith('personal:') && p.agents.length);
+    const personal = [...this.partitions.values()].filter(
+      p => p.key.startsWith('personal:') && p.agents.length && !p.agents.every(a => this.options.retired?.(a.agentId)),
+    );
     await this.startPersonal(main, personal);
   }
   /** Wake the ordinary host for scoped maintenance even when the current Agent runs on CLI. */

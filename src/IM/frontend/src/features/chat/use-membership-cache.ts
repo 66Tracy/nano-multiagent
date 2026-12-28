@@ -100,6 +100,10 @@ export function useMembershipCache() {
       }
       if (event.eventType === "contacts.changed" && event.contactDelta) {
         directory.apply(event.contactDelta);
+        if ((event.contactDelta.removed_user_ids?.length ?? 0) > 0) {
+          void client.invalidateQueries({ queryKey: ["personal-agent"] });
+          void client.invalidateQueries({ queryKey: ["chat", "conversations"] });
+        }
         return;
       }
       if (event.eventType === "contacts.changed") {
@@ -108,6 +112,8 @@ export function useMembershipCache() {
         // if fetching the viewer's new directory or conversation list fails.
         client.setQueryData<Conversation[]>(["chat", "conversations"], chats =>
           chats?.map(chat => chat.last_message_preview?.includes("@") ? {...chat, last_message_preview: null} : chat));
+        void client.invalidateQueries({queryKey:["personal-agent"]});
+        void client.invalidateQueries({queryKey:["chat", "conversations"]});
         void client.invalidateQueries({queryKey:["chat", "conversation-detail"]});
         void refresh(true).catch(() => {});
         return;
