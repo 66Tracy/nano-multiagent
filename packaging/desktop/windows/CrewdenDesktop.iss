@@ -13,7 +13,7 @@ DefaultDirName={localappdata}\CrewdenDesktop\bin
 PrivilegesRequired=lowest
 ArchitecturesAllowed=x64os
 ArchitecturesInstallIn64BitMode=x64os
-MinVersion=10.0
+MinVersion=10.0.17763
 DisableProgramGroupPage=yes
 DisableDirPage=auto
 UsePreviousAppDir=yes
@@ -125,15 +125,18 @@ end;
 procedure CurUninstallStepChanged(Step: TUninstallStep);
 var
   ExitCode: Integer;
-  RunKey, RunValue, AppExe: String;
+  RunKey, RunValue, AppExe, HostExe: String;
 begin
   if Step <> usUninstall then Exit;
   AppExe := ExpandConstant('{app}\CrewdenDesktop.exe');
-  if not Exec(ExpandConstant('{app}\DesktopGatewayHost.exe'),
-      UninstallHostArgs(AppExe, DesktopHome('')), '', SW_HIDE, ewWaitUntilTerminated, ExitCode)
-      or (ExitCode <> 0) then begin
-    SuppressibleMsgBox(CustomMessage('StopFailed'), mbError, MB_OK, IDOK);
-    Abort;
+  HostExe := ExpandConstant('{app}\DesktopGatewayHost.exe');
+  if FileExists(HostExe) then begin
+    if not Exec(ExpandConstant('{app}\DesktopGatewayHost.exe'),
+        UninstallHostArgs(AppExe, DesktopHome('')), '', SW_HIDE, ewWaitUntilTerminated, ExitCode)
+        or (ExitCode <> 0) then begin
+      SuppressibleMsgBox(CustomMessage('StopFailed'), mbError, MB_OK, IDOK);
+      Abort;
+    end;
   end;
   RunKey := 'Software\Microsoft\Windows\CurrentVersion\Run';
   if RegQueryStringValue(HKCU, RunKey, 'CrewdenDesktop', RunValue) and
@@ -147,9 +150,20 @@ begin
     RegDeleteValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run', 'CrewdenDesktop');
 end;
 
+function IsWebView2Installed(): Boolean;
+var
+  Version: String;
+begin
+  Result :=
+    (RegQueryStringValue(HKLM, 'SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}', 'pv', Version) and (Version <> '') and (Version <> '0.0.0.0')) or
+    (RegQueryStringValue(HKLM64, 'SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}', 'pv', Version) and (Version <> '') and (Version <> '0.0.0.0')) or
+    (RegQueryStringValue(HKCU, 'Software\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}', 'pv', Version) and (Version <> '') and (Version <> '0.0.0.0'));
+end;
+
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
-  InstalledExe: String;
+  InstalledExe, SavedPreparingCaption: String;
+  SavedPreparingVisible: Boolean;
   ExitCode: Integer;
 begin
   Result := '';
@@ -157,6 +171,25 @@ begin
   if (PreviousDir <> '') and (CompareText(PreviousDir, ExpandConstant('{app}')) <> 0) then begin
     Result := CustomMessage('KeepLocation');
     Exit;
+  end;
+  { Install WebView2 before creating directories, stopping services, or writing files/registry/shortcuts. }
+  if not IsWebView2Installed() then begin
+    SavedPreparingCaption := WizardForm.PreparingLabel.Caption;
+    SavedPreparingVisible := WizardForm.PreparingLabel.Visible;
+    try
+      WizardForm.PreparingLabel.Caption := CustomMessage('InstallingWebView2');
+      WizardForm.PreparingLabel.Visible := True;
+      WizardForm.Repaint();
+      ExtractTemporaryFile('MicrosoftEdgeWebView2Setup.exe');
+      ExitCode := -1;
+      if not Exec(ExpandConstant('{tmp}\MicrosoftEdgeWebView2Setup.exe'), '/silent /install', '', SW_HIDE, ewWaitUntilTerminated, ExitCode) or (ExitCode <> 0) then begin
+        Result := FmtMessage(CustomMessage('WebView2Failed'), [IntToStr(ExitCode)]);
+        Exit;
+      end;
+    finally
+      WizardForm.PreparingLabel.Caption := SavedPreparingCaption;
+      WizardForm.PreparingLabel.Visible := SavedPreparingVisible;
+    end;
   end;
   if (PreviousDir = '') and CustomLayout then begin
     ExtractTemporaryFile('DesktopGatewayHost.exe');
@@ -199,31 +232,6 @@ begin
   end;
 end;
 
-function IsWebView2Installed(): Boolean;
-var
-  Version: String;
-begin
-  Result :=
-    (RegQueryStringValue(HKLM, 'SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}', 'pv', Version) and (Version <> '') and (Version <> '0.0.0.0')) or
-    (RegQueryStringValue(HKLM64, 'SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}', 'pv', Version) and (Version <> '') and (Version <> '0.0.0.0')) or
-    (RegQueryStringValue(HKCU, 'Software\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}', 'pv', Version) and (Version <> '') and (Version <> '0.0.0.0'));
-end;
-
-procedure CurStepChanged(CurStep: TSetupStep);
-var
-  ExitCode: Integer;
-begin
-  if (CurStep = ssPostInstall) and (not IsWebView2Installed()) then begin
-    WizardForm.StatusLabel.Caption := CustomMessage('InstallingWebView2');
-    WizardForm.FilenameLabel.Caption := '';
-    WizardForm.ProgressGauge.Style := npbstMarquee;
-    ExtractTemporaryFile('MicrosoftEdgeWebView2Setup.exe');
-    if not Exec(ExpandConstant('{tmp}\MicrosoftEdgeWebView2Setup.exe'), '/silent /install', '', SW_HIDE, ewWaitUntilTerminated, ExitCode) or (ExitCode <> 0) then
-      RaiseException(FmtMessage(CustomMessage('WebView2Failed'), [IntToStr(ExitCode)]));
-    WizardForm.ProgressGauge.Style := npbstNormal;
-  end;
-end;
-
 [Messages]
 en.CannotContinue=Follow the instructions above or click Cancel to exit.
 zh.CannotContinue=请按上方提示操作，或点击“取消”退出。
@@ -237,8 +245,8 @@ en.DesktopDescription=Crewden Desktop workspace and local assistants
 zh.DesktopDescription=Crewden Desktop 工作台与本机助手管理
 en.InstallingWebView2=Downloading and installing the Microsoft Edge WebView2 Runtime…
 zh.InstallingWebView2=正在下载并安装 Microsoft Edge WebView2 运行环境…
-en.WebView2Failed=Microsoft Edge WebView2 installation failed (error %1). Check your Internet connection and try again.
-zh.WebView2Failed=Microsoft Edge WebView2 运行环境安装失败（错误码 %1）。请检查网络连接后重试。
+en.WebView2Failed=Microsoft Edge WebView2 Runtime installation failed (error %1). Check your Internet connection, or install the Microsoft Edge WebView2 Evergreen Standalone Installer and run Setup again.
+zh.WebView2Failed=Microsoft Edge WebView2 运行环境安装失败（错误码 %1）。请检查网络连接，或先手动下载安装 Microsoft Edge WebView2 独立安装包后重试。
 en.StopFailed=Could not stop the desktop service. Wait for any update to finish and try again.
 zh.StopFailed=未能停止桌面后台服务。请等待电脑端更新结束后重试。
 en.RemoveAutostartFailed=Could not remove Crewden Desktop from startup apps.

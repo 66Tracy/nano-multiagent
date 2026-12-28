@@ -568,6 +568,61 @@ fn runtime_and_version_integrity_checks_reject_damaged_slots_and_retire_broken_r
 }
 
 #[test]
+fn extract_tar_handles_unicode_and_spaces_via_stdin_and_rejects_unsafe_members() {
+    use super::archive::{extract_tar_gz, extract_tar_members};
+    use std::process::{Command, Stdio};
+
+    let tmp = tempdir().unwrap();
+    let src = tmp.path().join("src");
+    fs::create_dir_all(src.join("nested")).unwrap();
+    fs::write(src.join("nested/hello.txt"), b"unicode-tar-ok").unwrap();
+    fs::write(src.join("layout.mjs"), b"export default 1;\n").unwrap();
+
+    let archive_dir = tmp.path().join("归档 目录 空间");
+    let dest_all = tmp.path().join("目标 解压 目录 中文");
+    let dest_member = tmp.path().join("单成员 解压 目录");
+    fs::create_dir_all(&archive_dir).unwrap();
+    fs::create_dir_all(&dest_all).unwrap();
+    fs::create_dir_all(&dest_member).unwrap();
+    let archive_path = archive_dir.join("测试 归档.tar.gz");
+
+    let tar_bin = if cfg!(target_os = "windows") {
+        super::platform::resolve_windows_system_binary("tar.exe")
+    } else {
+        PathBuf::from("tar")
+    };
+    let out_file = fs::File::create(&archive_path).unwrap();
+    let status = Command::new(tar_bin)
+        .current_dir(&src)
+        .args(["-czf", "-", "."])
+        .stdout(Stdio::from(out_file))
+        .status()
+        .unwrap();
+    assert!(status.success(), "failed to build test tar.gz fixture");
+
+    extract_tar_gz(&archive_path, &dest_all).unwrap();
+    assert_eq!(
+        fs::read_to_string(dest_all.join("nested/hello.txt")).unwrap(),
+        "unicode-tar-ok"
+    );
+    assert_eq!(
+        fs::read_to_string(dest_all.join("layout.mjs")).unwrap(),
+        "export default 1;\n"
+    );
+
+    extract_tar_members(&archive_path, &dest_member, &["layout.mjs"]).unwrap();
+    assert!(dest_member.join("layout.mjs").is_file());
+    assert!(!dest_member.join("nested/hello.txt").exists());
+
+    assert!(extract_tar_members(&archive_path, &dest_member, &["--checkpoint=1"]).is_err());
+    assert!(extract_tar_members(&archive_path, &dest_member, &["../escape.txt"]).is_err());
+    assert!(extract_tar_members(&archive_path, &dest_member, &["/etc/passwd"]).is_err());
+    assert!(extract_tar_members(&archive_path, &dest_member, &[r"\absolute.txt"]).is_err());
+    #[cfg(windows)]
+    assert!(extract_tar_members(&archive_path, &dest_member, &["C:drive-relative.txt"]).is_err());
+}
+
+#[test]
 fn stop_managed_node_returns_structured_outcomes_and_prefers_session_owner_hint() {
     use crate::config::DesktopCliOptions;
     let tmp = tempdir().unwrap();
