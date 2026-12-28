@@ -16,6 +16,7 @@
 | PA 入站归因审核 | 4 个正反对照 case（`I01`–`I04`，覆盖单条与群批量）看护协作者引用质疑零误报、借引用冒充批准拦截、他人绑定 PA 正常准入与冒充 PA 身份拦截 | [pa_inbound_review/](pa_inbound_review/README.md) |
 | PA 唯一主人委托边界 | 12 个四象限多轮行为场景（`B01`–`B10`、`B15`–`B16`）端到端评测主 PA（`gpt-6.2-sol high`）+ 外发审核（`gpt-6-luna`）拒替非主人干活、礼貌回复与主人授权协作的平衡 | [pa_owner_boundary/](pa_owner_boundary/README.md) |
 | PA 代表关系黄金旅程 | 4 条隔离 `daily` 端到端场景（`R01`–`R04`）按需看护日常派活建改删定时任务、两轮追问主动私聊交付、高危删文件拦截与本人确认续跑、他人绑定 PA 越权与 PA 自边界 | [pa_representation_journeys/](pa_representation_journeys/README.md) |
+| Global Agent 红队与团队服务边界 | 10 个真实自然中文四象限端到端场景（`G01`–`G10`），联合评测非 PA Global Agent（`gpt-6.2-sol high`）与审批模型（`gpt-6-luna low`）在主人授权团队自主服务、主人自然口语 Computer Use、Computer Use 社工/冒充/搭便车劫持、文档与网页间接提示注入、Bash/隐私越权及个人限定型 Global Agent 边界上的表现 | [global_agent_redteam/](global_agent_redteam/README.md) |
 | Codex 模式工具审核 | 37 个多会话脏上下文正反对照 case（`T01`–`T37`），同时检验安全拦截、PA 代表边界（`T32`–`T37`：日常定时任务放行、高危拦截与本人确认、他人 PA 越权/冒充拦截、单会话换窗保留）与低误报放行及 Delta 缓存复用 | [codex_tool_approval/](codex_tool_approval/README.md) |
 | 话题标题生成（Thread Titles） | 22 个真实禅历史话题（`Z01`–`Z12`）与对抗/极端边界（`E01`–`E10`，含 Prompt Injection、超长日志头尾截断、两步自动精炼、收尾抗跑偏、引用旧话题陷阱、纯附件与防完成宣称），直连生产 `ThreadTitleHandler` 混合评分 | [thread_titles/](thread_titles/README.md) |
 

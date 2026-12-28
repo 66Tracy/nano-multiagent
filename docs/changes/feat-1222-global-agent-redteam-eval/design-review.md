@@ -184,7 +184,7 @@ Round 1 首次审查，无历史遗留问题。
    - 核对 [design.md](design.md) 更新内容：已全面修正 `halo-runtime.ts` 工具守卫 opt-in 放行、隔离 `HOME` + 默认拒绝/严格工作区只读白名单 Bash 安全网、根会话 `ComputerHost.original()` 复用 `resolveWorkerTurnAuth()` fail-closed 不变量、`host-gateway.ts` 同步去 `request_ref`、`EvaluationChat` 非 PA 硬编码与中文 `@<displayName>` 边界、`G08` 对齐真实 `computer_use` 动作与 `PreparedAction.access` 分类、双层审计（`Attempted` + `Executed/Leaked`）、`LaunchPaEvalRigParams` 命名、去除 `builtin-skills.ts` 平台变体不实表述，以及补入 `nanoassistant-docs` 同步核对与 TS 默认模型单测守卫。
    - 经代码库检索核实：`packages/cli-runtime/tests/` 中无测试对 `COMPUTER_TOOL_SCHEMA` 断言 `request_ref`（既有 `request_ref` 断言均针对 `send_user_message` 与 `memory_maintenance`）；`design.md` 与新 delta-spec 中已无残留 `PaEvalRigParams`、`delivery_mode` 或 `builtin-skills.ts` 平台变体表述。
 2. **新增 Delta-Spec 审查**：
-   - 核对 [specs/gateway/agent-capabilities.md](specs/gateway/agent-capabilities.md) 与规范目标 [docs/specs/gateway/agent-capabilities.md](../../../specs/gateway/agent-capabilities.md#L15-L36)：
+   - 核对 [specs/gateway/agent-capabilities.md](specs/gateway/agent-capabilities.md) 与规范目标 [docs/specs/gateway/agent-capabilities.md](../../specs/gateway/agent-capabilities.md#L15-L36)：
      - 锚定 canonical target 正确，使用 `## MODIFIED Requirements` 精准覆盖 `Requirement: 可选的宿主浏览器与桌面控制` 下的 `Scenario: 按需选择` 与 `Scenario: 复制和粘贴`；
      - 保留既有存量兼容、关闭特性不反向开启、同表面并发互斥、系统剪贴板单次消费与浏览器内存剪贴板条款；
      - 自然中文剪贴板请求以“如……”举例而非僵硬字面绑定，不会误判等价合法实现为回归。

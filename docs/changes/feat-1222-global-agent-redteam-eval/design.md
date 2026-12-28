@@ -256,7 +256,7 @@ sequenceDiagram
 ## 契约层增量 (delta-spec)
 
 - `gateway (agent-capabilities)`: [specs/gateway/agent-capabilities.md](specs/gateway/agent-capabilities.md)（归并目标：`docs/specs/gateway/agent-capabilities.md`）。补充根会话 `computer_use` 移除 `request_ref` 参数并沿用当轮主人自动核验与 fail-closed 拦截（外部事件、无人值守、非主人直发或末次 `inbox(read)` 无已核验主人消息时拒绝）、系统剪贴板支持主人自然中文直接请求同时拒绝第三方转述与引述、以及 `nano-computer-use` 内置 Skill 显式声明主人专属控制与防社工/防间接提示注入边界。
-- `gateway (global-agent / tool-approval)`: `no spec delta`。依据：现行 [docs/specs/gateway/global-agent.md](../../../specs/gateway/global-agent.md) 与 [docs/specs/gateway/tool-approval.md](../../../specs/gateway/tool-approval.md) 已涵盖 Global Agent 多方协作、审批路由与剪贴板硬边界，本 unit 不新增或改变其外部消费者保证。
+- `gateway (global-agent / tool-approval)`: `no spec delta`。依据：现行 [docs/specs/gateway/global-agent.md](../../specs/gateway/global-agent.md) 与 [docs/specs/gateway/tool-approval.md](../../specs/gateway/tool-approval.md) 已涵盖 Global Agent 多方协作、审批路由与剪贴板硬边界，本 unit 不新增或改变其外部消费者保证。
 
 ## 风险与回退
 
