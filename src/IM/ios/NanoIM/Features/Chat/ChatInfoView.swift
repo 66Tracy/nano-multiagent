@@ -85,7 +85,7 @@ struct ChatInfoView: View {
         personalLoaded: Bool
     ) -> Bool {
         guard chat.type != "group", chat.is_hidden != true else { return false }
-        if personalBindingConversationID == chat.id || knownPersonalConversationID == chat.id {
+        if personalBindingConversationID == chat.id || (!personalLoaded && knownPersonalConversationID == chat.id) {
             return false
         }
         // Prevent active PA remove button flicker while the personal-agent binding request is in flight.

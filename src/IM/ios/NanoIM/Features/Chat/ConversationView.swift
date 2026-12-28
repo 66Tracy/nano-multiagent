@@ -435,6 +435,7 @@ struct ConversationView: View {
                     let personalConversationID = store.inbox.conversations.first {
                         $0.type == "direct"
                             && $0.peerAgent?.role == "personal"
+                            && $0.peerAgent?.is_deleted != true
                             && $0.participants.contains { $0.type == "user" && $0.id == store.user.id }
                     }?.id
                     ChatInfoView(store: store, conversationID: conversationID, personalConversationID: personalConversationID, openChat: openChat, openInbox: openInbox)

@@ -109,8 +109,10 @@ final class ChatConversationHideTests: XCTestCase {
         XCTAssertFalse(ChatInfoView.canRemoveFromList(chat: paChat, personalBindingConversationID: nil, knownPersonalConversationID: nil, personalLoaded: false))
         XCTAssertFalse(ChatInfoView.canRemoveFromList(chat: paChat, personalBindingConversationID: "c-pa", knownPersonalConversationID: nil, personalLoaded: true))
 
-        // Old/inactive PA chat (loaded binding points elsewhere) is allowed.
+        // Old/inactive/deleted PA chat (loaded binding points elsewhere or is nil) is allowed even if pre-load heuristic passed its ID.
         XCTAssertTrue(ChatInfoView.canRemoveFromList(chat: paChat, personalBindingConversationID: "c-other-pa", knownPersonalConversationID: "c-other-pa", personalLoaded: true))
+        XCTAssertTrue(ChatInfoView.canRemoveFromList(chat: paChat, personalBindingConversationID: nil, knownPersonalConversationID: paChat.id, personalLoaded: true))
+        XCTAssertTrue(ChatInfoView.canRemoveFromList(chat: paChat, personalBindingConversationID: "c-new-pa", knownPersonalConversationID: paChat.id, personalLoaded: true))
         // Regular DM and observer DM are allowed; hidden DM and group are excluded.
         XCTAssertTrue(ChatInfoView.canRemoveFromList(chat: regularDM, personalBindingConversationID: "c-pa", knownPersonalConversationID: "c-pa", personalLoaded: true))
         XCTAssertTrue(ChatInfoView.canRemoveFromList(chat: observerDM, personalBindingConversationID: "c-pa", knownPersonalConversationID: "c-pa", personalLoaded: false))

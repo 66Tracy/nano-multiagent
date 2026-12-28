@@ -12,7 +12,10 @@ struct ChatListView: View {
     private var personalID: String? {
         if let personal { return personal.creation == nil ? personal.binding?.conversation_id : nil }
         return store.inbox.conversations.first {
-            $0.type == "direct" && $0.peerAgent?.role == "personal" && $0.participants.contains { $0.type == "user" && $0.id == store.user.id }
+            $0.type == "direct"
+                && $0.peerAgent?.role == "personal"
+                && $0.peerAgent?.is_deleted != true
+                && $0.participants.contains { $0.type == "user" && $0.id == store.user.id }
         }?.id
     }
     @State private var category = "all"
