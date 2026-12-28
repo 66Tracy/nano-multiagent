@@ -165,4 +165,4 @@ Inside `change_local_node` (holding `node_lifecycle_lock` on a `spawn_blocking` 
 |---|---|---|
 | 设计审查 | Independent Design Reviewer | 核查单点真相源边界、macOS/Windows 共享传输、锁安全（禁止跨 `.await` 持 `std::sync::Mutex`）、旧版守护进程回退、ACP/Config 504/503 契约与 `contract-inventory` 兼容性 |
 | 实现审查 | Independent Code Reviewer | 核查 Rust 跨平台编译与 `cargo test`、Node Vitest、`pnpm inventory:contracts`、源码体量门禁与 Windows 真机端到端耗时实测 |
-| 专项审查 | 不适用（无需 `frontend-experience-review` / `product-journey-review` / `agent-context-review`） | 无前端页面、交互流程、产品旅程或随包 Skill/Prompt 改动 |
+| 专项审查 | 无需 `frontend-experience-review`、无需 `product-journey-review`、无需 `agent-context-review` | 无前端页面、交互流程、产品旅程或随包 Skill/Prompt 改动 |
