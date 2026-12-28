@@ -204,7 +204,7 @@ export class PersonalAgents {
     const agentUser = this.ctx.messaging.agentUser(b.agent_id);
     const policy = this.policy(b.binding_id);
     const ids = new Set<string>([...all(this.db,'SELECT conversation_id FROM conversation_participation_history WHERE user_id=?',b.owner_user_id).map(row=>row.conversation_id),
-      ...this.ctx.messaging.conversations(agentUser.id,scope).map(row=>row.id),...policy.excluded_conversation_ids]);
+      ...this.ctx.messaging.conversations(agentUser.id,scope,{includeHidden:true}).map(row=>row.id),...policy.excluded_conversation_ids]);
     return [...ids].filter(id => this.sourceAccess(b,id)).map(id => {
       const agentIsMember = readerId === agentUser.id && !!conversationAccess(this.db,id,agentUser.id)?.is_member;
       const viewer = agentIsMember

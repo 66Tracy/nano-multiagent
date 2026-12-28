@@ -447,6 +447,7 @@ def execute(job):
         path = TOOLS / "out/second.log" if SECOND else OUT / "last.log"
         path.unlink(missing_ok=True)
         with path.open("xb") as log:
+            publish("log-owner", job["nonce"])
             subprocess.run(
                 ["chmod", "-h", "+a", "czj allow read,readattr", str(path)], check=True
             )

@@ -39,7 +39,7 @@ it.each([false, true])('delivers an idle Global root Worker request to IM and bi
   const create = relay.mock.calls[0]![1];
   expect(create).toMatchObject({kind: 'worker_permission_request', worker: request.worker, agent_id: 'agent',
     run_id: 'root', session_id: 'root', expires_at: request.expiresAt,
-    permission_request: {request_id: 'request', call_id: 'call', question: request.reason, tool_input: request.toolInput.arguments}});
+    permission_request: {request_id: 'request', call_id: 'call', question: '申请执行命令：chmod +x /tmp/check', tool_input: request.toolInput.arguments}});
   for (const field of ['conversation_id', 'to_user_id', 'message_id']) expect(create).not.toHaveProperty(field);
   const wrongClick = product.answer({...click, message_id: 'shadow-output'});
   const answer = product.answer(click);

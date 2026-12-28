@@ -17,11 +17,11 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 if __package__:
-    from . import admission, release, release_worker, source_cache
+    from . import admission, failure_logs, release, release_worker, source_cache
 else:
     # launchd uses python -I, so only add the trusted install directory.
     sys.path.insert(0, str(ROOT))
-    import admission, release, release_worker, source_cache
+    import admission, failure_logs, release, release_worker, source_cache
 
 TASKS = ("ios", "desktop", "archive")
 PROTECTED = (".github/", "scripts/ci_", "scripts/mini_ios/", "src/IM/ios/scripts/")
@@ -330,6 +330,15 @@ def execute(run, job, nonce, window, guard, lane=None):
         while time.monotonic() < deadline:
             time.sleep(10)
             result = read_signal(nonce, root)
+            if result == "fail":
+                try:
+                    failure_logs.save(
+                        ROOT, lane, run, job, read_signal("log-owner", root) == nonce
+                    )
+                except OSError as exc:
+                    print(
+                        "failure log", ticket(run, job), type(exc).__name__, flush=True
+                    )
             try:
                 if result or time.monotonic() >= recheck:
                     if not current(run, job, sha):

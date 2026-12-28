@@ -1497,11 +1497,17 @@ export async function prepareSoloAgentClone(
     const bridged = await requestBridgeUpdateRuntimeSettings(teamConfig.path, opts.ownerId!, {
       worker_runtimes: unionRuntimes,
     });
-    if (bridged) {
-      if (!bridged.ok) {
-        throw new LocalAdminHttpError(bridged.status, bridged.code, bridged.message);
-      }
-    } else {
+    if (bridged.kind === 'error') {
+      throw new LocalAdminHttpError(bridged.status, bridged.code, bridged.message);
+    }
+    if (bridged.kind === 'timeout') {
+      throw new LocalAdminHttpError(
+        504,
+        'runtime_settings_bridge_timeout',
+        '本机节点热更新设置超时，未覆盖磁盘配置，请稍后重试',
+      );
+    }
+    if (bridged.kind === 'unreachable') {
       await teamConfig.persistNodeSettings({
         ...teamConfig.value,
         gateway: {

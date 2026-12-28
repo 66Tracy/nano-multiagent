@@ -37,7 +37,7 @@ import { scheduleEvidence } from './schedule-evidence.js';
 import { nodeShutdown } from './input-evidence.js';
 import { isHumanSource, isIdleRestartNotice, isPrincipalSource } from './input-source.js';
 import { CapabilityState, capabilityDraft, needsSchedules, configurationBlocks, requiresCapabilityPreparation } from './capability-state.js';
-import {workObject, type ProactiveSyncObservationsResult, type RuntimeEvent} from '@nano/product-contracts';
+import {isMachinePlaceholderReason, presentPermissionRequest, workObject, type ProactiveSyncObservationsResult, type RuntimeEvent} from '@nano/product-contracts';
 import { shouldDeferProactiveNightly, type DreamingHandoffSnapshot } from '@nano/cli-runtime';
 import type {
   AgentConfiguration as ProductAgentConfiguration, PersonalAgentIdentity,
@@ -239,10 +239,38 @@ export default class NanoRuntime {
           runtime: row.runtime,
           ...(row.runtimeDisplayName ? { runtimeDisplayName: row.runtimeDisplayName } : {}),
         };
-        const runtimeTag = worker.runtimeDisplayName ? `${worker.runtimeDisplayName} (${worker.runtime})` : worker.runtime;
-        const reason = `${JSON.stringify(worker.label)} (${runtimeTag}, ${worker.workerId}) · ${toolName}\n${JSON.stringify(safeSummary)}\n${safeEscalation}`;
-        const result = await this.waitForApproval({sessionId:root.id, callId, toolName, worker, reason,
-          toolInput:{arguments:safeSummary}}, signal, timeout);
+        const actionKind = typeof safeSummary.kind === 'string' && safeSummary.kind.trim() ? safeSummary.kind.trim() : undefined;
+        const actionTitle = typeof safeSummary.title === 'string' && safeSummary.title.trim() ? safeSummary.title.trim() : undefined;
+        const locations = Array.isArray(safeSummary.locations)
+          ? safeSummary.locations.filter((loc): loc is string => typeof loc === 'string' && loc.trim().length > 0)
+          : undefined;
+        const requestReason = safeEscalation && !isMachinePlaceholderReason(safeEscalation, toolName)
+          ? safeEscalation
+          : undefined;
+        const presentation = presentPermissionRequest(
+          {
+            tool_name: toolName,
+            tool_input: safeSummary,
+            action_kind: actionKind,
+            action_title: actionTitle,
+            locations,
+            request_reason: requestReason,
+          },
+          'zh',
+        );
+        const reason = presentation.target ? `${presentation.title}：${presentation.target}` : presentation.title;
+        const result = await this.waitForApproval({
+          sessionId: root.id,
+          callId,
+          toolName,
+          worker,
+          reason,
+          ...(actionKind ? { actionKind } : {}),
+          ...(actionTitle ? { actionTitle } : {}),
+          ...(locations?.length ? { locations } : {}),
+          ...(requestReason ? { requestReason } : {}),
+          toolInput: { arguments: safeSummary },
+        }, signal, timeout);
         return {allow:result.outcome === 'allowed-once', reason:result.reason || result.outcome};
       };
     workers=new LocalWorkers(ctx,async(root,worker,event,text)=>{
@@ -2320,25 +2348,27 @@ export default class NanoRuntime {
   }
 
   private waitForApproval(request: {sessionId:string; toolName:string; callId?:string; reason?:string; toolInput?:unknown;
-    worker?:{workerId:string; label:string; runtime:string}}, signal: AbortSignal | undefined, timeoutSec: number) {
+    actionKind?:string; actionTitle?:string; locations?:string[]; reasonCode?:string; requestReason?:string;
+    worker?:{workerId:string; label:string; runtime:string; runtimeDisplayName?:string}}, signal: AbortSignal | undefined, timeoutSec: number) {
     const requestId = randomUUID();
     const expiresAt = Date.now() + Math.max(0, timeoutSec * 1000);
     return new Promise<{outcome:ApprovalOutcome; reason?:string; requestId:string}>(resolve => {
-      const finish = (answer: ApprovalOutcome, reason?: string) => {
+      const finish = (answer: ApprovalOutcome, reason?: string, timedOut = false) => {
         if (!this.approvals.delete(requestId)) return;
         clearTimeout(timer);
         signal?.removeEventListener('abort', cancel);
-        const expired = !!request.worker && Date.now() >= expiresAt;
-        const outcome = expired ? 'unavailable' : answer;
-        resolve({outcome, requestId, reason:expired ? 'Worker approval timed out.' : reason});
-        this.peer.notify('approval.resolved', {requestId, sessionId:request.sessionId, outcome:expired ? 'timed_out' : outcome});
+        const expired = timedOut || (!!request.worker && Date.now() >= expiresAt);
+        const outcome: ApprovalOutcome = expired ? 'unavailable' : answer;
+        resolve({outcome, requestId, reason: expired ? 'Owner approval timed out; the action was not executed.' : reason});
+        this.peer.notify('approval.resolved', {requestId, sessionId:request.sessionId, outcome: expired ? 'timed_out' : outcome});
       };
       const cancel = () => finish('cancelled');
-      const timer = setTimeout(() => finish('unavailable'), Math.max(0, expiresAt - Date.now()));
-      this.approvals.set(requestId, finish);
+      const timer = setTimeout(() => finish('unavailable', undefined, true), Math.max(0, expiresAt - Date.now()));
+      timer.unref?.();
+      this.approvals.set(requestId, (answer, reason) => finish(answer, reason, false));
       if (signal?.aborted) return cancel();
       signal?.addEventListener('abort', cancel, {once:true});
-      this.peer.notify('approval.request', {...request, requestId, ...(request.worker ? {expiresAt} : {})});
+      this.peer.notify('approval.request', {...request, requestId, expiresAt});
     });
   }
 

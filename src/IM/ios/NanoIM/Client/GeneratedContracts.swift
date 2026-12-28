@@ -322,6 +322,7 @@ extension IMHTTPRoute {
         .init("/im/v1/conversations/:conversation_id/commands", ["GET": .none, "HEAD": .none]),
         .init("/im/v1/conversations/:conversation_id/external-incoming", ["POST": .json]),
         .init("/im/v1/conversations/:conversation_id/fork", ["POST": .json]),
+        .init("/im/v1/conversations/:conversation_id/hide", ["POST": .json]),
         .init("/im/v1/conversations/:conversation_id/images", ["GET": .none, "HEAD": .none, "POST": .binary]),
         .init("/im/v1/conversations/:conversation_id/join", ["POST": .json]),
         .init("/im/v1/conversations/:conversation_id/messages", ["GET": .none, "HEAD": .none, "POST": .json]),
@@ -548,6 +549,7 @@ extension IMNativeOperation {
     static let chatCreateConversation = Self("chat.createConversation", "POST", "/im/v1/conversations")
     static let chatUpdateConversation = Self("chat.updateConversation", "PATCH", "/im/v1/conversations/:conversation_id")
     static let chatDeleteConversation = Self("chat.deleteConversation", "DELETE", "/im/v1/conversations/:conversation_id")
+    static let chatHideConversation = Self("chat.hideConversation", "POST", "/im/v1/conversations/:conversation_id/hide")
     static let chatJoinConversation = Self("chat.joinConversation", "POST", "/im/v1/conversations/:conversation_id/join")
     static let chatAddParticipants = Self("chat.addParticipants", "POST", "/im/v1/conversations/:conversation_id/participants")
     static let chatRemoveParticipant = Self("chat.removeParticipant", "DELETE", "/im/v1/conversations/:conversation_id/participants/:user_id")

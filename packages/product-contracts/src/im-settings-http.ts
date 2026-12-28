@@ -25,9 +25,9 @@ const lifecycle = z.object({
 }) satisfies z.ZodType<AgentLifecycleSnapshot>;
 const requestId = z.object({request_id:text.min(1).max(200)});
 const deletion = z.object({
-  agent_id:text, eligible:z.boolean(), reason:text.optional(), revision:z.int(), profile_version:z.int(),
+  agent_id:text, eligible:z.boolean(), requires_stop:z.boolean().optional(), reason:text.optional(), revision:z.int(), profile_version:z.int(),
   workspace:nodeCommands['agent.deletion.preview'].result.shape.workspace,
-  operation:z.object({operation_id:text,state:z.enum(agentDeletionStates),error_detail:text.optional(),delete_workspace:z.boolean()}).optional(),
+  operation:z.object({operation_id:text,state:z.enum(agentDeletionStates),failure_stage:z.enum(['stop','cleanup']).optional(),error_detail:text.optional(),delete_workspace:z.boolean()}).optional(),
 }) satisfies z.ZodType<AgentDeletionView>;
 const deleteAgent = requestId.extend({expected_revision:z.int(),expected_profile_version:z.int(),workspace_witness:text.optional()});
 export type AgentDeletionRequest = z.input<typeof deleteAgent>;

@@ -80,20 +80,6 @@ jobs:
           DEVELOP_BASE: ${{ steps.green.outputs.base }}
           CHANGE_MANIFEST: ${{ github.event_name == 'pull_request' && format('{0}/pr-change-manifest.json', runner.temp) || '' }}
         run: python3 scripts/ci_change_scope.py --develop-base "$DEVELOP_BASE" --event-name "$GITHUB_EVENT_NAME" --base-ref "$GITHUB_BASE_REF" --change-manifest "$CHANGE_MANIFEST" --github-output "$GITHUB_OUTPUT"
-      - name: Verify recent full macOS 15 run from trusted base
-        id: daily
-        if: >-
-          vars.MAC_CI_B_ENABLED == 'true' && github.event_name == 'pull_request' &&
-          github.base_ref == 'develop' && github.repository_id == '1157761512' &&
-          github.event.pull_request.head.repo.id == 1157761512
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PR_BASE: ${{ github.event.pull_request.base.sha }}
-        run: |
-          set -o pipefail
-          if ! git show "$PR_BASE:scripts/ci_mac.py" | python3 -I - --proof >> "$GITHUB_OUTPUT"; then
-            echo "::warning::Cannot verify Mac evidence, retaining per-PR 15"
-          fi
       - name: Select Mac checks
         id: mac
         env:
@@ -102,14 +88,16 @@ jobs:
           CHANGE_MANIFEST: ${{ github.event_name == 'pull_request' && format('{0}/pr-change-manifest.json', runner.temp) || '' }}
           DESKTOP: ${{ steps.scope.outputs.desktop }}
           PACKAGE_MAC: ${{ steps.scope.outputs.package_mac }}
-          GREEN: ${{ steps.daily.outputs.green }}
-          MINI_DESKTOP: >-
-            ${{ vars.MINI_DESKTOP_ENABLED == 'true' && github.event_name == 'pull_request' &&
-            github.base_ref == 'develop' && github.repository_id == '1157761512' &&
-            github.event.pull_request.head.repo.id == 1157761512 &&
-            github.event.pull_request.user.id == 45305047 && github.actor_id == '45305047' &&
-            github.triggering_actor == 'Mrchen116' }}
         run: python3 scripts/ci_mac.py
+
+      - name: Summarize PR retries independently of test verdicts
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/develop'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ! python3 scripts/ci_flakes.py >> "$GITHUB_STEP_SUMMARY"; then
+            echo "::warning::PR retry history unavailable. Check Actions API access."
+          fi
 
   windows-smoke:
     needs: changes
@@ -623,7 +611,7 @@ jobs:
   mac-15:
     name: Desktop wire contracts (macos-15)
     needs: changes
-    if: needs.changes.outputs.mac15 == 'true'
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/develop' && needs.changes.outputs.mac15 == 'true'
     runs-on: macos-15
     steps: &mac-wire
       - uses: actions/checkout@v4
@@ -646,7 +634,7 @@ jobs:
       - name: Run Mac wire contracts
         env:
           npm_config_cache: ${{ runner.temp }}/npm-cache
-        run: bash .github/scripts/mac-wire.sh ${{ needs.changes.outputs.package_mac != 'true' }}
+        run: bash .github/scripts/mac-wire.sh ${{ github.job == 'mac-15' || needs.changes.outputs.package_mac != 'true' }}
 
   mac-26:
     name: Desktop wire contracts (macos-26)
@@ -665,6 +653,15 @@ jobs:
     runs-on: ubuntu-latest
     permissions: {}
     steps:
+      - name: Report develop macOS 15 compatibility
+        if: needs.changes.outputs.mac15 == 'true'
+        env:
+          RESULT: ${{ needs.mac-15.result }}
+        run: |
+          echo "macOS 15 · $GITHUB_SHA · $RESULT" >> "$GITHUB_STEP_SUMMARY"
+          if [[ "$RESULT" == failure ]]; then
+            echo "::error::macOS 15 compatibility job failed on $GITHUB_SHA. Inspect the job before retrying."
+          fi
       - name: Require completed checks for every selected Mac lane
         env:
           RESULTS: ${{ toJSON(needs) }}
@@ -677,7 +674,7 @@ jobs:
                 (.[$mini].outputs.route == "hosted" and .[$host].result == "success")));
             .changes.outputs as $s |
             .changes.result == "success" and
-            ($s.desktop == "false" or $s.mac15 == "true" or $s.mac26 == "true") and
+            ($s.desktop == "false" or $s.mac26 == "true") and
             ($s.mac15 == "false" or .["mac-15"].result == "success") and
             ($s.mac26 == "false" or covered("desktop-mini"; "mac-26")) and
             ($s.ios_archive == "false" or covered("archive-mini"; "ios-archive"))
@@ -728,11 +725,14 @@ jobs:
         run: |
           $env:CREWDEN_TEST_UNC_PARENT = '\\127.0.0.1\' + $env:RUNNER_TEMP.Replace(':', '$')
           pnpm exec vitest run apps/node/tests/desktop-local-admin.test.ts -t 'resolves workspace file URLs'
+      - name: Exercise Windows device binding and native file permissions
+        if: runner.os == 'Windows' && needs.changes.outputs.package_node != 'true'
+        run: pnpm exec vitest run apps/node/tests/device-binding.test.ts
       - name: Exercise Windows update publication, workspace recovery and plugin paths
         if: runner.os == 'Windows' && needs.changes.outputs.package_node != 'true'
         run: >-
           pnpm exec vitest run apps/node/tests/desktop-update-publication.test.ts
-          apps/node/tests/windows-directory-recovery.test.ts apps/node/tests/device-binding.test.ts
+          apps/node/tests/windows-directory-recovery.test.ts
           apps/node/tests/event-plugin-host.test.ts
       - name: Exercise offline migrations on NTFS
         if: runner.os == 'Windows' && needs.changes.outputs.package_node != 'true'

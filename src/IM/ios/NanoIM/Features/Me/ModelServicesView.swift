@@ -348,9 +348,12 @@ struct ModelServicesView: View {
 
     @ViewBuilder private var feedback: some View {
         if let readError = state.readError {
+            let nodeOnline = settingsNode?.status == "online"
             CrewdenFeedbackBanner(
-                error: readError + "\n" + L("请在此节点启动 Nano 并检查连接。已读取配置和当前草稿保留；无法连接不表示没有服务。", "Start Nano on this node and check the connection. Saved snapshots and drafts are preserved; an unavailable node is not an empty service list."),
-                retryTitle: L("重新检查连接与结果", "Check connection and result again")
+                error: readError + "\n" + (nodeOnline
+                    ? L("节点当前在线，但状态接口响应超时或正在启动恢复中。已读取配置和当前草稿保留，请稍后重试。", "This node is online, but reading model status timed out or the node is still starting or recovering. Saved snapshots and drafts are preserved; retry shortly.")
+                    : L("请在此节点启动 Crewden 并检查连接。已读取配置和当前草稿保留；无法连接不表示没有服务。", "Start Crewden on this node and check the connection. Saved snapshots and drafts are preserved; an unavailable node is not an empty service list.")),
+                retryTitle: nodeOnline ? L("重新读取状态", "Retry loading status") : L("重新检查连接与结果", "Check connection and result again")
             ) {
                 guard !(state.reading || state.busy) else { return }
                 Task { await state.load() }

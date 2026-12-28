@@ -160,7 +160,7 @@ TDD 过程里产生两种东西，去向不同：
 - 启用 v3 的可信 PR 由原来的 Ubuntu 检查汇总结果。Mini 空闲时直接执行。忙碌时，Mini 为 iOS 测试、Archive 或 Desktop 26 单独派发 [云端候补](../../.github/workflows/mini-standby.yml)，本地也保留候补。macOS 15、发行包构建和其他平台照常运行。首次执行因明确的资源或环境原因退出，可重新选路一次。不能接管旧工作流里已经排队的普通托管作业。
 - 控制器按父运行、attempt、合并 SHA、任务和测试选项绑定候补。收到 standby 后等 offer，只有父检查进入 Resolve Mac standby 步骤后才能分配执行权。若云端已经拿到机器，控制器只授权匹配的云端运行，父检查核实该运行和具体测试步骤成功后交付 remote。否则 Mini 有可用槽位就领取，同时撤回尚未获授权的候补。撤回失败也不允许候补开始测试。只有实际执行通过才能过门禁，真实失败和授权后失联都阻断。
 - 无人响应约 50 秒转普通托管。候补期间每 90 秒刷新一次，超过 210 秒无更新、派发失败、候补 30 分钟仍未获机时，授权前转普通托管。只有收到有效授权的云端作业能检出 PR。排障时查看 Mini dispatch 回执和 PR 检查摘要中的云端运行链接。旧版 busy 仍按原候补时限执行。
-- 升级顺序为先在 develop 注册独立候补工作流，再更新 PR 工作流和 Mini 的 controller.py 及 capacity_retry.py。切换时先排空已有任务。控制器依赖可返回运行 URL 的 gh 和当前维护者已有的 Actions 调度权限，构建账户不持有凭据。
+- 升级顺序为先在 develop 注册独立候补工作流，再更新 PR 工作流和 Mini 的 failure_logs.py、controller.py 及 capacity_retry.py。切换时先排空已有任务。控制器依赖可返回运行 URL 的 gh 和当前维护者已有的 Actions 调度权限，构建账户不持有凭据。
 
 托管作业因环境问题失败时，`gh run rerun --failed` 可能复用成功的 Mini 作业。先保存原 attempt 和失败证据，确认运行已结束、PR head 和合并 SHA 仍适用，且确需重新选路。用下列命令查看当前 run 的 Mini 作业，核实编号、SHA 和 `databaseId` 后选择它，[重跑该作业及其下游](https://docs.github.com/en/rest/actions/workflow-runs#re-run-a-job-from-a-workflow-run)。
 
@@ -177,11 +177,19 @@ Mini 从受信版本手动安装 `scripts/mini_ios/` 到主账号控制的 `/Use
 
 首次空闲时由 nanoci 创建并关闭空白 iOS 26.4 模拟器。仅此初始化允许连续高 CPU 最长约 40 秒，失败后停止接单以避免循环加载。每个任务克隆设备，完成后删除副本。克隆启动后静置 15 秒。CI 仅读取机器资源和自身的任务状态，不探测 IM、Bridge 或 Gateway，不读取业务数据库。构建进程在执行器 nice 12 基础上再加 3，CPU 繁忙本身不会中断已启动的 CI 任务。空闲时连续按 10 秒窗口测整机 CPU，平均空闲率至少 10% 才接单，采样异常拒接。NanoCI 外盘上的 iOS 测试和 Desktop 执行器要求系统盘可用空间大于 28 GiB，Archive 和内部存储执行器仍要求大于 32 GiB，运行时保留 25 GiB，内存压力异常即停止。查看 out/guard 确认最近一次保护或模板准备事件。
 
+### 定位 CI 重跑和 Mini 失败
+
+每天的 develop 全量运行在 Change unit is archived 摘要中列出[最近 50 次 PR 运行的重跑情况](../../scripts/ci_flakes.py)。分母只取结论为成功或失败的运行。相同 run、提交和作业名称在不同 attempt 中先失败后成功，计为一次恢复线索，按运行去重。单独统计没分到机器且零步骤取消的运行，两组可重叠。汇总门禁不当作测试。需要复核日志，不能直接把重跑通过当成原失败无效，也不能据此自动重跑。可在仓库根目录执行 `GITHUB_REPOSITORY=Mrchen116/nano-multiagent python3 scripts/ci_flakes.py` 复查。
+
+Mini 收到失败回执后，在调度器本机的 `/Users/Shared/nano-ios-live/failures/` 保存最近 50 份失败日志，每份保留最后 2 MiB。文件名包含 run、attempt、job、执行槽和合并 SHA。仅保存当前任务匹配的输出，未打开日志时标明原因。目录仅限调度账户读取，内容可能包含敏感信息，不自动上传。安装时先把 `failure_logs.py` 放在调度器旁，再升级各 worker 和 controller。诊断保存失败不改变原作业结论。
+
 ### Mac CI 分流与机器资源保护
 
-开启 MINI_DESKTOP_ENABLED 后，受信维护者的同仓 develop PR 若未修改 CI 或构建控制脚本，桌面检查独立选择 26，不依赖夜间回归结论。普通路径的 15 检查留给夜间回归，原生、安装、依赖和未知风险仍保留 15。Mini 不接单时由 GitHub 26 执行，真实失败仍阻断。其余普通桌面 PR 的 [策略 B](../../scripts/ci_mac.py) 由 MAC_CI_B_ENABLED 开启。只有同仓 develop PR 且最新 develop 全量 dispatch 在 24 小时内创建、整体成功、有同 SHA 的 macOS 15 真实契约步骤通过时，才允许普通路径只测 26。原生、安装、种子、依赖、路由与未知风险保留 15。无有效证据时回到 15。候选和正式 Mac 安装包继续验收 15，发布前另对固定发行 SHA 运行桌面契约。操作系统最低支持仍为 15.0。Linux、Windows 与发布凭据均不入本地池。
+[版本选择](../../scripts/ci_mac.py) 在 PR、合并队列和主干 push 上统一使用 macOS 26 执行所需桌面契约，包含原生、安装、依赖及 CI 变更。PR Mac 候选包也运行在 26。开启 MINI_DESKTOP_ENABLED 时，符合信任条件且不修改 CI 控制路径的 PR 可由 Mini 接单，其他任务由 GitHub 26 执行。测试失败仍阻断。正式发行保留 macOS 15 候选包兜底和固定提交的 15 兼容性门禁。最低支持版本仍为 15.0。
 
-夜间 dispatch 跑 15 和 26。将 [独立巡检](../../.github/workflows/mac-nightly-watch.yml) 和 [检查脚本](../../scripts/ci_mini_watch.py) 发布到默认分支并核实 Actions 通知，开 B 前先手动验证。北京时间 04:00 看触发，06:00 看两项成功，按实际运行时刻判断。漏跑先查已有 dispatch，避免重复；零步骤容量取消仅补缺项，保留原失败，正在执行不取消。15 失败追踪最后成功至当前的变化，修复并重新取得全量绿证据。确认合入保护包含 Mac CI coverage 等实际必需检查，未设置保护时工作流失败本身不能阻止手动合入。
+每日 03:17 和手动补跑的 develop 全量 dispatch 同时验证 15 和 26。检查单独的 Desktop wire contracts (macos-15) 及 Mac CI coverage 摘要，其他平台失败不改变 15 的测试结论。15 真实失败在 Actions 标红，排查最后成功至当前提交的变更。独立的 [巡检工作流](../../.github/workflows/mac-nightly-watch.yml) 需要在默认分支注册后才能定时运行，不能仅凭 develop 上存在文件认定已启用。
+
+Mini 每 3 分钟检查一次[托管容量](../../scripts/mini_ios/capacity_retry.py)。最新 develop 全量 dispatch 结束后，仅当 15 作业被取消、没有执行步骤、没有分配机器且 GitHub 明确标注未获机时，才重排该作业和依赖它的汇总。等待时间依次为 2 分钟、5 分钟，随后每次至少 15 分钟，不设本地次数上限。沿用原提交，新一轮 develop 全量 dispatch 取代旧轮。真实失败、人工取消、未核验的工作流不自动重排。修改 CI 或候选包工作流时，复核下游权限并同步更新 WORKFLOWS 中的 Git blob ID 和 Mini 上的脚本。
 
 #### 安装顺序
 

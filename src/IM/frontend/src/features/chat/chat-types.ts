@@ -76,7 +76,12 @@ export type ToolCallReason =
  * the inline gate region (已授权 / 已拒绝), orthogonal to `reason` (which classifies
  * a non-success terminal). Absent for auto-allowed / historical rows → gate hidden.
  */
-export type ToolApproval = "user_allow" | "user_deny";
+export type ToolApproval =
+  | "user_allow"
+  | "user_deny"
+  | "approval_timed_out"
+  | "approval_cancelled"
+  | "approval_unavailable";
 
 /**
  * Structured tool-call detail produced by the kernel presenter and forwarded
@@ -243,8 +248,8 @@ export type WsEvent =
   // dedup);`permission.resolved` 按 request_id 在 list 中定位、就地改 status。
   // 每次 WS event 仍只承载一条,载荷形状不变。
   | { type: "permission.request"; seq?: number; conversation_id: string; message_id: string; permission_request: PermissionRequest }
-  | { type: "permission.submitted"; seq?: number; conversation_id: string; message_id: string; request_id: string; decision: string; decided_by?: string }
-  | { type: "permission.resolved"; seq?: number; conversation_id: string; message_id: string; request_id: string; decision: string }
+  | { type: "permission.submitted"; seq?: number; conversation_id: string; message_id: string; request_id: string; decision: string; decided_by?: string; decision_reason?: string | null }
+  | { type: "permission.resolved"; seq?: number; conversation_id: string; message_id: string; request_id: string; decision: string; decision_reason?: string | null; permission_request?: PermissionRequest }
   | { type: "event_source.proposal.resolved"; seq?: number; conversation_id: string; message_id: string; proposal: import("@nano/product-contracts").ChatEventSourceProposal };
 
 export interface MentionCandidate {

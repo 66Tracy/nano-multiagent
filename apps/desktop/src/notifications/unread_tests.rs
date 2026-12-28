@@ -390,3 +390,42 @@ fn latest_unread_route_tracks_newest_message_preserves_thread_on_reconnect_and_f
     center.upsert_conversation(&json!({ "conversation_id": "c-new", "unread_count": 0 }), &ui);
     assert_eq!(*ui.latest_unread_route.lock().unwrap(), None);
 }
+
+#[test]
+fn remove_conversation_drops_entry_and_updates_unread_badge() {
+    let center = NotificationCenterState::default();
+    let ui = NoopUiBridge::default();
+    center.replace_conversations(
+        &[
+            json!({ "id": "c-a", "unread_count": 3, "is_muted": false, "title": "Alice", "last_message_at": "2026-12-28T02:00:00Z" }),
+            json!({ "id": "c-b", "unread_count": 2, "is_muted": false, "title": "Bob", "last_message_at": "2026-12-28T01:00:00Z" }),
+        ],
+        &ui,
+    );
+    assert_eq!(center.unread(), 5);
+    assert_eq!(*ui.badge_count.lock().unwrap(), 5);
+    assert_eq!(
+        ui.latest_unread_route.lock().unwrap().as_deref(),
+        Some("/chat/c-a")
+    );
+
+    center.remove_conversation("c-a", &ui);
+    assert_eq!(center.unread(), 2);
+    assert_eq!(*ui.badge_count.lock().unwrap(), 2);
+    assert_eq!(
+        ui.latest_unread_route.lock().unwrap().as_deref(),
+        Some("/chat/c-b")
+    );
+    let (muted, titles) = center.snapshot_maps();
+    assert!(!muted.contains_key("c-a"));
+    assert!(!titles.contains_key("c-a"));
+    assert!(titles.contains_key("c-b"));
+
+    center.remove_conversation("missing", &ui);
+    assert_eq!(center.unread(), 2);
+
+    center.remove_conversation("c-b", &ui);
+    assert_eq!(center.unread(), 0);
+    assert_eq!(*ui.badge_count.lock().unwrap(), 0);
+    assert_eq!(*ui.latest_unread_route.lock().unwrap(), None);
+}

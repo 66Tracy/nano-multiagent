@@ -178,6 +178,22 @@ impl NotificationCenterState {
         ui.clear_unread_badge();
     }
 
+    pub fn remove_conversation(&self, cid: &str, ui: &dyn DesktopUiBridge) {
+        if cid.is_empty() {
+            return;
+        }
+        let (total, latest_route) = {
+            let mut guard = self.conversations.lock().unwrap();
+            guard.remove(cid);
+            let total: u64 = guard.values().map(|c| c.unread).sum();
+            let latest_route = pick_latest_unread_route(&guard);
+            (total, latest_route)
+        };
+        self.set_unread(total);
+        ui.update_unread_target(latest_route.as_deref());
+        ui.update_unread_badge(total);
+    }
+
     pub fn replace_conversations(&self, items: &[Value], ui: &dyn DesktopUiBridge) {
         let (total, latest_route) = {
             let mut guard = self.conversations.lock().unwrap();

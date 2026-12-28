@@ -172,6 +172,7 @@ export class EvaluationChat {
         lastSeen: Date.now(),
         agent_lifecycle_v1: true,
         agent_deletion_v1: true,
+        pa_deletion_v1: true,
       };
       this.ctx.gateway.nodes.set(nodeId, this.connection);
     } catch (error) { db.close(); throw error; }
