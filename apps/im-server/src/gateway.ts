@@ -87,6 +87,11 @@ export class Gateway {
         `[im-gateway] node=${event.nodeId} late_reply command=${event.command} type=${event.responseType} request_id=${event.requestId} reason=${event.reason} timeout_ms=${event.timeoutMs} late_by_ms=${event.ageMs}\n`,
       );
     },
+    onUncorrelatedReply: (connection, event) => {
+      nodeProcess.stderr.write(
+        `[im-gateway] node=${connection.node_id} uncorrelated_reply type=${event.responseType} request_id=${event.requestId}\n`,
+      );
+    },
   });
   readonly request = this.rpc.request;
   readonly work: Work;

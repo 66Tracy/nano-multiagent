@@ -223,11 +223,20 @@ export class ConfigurationOperations {
       try {
         if (agentConfigurationFingerprint(intent.agent) !== intent.candidate_fingerprint) return reject('invalid_agent_config', 'Candidate fingerprint does not match');
         if (kind === 'apply' && !intent.expected_previous_fingerprint || kind === 'create' && intent.expected_previous_fingerprint != null) return reject('invalid_agent_config', 'Invalid expected previous fingerprint');
-        if (intent.authorization_deadline !== undefined && Date.now() >= intent.authorization_deadline)
+        const effectiveAuthorizationDeadline = intent.authorization_timeout_ms !== undefined
+          ? Date.now() + intent.authorization_timeout_ms
+          : intent.authorization_deadline;
+        if (effectiveAuthorizationDeadline !== undefined && Date.now() >= effectiveAuthorizationDeadline)
           return reject('runtime_verification_expired','Verification expired. Verify again.');
-        const candidate = await this.options.resolve(canonicalAgentConfiguration(intent.agent), kind === 'create', intent);
-        await this.options.verify?.(candidate,intent);
-        receipt = { kind, intent: { ...intent, agent: canonicalAgentConfiguration(intent.agent) }, candidate, status: 'pending' };
+        const canonical = canonicalAgentConfiguration(intent.agent);
+        const normalizedIntent: Intent = {
+          ...intent,
+          ...(effectiveAuthorizationDeadline !== undefined ? { authorization_deadline: effectiveAuthorizationDeadline } : {}),
+          agent: canonical,
+        };
+        const candidate = await this.options.resolve(canonical, kind === 'create', normalizedIntent);
+        await this.options.verify?.(candidate, normalizedIntent);
+        receipt = { kind, intent: normalizedIntent, candidate, status: 'pending' };
         this.save(receipt);
       } catch (error) { const failure = error as {error_code?: string; blocks?: unknown[]}; return {...reject(failure.error_code ?? 'invalid_agent_config', String(error)), ...(failure.blocks ? {blocks: capabilityBlock.array().parse(failure.blocks)} : {})}; }
     }
