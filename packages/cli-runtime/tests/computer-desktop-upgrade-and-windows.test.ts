@@ -202,8 +202,15 @@ describe('feat-1218: desktop 0.87.0 protocol, Windows support, and foreground se
       setDesktopDriverHooksForTest({
         platform: 'win32',
         execFile: async (file, args) => {
-          // On Windows invoke the real System32 tar.exe passed by desktop-status; on macOS use /usr/bin/tar.
-          execFileSync(process.platform === 'win32' ? file : '/usr/bin/tar', [...args]);
+          // On Windows invoke the real System32 tar.exe passed by desktop-status; on POSIX (GNU tar on Linux
+          // cannot extract zip archives) validate the exact bsdtar arguments and unpack with python3 zipfile.
+          if (process.platform === 'win32') {
+            execFileSync(file, [...args]);
+          } else {
+            expect(args[0]).toBe('-xf');
+            expect(args[2]).toBe('-C');
+            execFileSync('python3', ['-m', 'zipfile', '-e', args[1]!, args[3]!]);
+          }
           return { stdout: '', stderr: '' };
         },
       });
