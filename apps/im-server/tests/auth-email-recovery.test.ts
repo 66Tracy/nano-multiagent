@@ -121,7 +121,10 @@ describe('auth phase 1: config, migration, email verification, invites, recovery
         setup_required: true,
         solo_mode: false,
         team_name: 'Crewden',
+        team_welcome_note: null,
         public_application_enabled: true,
+        admission_mode: 'approval_required',
+        open_join_capacity_reached: false,
       });
       for (const route of ['/setup', '/forgot-password', '/reset-password', '/auth/oauth/complete']) {
         const res = await app.inject({ method: 'GET', url: route });

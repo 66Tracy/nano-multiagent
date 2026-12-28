@@ -1,9 +1,8 @@
 import { QueryClientContext } from "@tanstack/react-query";
 import { FormEvent, useContext, useEffect, useRef, useState } from "react";
 import { Link, Navigate, useLocation, useNavigate, useSearchParams } from "react-router-dom";
-import { getDesktopImOrigin, isDesktopClient } from "../../desktop/desktop-context";
+import { isDesktopClient } from "../../desktop/desktop-context";
 import { DesktopServerBar, DesktopSoloSwitchFooterLink } from "../../desktop/desktop-server-bar";
-import { formatInviteInputDisplay, joinDesktopInvite, parseTeamInviteInput, type TeamInviteTarget } from "../../desktop/team-invite";
 import type { OAuthProviderName } from "@nano/product-contracts/im-identity-http";
 
 import { getCurrentLanguage, useTranslation } from "../../i18n";
@@ -24,6 +23,7 @@ import { register } from "./auth-session";
 import { accountEnabled, useAuthStore } from "./auth-store";
 import { safeReturnPath } from "./membership-page";
 import { OAuthButtons } from "./oauth-buttons";
+import { OptionalRegisterInviteField, useOptionalRegisterInvite } from "./optional-invite-field";
 import { DEFAULT_AUTH_CONFIG, effectiveAdmissionMode, invalidateAuthConfig, useAuthConfig } from "./use-auth-config";
 import { useAuthCooldown } from "./use-auth-cooldown";
 
@@ -76,23 +76,11 @@ export function RegisterPage() {
   const [submitting, setSubmitting] = useState(false);
   const [responseErrorField, setResponseErrorField] = useState<RegistrationField | null>(null);
 
-  // Inline optional invite code/link state for unified registration (skips separate fork page).
-  const [optionalInviteOpen, setOptionalInviteOpen] = useState(false);
-  const [optionalInviteRaw, setOptionalInviteRaw] = useState("");
-  const [optionalInviteBusy, setOptionalInviteBusy] = useState(false);
-  const [optionalInviteError, setOptionalInviteError] = useState<string | null>(null);
-  const [optionalInviteCrossTarget, setOptionalInviteCrossTarget] = useState<TeamInviteTarget | null>(null);
-  const [optionalInvitePreview, setOptionalInvitePreview] = useState<
-    ({ code: string; agentId: string } & Awaited<ReturnType<typeof previewInvite>>) | null
-  >(null);
-  const [switchingCrossInvite, setSwitchingCrossInvite] = useState(false);
-
   const usernameRef = useRef<HTMLInputElement>(null);
   const emailRef = useRef<HTMLInputElement>(null);
   const emailCodeRef = useRef<HTMLInputElement>(null);
   const displayNameRef = useRef<HTMLInputElement>(null);
   const passwordRef = useRef<HTMLInputElement>(null);
-  const optionalInviteRef = useRef<HTMLInputElement>(null);
 
   const emailRequired = config.email_verification_required;
   const invited = searchParams.has("invite");
@@ -100,67 +88,12 @@ export function RegisterPage() {
   const openInstant = !invited && admissionMode === "open_instant";
   const capacityFallback = !invited && Boolean(config.open_join_capacity_reached);
 
-  useEffect(() => {
-    if (invited) return;
-    const raw = optionalInviteRaw.trim();
-    if (!raw) {
-      setOptionalInvitePreview(null);
-      setOptionalInviteCrossTarget(null);
-      setOptionalInviteError(null);
-      setOptionalInviteBusy(false);
-      return;
-    }
-    let parsed: TeamInviteTarget;
-    try {
-      parsed = parseTeamInviteInput(raw, getDesktopImOrigin() ?? window.location.origin);
-    } catch {
-      setOptionalInvitePreview(null);
-      setOptionalInviteCrossTarget(null);
-      setOptionalInviteError("teamJoin.invalidInput");
-      setOptionalInviteBusy(false);
-      return;
-    }
-    if (parsed.crossOrigin) {
-      setOptionalInvitePreview(null);
-      setOptionalInviteError(null);
-      setOptionalInviteCrossTarget(parsed);
-      setOptionalInviteBusy(false);
-      return;
-    }
-    setOptionalInviteCrossTarget(null);
-    setOptionalInviteError(null);
-    if (
-      optionalInvitePreview &&
-      (optionalInvitePreview.code !== parsed.code || (optionalInvitePreview.agentId ?? "") !== (parsed.agentId ?? ""))
-    ) {
-      setOptionalInvitePreview(null);
-    }
-    let active = true;
-    setOptionalInviteBusy(true);
-    const timer = window.setTimeout(() => {
-      void previewInvite(parsed.code, parsed.agentId)
-        .then((result) => {
-          if (!active) return;
-          setOptionalInvitePreview({ code: parsed.code, agentId: parsed.agentId ?? "", ...result });
-          setOptionalInviteError(result.valid ? null : "teamJoin.optionalInviteInvalid");
-        })
-        .catch(() => {
-          if (!active) return;
-          setOptionalInvitePreview(null);
-          setOptionalInviteError("teamJoin.tryAgain");
-        })
-        .finally(() => {
-          if (active) setOptionalInviteBusy(false);
-        });
-    }, 220);
-    return () => {
-      active = false;
-      window.clearTimeout(timer);
-    };
-  }, [invited, optionalInviteRaw]);
+  const optionalInvite = useOptionalRegisterInvite({
+    invited,
+    onInputEdit: () => setFormError(null),
+  });
 
-  const validOptionalInvite =
-    !invited && optionalInvitePreview?.valid ? optionalInvitePreview : null;
+  const validOptionalInvite = optionalInvite.validPreview;
   const effectiveInviteCode = invited ? inviteCode : (validOptionalInvite?.code ?? "");
   const previewMatchesRequest = invitePreview?.code === inviteCode && invitePreview?.agentId === sharedAgentId;
   const previewAgent = invited
@@ -227,21 +160,6 @@ export function RegisterPage() {
     }
   }, [inEmailDetailsStep]);
 
-  async function confirmCrossOriginInvite(target: TeamInviteTarget) {
-    setSwitchingCrossInvite(true);
-    setOptionalInviteError(null);
-    try {
-      if (isDesktopClient()) {
-        await joinDesktopInvite(target.origin, target.code, target.agentId);
-      } else {
-        window.location.assign(target.url);
-      }
-    } catch {
-      setOptionalInviteError("teamJoin.tryAgain");
-      setSwitchingCrossInvite(false);
-    }
-  }
-
   function handleOAuth(provider: OAuthProviderName) {
     const oauthReturnTo = !from.startsWith("/bind/confirm") && previewAgent
       ? `/chat?openAgent=${encodeURIComponent(previewAgent.agent_id)}`
@@ -255,53 +173,10 @@ export function RegisterPage() {
     );
   }
 
-  /** Validate and resolve the optional inline invite input before sending an email code or submitting registration. */
-  async function resolveOptionalInviteForSubmission(): Promise<{ ok: true; code: string } | { ok: false }> {
+  /** Resolve either the URL invite code or the optional inline invite input before submission. */
+  async function resolveInviteCodeForSubmission(): Promise<{ ok: true; code: string } | { ok: false }> {
     if (invited) return { ok: true, code: inviteCode.trim() };
-    const raw = optionalInviteRaw.trim();
-    if (!raw) return { ok: true, code: "" };
-    let parsed: TeamInviteTarget;
-    try {
-      parsed = parseTeamInviteInput(raw, getDesktopImOrigin() ?? window.location.origin);
-    } catch {
-      setOptionalInviteError("teamJoin.invalidInput");
-      optionalInviteRef.current?.focus();
-      return { ok: false };
-    }
-    if (parsed.crossOrigin) {
-      setOptionalInviteCrossTarget(parsed);
-      return { ok: false };
-    }
-    const matchesPreview =
-      optionalInvitePreview?.code === parsed.code &&
-      (optionalInvitePreview.agentId ?? "") === (parsed.agentId ?? "");
-    if (matchesPreview) {
-      if (!optionalInvitePreview.valid) {
-        setOptionalInviteError("teamJoin.optionalInviteInvalid");
-        optionalInviteRef.current?.focus();
-        return { ok: false };
-      }
-      return { ok: true, code: parsed.code };
-    }
-    try {
-      setOptionalInviteBusy(true);
-      const preview = await previewInvite(parsed.code, parsed.agentId);
-      setOptionalInvitePreview({ code: parsed.code, agentId: parsed.agentId ?? "", ...preview });
-      if (!preview.valid) {
-        setOptionalInviteError("teamJoin.optionalInviteInvalid");
-        optionalInviteRef.current?.focus();
-        return { ok: false };
-      }
-      setOptionalInviteError(null);
-      return { ok: true, code: parsed.code };
-    } catch {
-      setOptionalInvitePreview(null);
-      setOptionalInviteError("teamJoin.tryAgain");
-      optionalInviteRef.current?.focus();
-      return { ok: false };
-    } finally {
-      setOptionalInviteBusy(false);
-    }
+    return optionalInvite.resolveForSubmission();
   }
 
   async function requestEmailCode(advanceStep: boolean) {
@@ -317,7 +192,7 @@ export function RegisterPage() {
       return;
     }
 
-    const inviteResolution = await resolveOptionalInviteForSubmission();
+    const inviteResolution = await resolveInviteCodeForSubmission();
     if (!inviteResolution.ok) return;
     const resolvedInviteCode = inviteResolution.code;
 
@@ -356,11 +231,9 @@ export function RegisterPage() {
         invalidateAuthConfig();navigate("/join", {replace:true});return;
       }
       if (error instanceof AuthApiError && ["invite_invalid", "invite_code_invalid"].includes(error.code ?? "")) {
-        if (!invited && optionalInviteRaw.trim()) {
-          setOptionalInvitePreview(null);
-          setOptionalInviteError("teamJoin.optionalInviteInvalid");
+        if (!invited && optionalInvite.raw.trim()) {
           if (step === "details") setStep("email");
-          optionalInviteRef.current?.focus();
+          optionalInvite.markInvalidFromServer(true);
           return;
         }
         navigate("/join?reason=invalid", {replace:true});
@@ -405,7 +278,7 @@ export function RegisterPage() {
     event.preventDefault();
     if (submitting || cooldown.remaining > 0) return;
 
-    const inviteResolution = await resolveOptionalInviteForSubmission();
+    const inviteResolution = await resolveInviteCodeForSubmission();
     if (!inviteResolution.ok) return;
     const resolvedOptionalCode = inviteResolution.code;
 
@@ -482,9 +355,8 @@ export function RegisterPage() {
         invalidateAuthConfig();navigate("/join", {replace:true});return;
       }
       if (error instanceof AuthApiError && ["invite_invalid", "invite_code_invalid"].includes(error.code ?? "")) {
-        if (!invited && optionalInviteRaw.trim()) {
-          setOptionalInviteError("teamJoin.optionalInviteInvalid");
-          optionalInviteRef.current?.focus();
+        if (!invited && optionalInvite.raw.trim()) {
+          optionalInvite.markInvalidFromServer(false);
           return;
         }
         navigate("/join?reason=invalid", {replace:true});
@@ -589,105 +461,11 @@ export function RegisterPage() {
   ) : <DesktopServerBar teamName={teamName || undefined} />;
 
   const optionalInviteControl = !invited ? (
-    <div className="team-join-optional-invite">
-      {!optionalInviteOpen ? (
-        <button
-          type="button"
-          className="team-join-optional-toggle"
-          data-testid="register-optional-invite-toggle"
-          disabled={submitting || sendingCode}
-          onClick={() => {
-            setOptionalInviteOpen(true);
-            window.setTimeout(() => optionalInviteRef.current?.focus(), 0);
-          }}
-        >
-          {t(openInstant ? "teamJoin.optionalInviteToggleOpen" : "teamJoin.optionalInviteToggle")}
-        </button>
-      ) : (
-        <div className="team-join-optional-box">
-          <div className="im-auth-label-row">
-            <label htmlFor="optional-invite-input">{t("teamJoin.optionalInviteLabel")}</label>
-            <button
-              type="button"
-              className="im-auth-inline-link team-join-optional-clear"
-              disabled={submitting || switchingCrossInvite}
-              onClick={() => {
-                setOptionalInviteRaw("");
-                setOptionalInviteError(null);
-                setOptionalInvitePreview(null);
-                setOptionalInviteCrossTarget(null);
-                setOptionalInviteOpen(false);
-              }}
-            >
-              {t("teamJoin.optionalInviteClear")}
-            </button>
-          </div>
-          <input
-            id="optional-invite-input"
-            ref={optionalInviteRef}
-            className="im-auth-input"
-            autoComplete="off"
-            value={optionalInviteRaw}
-            disabled={submitting || switchingCrossInvite}
-            placeholder={t("teamJoin.invitePlaceholder")}
-            aria-invalid={optionalInviteError ? "true" : undefined}
-            onChange={(event) => {
-              setOptionalInviteRaw(formatInviteInputDisplay(event.target.value));
-              setFormError(null);
-            }}
-          />
-          {optionalInviteBusy && (
-            <p className="team-join-optional-status" role="status">
-              {t("teamJoin.optionalInviteChecking")}
-            </p>
-          )}
-          {!optionalInviteBusy && validOptionalInvite && (
-            <p className="team-join-optional-status is-valid" role="status" data-testid="register-optional-invite-valid">
-              {validOptionalInvite.inviter_display_name
-                ? t("teamJoin.optionalInviteValidWithInviter", {
-                    inviter: validOptionalInvite.inviter_display_name,
-                    name: validOptionalInvite.team_name,
-                  })
-                : t("teamJoin.optionalInviteValid", { name: validOptionalInvite.team_name })}
-            </p>
-          )}
-          {!optionalInviteBusy && optionalInviteError && (
-            <AuthAlert>{t(optionalInviteError)}</AuthAlert>
-          )}
-          {optionalInviteCrossTarget && (
-            <div className="team-join-target" aria-live="polite" data-testid="register-optional-invite-cross-target">
-              <p>{t("teamJoin.destination")}</p>
-              <strong>{optionalInviteCrossTarget.teamName || new URL(optionalInviteCrossTarget.origin).host}</strong>
-              {optionalInviteCrossTarget.teamName && (
-                <span className="team-join-target-host">{new URL(optionalInviteCrossTarget.origin).host}</span>
-              )}
-              <p>{t("teamJoin.destinationHint")}</p>
-              <div className="team-join-target-actions">
-                <button
-                  type="button"
-                  className="im-btn im-btn-muted"
-                  disabled={switchingCrossInvite}
-                  onClick={() => {
-                    setOptionalInviteCrossTarget(null);
-                    optionalInviteRef.current?.focus();
-                  }}
-                >
-                  {t("common.cancel")}
-                </button>
-                <button
-                  type="button"
-                  className="im-btn im-btn-primary"
-                  disabled={switchingCrossInvite}
-                  onClick={() => void confirmCrossOriginInvite(optionalInviteCrossTarget)}
-                >
-                  {t("teamJoin.confirmDestination")}
-                </button>
-              </div>
-            </div>
-          )}
-        </div>
-      )}
-    </div>
+    <OptionalRegisterInviteField
+      controller={optionalInvite}
+      openInstant={openInstant}
+      disabled={submitting || sendingCode}
+    />
   ) : null;
 
   const submitLabelKey = invited
@@ -741,8 +519,8 @@ export function RegisterPage() {
             <AuthAlert id="auth-feedback">{t("company.cooldown", { seconds: codeRateLimit.remaining })}</AuthAlert>
           )}
           {formError && <AuthAlert id="auth-feedback">{feedback(formError)}</AuthAlert>}
-          {!optionalInviteCrossTarget && (
-            <button type="submit" className="im-auth-submit" disabled={sendingCode || codeRateLimit.remaining > 0 || optionalInviteBusy}>
+          {!optionalInvite.crossTarget && (
+            <button type="submit" className="im-auth-submit" disabled={sendingCode || codeRateLimit.remaining > 0 || optionalInvite.busy}>
               <span>{sendingCode ? t("auth.register.sendingCode") : t("auth.register.continueEmail")}</span>
             </button>
           )}
@@ -872,8 +650,8 @@ export function RegisterPage() {
           <AuthAlert id="auth-feedback">{t("company.cooldown", { seconds: step2Cooldown })}</AuthAlert>
         )}
         {formError && <AuthAlert id="auth-feedback">{feedback(formError)}</AuthAlert>}
-        {!optionalInviteCrossTarget && (
-          <button type="submit" className="im-auth-submit" disabled={submitting || cooldown.remaining > 0 || optionalInviteBusy}>
+        {!optionalInvite.crossTarget && (
+          <button type="submit" className="im-auth-submit" disabled={submitting || cooldown.remaining > 0 || optionalInvite.busy}>
             <span>{submitting ? t("auth.register.submitting") : t(submitLabelKey)}</span>
           </button>
         )}
