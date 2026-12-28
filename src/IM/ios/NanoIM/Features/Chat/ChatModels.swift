@@ -268,22 +268,6 @@ struct ChatToolCall: Codable, Sendable, Identifiable {
     var seq: Int?
 }
 struct ChatThinking: Codable, Sendable { var seq: Int; var text: String }
-struct ChatPermissionOption: Codable, Sendable, Identifiable {
-    var id: String; var label: String; var description: String
-}
-struct ChatPermission: Codable, Sendable, Identifiable {
-    var request_id: String
-    var tool_name: String
-    var tool_input: JSONValue
-    var question: String
-    var options: [ChatPermissionOption]
-    var status: String
-    var decided_by: String?
-    var decision: String?
-    var reason: String?
-    var agent_id: String?
-    var id: String { request_id }
-}
 struct MessageReceipt: Codable, Sendable, Identifiable {
     enum Status: String, Codable, Sendable { case sent, received, read }
     var recipient: ActorRef?

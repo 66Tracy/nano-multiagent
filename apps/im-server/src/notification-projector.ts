@@ -1,6 +1,8 @@
 import type { DatabaseSync } from 'node:sqlite';
 import {
   deriveRootFallbackTitle,
+  presentPermissionRequest,
+  type ChatPermission,
   type MessageSticker,
   type UserNotificationKind,
   type UserStreamNotificationHint,
@@ -196,8 +198,10 @@ function prefetchBatchSnapshot(
   const convIds = new Set<string>();
   const msgIds = new Set<string>();
   const threadRootIds = new Set<string>();
+  let hasPermissionRequest = false;
   for (const frame of frames) {
     if (!isNotificationCandidateEventType(frame.event_type)) continue;
+    if (frame.event_type === 'permission.request') hasPermissionRequest = true;
     const cid = extractConversationId(frame);
     if (cid) convIds.add(cid);
     const mid = extractMessageId(frame);
@@ -338,6 +342,9 @@ function prefetchBatchSnapshot(
     )) {
       snapshot.threadRoots.set(String(root.id), root);
     }
+  }
+
+  if (threadRootIds.size > 0 || hasPermissionRequest) {
     for (const u of all(
       db,
       'SELECT id, locale FROM users WHERE id IN (SELECT value FROM json_each(?))',
@@ -493,6 +500,17 @@ function projectSingleHint(
       (typeof data.agent_id === 'string' && data.agent_id) ||
       (typeof nested?.agent_id === 'string' && nested.agent_id) ||
       undefined;
+    const viewerLocale = snapshot.viewerLocales.get(viewerId) ?? 'zh';
+    const permSource = (nested ?? data) as ChatPermission;
+    const readablePreview = presentPermissionRequest(
+      {
+        ...permSource,
+        tool_name: toolName ?? permSource.tool_name,
+        question: question ?? permSource.question,
+        status,
+      },
+      viewerLocale,
+    ).previewText;
     const eligible = Boolean(cid && participant && status === 'pending' && threadAllowed);
     return {
       eligible,
@@ -501,7 +519,7 @@ function projectSingleHint(
       ...baseFields,
       ...(agentId ? { agent_id: agentId } : {}),
       ...(toolName ? { tool_name: toolName } : {}),
-      ...(question ? { preview_text: formatPreviewText(question, members) } : {}),
+      ...(readablePreview ? { preview_text: formatPreviewText(readablePreview, members) } : {}),
     };
   }
 

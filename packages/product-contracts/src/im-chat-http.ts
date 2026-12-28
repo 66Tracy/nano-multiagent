@@ -86,13 +86,25 @@ const tool = z.object({
   output:string.optional(),reason:string.optional(),emoji:string.optional(),approval:string.optional(),seq:number.optional(),
   detail:z.object({truncated:bool.optional(),error:z.union([string,z.object({message:string.optional()})]).nullish()}).optional(),
 });
+const permissionWorker = z.object({
+  workerId:string,
+  label:string,
+  runtime:string,
+  runtime_display_name:text,
+  runtimeDisplayName:text,
+  isMainAgent:bool.optional(),
+});
 const fullPermission = z.object({
-  request_id:string,tool_name:string.optional(),tool_input:record.optional(),question:string.optional(),
+  request_id:string,call_id:string.optional(),tool_name:string.optional(),tool_input:record.optional(),question:string.optional(),
+  action_kind:string.optional(),action_title:string.optional(),locations:z.array(string).optional(),
+  reason_code:string.optional(),request_reason:text,decision_reason:text,expires_at:number.optional(),
+  worker:permissionWorker.optional(),
   options:z.array(z.object({id:string,label:string.optional(),description:string.optional()})).optional(),
   status:z.enum(['pending','submitted','resolved','invalidated']),decided_by:string.optional(),agent_id:string.optional(),decision:string.optional(),
   reason:text,
 });
-// The terminal summary deliberately omits the resolved card's question, options and tool input.
+// Single-thread summary history may omit resolved question/options/tool_input, while standalone
+// worker/CLI permission cards preserve full structured fields so settled audit cards render cleanly.
 const resolvedPermission = fullPermission.partial().extend({
   request_id:string,status:z.literal('resolved'),decision:text,decided_by:text,
 });
