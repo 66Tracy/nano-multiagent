@@ -1,6 +1,7 @@
 use super::*;
 use super::super::local_bridge::{
-    map_local_bridge_error_status, update_runtime_settings_local_bridge, LocalBridgeCallOutcome,
+    apply_desktop_autostart_flag, map_local_bridge_error_status,
+    update_runtime_settings_local_bridge, LocalBridgeCallOutcome,
 };
 use axum::{routing::get, Json, Router};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -662,6 +663,26 @@ async fn local_bridge_timeout_returns_timeout_outcome_and_error_status_mapping_m
     assert_eq!(map_local_bridge_error_status("foreign_owner"), StatusCode::FORBIDDEN);
     assert_eq!(map_local_bridge_error_status("acp_worker_not_found"), StatusCode::NOT_FOUND);
     assert_eq!(map_local_bridge_error_status("runtime_settings_update_failed"), StatusCode::INTERNAL_SERVER_ERROR);
+
+    #[cfg(windows)]
+    {
+        let test_auto_dir = tmp.path().join("autostart");
+        fs::create_dir_all(&test_auto_dir).unwrap();
+        let mut paths = DesktopPaths::resolve(&DesktopCliOptions {
+            isolated_root: Some(tmp.path().join("desktop")),
+            ..Default::default()
+        })
+        .unwrap();
+        paths.test_autostart_dir = Some(test_auto_dir);
+        let mut body = json!({
+            "ownership": "managed_online",
+            "autostart": false,
+            "scheduled_at_login": true
+        });
+        apply_desktop_autostart_flag(&paths, &config_path, &mut body);
+        assert_eq!(body["autostart"], false);
+        assert!(body.get("scheduled_at_login").is_none());
+    }
 
     bridge_task.abort();
     #[cfg(unix)]

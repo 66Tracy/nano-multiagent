@@ -111,7 +111,23 @@ pub(super) fn desktop_active_file_for_config(config_path: &Path) -> Option<PathB
     Some(config_path.parent()?.join(".desktop-active.json"))
 }
 
-pub(super) fn apply_desktop_autostart_flag(paths: &DesktopPaths, body: &mut Value) {
+#[cfg(windows)]
+fn test_windows_scheduled_at_login(paths: &DesktopPaths, config_path: &Path) -> Option<bool> {
+    let test_dir = paths.test_autostart_dir.as_ref()?;
+    let canonical = fs::canonicalize(config_path).unwrap_or_else(|_| config_path.to_path_buf());
+    let normalized = crate::config::strip_windows_verbatim_prefix(&canonical.to_string_lossy());
+    let digest = &crate::config::sha256_hex(normalized.as_bytes())[..16];
+    let marker = test_dir.join(format!(
+        "io.github.mrchen116.nano-multiagent.gateway.{digest}.win-autostart"
+    ));
+    Some(marker.is_file())
+}
+
+pub(super) fn apply_desktop_autostart_flag(
+    paths: &DesktopPaths,
+    config_path: &Path,
+    body: &mut Value,
+) {
     if matches!(
         body["ownership"].as_str(),
         Some("managed_online" | "managed_stopped")
@@ -119,7 +135,15 @@ pub(super) fn apply_desktop_autostart_flag(paths: &DesktopPaths, body: &mut Valu
         let task = body
             .as_object_mut()
             .and_then(|obj| obj.remove("scheduled_at_login"));
-        let enabled = task.as_ref().and_then(Value::as_bool) == Some(true)
+        #[cfg(windows)]
+        let scheduled_at_login = test_windows_scheduled_at_login(paths, config_path)
+            .unwrap_or_else(|| task.as_ref().and_then(Value::as_bool) == Some(true));
+        #[cfg(not(windows))]
+        let scheduled_at_login = {
+            let _ = config_path;
+            task.as_ref().and_then(Value::as_bool) == Some(true)
+        };
+        let enabled = scheduled_at_login
             || (body["autostart"] == true && crate::autostart::get_desktop_login_autostart(paths));
         body["autostart"] = json!(enabled);
     }

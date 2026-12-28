@@ -464,7 +464,7 @@ pub(super) async fn handle_local_config(
                                 ))
                             {
                                 if LocalAdminCommand::Inspect.valid_output(&inspect_body) {
-                                    apply_desktop_autostart_flag(&state.paths, &mut inspect_body);
+                                    apply_desktop_autostart_flag(&state.paths, &config_path, &mut inspect_body);
                                     inspect_body["restarted"] = json!(false);
                                     return Ok::<_, String>(LocalAdminResult {
                                         status: StatusCode::OK.as_u16(),

@@ -117,8 +117,8 @@ export function createLocalNodeService(options: LocalOptions) {
     inspections: options.connection.health.inspections,
   });
 
-  // Track config.yaml mtime so out-of-band `autostart-on/off` CLI edits sync cleanly without self-invalidating on daemon writes.
-  let lastConfigMtimeMs: number | undefined;
+  // Track config.yaml mtime+size so out-of-band `autostart-on/off` CLI edits sync cleanly without self-invalidating on daemon writes.
+  let lastConfigStamp: string | undefined;
   let scheduledAtLoginEpoch = 0;
   let scheduledAtLoginCache: { value: boolean; checkedAtMs: number } | undefined;
   let scheduledAtLoginInFlight: Promise<boolean> | undefined;
@@ -127,13 +127,14 @@ export function createLocalNodeService(options: LocalOptions) {
 
   async function recordOwnConfigMtime(): Promise<void> {
     const info = await stat(configPath).catch(() => undefined);
-    if (info) lastConfigMtimeMs = info.mtimeMs;
+    if (info) lastConfigStamp = `${info.mtimeMs}:${info.size}`;
   }
 
   async function syncExternalAutostartFromDisk(): Promise<void> {
     const info = await stat(configPath).catch(() => undefined);
     if (!info) return;
-    if (lastConfigMtimeMs !== undefined && info.mtimeMs === lastConfigMtimeMs) return;
+    const stamp = `${info.mtimeMs}:${info.size}`;
+    if (lastConfigStamp !== undefined && stamp === lastConfigStamp) return;
     try {
       const disk = await NodeConfiguration.read(configPath);
       const diskAutostart = disk.value.gateway?.autostart;
@@ -142,8 +143,8 @@ export function createLocalNodeService(options: LocalOptions) {
         if (diskAutostart === undefined) delete config.gateway.autostart;
         else config.gateway.autostart = diskAutostart;
       }
-      // Only advance mtime after read succeeds so transient file-lock failures retry cleanly.
-      lastConfigMtimeMs = info.mtimeMs;
+      // Only advance stamp after read succeeds so transient file-lock failures retry cleanly.
+      lastConfigStamp = stamp;
       // Bump epoch and drop any in-flight pre-edit probe so stale results cannot poison the cache.
       scheduledAtLoginEpoch += 1;
       scheduledAtLoginCache = undefined;

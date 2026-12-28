@@ -93,7 +93,7 @@ pub(super) async fn handle_local_inspect(
                         }
                         .into_response());
                     }
-                    apply_desktop_autostart_flag(&state.paths, &mut inspect_body);
+                    apply_desktop_autostart_flag(&state.paths, &config_path, &mut inspect_body);
                     return Ok(LocalAdminResult {
                         status: StatusCode::OK.as_u16(),
                         ok: true,
