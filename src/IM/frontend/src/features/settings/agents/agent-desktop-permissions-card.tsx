@@ -17,11 +17,25 @@ export type ResolvedDesktopPermissionState =
   | "not_installed"
   | "unsupported";
 
+/** Return true when the node platform supports native desktop window control. */
+export function isDesktopControlSupportedPlatform(
+  platform: DesktopPermissions["platform"] | null | undefined,
+): platform is "darwin" | "win32" {
+  return platform === "darwin" || platform === "win32";
+}
+
 /** Resolve a canonical permission state with backward-compatible fallback for older nodes. */
 export function resolveDesktopPermissionState(
   perms: DesktopPermissions | null | undefined,
 ): ResolvedDesktopPermissionState {
-  if (!perms || perms.platform !== "darwin") return "unsupported";
+  if (!perms || !isDesktopControlSupportedPlatform(perms.platform)) return "unsupported";
+  if (perms.platform === "win32") {
+    if (perms.state === "needs_permissions") {
+      return perms.available ? "ready" : "start_failed";
+    }
+    if (perms.state) return perms.state;
+    return perms.available ? "ready" : "start_failed";
+  }
   if (perms.state) return perms.state;
   if (perms.available && perms.accessibility === true && perms.screen_recording === true) {
     return "ready";
@@ -97,12 +111,14 @@ export function AgentDesktopPermissionsCard({
     return null;
   }
 
+  const isMac = perms?.platform === "darwin";
   const isLocalMac =
+    isMac &&
     isDesktopClient() &&
     getDesktopPlatform() === "darwin-arm64" &&
     Boolean(nodeId && localNodeId && localNodeId === nodeId);
   const agent = agentName.trim() || (zh ? "该助手" : "This assistant");
-  const host = computerName.trim() || (zh ? "这台 Mac" : "your Mac");
+  const host = computerName.trim() || (isMac ? (zh ? "这台 Mac" : "your Mac") : (zh ? "这台电脑" : "this computer"));
   const appName = perms?.app_name?.trim() || "Cua Driver";
   const missingScreenRecording = perms?.screen_recording === false;
   const missingAccessibility = perms?.accessibility === false;

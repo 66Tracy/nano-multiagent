@@ -27,7 +27,7 @@ import {
   type PersonalAssistantRuntime,
   type ProactiveCoordinator,
 } from '@nano/personal-assistant';
-import { ensureDesktopDriverRunning } from '@nano/cli-runtime';
+import { ensureDesktopDriverRunning, isSupportedDesktopPlatform } from '@nano/cli-runtime';
 import { type AgentConfiguration } from '@nano/product-contracts';
 import { handleNodeAgentRoleRequest } from './agent-role.js';
 import { type WorkerCatalog } from './worker-catalog-service.js';
@@ -296,7 +296,7 @@ export function createNodeCommands(services: CommandServices) {
         process.platform === 'darwin' || process.platform === 'win32' || process.platform === 'linux'
           ? process.platform
           : 'other';
-      if (platform !== 'darwin') {
+      if (!isSupportedDesktopPlatform(platform)) {
         return {
           desktop_permissions: { platform, available: false, state: 'unsupported' as const },
           recovered: false,
@@ -311,7 +311,7 @@ export function createNodeCommands(services: CommandServices) {
       } catch (error) {
         return {
           desktop_permissions: {
-            platform: 'darwin' as const,
+            platform,
             available: false,
             state: 'start_failed' as const,
             app_name: 'Cua Driver',

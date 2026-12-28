@@ -138,7 +138,7 @@ describe('computer_use skill gating and physical partition isolation', () => {
       }
       expect(content).toContain('/settings/nodes?pair_browser=1');
       expect(content).toContain('send_message(local_images)');
-      expect(content).not.toContain('run_steps');
+      expect(content).toContain('run_steps');
       expect(content).not.toContain('run_script');
       expect(content).not.toContain('browser_evaluate');
       expect(content).not.toContain('computer_request_ref');

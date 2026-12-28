@@ -58,13 +58,17 @@ export type GateDecision =
   | { allow: true; requiresHumanApproval: true; summary: string }
   | { allow: false; code: 'fail_closed' | 'missing_source_message' | 'tool_disabled'; reason: string };
 
+import { isForegroundComputerCall } from '../computer/scope.js';
+
 const READ_ONLY_COMPUTER_ACTIONS = new Set([
   'describe',
   'status',
   'snapshot',
   'screenshot',
+  'list_apps',
   'list_tabs',
   'list_windows',
+  'move',
   'get_text',
   'read_dom',
 ]);
@@ -244,7 +248,29 @@ export class HostToolSecurityGate {
         }
         return { allow: true, requiresHumanApproval: false };
       }
-      const isReadOnly = READ_ONLY_COMPUTER_ACTIONS.has(action);
+      const inputArgs =
+        args.input && typeof args.input === 'object' && !Array.isArray(args.input)
+          ? (args.input as Record<string, unknown>)
+          : undefined;
+      if (isForegroundComputerCall(action, inputArgs)) {
+        if (route === 'return_to_agent') {
+          return {
+            allow: false,
+            code: 'fail_closed',
+            reason: `computer_use(${surface}:${action}) foreground takeover requires direct confirmation from the represented user in person.`,
+          };
+        }
+        if (route === 'unattended') {
+          // Independent fail-closed: ignores unattendedFallback: 'allow'!
+          return {
+            allow: false,
+            code: 'fail_closed',
+            reason: `computer_use(${surface}:${action}) foreground takeover is blocked during unattended turns.`,
+          };
+        }
+        return { allow: true, requiresHumanApproval: false };
+      }
+      const isReadOnly = READ_ONLY_COMPUTER_ACTIONS.has(action) || (action === 'scroll' && !isForegroundComputerCall(action, inputArgs));
       if (route === 'return_to_agent') {
         if (!isReadOnly) {
           return {

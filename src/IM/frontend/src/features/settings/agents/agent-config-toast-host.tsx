@@ -44,7 +44,9 @@ function describeDesktopPermissionNotice(
   const state = resolveDesktopPermissionState(perms);
   if (state === "unsupported" || state === "ready") return null;
   const appName = perms?.app_name?.trim() || "Cua Driver";
-  const host = ctx.computerName.trim() || (zh ? "运行电脑" : "your Mac");
+  const host =
+    ctx.computerName.trim() ||
+    (perms?.platform === "darwin" ? (zh ? "运行电脑" : "your Mac") : (zh ? "运行电脑" : "this computer"));
   if (state === "needs_permissions") {
     const missing: string[] = [];
     if (perms?.screen_recording === false) missing.push(zh ? "屏幕录制" : "Screen Recording");

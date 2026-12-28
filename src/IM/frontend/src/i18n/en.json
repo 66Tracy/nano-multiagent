@@ -1520,7 +1520,7 @@
       "desktopPermissionsNeedAccessibilityRemote": "{{agent}} can control web pages. To control Mac apps, enable Accessibility on {{computer}}.",
       "desktopPermissionsCheckHintLocal": "Enable \"{{appName}}\" in System Settings. Status updates automatically when you return to Crewden.",
       "desktopPermissionsCheckHintRemote": "Open System Settings → Privacy & Security on {{computer}} and enable \"{{appName}}\".",
-      "desktopPermissionsStarting": "{{agent}} can control web pages. Preparing Mac desktop control…",
+      "desktopPermissionsStarting": "{{agent}} can control web pages. Preparing desktop control…",
       "desktopPermissionsUnavailable": "{{agent}} can control web pages. Desktop control on {{computer}} hasn't started yet. Retry to recover.",
       "desktopPermissionsOpenSettings": "Open System Settings",
       "desktopPermissionsOpening": "Opening…",

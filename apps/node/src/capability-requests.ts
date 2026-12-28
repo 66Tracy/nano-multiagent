@@ -4,7 +4,7 @@ import type {DesktopPermissions, NodeParams,NodeReply,NodeRequestContext} from '
 import {mkdir} from 'node:fs/promises';
 import {ConfigurationInspector, InspectionError, RpcError} from '@nano/dsh-integration/client';
 import type {AgentConfiguration} from '@nano/product-contracts';
-import {CliCatalogInspector, desktopStatus, ensureDesktopDriverRunning} from '@nano/cli-runtime';
+import {CliCatalogInspector, desktopStatus, ensureDesktopDriverRunning, isSupportedDesktopPlatform} from '@nano/cli-runtime';
 import {NodeConfiguration} from './configuration.js';
 import {projectCapabilities, projectModelCatalog} from './capabilities.js';
 import {providerProfiles, type RuntimeModelReasoningFallback} from './providers.js';
@@ -116,7 +116,7 @@ export class CapabilityRequests {
           process.platform === 'darwin' || process.platform === 'win32' || process.platform === 'linux'
             ? process.platform
             : 'other';
-        if (platform !== 'darwin') return { platform, available: false, state: 'unsupported' };
+        if (!isSupportedDesktopPlatform(platform)) return { platform, available: false, state: 'unsupported' };
         const shouldAutoEnsure = Boolean(
           agent && agent.features?.computer_use === true && !this.options.isAgentDisabled?.(agent.agent_id),
         );

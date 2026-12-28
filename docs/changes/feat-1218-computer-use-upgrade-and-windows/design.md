@@ -4,6 +4,9 @@
 
 ## Changelog
 
+- 2026-12-28 (M1): 实测 `cua-driver 0.87.0` 二进制发现 `--foreground` 仅限默认 packed（live）模式，与 `--legacy-mcp` 互斥（组合启动直接以退出码 64 报错 `--legacy-mcp is not a live option`），而 `--legacy-mcp` 模式下各原子工具原生支持 `delivery_mode: "foreground"` 参数；因此 `DesktopBackend` 启动参数收口为 `['mcp', '--legacy-mcp']`，所有前台授权边界与单步 `delivery_mode: "foreground"` 契约不变。
+- 2026-12-28 (M1): 实测发现两项升级兼容性要点：① `openMcp` 改为管道采集子进程 `stderr` 尾部并暴露 `tools` 集合；② 当升级 Mac 仍运行旧版 `0.38.0` 守护进程触发 `incompatible daemon` 时自动执行一次 `repair` 重启新守护进程；当复用用户既有旧版系统 `CuaDriver.app` 不支持 `--legacy-mcp` 或 `hover` 时平滑回退 `['mcp']` 与 `move_cursor`。
+
 ## 现状分析
 
 ### 涉及范围

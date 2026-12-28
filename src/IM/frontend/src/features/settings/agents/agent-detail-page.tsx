@@ -1444,7 +1444,8 @@ function AgentDetailPageContent({agentId, personal=false}: EditorProps & {agentI
         if (
           !wasComputerUse &&
           confirmed.features?.computer_use === true &&
-          capabilities?.desktop_permissions?.platform === "darwin" &&
+          (capabilities?.desktop_permissions?.platform === "darwin" ||
+            capabilities?.desktop_permissions?.platform === "win32") &&
           capabilities.desktop_permissions.available === false
         ) {
           void settings.refreshCapabilitiesNow();
@@ -1982,7 +1983,7 @@ function AgentDetailPageContent({agentId, personal=false}: EditorProps & {agentI
   );
   const effectiveDesktopPermissions =
     desktopPermissions &&
-    desktopPermissions.platform === "darwin" &&
+    (desktopPermissions.platform === "darwin" || desktopPermissions.platform === "win32") &&
     desktopPermissions.available === false &&
     computerUseEnablingInFlight
       ? { ...desktopPermissions, state: "starting" as const }

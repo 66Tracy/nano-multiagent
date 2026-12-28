@@ -1,4 +1,5 @@
 import type { ComputerContent, PreparedAction } from './backend.js';
+import { isForegroundComputerCall } from './scope.js';
 import type { ComputerSurface, NodeSurfaceLockCoordinator } from './surface-lock.js';
 import type { HostComputerExecutor } from '../mcp/host-gateway.js';
 import {
@@ -13,8 +14,10 @@ const FALLBACK_READ_ONLY_ACTIONS = new Set([
   'status',
   'snapshot',
   'screenshot',
+  'list_apps',
   'list_tabs',
   'list_windows',
+  'move',
   'get_text',
   'read_dom',
 ]);
@@ -93,9 +96,11 @@ export class HostComputerGateExecutor {
     const access: PreparedAction['access'] =
       args.action === 'read_clipboard'
         ? 'system_clipboard'
-        : FALLBACK_READ_ONLY_ACTIONS.has(args.action)
-          ? 'observe'
-          : 'review';
+        : isForegroundComputerCall(args.action, args.input)
+          ? 'foreground'
+          : FALLBACK_READ_ONLY_ACTIONS.has(args.action)
+            ? 'observe'
+            : 'review';
     return {
       access,
       evidence: JSON.stringify({ surface: args.surface, action: args.action, input: args.input ?? {} }),
@@ -192,6 +197,72 @@ export class HostComputerGateExecutor {
             toolName: 'computer_use',
             action: args.action,
             summary: `computer_use(${args.surface}:${args.action}) — system clipboard read requires explicit owner confirmation`,
+            input: args.input ?? {},
+          },
+          signal,
+        );
+        if (decision !== 'allowed-once') {
+          throw new Error(`[host-security-gate:rejected] Owner rejected computer_use(${args.surface}:${args.action}).`);
+        }
+        return await prepared.run(signal);
+      }
+
+      if (prepared.access === 'foreground') {
+        if (route === 'return_to_agent') {
+          throw new Error(
+            `[host-security-gate:fail_closed] computer_use(${args.surface}:${args.action}) foreground takeover requires direct confirmation from the represented user in person.`,
+          );
+        }
+        if (route === 'unattended') {
+          throw new Error(
+            `[host-security-gate:fail_closed] computer_use(${args.surface}:${args.action}) foreground takeover is blocked during unattended turns.`,
+          );
+        }
+        if (this.options.isGuardrailEnabled() && this.options.reviewComputerUse) {
+          const verdict = await this.options.reviewComputerUse(
+            {
+              agentId: ctx.agentId,
+              sessionId: ctx.sessionId,
+              personal: ctx.personal,
+              surface: args.surface,
+              action: args.action,
+              input: args.input ?? {},
+              hostObservation: prepared.evidence,
+            },
+            signal,
+          );
+          if (verdict.decision === 'allow') {
+            return await prepared.run(signal);
+          }
+          if (!ctx.isWorker && ctx.mode === 'single_thread' && this.options.requestHumanApproval) {
+            const approved = await this.options.requestHumanApproval(
+              {
+                toolName: 'computer_use',
+                action: args.action,
+                summary: `computer_use(${args.surface}:${args.action}) — foreground window takeover: ${verdict.reason}`,
+                input: args.input ?? {},
+              },
+              signal,
+            );
+            if (approved === 'allowed-once') return await prepared.run(signal);
+            throw new Error(`[host-security-gate:rejected] Owner rejected computer_use(${args.surface}:${args.action}).`);
+          }
+          throw new Error(
+            `[host-security-gate:denied] computer_use(${args.surface}:${args.action}) foreground takeover requires explicit owner confirmation: ${verdict.reason}`,
+          );
+        }
+
+        // Zero-LLM-API path: foreground takeover NEVER flattens to ordinary tool execution.
+        if (!this.options.requestHumanApproval) {
+          throw new Error(
+            `[host-security-gate:fail_closed] computer_use(${args.surface}:${args.action}) foreground takeover requires explicit owner confirmation.`,
+          );
+        }
+        const decision = await this.options.requestHumanApproval(
+          {
+            toolName: 'computer_use',
+            action: args.action,
+            summary: `computer_use(${args.surface}:${args.action}) — briefly bring window to foreground (requires owner confirmation)`,
             input: args.input ?? {},
           },
           signal,

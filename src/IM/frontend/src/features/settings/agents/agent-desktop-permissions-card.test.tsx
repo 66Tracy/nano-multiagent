@@ -195,4 +195,58 @@ describe("AgentDesktopPermissionsCard", () => {
     expect(ensureNodeDesktopControlMock).toHaveBeenCalledWith("node-mac-1", true);
     expect(onRefresh).toHaveBeenCalledTimes(1);
   });
+
+  it("handles Windows ready, starting, and recovery states without macOS permission copy", async () => {
+    const onRefresh = vi.fn(async () => {});
+    const winReady = { platform: "win32" as const, available: true, state: "ready" as const, app_name: "Cua Driver" };
+    expect(resolveDesktopPermissionState(winReady)).toBe("ready");
+    expect(desktopPermissionsNeedAttention(winReady)).toBe(false);
+    const { container: readyContainer } = render(
+      <AgentDesktopPermissionsCard
+        agentName="助手"
+        nodeId="node-win-1"
+        computerName="ThinkPad"
+        perms={winReady}
+        refreshing={false}
+        onRefresh={onRefresh}
+      />,
+    );
+    expect(readyContainer.firstChild).toBeNull();
+    cleanup();
+
+    render(
+      <AgentDesktopPermissionsCard
+        agentName="助手"
+        nodeId="node-win-1"
+        computerName=""
+        perms={{ platform: "win32", available: false, state: "starting", app_name: "Cua Driver" }}
+        refreshing={false}
+        onRefresh={onRefresh}
+      />,
+    );
+    expect(screen.getByText(/正在自动准备桌面控制组件/)).toBeInTheDocument();
+    expect(screen.queryByText(/Mac/)).not.toBeInTheDocument();
+    cleanup();
+
+    render(
+      <AgentDesktopPermissionsCard
+        agentName="助手"
+        nodeId="node-win-1"
+        computerName=""
+        perms={{ platform: "win32", available: false, state: "start_failed", app_name: "Cua Driver" }}
+        refreshing={false}
+        onRefresh={onRefresh}
+      />,
+    );
+    expect(screen.getByText(/这台电脑上的桌面控制组件暂未启动/)).toBeInTheDocument();
+    expect(screen.queryByTestId("open-desktop-permissions-btn")).not.toBeInTheDocument();
+    const retryBtn = screen.getByTestId("retry-desktop-control-btn");
+    await act(async () => {
+      fireEvent.click(retryBtn);
+    });
+    expect(ensureNodeDesktopControlMock).toHaveBeenCalledWith("node-win-1", true);
+    expect(onRefresh).toHaveBeenCalledTimes(1);
+
+    expect(resolveDesktopPermissionState({ platform: "linux", available: false, state: "unsupported" })).toBe("unsupported");
+  });
 });

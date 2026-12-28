@@ -1047,7 +1047,7 @@ struct AgentConfigView: View {
         }
         let effectivePerms: DesktopPermissions? = {
             guard var perms = capabilities?.desktop_permissions else { return nil }
-            if perms.platform == "darwin" && !perms.available && computerUseEnabling {
+            if perms.isSupportedPlatform && !perms.available && computerUseEnabling {
                 perms.state = "starting"
             }
             return perms
@@ -1155,7 +1155,7 @@ struct AgentConfigView: View {
             ? L("该助手", "This assistant")
             : agentName
         let host = computerName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            ? L("运行电脑", "your Mac")
+            ? (perms.platform == "darwin" ? L("运行电脑", "your Mac") : L("运行电脑", "this computer"))
             : computerName
         let appName = perms.displayAppName
 
@@ -1187,8 +1187,8 @@ struct AgentConfigView: View {
             }
             if state == "starting" {
                 return L(
-                    "\(agent)可以操作网页。正在自动准备 Mac 桌面控制组件…",
-                    "\(agent) can control web pages. Preparing Mac desktop control…"
+                    "\(agent)可以操作网页。正在自动准备桌面控制组件…",
+                    "\(agent) can control web pages. Preparing desktop control…"
                 )
             }
             return L(
@@ -1688,7 +1688,7 @@ struct AgentConfigView: View {
                 self.reprojectCapabilityDraft()
                 if !wasComputerUse,
                    updated.features["computer_use"] == true,
-                   self.capabilities?.desktop_permissions?.platform == "darwin",
+                   self.capabilities?.desktop_permissions?.isSupportedPlatform == true,
                    self.capabilities?.desktop_permissions?.available == false {
                     Task { await self.refreshPermissionsNow() }
                 }

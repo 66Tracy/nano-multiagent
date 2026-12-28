@@ -1512,7 +1512,7 @@
       "desktopPermissionsNeedAccessibilityRemote": "{{agent}}可以操作网页。要让它操作 Mac 应用，请前往「{{computer}}」开启「辅助功能」。",
       "desktopPermissionsCheckHintLocal": "在系统设置中勾选「{{appName}}」即可，切回 Crewden 后会自动生效。",
       "desktopPermissionsCheckHintRemote": "请在「{{computer}}」的系统设置 → 隐私与安全性中勾选「{{appName}}」。",
-      "desktopPermissionsStarting": "{{agent}}可以操作网页。正在自动准备 Mac 桌面控制组件…",
+      "desktopPermissionsStarting": "{{agent}}可以操作网页。正在自动准备桌面控制组件…",
       "desktopPermissionsUnavailable": "{{agent}}可以操作网页。{{computer}}上的桌面控制组件暂未启动，请重试恢复。",
       "desktopPermissionsOpenSettings": "打开系统设置",
       "desktopPermissionsOpening": "正在打开…",
