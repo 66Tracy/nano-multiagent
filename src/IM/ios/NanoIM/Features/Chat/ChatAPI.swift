@@ -107,10 +107,7 @@ extension IMClient {
         )
     }
     func hideConversation(_ id: String) async throws {
-        struct Body: Encodable, Sendable, IMHTTPBody {
-            static let imRequests: Set<IMNativeOperation> = [.chatHideConversation]
-        }
-        let _: EmptyResponse = try await send("/im/v1/conversations/\(id.pathComponent)/hide", body: Body())
+        let _: EmptyResponse = try await send("/im/v1/conversations/\(id.pathComponent)/hide", body: EmptyResponse())
     }
     func resolveMessagePreviews(_ references: [MessagePreviewRefInput]) async throws -> MessagePreviewsResponse {
         try await send("/im/v1/messages/previews", body: MessagePreviewsRequestBody(references: references))

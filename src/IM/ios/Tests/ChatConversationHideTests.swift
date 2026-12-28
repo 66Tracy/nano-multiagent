@@ -116,6 +116,10 @@ final class ChatConversationHideTests: XCTestCase {
         XCTAssertTrue(ChatInfoView.canRemoveFromList(chat: observerDM, personalBindingConversationID: "c-pa", knownPersonalConversationID: "c-pa", personalLoaded: false))
         XCTAssertFalse(ChatInfoView.canRemoveFromList(chat: hiddenDM, personalBindingConversationID: "c-pa", knownPersonalConversationID: "c-pa", personalLoaded: true))
         XCTAssertFalse(ChatInfoView.canRemoveFromList(chat: groupChat, personalBindingConversationID: "c-pa", knownPersonalConversationID: "c-pa", personalLoaded: true))
+
+        // Verify EmptyResponse native HTTP projection accepts .chatHideConversation for both request and 204 reply.
+        XCTAssertTrue(EmptyResponse.imRequests.contains(.chatHideConversation))
+        XCTAssertTrue(EmptyResponse.imReplies.contains(.chatHideConversation))
     }
 }
 
