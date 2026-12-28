@@ -53,6 +53,10 @@ pub struct LiveBrowserTab {
     pub url: String,
     pub title: String,
     pub favicon_url: Option<String>,
+    /// Immutable generation token minted once when this live tab entry is inserted.
+    /// Used exclusively to pair native WebView creation / rollback without colliding with LRU bumps.
+    pub creation_gen: u64,
+    /// Monotonic LRU access counter updated on activation and `show` for eviction ordering.
     pub last_used_seq: u64,
     pub visible: bool,
     pub is_playing_audio: bool,
@@ -348,25 +352,25 @@ impl SidebarBrowserManager {
         self.emit_event(event_payload);
     }
 
-    fn rollback_pending_tab(&self, tab_id: &str, expected_seq: u64) {
+    fn rollback_pending_tab(&self, tab_id: &str, expected_creation_gen: u64) {
         let mut guard = self.inner.lock().unwrap();
-        let matches_seq = guard
+        let matches_gen = guard
             .live_tabs
             .get(tab_id)
-            .is_some_and(|t| t.last_used_seq == expected_seq);
-        if matches_seq {
+            .is_some_and(|t| t.creation_gen == expected_creation_gen);
+        if matches_gen {
             guard.live_tabs.remove(tab_id);
             guard.snapshots.remove(tab_id);
         }
     }
 
-    fn is_tab_live_with_seq(&self, tab_id: &str, expected_seq: u64) -> bool {
+    fn is_tab_live_with_creation_gen(&self, tab_id: &str, expected_creation_gen: u64) -> bool {
         self.inner
             .lock()
             .unwrap()
             .live_tabs
             .get(tab_id)
-            .is_some_and(|t| t.last_used_seq == expected_seq)
+            .is_some_and(|t| t.creation_gen == expected_creation_gen)
     }
 
     pub fn open_or_activate_tab(
@@ -377,6 +381,7 @@ impl SidebarBrowserManager {
         tab_id: &str,
         parsed_url: Url,
         bounds: LogicalBounds,
+        force_navigate: bool,
     ) -> Result<Vec<String>, String> {
         let now_seq = self.seq.fetch_add(1, Ordering::Relaxed);
         let label = format!("{SIDEBAR_WEBVIEW_PREFIX}{tab_id}");
@@ -415,10 +420,20 @@ impl SidebarBrowserManager {
                 existing.visible = true;
                 existing.visibility_gen = existing.visibility_gen.wrapping_add(1);
                 existing.last_bounds = Some(bounds.clamped());
-                let retry_nav = if existing.last_nav_failed {
+                let target_url = parsed_url.to_string();
+                let should_navigate =
+                    existing.last_nav_failed || (force_navigate && existing.url != target_url);
+                let nav_target = if should_navigate {
                     existing.last_nav_failed = false;
                     existing.last_http_status = None;
-                    existing.url = parsed_url.to_string();
+                    if existing.url != target_url {
+                        existing.url = target_url;
+                        existing.title = parsed_url
+                            .host_str()
+                            .unwrap_or(parsed_url.as_str())
+                            .to_string();
+                        existing.favicon_url = None;
+                    }
                     Some(parsed_url.clone())
                 } else {
                     None
@@ -430,12 +445,12 @@ impl SidebarBrowserManager {
                     "url": existing.url,
                     "title": existing.title,
                     "favicon_url": existing.favicon_url,
-                    "is_loading": retry_nav.is_some(),
+                    "is_loading": nav_target.is_some(),
                     "can_go_back": existing.can_go_back,
                     "can_go_forward": existing.can_go_forward,
                     "http_status": existing.last_http_status,
                 });
-                (app, bootstrap_port, blocked_ports, Some((snap, retry_nav)), Vec::new())
+                (app, bootstrap_port, blocked_ports, Some((snap, nav_target)), Vec::new())
             } else {
                 let mut evicted_ids = Vec::new();
                 while guard.live_tabs.len() >= MAX_LIVE_BROWSER_WEBVIEWS {
@@ -480,6 +495,7 @@ impl SidebarBrowserManager {
                         url: parsed_url.to_string(),
                         title: host_title,
                         favicon_url: None,
+                        creation_gen: now_seq,
                         last_used_seq: now_seq,
                         visible: true,
                         is_playing_audio: false,
@@ -505,20 +521,20 @@ impl SidebarBrowserManager {
             return Ok(evicted);
         };
 
-        if let Some((snap, retry_nav)) = existing_activation {
+        if let Some((snap, nav_target)) = existing_activation {
             let app_c = app.clone();
             let label_c = label.clone();
             let mgr_c = self.clone();
-            // Healthy live tabs preserve SPA pushState/hash, scroll, and forms; failed tabs
-            // explicitly re-navigate to `retry_nav` so clicking Retry actually reloads the URL.
+            // Healthy live tabs preserve SPA pushState/hash, scroll, and forms on passive reactivation;
+            // explicit user navigation (`force_navigate`) and failed-tab retries navigate to `nav_target`.
             let _ = app.run_on_main_thread(move || {
-                // Emit loading state before initiating navigation so a fast failure callback never precedes it.
-                mgr_c.emit_event(snap);
                 if let Some(wv) = app_c.get_webview(&label_c) {
+                    // Emit loading state before initiating navigation so a fast failure callback never precedes it.
+                    mgr_c.emit_event(snap);
                     let rect = resolve_child_bounds_on_main_thread(&app_c, bounds).to_tauri_rect();
                     let _ = wv.set_bounds(rect);
                     let _ = wv.show();
-                    if let Some(target) = retry_nav {
+                    if let Some(target) = nav_target {
                         let _ = wv.navigate(target);
                     }
                 }
@@ -526,6 +542,7 @@ impl SidebarBrowserManager {
             return Ok(evicted);
         }
 
+        let creation_gen = now_seq;
         let partition_uuid = if user_id.is_empty() {
             Uuid::new_v4()
         } else {
@@ -537,7 +554,7 @@ impl SidebarBrowserManager {
             {
                 Ok(id) => id,
                 Err(e) => {
-                    self.rollback_pending_tab(tab_id, now_seq);
+                    self.rollback_pending_tab(tab_id, creation_gen);
                     return Err(e);
                 }
             }
@@ -570,7 +587,10 @@ impl SidebarBrowserManager {
                 blocked_ports,
             );
             // If the caller timed out and rolled back `live_tabs`, close any late-arriving view.
-            if result.is_ok() && !manager.is_tab_live_with_seq(&tab_id_owned, now_seq) {
+            // Compare immutable `creation_gen` (not LRU `last_used_seq`) so concurrent `show` or
+            // reactivation during creation never closes the live WebView.
+            if result.is_ok() && !manager.is_tab_live_with_creation_gen(&tab_id_owned, creation_gen)
+            {
                 if let Some(wv) = app_for_main.get_webview(&label) {
                     let _ = wv.close();
                 }
@@ -580,17 +600,17 @@ impl SidebarBrowserManager {
             let _ = tx.send(result);
         });
         if let Err(err) = schedule_res {
-            self.rollback_pending_tab(tab_id, now_seq);
+            self.rollback_pending_tab(tab_id, creation_gen);
             return Err(format!("无法在主线程创建侧栏浏览器: {err}"));
         }
         match rx.recv_timeout(Duration::from_secs(5)) {
             Ok(Ok(())) => Ok(evicted),
             Ok(Err(e)) => {
-                self.rollback_pending_tab(tab_id, now_seq);
+                self.rollback_pending_tab(tab_id, creation_gen);
                 Err(e)
             }
             Err(_) => {
-                self.rollback_pending_tab(tab_id, now_seq);
+                self.rollback_pending_tab(tab_id, creation_gen);
                 Err("创建侧栏浏览器视图超时".into())
             }
         }
@@ -1371,3 +1391,5 @@ fn create_native_child_webview(
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod nav_generation_tests;

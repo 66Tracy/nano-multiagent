@@ -658,6 +658,7 @@ export async function openDesktopSidebarBrowser(input: {
   conversation_id: string;
   url: string;
   bounds: DesktopSidebarBounds;
+  force_navigate?: boolean;
 }): Promise<DesktopSidebarBrowserOpenResponse> {
   const context_epoch = await systemActionEpoch();
   return hostFetchJson(desktopRequest("sidebarBrowserOpen", { ...input, context_epoch }));
