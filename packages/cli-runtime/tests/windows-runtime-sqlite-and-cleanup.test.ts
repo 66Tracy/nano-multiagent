@@ -95,8 +95,12 @@ describe('Unit 1213: Windows SQLite busy_timeout, 8.3 short-path upload guard, a
     expect(resolvedAllowed.toLowerCase()).toBe(expectedAllowed.toLowerCase());
 
     // Direct access to the pairing file (even with mismatched casing on Windows) is blocked.
+    const directInput =
+      process.platform === 'win32'
+        ? join('nanobrowserprivate', 'PAIRING.JSON')
+        : join('NanoBrowserPrivate', 'pairing.json');
     await expect(
-      resolveBrowserUploadFile(dir, join('nanobrowserprivate', 'PAIRING.JSON'), { privateFile: pairingFile }),
+      resolveBrowserUploadFile(dir, directInput, { privateFile: pairingFile }),
     ).rejects.toThrow('Node-private browser data cannot be uploaded.');
 
     // Simulate a Windows 8.3 short path (`NANOBR~1\pairing.json`) that realpath.native expands
