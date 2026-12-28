@@ -28,6 +28,7 @@ Agent 的高级运行特性通过 `features` 控制，并与必备工具、Skill
 
 - 存在开启的 `task_graph` 或未完成 active 定时安排时，无法直接关闭 `cron_scheduling`。
 - 关闭 `cron_scheduling` 后，高阶用户仍可单独勾选 `schedule_create` 等单个工具按单工具语义使用，不会反向开启 Feature。
+- **`computer_use` 主人专属与免手工引用边界**：开启「电脑操作」特性后，主会话与委派 Worker 调用 `computer_use` 均无需手工传递 `request_ref`，由宿主自动核验当轮节点主人身份与单次系统剪贴板边界（支持自然语言直接请求）；非主人同事、外部事件、无人值守或网页/文档夹带指令均自动拦截，即使 Global Agent 被授权服务团队亦不向同事开放主机电脑控制。
 
 ## Tools 与执行权限
 

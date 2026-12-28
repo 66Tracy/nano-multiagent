@@ -2001,11 +2001,17 @@ export class GlobalAgent {
     try { info = await this.query(binding, { action: 'info', target: conversation }); }
     catch { return context; } // An unavailable identity lookup never grants the owner exemption.
     context.channel = String(info.channel ?? 'web');
-    if (info.type === 'group') context.recipient.kind = 'group';
-    else if (info.type === 'direct') {
+    const resolvedName = typeof info.name === 'string' && info.name.trim() ? info.name.trim() : undefined;
+    if (resolvedName) context.recipient.name = resolvedName;
+    const members = (info.members ?? []) as { type: string; user_id: string }[];
+    if (info.type === 'group') {
+      context.recipient.kind = 'group';
+      if (context.channel === 'web' && members.some(member => member.type === 'user' && member.user_id === binding.ownerId)) {
+        context.recipient.includes_owner = true;
+      }
+    } else if (info.type === 'direct') {
       context.recipient.kind = 'user';
       if (context.channel === 'web') {
-        const members = (info.members ?? []) as { type: string; user_id: string }[];
         if (members.length === 2 && members.filter(member => member.type === 'agent').length === 1
           && members.some(member => member.type === 'user' && member.user_id === binding.ownerId)) context.recipient.kind = 'owner';
         else if (members.length && members.every(member => member.type === 'agent')) context.recipient.kind = 'agent';
