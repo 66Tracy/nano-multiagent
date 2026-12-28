@@ -6880,7 +6880,8 @@ a.im-md-link--in-app:hover {
   font-size: 0.76rem;
   line-height: 1.45;
   color: var(--im-text, #0f172a);
-  word-break: break-all;
+  overflow-wrap: anywhere;
+  word-break: normal;
 }
 
 .chat-permission-desc {

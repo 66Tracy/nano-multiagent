@@ -843,6 +843,10 @@ struct ChatPermissionCard: View {
         if remainingMs <= 0 {
             return L("正在确认超时状态…", "Checking expiration…")
         }
+        if remainingMs < 60_000 {
+            let seconds = max(1, Int(ceil(remainingMs / 1000.0)))
+            return L("约 \(seconds) 秒内有效", "Expires in ~\(seconds)s")
+        }
         let minutes = max(1, Int(ceil(remainingMs / 60_000.0)))
         return L("约 \(minutes) 分钟内有效", "Expires in ~\(minutes)m")
     }

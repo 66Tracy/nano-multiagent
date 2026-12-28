@@ -177,8 +177,16 @@ export function MessageContents({message, participants, bodyRef, onCopyCode, rea
     (isHuman && message.delivery_status === "pending")) ? message.id : undefined;
   const enlargeHumanInlineEmoji = Boolean(visibleText) && isHuman && !message.pa_agent_id && !message.attachments?.length && shouldEnlargeInlineEmojis(visibleText);
   const permissionList = message.permission_requests ?? [];
+  const hasNonEmptyProcessSummary = Boolean(
+    message.process_summary && (
+      (message.process_summary.tool_count ?? 0) > 0 ||
+      (message.process_summary.thinking_count ?? 0) > 0 ||
+      (message.process_summary.background_return_count ?? 0) > 0 ||
+      Object.values(message.process_summary.reply_process_counts ?? {}).some((count) => count > 0)
+    ),
+  );
   const hasProcessPanel =
-    Boolean(message.process_summary) ||
+    hasNonEmptyProcessSummary ||
     Boolean(message.tool_calls && message.tool_calls.length > 0) ||
     Boolean(message.thinking && message.thinking.length > 0) ||
     Boolean(message.background_returns && message.background_returns.length > 0) ||

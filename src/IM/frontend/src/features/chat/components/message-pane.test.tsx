@@ -3135,3 +3135,49 @@ it("keeps ordinary non-task links out of inline task tag styling and excludes ta
   expect(copied).not.toContain("任务 ·");
   expect(copied).not.toContain("Task ·");
 });
+
+it("suppresses duplicate fallback preview text above standalone permission card even when summary history returns an all-zero process_summary", () => {
+  const standaloneMsg: Message = {
+    ...SAMPLE_MESSAGES[1]!,
+    id: "m-standalone-perm-zero-summary",
+    content: "[权限审批 · 已超时] 申请写入文件：…/trial-event-extensions/brief.md（未执行）",
+    process_summary: {
+      tool_count: 0,
+      thinking_count: 0,
+      background_return_count: 0,
+      has_running_tool: false,
+      approval_allow_count: 0,
+      approval_deny_count: 0,
+      reply_process_counts: {},
+    },
+    permission_requests: [
+      {
+        request_id: "req-zero-summary-1",
+        tool_name: "write_file",
+        action_kind: "edit",
+        locations: ["/Users/czj/.nanoassistant/design-council/trial-event-extensions/brief.md"],
+        reason_code: "outside_workspace",
+        tool_input: { Path: "/Users/czj/.nanoassistant/design-council/trial-event-extensions/brief.md" },
+        question: "申请写入文件：/Users/czj/.nanoassistant/design-council/trial-event-extensions/brief.md",
+        options: [
+          { id: "allow_once", label: "Allow once", description: "" },
+          { id: "deny", label: "Deny", description: "" },
+        ],
+        status: "resolved",
+        decision: "timed_out",
+        worker: {
+          workerId: "sess-1",
+          label: "设计主席",
+          runtime: "antigravity",
+          runtime_display_name: "Antigravity CLI",
+          isMainAgent: true,
+        },
+      },
+    ],
+  };
+  render(pane(DIRECT_CONV, { messages: [standaloneMsg] }));
+  const bubble = screen.getByTestId("message-bubble-m-standalone-perm-zero-summary");
+  expect(bubble.querySelector(".chat-message-body")).toBeNull();
+  expect(within(bubble).getByTestId("permission-card")).toBeInTheDocument();
+  expect(within(bubble).queryByText(/\[权限审批 · 已超时\]/)).toBeNull();
+});

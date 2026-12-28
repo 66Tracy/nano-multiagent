@@ -59,6 +59,13 @@ function formatExpiryCountdown(expiresAt: number, nowMs: number, en: boolean): {
       expired: true,
     };
   }
+  if (remainingMs < 60_000) {
+    const seconds = Math.max(1, Math.ceil(remainingMs / 1000));
+    return {
+      text: en ? `Expires in ~${seconds}s` : `约 ${seconds} 秒内有效`,
+      expired: false,
+    };
+  }
   const minutes = Math.max(1, Math.ceil(remainingMs / 60_000));
   return {
     text: en ? `Expires in ~${minutes}m` : `约 ${minutes} 分钟内有效`,
@@ -125,8 +132,10 @@ export function PermissionCard({
 
   useEffect(() => {
     if (effectiveStatus !== "pending" || typeof request.expires_at !== "number") return;
-    setNowMs(Date.now());
-    const timer = window.setInterval(() => setNowMs(Date.now()), 15_000);
+    const now = Date.now();
+    setNowMs(now);
+    const intervalMs = request.expires_at - now <= 90_000 ? 1_000 : 15_000;
+    const timer = window.setInterval(() => setNowMs(Date.now()), intervalMs);
     return () => window.clearInterval(timer);
   }, [effectiveStatus, request.expires_at]);
 
