@@ -14,13 +14,31 @@ export async function openMcp(command: string, args: string[], env?: Record<stri
     import('@modelcontextprotocol/client/stdio'),
   ]);
   const client = new Client({ name: 'nano-computer', version: '1' });
-  const transport = new StdioClientTransport({ command, args, env, cwd, stderr: 'ignore' });
+  const transport = new StdioClientTransport({ command, args, env, cwd, stderr: 'pipe' });
+  let stderrTail = '';
+  const attachStderr = () => {
+    const stream = transport.stderr;
+    if (!stream) return;
+    stream.on('data', (chunk: Buffer | string) => {
+      stderrTail = (stderrTail + String(chunk)).slice(-1024);
+    });
+  };
+  let advertisedTools = new Set<string>();
   try {
-    await client.connect(transport);
-    await client.listTools();
+    const connectPromise = client.connect(transport);
+    attachStderr();
+    await connectPromise;
+    attachStderr();
+    const listed = await client.listTools();
+    advertisedTools = new Set((listed.tools ?? []).map((t) => t.name));
   } catch (error) {
     await terminateStdioTree(transport);
     await transport.close().catch(() => {});
+    const detail = stderrTail.trim();
+    if (detail) {
+      const base = error instanceof Error ? error.message : String(error);
+      throw new Error(`${base}: ${detail}`);
+    }
     throw error;
   }
   async function request(name: string, input: Record<string, unknown>, signal: AbortSignal) {
@@ -33,6 +51,7 @@ export async function openMcp(command: string, args: string[], env?: Record<stri
     return result;
   }
   return {
+    tools: advertisedTools as ReadonlySet<string>,
     async call(name: string, input: Record<string, unknown>, signal: AbortSignal): Promise<ComputerContent[]> {
       const result = await request(name, input, signal);
       const content: ComputerContent[] = [];
@@ -41,6 +60,24 @@ export async function openMcp(command: string, args: string[], env?: Record<stri
         if (block.type === 'image') content.push({ type: 'image', data: block.data, mimeType: block.mimeType });
       }
       return content;
+    },
+    async callWithStructured(
+      name: string,
+      input: Record<string, unknown>,
+      signal: AbortSignal,
+    ): Promise<{ content: ComputerContent[]; structured?: Record<string, unknown> }> {
+      const result = await request(name, input, signal);
+      const content: ComputerContent[] = [];
+      for (const block of result.content) {
+        if (block.type === 'text') content.push({ type: 'text', text: block.text });
+        if (block.type === 'image') content.push({ type: 'image', data: block.data, mimeType: block.mimeType });
+      }
+      const rawStructured = result.structuredContent;
+      const structured =
+        rawStructured && typeof rawStructured === 'object' && !Array.isArray(rawStructured)
+          ? (rawStructured as Record<string, unknown>)
+          : undefined;
+      return { content, ...(structured ? { structured } : {}) };
     },
     async callStructured(
       name: string,

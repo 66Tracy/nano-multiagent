@@ -187,6 +187,47 @@ pub(crate) fn extract_tar_gz(archive: &Path, dest: &Path) -> Result<(), String> 
     extract_tar_members(archive, dest, &[])
 }
 
+/// Extract a `.zip` archive using Windows inbox `bsdtar` (`tar.exe -xf`, without `-z`) or POSIX `tar`/`unzip`.
+pub(crate) fn extract_zip(archive: &Path, dest: &Path) -> Result<(), String> {
+    let work_dir = if cfg!(target_os = "windows") {
+        normalize_windows_verbatim_path(dest.to_path_buf())
+    } else {
+        dest.to_path_buf()
+    };
+    let archive_arg = if cfg!(target_os = "windows") {
+        normalize_windows_verbatim_path(archive.to_path_buf())
+    } else {
+        archive.to_path_buf()
+    };
+    let program = if cfg!(target_os = "windows") {
+        resolve_windows_system_binary("tar.exe")
+    } else {
+        let posix_tar = PathBuf::from("/usr/bin/tar");
+        if posix_tar.is_file() {
+            posix_tar
+        } else {
+            PathBuf::from("tar")
+        }
+    };
+    let mut cmd = Command::new(program);
+    configure_hidden_command(&mut cmd);
+    let out = cmd
+        .current_dir(&work_dir)
+        .arg("-xf")
+        .arg(&archive_arg)
+        .output()
+        .map_err(|e| format!("Extract zip {} to {}: {e}", archive.display(), dest.display()))?;
+    if !out.status.success() {
+        return Err(format!(
+            "Extract zip {} to {}: tar extraction failed: {}",
+            archive.display(),
+            dest.display(),
+            String::from_utf8_lossy(&out.stderr).trim()
+        ));
+    }
+    Ok(())
+}
+
 pub(super) fn extract_tar_members(archive: &Path, dest: &Path, members: &[&str]) -> Result<(), String> {
     for member in members {
         if member.is_empty()
