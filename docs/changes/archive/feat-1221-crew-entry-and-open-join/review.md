@@ -28,6 +28,15 @@
 
 当前无存活 findings（0 blocking / 0 open）。
 
+## 关键场景复核
+
+| 场景/端 | 判断 | 测试 | 理由 |
+|---|---|---|---|
+| settings/Web | retained | src/IM/frontend/src/features/settings/agents/agent-edit.test.tsx | 本单仅更新团队成员页的 `TeamSettingsCard`，未修改助手设置页面与保存协议；已实跑 `agent-edit.test.tsx`（56/56 通过）确认无回归 |
+| settings/iOS | retained | src/IM/ios/Tests/AgentContractsTests.swift | 本单仅新增团队设置可选字段并保持既有 `teamProjection` 不变，已同步生成 `NativeHTTPValidation.js`（`pnpm check:client-contracts` 通过），iOS 助手设置与契约无变化 |
+| account/Web | retained | src/IM/frontend/src/features/settings/account/account-page.test.tsx | 本单仅涉及未登录认证入口与管理员团队设置，未修改个人账号资料与安全设置；已实跑 `account-page.test.tsx`（11/11 通过）确认无回归 |
+| account/iOS | retained | src/IM/ios/UITests/LocalFirstLaunchUITests.swift | `identityUser` 与 `teamProjection` 保持向后兼容，未改动原生 iOS 个人资料保存路径，部分更新 `PUT /im/v1/team/settings` 已通过 `F-02` 修复保留 `welcome_note` 不被覆盖 |
+
 ## 流程收口
 
 - 重要目标和关键设计覆盖：登录空间化与隐私引导、模态「切换空间」与跨服邀请链接直达、去分叉统一注册页表内选填邀请码、中心化带上限免审批开放加入与自动降级、Solo 边界与团队设置 DIY 全部覆盖并验证。
