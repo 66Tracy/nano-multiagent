@@ -43,6 +43,22 @@ export interface ChatPermission {
   request_id?: string;
   call_id?: string;
   tool_name?: string;
+  question?: string;
+  action_kind?: string;
+  action_title?: string;
+  locations?: string[];
+  reason_code?: string;
+  request_reason?: string | null;
+  decision_reason?: string | null;
+  expires_at?: number;
+  worker?: {
+    workerId: string;
+    label: string;
+    runtime: string;
+    runtime_display_name?: string;
+    runtimeDisplayName?: string;
+    isMainAgent?: boolean;
+  };
   status?: string;
   decision?: string;
   decided_by?: string;

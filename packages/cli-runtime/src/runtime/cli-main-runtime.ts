@@ -1,12 +1,14 @@
 /// <reference lib="es2024.promise" />
 import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import {
   acpLaunchSignature,
+  approvalDefaults,
   DEFAULT_DREAMING_SCHEDULE,
   isCustomAcpWorkerRuntime,
   isExternalCliMainRuntime,
+  presentPermissionRequest,
   type AgentConfiguration,
   type ExternalCliMainRuntime,
   type ResolvedAcpWorkerLaunchConfig,
@@ -50,9 +52,11 @@ import {
 } from '../mcp/host-gateway.js';
 import {
   mergeTurnRoutes,
+  normalizeHostApprovalDecision,
   resolveTurnRoute,
   type ActiveTurnContext,
   type HostApprovalDecision,
+  type HostApprovalOutcome,
   type HostApprovalRequest,
   type TurnApprovalRoute,
   type TurnInputSource,
@@ -129,7 +133,8 @@ interface PendingApprovalEntry {
   requestId: string;
   agentId: string;
   sessionId: string;
-  resolve: (decision: HostApprovalDecision) => void;
+  timer?: NodeJS.Timeout;
+  resolve: (decision: { outcome: HostApprovalOutcome; reason?: string }) => void;
 }
 
 interface LiveSessionSlot {
@@ -804,6 +809,11 @@ export class CliMainRuntime {
 
   async shutdown(): Promise<void> {
     this.started = false;
+    for (const [requestId, pending] of [...this.pendingApprovals.entries()]) {
+      this.pendingApprovals.delete(requestId);
+      if (pending.timer) clearTimeout(pending.timer);
+      pending.resolve({ outcome: 'rejected' });
+    }
     for (const slot of [...this.sessions.values()]) {
       await this.closeSessionSlot(slot);
     }
@@ -1172,16 +1182,19 @@ export class CliMainRuntime {
         const pending = this.pendingApprovals.get(requestId);
         if (!pending) throw new Error(`Unknown approval request: ${requestId}`);
         this.pendingApprovals.delete(requestId);
+        if (pending.timer) clearTimeout(pending.timer);
         const session = this.sessions.get(pending.sessionId);
         if (session) session.lastActivityAt = this.nowMs();
-        const decision = params.decision === 'allowed-once' ? 'allowed-once' : 'rejected';
-        pending.resolve(decision);
+        const decision: HostApprovalOutcome = params.decision === 'allowed-once' ? 'allowed-once' : 'rejected';
+        const reason = typeof params.reason === 'string' && params.reason.trim() ? params.reason.trim() : undefined;
+        pending.resolve({ outcome: decision, ...(reason ? { reason } : {}) });
         this.emit('approval.resolved', {
           requestId,
           agentId: pending.agentId,
           sessionId: pending.sessionId,
           decision,
           outcome: decision,
+          ...(reason ? { reason } : {}),
         });
         return { answered: true };
       }
@@ -2408,7 +2421,8 @@ export class CliMainRuntime {
             if (!this.recovering.has(slot.agentId) && slot.state !== 'running') this.startQueuedTurn(slot);
           }
         },
-        onPermission: (action, signal) => this.handleCliNativePermission(slot, action.name, action.summary, signal),
+        onPermission: (action, signal, workerMeta) =>
+          this.handleCliNativePermission(slot, action.name, action.summary, signal, workerMeta),
         computer: this.options.computer,
         computerGate,
         surfaceLock: this.options.surfaceLock,
@@ -2743,6 +2757,7 @@ export class CliMainRuntime {
     toolName: string,
     summary: Record<string, unknown>,
     signal: AbortSignal,
+    workerMeta?: { workerId: string; label: string; runtime: string; runtimeDisplayName?: string },
   ): Promise<{ allow: boolean; reason: string; report?: boolean }> {
     const cfg = this.agents.get(slot.agentId);
     if (cfg?.mode === 'global' && cfg.executionMode !== 'native' && isNativeSubagentToolName(toolName)) {
@@ -2776,19 +2791,73 @@ export class CliMainRuntime {
         report: !allow,
       };
     }
-    const decision = await this.requestOwnerApproval(
+    const actionKind = typeof summary.kind === 'string' && summary.kind.trim() ? summary.kind.trim() : undefined;
+    const actionTitle = typeof summary.title === 'string' && summary.title.trim() ? summary.title.trim() : undefined;
+    const nestedInput =
+      summary.input && typeof summary.input === 'object' && !Array.isArray(summary.input)
+        ? (summary.input as Record<string, unknown>)
+        : summary;
+    const rawLocations = Array.isArray(summary.locations)
+      ? summary.locations.filter((loc): loc is string => typeof loc === 'string' && loc.trim().length > 0)
+      : [];
+    const normalizedKind = actionKind?.toLowerCase();
+    const normalizedTool = toolName.trim().toLowerCase();
+    const isFileOriented =
+      rawLocations.length > 0 ||
+      (normalizedKind !== 'execute' &&
+        normalizedKind !== 'fetch' &&
+        !['computer_use', 'send_message', 'web_fetch', 'web_search', 'bash', 'run_command'].includes(normalizedTool));
+    const candidatePath = isFileOriented
+      ? rawLocations[0] ??
+        [nestedInput.Path, nestedInput.path, nestedInput.file_path, nestedInput.filePath, nestedInput.target_file]
+          .find((v): v is string => typeof v === 'string' && v.trim().length > 0)
+      : undefined;
+    const locations = rawLocations.length > 0 ? rawLocations : (candidatePath ? [candidatePath] : undefined);
+    const explicitReason =
+      typeof nestedInput.reason === 'string' && nestedInput.reason.trim() ? nestedInput.reason.trim() : undefined;
+    const presentation = presentPermissionRequest(
+      {
+        tool_name: toolName,
+        tool_input: summary,
+        action_kind: actionKind,
+        action_title: actionTitle,
+        locations,
+        ...(explicitReason ? { request_reason: explicitReason } : {}),
+      },
+      'zh',
+    );
+    const readableSummary = presentation.target
+      ? `${presentation.title}：${presentation.target}`
+      : presentation.title;
+    const rawDecision = await this.requestOwnerApproval(
       slot,
       {
         toolName,
-        summary: `${toolName} ${JSON.stringify(summary)}`,
+        summary: readableSummary,
         input: summary,
+        ...(actionKind ? { actionKind } : {}),
+        ...(actionTitle ? { actionTitle } : {}),
+        ...(locations?.length ? { locations } : {}),
+        ...(explicitReason ? { requestReason: explicitReason } : {}),
+        ...(workerMeta ? { worker: workerMeta } : {}),
       },
       signal,
     );
+    const { outcome, reason: userReason } = normalizeHostApprovalDecision(rawDecision);
+    if (outcome === 'allowed-once') {
+      return { allow: true, reason: 'Approved by owner.', report: false };
+    }
+    if (outcome === 'timed-out') {
+      return {
+        allow: false,
+        reason: 'Owner approval timed out; the action was not executed.',
+        report: true,
+      };
+    }
     return {
-      allow: decision === 'allowed-once',
-      reason: decision === 'allowed-once' ? 'Approved by owner.' : 'Rejected by owner.',
-      report: decision !== 'allowed-once',
+      allow: false,
+      reason: userReason ? `Rejected by owner: ${userReason}` : 'Rejected by owner.',
+      report: true,
     };
   }
 
@@ -2797,32 +2866,57 @@ export class CliMainRuntime {
     req: HostApprovalRequest,
     signal: AbortSignal,
   ): Promise<HostApprovalDecision> {
-    if (signal.aborted) return 'rejected';
+    if (signal.aborted) return { outcome: 'rejected' };
+    const cfg = this.agents.get(slot.agentId);
+    const timeoutSec = Math.max(1, cfg?.approval?.askTimeoutSec ?? approvalDefaults.askTimeoutSec);
+    const expiresAt = this.nowMs() + timeoutSec * 1000;
     const requestId = `cli_appr_${randomUUID()}`;
     return new Promise<HostApprovalDecision>(resolveDecision => {
-      const onAbort = () => {
-        if (this.pendingApprovals.delete(requestId)) {
-          resolveDecision('rejected');
-          this.emit('approval.resolved', {
-            requestId, agentId: slot.agentId, sessionId: slot.sessionId, outcome: 'cancelled',
-          });
-        }
+      const finishAbort = () => {
+        const entry = this.pendingApprovals.get(requestId);
+        if (!entry) return;
+        this.pendingApprovals.delete(requestId);
+        if (entry.timer) clearTimeout(entry.timer);
+        resolveDecision({ outcome: 'rejected' });
+        this.emit('approval.resolved', {
+          requestId, agentId: slot.agentId, sessionId: slot.sessionId, outcome: 'cancelled',
+        });
       };
-      signal.addEventListener('abort', onAbort, { once: true });
+      const timer = setTimeout(() => {
+        if (!this.pendingApprovals.delete(requestId)) return;
+        signal.removeEventListener('abort', finishAbort);
+        const timeoutReason = 'Owner approval timed out; the action was not executed.';
+        resolveDecision({ outcome: 'timed-out', reason: timeoutReason });
+        this.emit('approval.resolved', {
+          requestId,
+          agentId: slot.agentId,
+          sessionId: slot.sessionId,
+          decision: 'timed_out',
+          outcome: 'timed_out',
+          reason: timeoutReason,
+        });
+      }, Math.max(0, timeoutSec * 1000));
+      timer.unref?.();
+      signal.addEventListener('abort', finishAbort, { once: true });
       this.pendingApprovals.set(requestId, {
         requestId,
         agentId: slot.agentId,
         sessionId: slot.sessionId,
+        timer,
         resolve: decision => {
-          signal.removeEventListener('abort', onAbort);
+          clearTimeout(timer);
+          signal.removeEventListener('abort', finishAbort);
           resolveDecision(decision);
         },
       });
-      const isGlobal = this.agents.get(slot.agentId)?.mode === 'global';
+      const isGlobal = cfg?.mode === 'global';
       const runtimeDisplayName = this.displayNameForRuntime(this.runtimeOf(slot.agentId));
       const callId = `cli_call_${randomUUID().slice(0, 8)}`;
       const cleanSummary = this.redaction.redactText(req.summary);
       const cleanInput = this.redaction.redactJson(req.input).value as typeof req.input;
+      const cleanActionTitle = req.actionTitle ? this.redaction.redactText(req.actionTitle) : undefined;
+      const cleanRequestReason = req.requestReason ? this.redaction.redactText(req.requestReason) : undefined;
+      const cleanLocations = req.locations?.map(loc => this.redaction.redactText(loc));
       slot.lastActivityAt = this.nowMs();
       this.emit('approval.request', {
         requestId,
@@ -2834,7 +2928,13 @@ export class CliMainRuntime {
         summary: cleanSummary,
         toolInput: { arguments: cleanInput },
         input: cleanInput,
-        ...(isGlobal ? { isMainAgent: true } : {}),
+        expiresAt,
+        ...(req.actionKind ? { actionKind: req.actionKind } : {}),
+        ...(cleanActionTitle ? { actionTitle: cleanActionTitle } : {}),
+        ...(cleanLocations?.length ? { locations: cleanLocations } : {}),
+        ...(req.reasonCode ? { reasonCode: req.reasonCode } : {}),
+        ...(cleanRequestReason ? { requestReason: cleanRequestReason } : {}),
+        ...(req.worker ? { worker: req.worker } : isGlobal ? { isMainAgent: true } : {}),
         ...(runtimeDisplayName ? { runtimeDisplayName } : {}),
       });
     });

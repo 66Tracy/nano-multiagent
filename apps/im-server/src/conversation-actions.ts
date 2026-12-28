@@ -504,11 +504,15 @@ export function registerConversationActions(app: FastifyInstance, ctx: ImContext
     if (!a || card.status !== "pending" || !agentAvailable(db, a) || a.space_id !== one(db, "SELECT space_id FROM conversations WHERE id=?", r.conversation_id)!.space_id) fail(409, "permission participants unavailable");
     if (!card.options?.some((x: Row) => x.id === b.decision))
       fail(409, "decision is not an option for this request");
+    const decisionReason = b.decision === "deny" ? (b.reason?.trim() || null) : null;
+    const preservedRequestReason = card.request_reason ?? card.reason ?? null;
     Object.assign(card, {
       status: "submitted",
       decision: b.decision,
       decided_by: user.id,
-      reason: b.reason?.trim() ?? null,
+      request_reason: preservedRequestReason,
+      decision_reason: decisionReason,
+      reason: decisionReason ?? card.reason ?? null,
     });
     db.prepare("UPDATE messages SET permission_request_json=? WHERE id=?").run(
       JSON.stringify(m.permission_requests),
@@ -523,6 +527,7 @@ export function registerConversationActions(app: FastifyInstance, ctx: ImContext
         status: "submitted",
         decision: b.decision,
         decided_by: user.id,
+        decision_reason: decisionReason,
       },
       card.worker ? "completed" : "running",
     );
@@ -534,7 +539,7 @@ export function registerConversationActions(app: FastifyInstance, ctx: ImContext
         message_id: m.id,
         request_id: r.request_id,
         decision: b.decision,
-        reason: b.reason?.trim() ?? "",
+        reason: decisionReason ?? "",
       },
     });
     return chatRelayHttp.permission.response.parse({

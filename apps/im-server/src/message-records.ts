@@ -76,11 +76,27 @@ interface Ports {
 }
 export interface StreamMessageIdentity {id:string; conversation_id:string; sender_user_id:string; sender_type:string; lifecycle_revision:number|null; delivery_status:string; sender:{id:string}}
 
-/** Derive human badges from durable decisions, preserving all native tool content. */
+/** Derive human approval badges from durable decisions, preserving all native tool content. */
 export function withHumanApproval(call:ChatToolCall, permissions:ChatPermission[]):ChatToolCall {
-  const decision=permissions.findLast(item=>item.call_id===call.id&&item.status==='resolved'&&item.decided_by)?.decision;
-  if(decision!=='allow_once'&&decision!=='deny')return call;
-  return {...call,approval:decision==='allow_once'?'user_allow':'user_deny',...(decision==='deny'?{reason:'denied'}:{})};
+  const entry = permissions.findLast(item => item.call_id === call.id && item.status === 'resolved');
+  const decision = entry?.decision;
+  if (!decision) return call;
+  if (decision === 'allow_once' && entry.decided_by) {
+    return { ...call, approval: 'user_allow' };
+  }
+  if (decision === 'deny' && entry.decided_by) {
+    return { ...call, approval: 'user_deny', reason: 'denied' };
+  }
+  if (decision === 'timed_out' || decision === 'timed-out' || decision === 'timeout' || decision === 'expired') {
+    return { ...call, approval: 'approval_timed_out' };
+  }
+  if (decision === 'cancelled' || decision === 'canceled') {
+    return { ...call, approval: 'approval_cancelled' };
+  }
+  if (decision === 'unavailable') {
+    return { ...call, approval: 'approval_unavailable' };
+  }
+  return call;
 }
 
 function chatActor(user: MessageUser, profile?: {binding_id?: unknown; avatar_variant?: unknown}): ChatActor {
@@ -449,8 +465,11 @@ export class MessageRecords {
         token_usage_json,system_notice_json,interaction_reply_json,reply_to_json,attachment_annotation_json,thread_root_id,elapsed_ms,kernel_message_id,
         awaiting_permission_at,
         CASE WHEN summarized THEN (
-          SELECT json_group_array(json(CASE WHEN permission.value->>'status'='resolved' THEN
-            json_object('request_id',permission.value->>'request_id','call_id',permission.value->>'call_id',
+          SELECT json_group_array(json(CASE
+            WHEN permission.value->>'status'='resolved'
+              AND permission.value->>'worker' IS NULL
+              AND NOT EXISTS(SELECT 1 FROM worker_permission_cards wpc WHERE wpc.message_id=scoped.id)
+            THEN json_object('request_id',permission.value->>'request_id','call_id',permission.value->>'call_id',
               'status','resolved','decision',permission.value->>'decision','decided_by',permission.value->>'decided_by')
             ELSE permission.value END) ORDER BY permission.key)
           FROM json_each(scoped.permission_request_json) permission

@@ -1,3 +1,5 @@
+import { presentPermissionRequest } from "@nano/product-contracts/permission-presentation";
+import type { ChatPermission } from "@nano/product-contracts";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   AlertCircle,
@@ -1082,7 +1084,17 @@ function SidebarActivityGroup({
     }
     const p = unit.item.payload;
     if (unit.item.kind === "permission") {
-      const toolName = str(p.tool_name) || str(p.name) || (zh ? "工具授权" : "Tool approval");
+      const locale = zh ? "zh" : "en";
+      const presentation = presentPermissionRequest(
+        {
+          ...(p as unknown as ChatPermission),
+          tool_name: str(p.tool_name) || str(p.name) || undefined,
+        },
+        locale,
+      );
+      const summaryLabel = presentation.target
+        ? `${presentation.title}：${presentation.target}`
+        : presentation.title;
       const status = str(p.status);
       const activePending = status === "pending" && isActiveWorkPermissionTurn(online, turnStatus);
       const targetDmId = str(p.conversation_id) || ownerDirectChatId;
@@ -1093,15 +1105,15 @@ function SidebarActivityGroup({
             <span>
               {isLeftOwnerDirectChat
                 ? zh
-                  ? `等待审批：${toolName}（${isDrawer ? "请返回聊天处理" : "请在左侧聊天处理"}）`
-                  : `Awaiting approval: ${toolName} (${isDrawer ? "respond in chat" : "respond in the chat on the left"})`
+                  ? `等待审批 · ${summaryLabel}（${isDrawer ? "请返回聊天处理" : "请在左侧聊天处理"}）`
+                  : `Awaiting approval · ${summaryLabel} (${isDrawer ? "respond in chat" : "respond in the chat on the left"})`
                 : canManage
                   ? zh
-                    ? `等待审批：${toolName}（请前往与该助手的 1:1 私聊处理）`
-                    : `Awaiting approval: ${toolName} (respond in your 1:1 direct chat with this assistant)`
+                    ? `等待审批 · ${summaryLabel}（请前往与该助手的 1:1 私聊处理）`
+                    : `Awaiting approval · ${summaryLabel} (respond in your 1:1 direct chat with this assistant)`
                   : zh
-                    ? `等待管理者审批：${toolName}（将由助手管理者在其私聊处理）`
-                    : `Waiting for manager approval: ${toolName} (handled by the assistant's manager in their direct chat)`}
+                    ? `等待管理者审批 · ${summaryLabel}（将由助手管理者在其私聊处理）`
+                    : `Waiting for manager approval · ${summaryLabel} (handled by the assistant's manager in their direct chat)`}
             </span>
             {canManage && !isLeftOwnerDirectChat && targetDmId && (
               onNavigateConversation ? (
@@ -1136,11 +1148,9 @@ function SidebarActivityGroup({
           <span>
             {status === "pending"
               ? zh
-                ? `历史未结算审批记录：${toolName}`
-                : `Unsettled historical approval: ${toolName}`
-              : zh
-                ? `审批记录：${toolName}（已处理）`
-                : `Approval recorded: ${toolName}`}
+                ? `历史未结算审批 · ${summaryLabel}`
+                : `Unsettled historical approval · ${summaryLabel}`
+              : `${presentation.statusLabel} · ${summaryLabel}`}
           </span>
         </div>
       );

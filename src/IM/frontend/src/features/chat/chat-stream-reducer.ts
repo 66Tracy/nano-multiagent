@@ -366,9 +366,27 @@ export function applyWsEvent(
         if (idx < 0) return m;
         const prior = current[idx]!;
         // A stale submission cannot reopen a resolved or invalidated terminal card.
+        const resolvedDecisionReason =
+          ev.type === "permission.resolved"
+            ? (ev.permission_request?.decision_reason ?? ev.decision_reason ?? prior.decision_reason)
+            : (ev.decision_reason ?? prior.decision_reason);
         const updated = ev.type === "permission.resolved"
-          ? {...prior,status:"resolved" as const,decision:ev.decision}
-          : prior.status === "resolved" || prior.status === "invalidated" ? prior : {...prior,status:"submitted" as const,decision:ev.decision,decided_by:ev.decided_by};
+          ? {
+              ...prior,
+              ...(ev.permission_request ?? {}),
+              status: "resolved" as const,
+              decision: ev.decision,
+              ...(resolvedDecisionReason !== undefined ? { decision_reason: resolvedDecisionReason } : {}),
+            }
+          : prior.status === "resolved" || prior.status === "invalidated"
+            ? prior
+            : {
+                ...prior,
+                status: "submitted" as const,
+                decision: ev.decision,
+                decided_by: ev.decided_by,
+                ...(resolvedDecisionReason !== undefined ? { decision_reason: resolvedDecisionReason } : {}),
+              };
         const next = current.map((r, i) => (i === idx ? updated : r));
         return { ...m, permission_requests: next };
       });

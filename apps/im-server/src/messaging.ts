@@ -43,9 +43,12 @@ import {
   findSticker,
   formatStickerPreview,
   interactiveResponse,
+  isLegacyPermissionFallbackContent,
   modelInteractiveContent,
   normalizeAttachmentUrlPath,
+  presentPermissionRequest,
   type AgentPublication,
+  type ChatPermission,
   type AttachmentAnnotationAnchor,
   type AttachmentAnnotationBatchItem,
   type AttachmentAnnotationBatchItemInput,
@@ -472,7 +475,7 @@ export class Messaging {
     if (!visible.length) return [];
     const ids = JSON.stringify(visible.map(({c}) => c.id));
     const previews = new Map(all(this.db, `
-      SELECT c.id, m.content, m.sticker_json, m.system_notice_json, m.sender_type, m.sender_display_name, m.sender_source_id,
+      SELECT c.id, m.content, m.permission_request_json, m.sticker_json, m.system_notice_json, m.sender_type, m.sender_display_name, m.sender_source_id,
         u.display_name AS account_display_name, i.message_id AS card_id, i.preview_title,
         CASE WHEN i.message_id IS NOT NULL THEN json_extract(m.attachments_json, '$[0].file_name') END AS card_attachment_name,
         r.revision, ap.node_id,
@@ -490,8 +493,10 @@ export class Messaging {
       WHERE conversation_id IN (SELECT value FROM json_each(?)) AND user_id=? AND unread_count>0
       GROUP BY conversation_id`, ids, readerId).map(row => [row.conversation_id, row]));
     const hidden = hiddenConversationSet(this.db, visible.map(({c}) => c.id), userId);
+    const viewerLocaleRaw = String(one(this.db, 'SELECT locale FROM users WHERE id=?', readerId)?.locale ?? '').toLowerCase();
+    const viewerLocale: 'zh' | 'en' = viewerLocaleRaw.startsWith('en') ? 'en' : 'zh';
     const rows = visible.map(({c,access}) => this.conversationRow(c, access, membersByChat.get(c.id) ?? [],
-      previews.get(c.id)!, unread.get(c.id), userId, readerId, hidden.has(c.id)));
+      previews.get(c.id)!, unread.get(c.id), userId, readerId, hidden.has(c.id), viewerLocale));
     const directory = readerId === userId ? mentionDirectory(this.db, userId, rows) : undefined;
     const origins = allowedBrowserOrigins(this.ctx.publicUrl);
     return rows.map(({chat, content}) => {
@@ -501,11 +506,25 @@ export class Messaging {
   }
 
   private conversationRow(c: Row, access: Row, members: Row[], lastMessage: Row,
-    unread: Row | undefined, userId: string, readerId: string, isHidden = false) {
+    unread: Row | undefined, userId: string, readerId: string, isHidden = false, viewerLocale: 'zh' | 'en' = 'zh') {
     // Stored previews can end inside a mention tag. Resolve from the full message
     // before truncating so existing conversations also recover on refresh.
     const storedPreview = c.last_message_preview || lastMessage?.card_attachment_name || c.last_message_preview;
-    const content = lastMessage?.content?.trim() ?? "";
+    const rawContent = lastMessage?.content?.trim() ?? "";
+    const permissionPreview = (() => {
+      if (!lastMessage?.permission_request_json) return null;
+      try {
+        const perms = JSON.parse(String(lastMessage.permission_request_json)) as ChatPermission[];
+        if (!Array.isArray(perms) || perms.length === 0) return null;
+        if (perms.some(p => Boolean(p.worker)) || isLegacyPermissionFallbackContent(rawContent, perms)) {
+          return presentPermissionRequest(perms[0]!, viewerLocale).previewText;
+        }
+      } catch {
+        // Ignore malformed permission_request_json.
+      }
+      return null;
+    })();
+    const content = permissionPreview ?? rawContent;
     const lastSticker = lastMessage?.sticker_json
       ? (() => { try { return JSON.parse(lastMessage.sticker_json) as MessageSticker; } catch { return null; } })()
       : null;
@@ -2070,13 +2089,21 @@ export function registerMessagingRoutes(app: FastifyInstance, ctx: ImContext) {
       return {row, message, chat, content: message.content};
     });
     const directory = mentionDirectory(db, user.id, hits);
+    const searchLocaleRaw = String(one(db, 'SELECT locale FROM users WHERE id=?', user.id)?.locale ?? '').toLowerCase();
+    const searchLocale: 'zh' | 'en' = searchLocaleRaw.startsWith('en') ? 'en' : 'zh';
     const messages = hits.map(({row, message, chat}) => {
-      const readable = readableMentions(message.content, chat.participants, directory);
+      const perms = message.permission_requests ?? [];
+      const permissionReadable =
+        perms.length > 0 &&
+        (perms.some(p => Boolean(p.worker)) || isLegacyPermissionFallbackContent(message.content, perms))
+          ? presentPermissionRequest(perms[0]!, searchLocale).previewText
+          : null;
+      const readable = permissionReadable ?? readableMentions(message.content, chat.participants, directory);
       const stickerLabel = !readable && message.sticker ? formatStickerPreview(message.sticker, 'zh') : '';
       const annotationText = extractAnnotationSearchText(message.attachment_annotations ?? message.attachment_annotation);
-      const content = !findSnippetMatch(message.content, highlightTerms) && annotationText && findSnippetMatch(annotationText, highlightTerms)
+      const content = !findSnippetMatch(readable, highlightTerms) && annotationText && findSnippetMatch(annotationText, highlightTerms)
         ? (readable ? `${readable} · ${annotationText}` : annotationText)
-        : !findSnippetMatch(message.content, highlightTerms) && row.interactive_search_text
+        : !findSnippetMatch(readable, highlightTerms) && row.interactive_search_text
           ? String(row.interactive_search_text)
           : (readable || stickerLabel || annotationText);
       const hit = findSnippetMatch(content, highlightTerms);
