@@ -179,9 +179,11 @@ Mini 从受信版本手动安装 `scripts/mini_ios/` 到主账号控制的 `/Use
 
 ### Mac CI 分流与机器资源保护
 
-开启 MINI_DESKTOP_ENABLED 后，受信维护者的同仓 develop PR 若未修改 CI 或构建控制脚本，桌面检查独立选择 26，不依赖夜间回归结论。普通路径的 15 检查留给夜间回归，原生、安装、依赖和未知风险仍保留 15。Mini 不接单时由 GitHub 26 执行，真实失败仍阻断。其余普通桌面 PR 的 [策略 B](../../scripts/ci_mac.py) 由 MAC_CI_B_ENABLED 开启。只有同仓 develop PR 且最新 develop 全量 dispatch 在 24 小时内创建、整体成功、有同 SHA 的 macOS 15 真实契约步骤通过时，才允许普通路径只测 26。原生、安装、种子、依赖、路由与未知风险保留 15。无有效证据时回到 15。候选和正式 Mac 安装包继续验收 15，发布前另对固定发行 SHA 运行桌面契约。操作系统最低支持仍为 15.0。Linux、Windows 与发布凭据均不入本地池。
+[版本选择](../../scripts/ci_mac.py) 在 PR、合并队列和主干 push 上统一使用 macOS 26 执行所需桌面契约，包含原生、安装、依赖及 CI 变更。PR Mac 候选包也运行在 26。开启 MINI_DESKTOP_ENABLED 时，符合信任条件且不修改 CI 控制路径的 PR 可由 Mini 接单，其他任务由 GitHub 26 执行。测试失败仍阻断。正式发行保留 macOS 15 候选包兜底和固定提交的 15 兼容性门禁。最低支持版本仍为 15.0。
 
-夜间 dispatch 跑 15 和 26。将 [独立巡检](../../.github/workflows/mac-nightly-watch.yml) 和 [检查脚本](../../scripts/ci_mini_watch.py) 发布到默认分支并核实 Actions 通知，开 B 前先手动验证。北京时间 04:00 看触发，06:00 看两项成功，按实际运行时刻判断。漏跑先查已有 dispatch，避免重复；零步骤容量取消仅补缺项，保留原失败，正在执行不取消。15 失败追踪最后成功至当前的变化，修复并重新取得全量绿证据。确认合入保护包含 Mac CI coverage 等实际必需检查，未设置保护时工作流失败本身不能阻止手动合入。
+每日 03:17 和手动补跑的 develop 全量 dispatch 同时验证 15 和 26。检查单独的 Desktop wire contracts (macos-15) 及 Mac CI coverage 摘要，其他平台失败不改变 15 的测试结论。15 真实失败在 Actions 标红，排查最后成功至当前提交的变更。独立的 [巡检工作流](../../.github/workflows/mac-nightly-watch.yml) 需要在默认分支注册后才能定时运行，不能仅凭 develop 上存在文件认定已启用。
+
+Mini 每 3 分钟检查一次[托管容量](../../scripts/mini_ios/capacity_retry.py)。最新 develop 全量 dispatch 结束后，仅当 15 作业被取消、没有执行步骤、没有分配机器且 GitHub 明确标注未获机时，才重排该作业和依赖它的汇总。等待时间依次为 2 分钟、5 分钟，随后每次至少 15 分钟，不设本地次数上限。沿用原提交，新一轮 develop 全量 dispatch 取代旧轮。真实失败、人工取消、未核验的工作流不自动重排。修改 CI 或候选包工作流时，复核下游权限并同步更新 WORKFLOWS 中的 Git blob ID 和 Mini 上的脚本。
 
 #### 安装顺序
 

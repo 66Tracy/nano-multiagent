@@ -45,7 +45,7 @@ const verifyInput = z.discriminatedUnion('action',[
 ]);
 const verifyResult = z.object({status:z.enum(['verified','failed','timeout','unsupported','cancelled']),code:text.optional(),ticket:id.optional()});
 const intent = z.object({operation_id:id,candidate_fingerprint:id,expected_previous_fingerprint:text.nullable(),
-  runtime_verification:runtimeVerification.optional(),authorization_deadline:z.number().optional(),agent:configuration.and(agent),initial_role:text.optional()});
+  runtime_verification:runtimeVerification.optional(),authorization_deadline:z.number().optional(),authorization_timeout_ms:z.number().nonnegative().optional(),agent:configuration.and(agent),initial_role:text.optional()});
 const receipt = z.object({operation_id:text.optional(),candidate_fingerprint:text.optional(),status:text.optional(),
   reason:z.enum(['applying','waiting_idle']).optional(),
   agent:configuration.nullish(),blocks:z.array(capabilityBlock).optional(),...failure});
@@ -444,7 +444,7 @@ export const nodeCommands = {
 export type NodeCommand = keyof typeof nodeCommands;
 type Spec<K extends NodeCommand> = (typeof nodeCommands)[K];
 export type NodeParams<K extends NodeCommand> = z.output<Spec<K>['input']>;
-export type NodeInput<K extends NodeCommand> = NodeParams<K> & {request_id?:string; deadline_at?:number};
+export type NodeInput<K extends NodeCommand> = NodeParams<K> & {request_id?:string; deadline_at?:number; timeout_ms?:number};
 export type NodeOutput<K extends NodeCommand> = z.output<Spec<K>['read']>;
 export type NodeReply<K extends NodeCommand> = z.output<Spec<K>['result']>;
 export type NodeRequest = <K extends NodeCommand>(nodeId:string,command:K,payload:NodeInput<NoInfer<K>>,signal?:AbortSignal)=>Promise<NodeOutput<K>>;
@@ -457,6 +457,7 @@ export type NodeHandlers = {[K in NodeCommand]: (
 ) => HandlerResult<K> | Promise<HandlerResult<K>>};
 
 export const inspectionReplies: ReadonlySet<string> = new Set(Object.values(nodeCommands).filter(c=>c.inspection).map(c=>c.responseType));
+export const rpcReplyTypes: ReadonlySet<string> = new Set(Object.values(nodeCommands).map(c=>c.responseType));
 export function isNodeCommand(type:string): type is NodeCommand { return Object.hasOwn(nodeCommands,type); }
 
 function checked<S extends z.ZodType>(command:NodeCommand,schema:S,value:unknown): z.output<S> {

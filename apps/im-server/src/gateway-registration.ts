@@ -267,6 +267,7 @@ export class NodeRegistration {
       node_id: c.node_id,
       node_epoch: c.node_epoch,
       gateway_access_token: c.token,
+      server_time_ms: Date.now(),
       owner_timezone: one(db, 'SELECT timezone FROM users WHERE id=?', c.owner_id)?.timezone ?? null,
       personal_agents: all(
         db,

@@ -468,6 +468,11 @@ export function installWorkerCatalog(options: WorkerOptions) {
     packageManager: installedPackageManager(release),
     workerCatalogSnapshot: () => workerModelCatalog.snapshot(),
     isAgentDisabled: options.isAgentDisabled,
+    waitForResidentPartition: async (config, signal) => {
+      const partition = runtime.partitions.get(RuntimePartitions.key(config));
+      if (!partition || partition.runtime.available || partition.state !== 'starting' || signal.aborted) return;
+      await runtime.waitForPartitionStart(partition.key).catch(() => {});
+    },
     residentCatalog: async (params) => {
       const partition = runtime.partitions.get(RuntimePartitions.key(params.config));
       if (!partition || !partition.runtime.available) return undefined;

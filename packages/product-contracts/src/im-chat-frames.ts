@@ -208,7 +208,7 @@ const registerAck = z.looseObject({
   message_type:z.literal('node.register'),node_id:text.min(1),gateway_access_token:text.min(1),node_epoch:z.int().nonnegative(),
   relay_request_ids:z.literal(1),work_sync_http:z.literal(1),agent_lifecycle_v1:z.literal(1),work_edge_relay:z.literal(1),
   agent_lifecycles:z.array(nodeNotices['agent.lifecycle.apply']),agent_deletions:z.array(nodeNotices['agent.deletion.apply']).optional(),
-  owner_timezone:text.nullish(),
+  owner_timezone:text.nullish(),server_time_ms:z.number().optional(),
 });
 const receivedRegistration=registerAck.partial().extend({
   relay_request_ids:z.number().optional(),work_sync_http:z.number().optional(),agent_lifecycle_v1:z.number().optional(),

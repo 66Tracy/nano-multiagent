@@ -35,7 +35,7 @@ permissions:
 jobs:
   macos-arm64:
     if: github.event_name == 'workflow_dispatch' && !inputs.version || inputs.package_mac
-    runs-on: macos-15
+    runs-on: ${{ inputs.version && 'macos-15' || 'macos-26' }}
     outputs:
       mac_id: ${{ steps.mac_upload.outputs.artifact-id }}
     env:

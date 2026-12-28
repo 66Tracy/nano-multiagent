@@ -144,6 +144,7 @@ export function createRuntimeRecovery(options: RecoveryOptions) {
       recovery.resume = undefined;
       const task = admitted(restore)
         .catch((error) => {
+          if (error instanceof Error && error.message === 'agent_deletion_requested') return;
           reportError(error);
           if (!current() || readyRecovery.get(key) !== recovery) return;
           recovery.retry.schedule(run);
@@ -158,6 +159,7 @@ export function createRuntimeRecovery(options: RecoveryOptions) {
   function schedulePartitionRecovery(partition: RuntimePartition, generation: string, current: () => boolean): void {
     const key = `partition:${partition.key}`;
     for (const { agentId } of partition.agents) {
+      if (runtime.isRetired(agentId)) continue;
       const available = () => current() && runtime.availableFor(agentId);
       recoverAfterReady(`${key}:${agentId}`, generation, available, async () => {
         await options.agentLifecycle.waitFor(agentId);
