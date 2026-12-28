@@ -26,7 +26,7 @@ export interface AnchoredPositionOptions {
 }
 
 const LAYOUT_CONTAINER_SELECTOR =
-  ".chat-pane, .chat-workspace, .tasks-main, .tasks-drawer-sheet, .tasks-detail-docked";
+  ".chat-pane, .chat-sidebar, .chat-thread-column, .chat-workspace, .tasks-main, .tasks-drawer-sheet, .tasks-detail-docked, .tasks-edit-dialog, .group-settings-drawer";
 
 /**
  * Keep a `position: fixed` portaled surface aligned to its trigger anchor and
@@ -87,11 +87,21 @@ export function bindAnchoredPosition(
       left = placement === "above-end" ? rect.right - panelW : rect.left;
       const above = rect.top - gap - panelH;
       const below = rect.bottom + gap;
-      top = above < viewportPadding && below + panelH <= vh - viewportPadding ? below : above;
+      const spaceAbove = rect.top - viewportPadding;
+      const spaceBelow = vh - rect.bottom - viewportPadding;
+      const preferBelow =
+        above < viewportPadding &&
+        (below + panelH <= vh - viewportPadding || spaceBelow > spaceAbove);
+      top = preferBelow ? below : above;
     } else if (placement === "below" || placement === "below-start") {
       left = placement === "below" ? rect.right - panelW : rect.left;
       const above = rect.top - gap - panelH;
-      if (top + panelH > vh - viewportPadding && above >= viewportPadding) {
+      const spaceAbove = rect.top - viewportPadding;
+      const spaceBelow = vh - rect.bottom - viewportPadding;
+      const preferAbove =
+        top + panelH > vh - viewportPadding &&
+        (above >= viewportPadding || spaceAbove > spaceBelow);
+      if (preferAbove) {
         top = above;
       }
     } else {
@@ -116,6 +126,16 @@ export function bindAnchoredPosition(
     const layoutContainer = anchor.closest(LAYOUT_CONTAINER_SELECTOR);
     if (layoutContainer instanceof HTMLElement && layoutContainer !== anchor) {
       resize.observe(layoutContainer);
+    }
+    const offsetParent = anchor.offsetParent;
+    if (
+      offsetParent instanceof HTMLElement &&
+      offsetParent !== document.body &&
+      offsetParent !== document.documentElement &&
+      offsetParent !== anchor &&
+      offsetParent !== layoutContainer
+    ) {
+      resize.observe(offsetParent);
     }
   }
   position();

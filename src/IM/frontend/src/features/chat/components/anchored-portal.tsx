@@ -10,6 +10,8 @@ export interface AnchoredPortalProps extends HTMLAttributes<HTMLDivElement> {
   anchorRef: RefObject<HTMLElement | null>;
   /** Optional ref to inspect or contain-check the portaled floating surface. */
   panelRef?: RefObject<HTMLDivElement | null>;
+  /** Optional portal mount target (defaults to `document.body`). Pass a Radix Dialog.Content element to stay inside FocusScope. */
+  container?: Element | null;
   /** Preferred placement relative to `anchorRef`. */
   placement: AnchoredPopoverPlacement;
   /** Gap in CSS px between the anchor edge and the floating surface. */
@@ -22,13 +24,14 @@ export interface AnchoredPortalProps extends HTMLAttributes<HTMLDivElement> {
 }
 
 /**
- * Render a floating popover, menu, or tooltip into `document.body` so ancestor
+ * Render a floating popover, menu, or tooltip into a portal container so ancestor
  * `overflow: hidden` / `overflow: auto` split panes cannot clip it, while
  * keeping it anchored to `anchorRef` and clamped inside the viewport.
  */
 export function AnchoredPortal({
   anchorRef,
   panelRef,
+  container,
   placement,
   gap,
   viewportPadding,
@@ -38,6 +41,8 @@ export function AnchoredPortal({
 }: AnchoredPortalProps) {
   const internalRef = useRef<HTMLDivElement | null>(null);
   const resolvedRef = panelRef ?? internalRef;
+  const onAnchorHiddenRef = useRef(onAnchorHidden);
+  onAnchorHiddenRef.current = onAnchorHidden;
 
   useLayoutEffect(() => {
     const anchor = anchorRef.current;
@@ -46,9 +51,9 @@ export function AnchoredPortal({
       placement,
       gap,
       viewportPadding,
-      onAnchorHidden,
+      onAnchorHidden: () => onAnchorHiddenRef.current?.(),
     });
-  }, [anchorRef, resolvedRef, placement, gap, viewportPadding, onAnchorHidden]);
+  }, [anchorRef, resolvedRef, placement, gap, viewportPadding]);
 
   const content = (
     <div {...rest} ref={resolvedRef}>
@@ -59,5 +64,5 @@ export function AnchoredPortal({
   if (typeof document === "undefined") {
     return content;
   }
-  return createPortal(content, document.body);
+  return createPortal(content, container ?? document.body);
 }

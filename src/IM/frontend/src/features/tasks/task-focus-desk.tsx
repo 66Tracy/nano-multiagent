@@ -107,17 +107,28 @@ export function TaskFocusDesk({
 
   useEffect(() => {
     if (!openMenu) return;
+    const activeTrigger =
+      openMenu === "scope"
+        ? scopeBtnRef.current
+        : openMenu === "assignee"
+          ? assigneeBtnRef.current
+          : openMenu === "chatFilter"
+            ? chatFilterBtnRef.current
+            : openMenu === "createTarget"
+              ? createTargetBtnRef.current
+              : null;
     const onDocClick = (event: MouseEvent) => {
       const target = event.target as Node | null;
       if (!target) return;
       if (openMenuPanelRef.current?.contains(target)) return;
-      if (menuWrapRef.current?.contains(target)) return;
+      if (activeTrigger?.contains(target)) return;
       setOpenMenu("");
     };
     const onKeyDown = (event: KeyboardEvent) => {
       if (isImeComposing(event)) return;
       if (event.key === "Escape") {
         event.preventDefault();
+        event.stopPropagation();
         setOpenMenu("");
       }
     };

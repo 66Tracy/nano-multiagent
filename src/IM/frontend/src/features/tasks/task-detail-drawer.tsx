@@ -79,6 +79,7 @@ function stripRawActorId(label: string): string {
 
 export function TaskDetailDrawer(props: TaskDetailDrawerProps) {
   const { t } = useTranslation();
+  const [drawerContentEl, setDrawerContentEl] = useState<HTMLDivElement | null>(null);
   if (props.docked) {
     return (
       <aside
@@ -101,6 +102,7 @@ export function TaskDetailDrawer(props: TaskDetailDrawerProps) {
       <Dialog.Portal>
         <Dialog.Overlay className="tasks-dialog-overlay tasks-drawer-overlay" />
         <Dialog.Content
+          ref={setDrawerContentEl}
           className="tasks-drawer-sheet"
           aria-label={t("tasks.nodeDetails")}
           aria-describedby={undefined}
@@ -117,7 +119,7 @@ export function TaskDetailDrawer(props: TaskDetailDrawerProps) {
           }}
         >
           <Dialog.Title className="sr-only">{t("tasks.nodeDetails")}</Dialog.Title>
-          <TaskDetailDrawerContent {...props} />
+          <TaskDetailDrawerContent {...props} portalContainer={drawerContentEl} />
         </Dialog.Content>
       </Dialog.Portal>
     </Dialog.Root>
@@ -129,6 +131,7 @@ function TaskDetailDrawerContent({
   node,
   docked,
   hideCloseButton = false,
+  portalContainer = null,
   busy,
   error,
   returnChatId,
@@ -144,7 +147,7 @@ function TaskDetailDrawerContent({
   onOpenGoal,
   onAct,
   onDeletedRoot,
-}: TaskDetailDrawerProps) {
+}: TaskDetailDrawerProps & { portalContainer?: Element | null }) {
   const { t, i18n } = useTranslation();
   const [deleting, setDeleting] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
@@ -306,6 +309,7 @@ function TaskDetailDrawerContent({
                   <AnchoredPortal
                     anchorRef={moreBtnRef}
                     panelRef={moreMenuRef}
+                    container={portalContainer}
                     placement="below"
                     gap={7}
                     viewportPadding={8}

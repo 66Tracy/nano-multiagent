@@ -46,6 +46,8 @@ export function EmojiPicker({
   const [query, setQuery] = useState("");
   const panelRef = useRef<HTMLDivElement | null>(null);
   const searchRef = useRef<HTMLInputElement | null>(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
   const recent = useRecentEmojis(userId);
 
   useEffect(() => {
@@ -61,14 +63,14 @@ export function EmojiPicker({
       if (!target) return;
       if (panelRef.current?.contains(target)) return;
       if (triggerRef.current?.contains(target)) return;
-      onClose();
+      onCloseRef.current();
     };
     const onKeyDown = (event: KeyboardEvent) => {
       if (isImeComposing(event)) return;
       if (event.key === "Escape") {
         event.preventDefault();
         event.stopPropagation();
-        onClose();
+        onCloseRef.current();
       }
     };
     document.addEventListener("mousedown", onPointerDown);
@@ -77,7 +79,7 @@ export function EmojiPicker({
       document.removeEventListener("mousedown", onPointerDown);
       document.removeEventListener("keydown", onKeyDown, true);
     };
-  }, [open, isMobile, onClose, triggerRef]);
+  }, [open, isMobile, triggerRef]);
 
   useLayoutEffect(() => {
     if (!open || isMobile) return;
@@ -87,9 +89,9 @@ export function EmojiPicker({
       placement: "above-start",
       gap: 10,
       viewportPadding: 12,
-      onAnchorHidden: onClose,
+      onAnchorHidden: () => onCloseRef.current(),
     });
-  }, [open, isMobile, triggerRef, onClose]);
+  }, [open, isMobile, triggerRef]);
 
   const trimmedQuery = query.trim();
 

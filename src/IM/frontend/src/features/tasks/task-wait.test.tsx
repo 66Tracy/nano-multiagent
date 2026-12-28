@@ -194,9 +194,9 @@ it("declutters TaskDetailDrawer with clickable Agent avatar popover and floating
   expect(within(drawer).getByRole("button", { name: "不采纳" })).toBeVisible();
   expect(within(drawer).queryByRole("menuitem", { name: "删除" })).not.toBeInTheDocument();
 
-  // Clicking More opens portaled floating dropdown menu with Delete
+  // Clicking More opens floating dropdown menu with Delete
   await userEvent.click(within(drawer).getByRole("button", { name: "更多" }));
-  expect(screen.getByRole("menuitem", { name: "删除" })).toBeVisible();
+  expect(within(drawer).getByRole("menuitem", { name: "删除" })).toBeVisible();
 
   // Clicking Assignee avatar/name pill opens unified IdentityCardPopover
   await userEvent.click(within(drawer).getByRole("button", { name: "查看PA · 个人助手的名片" }));
