@@ -94,7 +94,7 @@ impl NotificationCenterState {
     pub fn clear_conversations(&self, ui: &dyn DesktopUiBridge) {
         self.conversations.lock().unwrap().clear();
         self.set_unread(0);
-        ui.update_unread_badge(0);
+        ui.clear_unread_badge();
     }
 
     pub fn replace_conversations(&self, items: &[Value], ui: &dyn DesktopUiBridge) {

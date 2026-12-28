@@ -18,6 +18,12 @@ pub trait DesktopUiBridge: Send + Sync {
     fn window_attention(&self) -> WindowAttentionState;
     fn update_current_route(&self, route: &str) -> Option<String>;
     fn update_unread_badge(&self, total_unread: u64);
+    /// Reset unread badge/attention state during logout, account switch, or server switch.
+    fn clear_unread_badge(&self) {
+        self.update_unread_badge(0);
+    }
+    /// Request platform taskbar attention (Windows taskbar highlight) for an eligible background alert.
+    fn request_taskbar_attention(&self) {}
     fn activate_route(&self, target_route: &str);
     fn clear_session_navigation(&self) {}
     fn focus_window(&self) {}
@@ -52,6 +58,7 @@ pub type DirectoryPickerHook = Box<
 #[derive(Default)]
 pub struct NoopUiBridge {
     pub badge_count: Mutex<u64>,
+    pub taskbar_attention_count: Mutex<u64>,
     pub activated_routes: Mutex<Vec<String>>,
     pub focus_count: Mutex<u64>,
     pub context_update_count: Mutex<u64>,
@@ -102,6 +109,10 @@ impl DesktopUiBridge for NoopUiBridge {
 
     fn update_unread_badge(&self, total_unread: u64) {
         *self.badge_count.lock().unwrap() = total_unread;
+    }
+
+    fn request_taskbar_attention(&self) {
+        *self.taskbar_attention_count.lock().unwrap() += 1;
     }
 
     fn activate_route(&self, target_route: &str) {

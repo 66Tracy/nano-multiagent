@@ -101,6 +101,9 @@ pub(super) fn deliver_os_notification(
 ) {
     #[cfg(test)]
     host.notification_center.record_delivered_notification(item.clone());
+    host.with_notification_session(active, || {
+        host.ui_bridge.request_taskbar_attention();
+    });
     if !os_notification_center_allowed(&host.paths, true) {
         return;
     }

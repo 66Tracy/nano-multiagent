@@ -213,3 +213,11 @@ process.stdin.on('end', () => {{
     execute_tray_lifecycle_action(&host.state, "start").unwrap();
     assert_eq!(*bridge.context_updates.lock().unwrap(), 2);
 }
+
+#[test]
+fn tray_tooltip_uses_crewden_brand_without_desktop_suffix() {
+    assert_eq!(format_tray_tooltip(true, 0), "Crewden");
+    assert_eq!(format_tray_tooltip(false, 0), "Crewden");
+    assert_eq!(format_tray_tooltip(true, 3), "Crewden（3 条未读）");
+    assert_eq!(format_tray_tooltip(false, 3), "Crewden (3 unread)");
+}

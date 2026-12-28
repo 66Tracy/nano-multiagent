@@ -163,3 +163,112 @@ fn matches_shared_unread_badge_golden_vectors_and_syncs_read_and_mute_frames() {
     assert_eq!(center.unread(), 3);
     assert_eq!(*ui.badge_count.lock().unwrap(), 3);
 }
+
+#[tokio::test]
+async fn deliver_os_notification_requests_taskbar_attention_only_for_active_session_and_clear_uses_clear_hook() {
+    use crate::config::{DesktopCliOptions, DesktopPaths, StoredSessionEntry};
+    use crate::host_server::start_host_server_full;
+    use std::sync::{Arc, Mutex};
+
+    #[derive(Default)]
+    struct ClearAndAttentionBridge {
+        cleared: Mutex<u64>,
+        updated: Mutex<Vec<u64>>,
+        attention_requests: Mutex<u64>,
+    }
+
+    impl DesktopUiBridge for ClearAndAttentionBridge {
+        fn window_attention(&self) -> WindowAttentionState {
+            WindowAttentionState::default()
+        }
+        fn update_current_route(&self, _route: &str) -> Option<String> {
+            None
+        }
+        fn update_unread_badge(&self, total_unread: u64) {
+            self.updated.lock().unwrap().push(total_unread);
+        }
+        fn clear_unread_badge(&self) {
+            *self.cleared.lock().unwrap() += 1;
+        }
+        fn request_taskbar_attention(&self) {
+            *self.attention_requests.lock().unwrap() += 1;
+        }
+        fn activate_route(&self, _target_route: &str) {}
+        fn reload_webview(&self, _target_route: Option<&str>) {}
+    }
+
+    let center = NotificationCenterState::default();
+    let bridge = Arc::new(ClearAndAttentionBridge::default());
+    center.replace_conversations(&[json!({ "id": "c1", "unread_count": 2 })], bridge.as_ref());
+    assert_eq!(*bridge.updated.lock().unwrap(), vec![2]);
+    assert_eq!(*bridge.cleared.lock().unwrap(), 0);
+
+    center.clear_conversations(bridge.as_ref());
+    assert_eq!(*bridge.cleared.lock().unwrap(), 1);
+    assert_eq!(
+        *bridge.updated.lock().unwrap(),
+        vec![2],
+        "clear_conversations must route through clear_unread_badge instead of update_unread_badge(0)"
+    );
+
+    let tmp = tempfile::tempdir().unwrap();
+    let paths = DesktopPaths::resolve(&DesktopCliOptions {
+        isolated_root: Some(tmp.path().join("iso")),
+        ..Default::default()
+    })
+    .unwrap();
+    let host = start_host_server_full(
+        paths,
+        Some("https://team.example.com"),
+        None,
+        None,
+        None,
+        bridge.clone(),
+    )
+    .await
+    .unwrap();
+
+    let session_a = ActiveDaemonSession {
+        storage_key: "https://team.example.com".to_string(),
+        im_origin: "https://team.example.com".to_string(),
+        session: StoredSessionEntry {
+            user_id: "u-a".to_string(),
+            owner_id: "u-a".to_string(),
+            username: "alice".to_string(),
+            refresh_token: "rt-a".to_string(),
+            cached_user: None,
+            updated_at: 1,
+        },
+    };
+    let session_b = ActiveDaemonSession {
+        storage_key: "https://team.example.com".to_string(),
+        im_origin: "https://team.example.com".to_string(),
+        session: StoredSessionEntry {
+            user_id: "u-b".to_string(),
+            owner_id: "u-b".to_string(),
+            username: "bob".to_string(),
+            refresh_token: "rt-b".to_string(),
+            cached_user: None,
+            updated_at: 2,
+        },
+    };
+    let notif = DesktopNotificationRecord {
+        kind: "mention".to_string(),
+        title: "Crewden".to_string(),
+        body: "@alice hi".to_string(),
+        target_route: "/chat/c1".to_string(),
+        request_id: None,
+    };
+
+    host.state.set_notification_session(Some(session_a.clone()));
+    deliver_os_notification(&host.state, &session_a, &notif);
+    assert_eq!(*bridge.attention_requests.lock().unwrap(), 1);
+
+    // Stale event from session_a after switching to session_b must not trigger taskbar attention.
+    host.state.set_notification_session(Some(session_b.clone()));
+    deliver_os_notification(&host.state, &session_a, &notif);
+    assert_eq!(*bridge.attention_requests.lock().unwrap(), 1);
+
+    deliver_os_notification(&host.state, &session_b, &notif);
+    assert_eq!(*bridge.attention_requests.lock().unwrap(), 2);
+}
