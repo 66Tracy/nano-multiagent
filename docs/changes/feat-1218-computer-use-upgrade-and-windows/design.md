@@ -7,6 +7,7 @@
 - 2026-12-28 (M1): 实测 `cua-driver 0.87.0` 二进制发现 `--foreground` 仅限默认 packed（live）模式，与 `--legacy-mcp` 互斥（组合启动直接以退出码 64 报错 `--legacy-mcp is not a live option`），而 `--legacy-mcp` 模式下各原子工具原生支持 `delivery_mode: "foreground"` 参数；因此 `DesktopBackend` 启动参数收口为 `['mcp', '--legacy-mcp']`，所有前台授权边界与单步 `delivery_mode: "foreground"` 契约不变。
 - 2026-12-28 (M1): 实测发现两项升级兼容性要点：① `openMcp` 改为管道采集子进程 `stderr` 尾部并暴露 `tools` 集合；② 当升级 Mac 仍运行旧版 `0.38.0` 守护进程触发 `incompatible daemon` 时自动执行一次 `repair` 重启新守护进程；当复用用户既有旧版系统 `CuaDriver.app` 不支持 `--legacy-mcp` 或 `hover` 时平滑回退 `['mcp']` 与 `move_cursor`。
 - 2026-12-28 (M1): macOS 真实模型端到端实测发现两项交互细节并已修复：① `cua-driver 0.87.0` 在 `snapshot(since:"latest")` 返回 `since_status:"no_change"` 时推进 `snapshot_id` 且拒绝旧 ID，模型仍持有上次带 `elements` 的旧 token 会触发不必要重拍；`DesktopBackend` 新增 `priorIncrementalIds` 仅在同一未重排增量链内把旧 token 透明升级为最新 `snapshot_id:row`（全量快照或 `reindexed:true` 立即清空）；② 在 `describe` 与 `nano-computer-use` 的 `run_steps` 说明中显式给出扁平 step 示例（无嵌套 `input`），消除模型首次调用重试。
+- 2026-12-28 (M2): Windows 10 x64 真机实测 `cua-driver.exe 0.87.0 doctor --json` 发现 Session 0 以 `{ label: "interactive session", status: "warn", message: "running in Session 0 ..." }` 上报（而非顶层 `session_id: 0` 或 `status: "error"`），已收紧 `evaluateWindowsDoctorOutput` 对 `interactive session` / `Session 0` 探针强制 fail-closed 为 `start_failed`。
 
 ## 现状分析
 

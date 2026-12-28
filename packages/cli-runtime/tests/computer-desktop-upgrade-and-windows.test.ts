@@ -145,8 +145,18 @@ describe('feat-1218: desktop 0.87.0 protocol, Windows support, and foreground se
       expect(launchCalls).toBe(0);
       expect(execCalls.some((c) => c.args.includes('serve'))).toBe(false);
 
-      // Session 0 must fail closed as start_failed.
-      doctorOutput = JSON.stringify({ session_id: 0, probes: [{ name: 'session', status: 'error', message: 'Session 0' }] });
+      // Session 0 must fail closed as start_failed even when real cua-driver 0.87.0 marks it status:"warn" with ok:true.
+      doctorOutput = JSON.stringify({
+        ok: true,
+        probes: [
+          { label: 'binary', status: 'ok', message: 'cua-driver 0.87.0 (x86_64-windows)' },
+          {
+            label: 'interactive session',
+            status: 'warn',
+            message: 'running in Session 0 (services); window-driving tools will return empty results',
+          },
+        ],
+      });
       const s0 = await desktopStatus(signal);
       expect(s0.available).toBe(false);
       expect(s0.state).toBe('start_failed');
