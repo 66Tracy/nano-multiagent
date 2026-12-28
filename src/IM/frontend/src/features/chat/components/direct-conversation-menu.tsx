@@ -1,5 +1,6 @@
 import * as Dialog from "@radix-ui/react-dialog";
 import { useState, type FormEvent } from "react";
+import { createPortal } from "react-dom";
 import { useConversationMenu } from "./use-conversation-menu";
 import { useTranslation } from "../../../i18n";
 
@@ -36,6 +37,23 @@ export function DirectConversationMenu({ title, onRename, onOpenConfig, configLa
     }
   }
 
+  const menuContent = open ? (
+    <div {...menuProps} role="menu" aria-label={t("chat.conversationMenu.label")}
+      className="chat-conversation-menu-items">
+      {onRename && <button type="button" role="menuitem" onClick={() => {
+        setDraft(title); setError(null); setOpen(false); setRenaming(true);
+      }}>{t("chat.conversationMenu.rename")}</button>}
+      {onPreferenceChange && <>
+        <button role="menuitemcheckbox" aria-checked={!!isPinned} onClick={() => void onPreferenceChange({is_pinned:!isPinned}).catch(() => setError(t("chat.contacts.failed")))}>{t("chat.preferences.pin")} {isPinned ? "✓" : ""}</button>
+        <button role="menuitemcheckbox" aria-checked={!!isMuted} onClick={() => void onPreferenceChange({is_muted:!isMuted}).catch(() => setError(t("chat.contacts.failed")))}>{t("chat.preferences.mute")} {isMuted ? "✓" : ""}</button>
+        {error && <p role="alert">{error}</p>}
+      </>}
+      {onOpenConfig && <button type="button" role="menuitem" onClick={() => {
+        setOpen(false); onOpenConfig();
+      }}>{configLabel ?? t("chat.conversationMenu.agentConfig")}</button>}
+    </div>
+  ) : null;
+
   return (
     <div className="chat-conversation-menu" ref={root}>
       <button
@@ -51,22 +69,7 @@ export function DirectConversationMenu({ title, onRename, onOpenConfig, configLa
           <circle cx="5" cy="12" r="2" /><circle cx="12" cy="12" r="2" /><circle cx="19" cy="12" r="2" />
         </svg>
       </button>
-      {open && (
-        <div {...menuProps} role="menu" aria-label={t("chat.conversationMenu.label")}
-          className="chat-conversation-menu-items">
-          {onRename && <button type="button" role="menuitem" onClick={() => {
-            setDraft(title); setError(null); setOpen(false); setRenaming(true);
-          }}>{t("chat.conversationMenu.rename")}</button>}
-          {onPreferenceChange && <>
-            <button role="menuitemcheckbox" aria-checked={!!isPinned} onClick={() => void onPreferenceChange({is_pinned:!isPinned}).catch(() => setError(t("chat.contacts.failed")))}>{t("chat.preferences.pin")} {isPinned ? "✓" : ""}</button>
-            <button role="menuitemcheckbox" aria-checked={!!isMuted} onClick={() => void onPreferenceChange({is_muted:!isMuted}).catch(() => setError(t("chat.contacts.failed")))}>{t("chat.preferences.mute")} {isMuted ? "✓" : ""}</button>
-            {error && <p role="alert">{error}</p>}
-          </>}
-          {onOpenConfig && <button type="button" role="menuitem" onClick={() => {
-            setOpen(false); onOpenConfig();
-          }}>{configLabel ?? t("chat.conversationMenu.agentConfig")}</button>}
-        </div>
-      )}
+      {menuContent && (typeof document !== "undefined" ? createPortal(menuContent, document.body) : menuContent)}
       <Dialog.Root open={renaming} onOpenChange={(next) => { if (!saving) setRenaming(next); }}>
         <Dialog.Portal>
           <Dialog.Overlay className="chat-modal-backdrop" />

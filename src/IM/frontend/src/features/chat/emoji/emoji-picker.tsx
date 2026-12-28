@@ -1,4 +1,5 @@
-import React, { useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { createPortal } from "react-dom";
 import { Search, X } from "lucide-react";
 import {
   DEFAULT_INLINE_EMOJIS,
@@ -13,6 +14,7 @@ import {
   type MessageSticker,
 } from "@nano/product-contracts/default-emojis";
 import { useTranslation } from "../../../i18n";
+import { bindAnchoredPosition } from "../components/bind-anchored-popover";
 import { CrewdenStickerArt, InlineEmojiIcon } from "./emoji-art";
 import { isImeComposing } from "../ime-guard";
 import { recordRecentEmoji, useRecentEmojis } from "./emoji-recent-store";
@@ -76,6 +78,18 @@ export function EmojiPicker({
       document.removeEventListener("keydown", onKeyDown, true);
     };
   }, [open, isMobile, onClose, triggerRef]);
+
+  useLayoutEffect(() => {
+    if (!open || isMobile) return;
+    const anchor = triggerRef.current;
+    if (!anchor) return;
+    return bindAnchoredPosition(panelRef, anchor, {
+      placement: "above-start",
+      gap: 10,
+      viewportPadding: 12,
+      onAnchorHidden: onClose,
+    });
+  }, [open, isMobile, triggerRef, onClose]);
 
   const trimmedQuery = query.trim();
 
@@ -183,7 +197,7 @@ export function EmojiPicker({
   const tabSmile = findInlineEmojiById("smile") ?? DEFAULT_INLINE_EMOJIS[0]!;
   const tabBuddy = findSticker(DEFAULT_STICKER_PACK_ID, "got_it") ?? DEFAULT_STICKERS[0]!;
 
-  return (
+  const panel = (
     <div
       ref={panelRef}
       role="dialog"
@@ -298,4 +312,9 @@ export function EmojiPicker({
       </div>
     </div>
   );
+
+  if (!isMobile && typeof document !== "undefined") {
+    return createPortal(panel, document.body);
+  }
+  return panel;
 }

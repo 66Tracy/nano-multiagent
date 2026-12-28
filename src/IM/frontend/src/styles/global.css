@@ -4331,7 +4331,7 @@ a.im-md-link--in-app:hover {
   position: absolute;
   bottom: calc(100% + 4px);
   left: 0;
-  right: 48px;
+  right: 0;
   background: var(--im-surface);
   border: 1px solid var(--im-border);
   border-radius: 0.75rem;
@@ -7868,8 +7868,10 @@ a.im-md-link--in-app:hover {
 
 .chat-conversation-menu { position: relative; flex-shrink: 0; }
 .chat-conversation-menu-items {
-  position: absolute; right: 0; top: calc(100% + 6px); z-index: 30;
-  min-width: 160px; width: max-content; padding: 4px; border: 1px solid var(--im-border);
+  position: fixed; left: 0; top: 0; z-index: 85; pointer-events: auto;
+  min-width: 160px; width: max-content; max-width: calc(100vw - 16px);
+  max-height: calc(100dvh - 16px); overflow-y: auto;
+  padding: 4px; border: 1px solid var(--im-border);
   border-radius: 10px; background: white; box-shadow: 0 6px 20px #0002;
 }
 .chat-conversation-menu-items button {
@@ -7879,7 +7881,7 @@ a.im-md-link--in-app:hover {
 }
 .chat-conversation-menu-items button:hover,
 .chat-conversation-menu-items button:focus-visible { background: oklch(0.96 0.005 240); outline: none; }
-.chat-sidebar-create .chat-conversation-menu-items button { display: flex; align-items: center; gap: 10px; }
+.chat-conversation-menu-items--create button { display: flex; align-items: center; gap: 10px; }
 .chat-rename-dialog {
   position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%);
   z-index: 101; width: min(400px, calc(100vw - 32px));
@@ -9088,10 +9090,11 @@ a.chat-ref-card--available:hover {
 }
 
 .chat-emoji-picker {
-  position: absolute;
+  position: fixed;
   left: 0;
-  bottom: calc(100% + 10px);
-  z-index: 60;
+  top: 0;
+  z-index: 85;
+  pointer-events: auto;
   width: min(404px, calc(100vw - 24px));
   max-height: min(420px, 60vh);
   display: flex;
@@ -9105,12 +9108,15 @@ a.chat-ref-card--available:hover {
 }
 
 .chat-emoji-picker--mobile {
+  position: absolute;
+  top: auto;
   left: -4px;
   right: -4px;
   width: auto;
   max-width: calc(100vw - 12px);
   max-height: min(370px, 52vh);
   bottom: calc(100% + 8px);
+  z-index: 60;
   border-radius: 16px;
 }
 
@@ -9120,6 +9126,15 @@ a.chat-ref-card--available:hover {
 
 .chat-emoji-picker--mobile .chat-sticker-grid {
   grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+@media (max-width: 440px) {
+  .chat-emoji-picker .chat-emoji-grid {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+  .chat-emoji-picker .chat-sticker-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
 }
 
 .chat-emoji-picker-search {
