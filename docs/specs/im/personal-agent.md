@@ -188,7 +188,7 @@
 - **WHEN** 可信主 PA 携带主人直接发给 PA 的原始消息来源与有效代际，提交节点别名修改（`rename`）、刷新后台执行引擎目录（`refresh_workers`）、更新后台执行引擎或审批模型（`update_runtime_settings`）、新增/编辑自定义 ACP 引擎（`upsert_acp_worker`）或删除自定义 ACP 引擎（`delete_acp_worker`）
 - **THEN** IM 服务端在写前与异步返回后复核主 PA 有效绑定、代际、主人直接发给 PA 的合法消息身份溯源（`ownerMessage`，证明消息来自直达 PA 的主人本人而非旁观/他人/代发，不宣称机器语义校验自然语言意图）、PA 已启用 `node_management` 工具以及目标节点归属，复用与 HTTP 设置接口一致的节点校验与 RPC 链路落盘生效，刷新节点能力缓存并回报最新状态及设置页链接
 - **AND** `rename` 拒绝空白、含控制字符或超过 80 字符的别名，并在离线节点上允许更新 IM 持久化别名（保留既有连接开关并如实回报节点当前状态）；其余 4 个节点写动作在目标电脑离线或升级中时明确拒绝（`node_offline` / `node_updating`）；清空至零个后台引擎、指定未注册审批模型、删除正被助手用作主运行引擎的自定义 ACP（`acp_worker_in_use_by_main_agent`）或删除最后一个已启用引擎（`cannot_delete_last_enabled_runtime`）时明确拒绝且原配置不变
-- **AND** PA `upsert_acp_worker` 始终执行实时探活并在返回 `catalog_item.acp` 中透出最新发现的有界 `available_modes` / `default_mode`，显式拒绝 `skip_probe` / `draft_probe_outcome` / `draft_probe_detail`（返回 `422 invalid_acp_worker`）防止绕过实时验证；服务端返回值与错误详情绝不回显 `env_updates` 中的敏感环境变量值
+- **AND** PA `upsert_acp_worker` 沿用节点先探后写语义：新增或改动命令/参数/模式/环境变量或新启用已禁用引擎时先执行实时探活，探活通过后落盘并在 `catalog_item.acp` 中透出最新发现的有界 `available_modes` / `default_mode`，探活失败则直接拒绝写盘并返回 `422 acp_worker_probe_failed`（工具侧透出错误码 `acp_worker_probe_failed` 与脱敏原因），绝不覆写既有配置与密文或新增不可用条目；编辑已有引擎若仅修改 `display_name`（或仅禁用且未改启动参数）则跳过探活直接生效；同时显式拒绝 `skip_probe` / `draft_probe_outcome` / `draft_probe_detail`（返回 `422 invalid_acp_worker`）防止绕过实时验证，服务端返回值与错误详情绝不回显 `env_updates` 中的敏感环境变量值
 
 ### 首次建立合作约定
 

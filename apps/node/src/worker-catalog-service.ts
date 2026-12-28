@@ -1,20 +1,24 @@
 import { resolve } from 'node:path';
 import { RuntimePartitions } from './runtime-partitions.js';
-import { type NodeConfiguration } from './configuration.js';
+import { acpWorkerConfigFingerprint, type NodeConfiguration } from './configuration.js';
 import { installedPackageManager } from './release.js';
 import { CapabilityRequests } from './capability-requests.js';
 import { probeDesktopWorkers } from './local-admin.js';
 import { configuredWorkerPath } from './service-path.js';
 import {
+  computeCandidateAcpFingerprint,
   probeAcpWorkerDraft,
   registeredDshModelDescriptors,
+  shouldSkipAcpSaveProbe,
   WorkerModelCatalogManager,
 } from './worker-models.js';
 import { type WebRelayConnection } from '@nano/channels';
 import {
   defaultWorkerRuntimeFor,
+  normalizeCustomAcpWorkerUpsert,
   type AgentConfiguration,
   type CustomAcpWorkerProbeInput,
+  type CustomAcpWorkerProbeResult,
   type CustomAcpWorkerRuntime,
   type CustomAcpWorkerUpsertInput,
   type ResolvedAcpWorkerLaunchConfig,
@@ -98,6 +102,21 @@ export function installWorkerCatalog(options: WorkerOptions) {
   let catalogRevision = 0;
   const partitionSyncedRevision = new Map<string, number>();
   const partitionRetryTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  const acpRuntimeQueues = new Map<string, Promise<unknown>>();
+  // Serialize upsert/delete per custom ACP runtime so a 30s live probe cannot race with concurrent edits or deletion.
+  function serializeAcpRuntime<T>(runtimeId: string, action: () => Promise<T>): Promise<T> {
+    const previous = acpRuntimeQueues.get(runtimeId) ?? Promise.resolve();
+    const run = previous.then(action, action);
+    const settled = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    acpRuntimeQueues.set(runtimeId, settled);
+    void settled.finally(() => {
+      if (acpRuntimeQueues.get(runtimeId) === settled) acpRuntimeQueues.delete(runtimeId);
+    });
+    return run;
+  }
   // A pending runtime transition can still reference a different projection of the same agent.
   function projectedAgents() {
     return new Set([...agents, ...[...runtime.partitions.values()].flatMap((partition) => partition.agents)]);
@@ -337,56 +356,110 @@ export function installWorkerCatalog(options: WorkerOptions) {
     });
   }
   async function applyNodeAcpWorkerUpsert(runtimeId: CustomAcpWorkerRuntime, input: CustomAcpWorkerUpsertInput) {
-    return mutate(async () => {
-      const applied = await configuration.upsertAcpWorker(runtimeId, input);
-      for (const agentCfg of projectedAgents()) {
-        if (agentCfg.mainRuntime === applied.runtimeId) {
-          agentCfg.mainRuntimeDisplayName = applied.launchConfig.display_name;
+    return serializeAcpRuntime(runtimeId, () =>
+      mutate(async () => {
+        let normalized: ReturnType<typeof normalizeCustomAcpWorkerUpsert>;
+        try {
+          normalized = normalizeCustomAcpWorkerUpsert(runtimeId, input);
+        } catch (error) {
+          throw Object.assign(
+            new Error(error instanceof Error ? error.message : 'Invalid custom ACP worker configuration'),
+            { error_code: 'invalid_acp_worker' },
+          );
         }
-        if (applied.workerRuntimesChanged) {
-          agentCfg.workerRuntimes = [...applied.workerRuntimes];
-          agentCfg.workerRuntime =
-            agentCfg.workerPolicy?.default_runtime ?? defaultWorkerRuntimeFor(applied.workerRuntimes);
+        const id = normalized.runtimeId;
+        const body = normalized.input;
+        const existing = configuration.configuredAcpWorkers().find((item) => item.id === id);
+        const currentlyEnabled = configuration.enabledWorkerRuntimes().includes(id);
+        const isDraft = Boolean(body.skip_probe);
+        const metadataOnly = !isDraft && shouldSkipAcpSaveProbe(existing, currentlyEnabled, body);
+
+        let verifiedProbe: CustomAcpWorkerProbeResult | undefined;
+        let probedFingerprint: string | undefined;
+        if (!isDraft && !metadataOnly) {
+          const existingLaunches = await configuration.resolveAcpWorkerLaunchConfigs();
+          probedFingerprint = computeCandidateAcpFingerprint(id, body, existingLaunches);
+          const probe = await probeAcpWorkerDraft({
+            input: {
+              runtime_id: id,
+              command: body.command,
+              args: body.args,
+              mode: body.mode ?? null,
+              ...(body.env_updates && body.env_updates.length > 0 ? { env_updates: body.env_updates } : {}),
+            },
+            existingLaunches,
+            workerPath: configuredWorkerPath(config.gateway?.environment),
+            baseEnv: nativeCliEnvironment(),
+          });
+          if (!probe.available) {
+            throw Object.assign(new Error(probe.detail || 'ACP v1 探测失败'), {
+              error_code: 'acp_worker_probe_failed',
+            });
+          }
+          if (options.updating()) {
+            throw Object.assign(new Error('Computer update is in progress'), {
+              error_code: 'node_updating',
+            });
+          }
+          verifiedProbe = probe;
         }
-      }
-      const catalog = input.skip_probe
-        ? await workerModelCatalog.recordDraftProbe(applied.runtimeId, applied.launchConfig, {
-            outcome: input.draft_probe_outcome,
-            detail: input.draft_probe_detail,
-          })
-        : await workerModelCatalog.refresh(undefined, [applied.runtimeId]);
-      await fanOutWorkerCatalog(catalog, applied.workerRuntimesChanged ? applied.workerRuntimes : undefined);
-      notifyImCapabilitiesChanged();
-      const catalogItem = catalog.find((item) => item.runtime === applied.runtimeId);
-      if (!catalogItem) {
-        throw Object.assign(new Error('Saved custom ACP worker missing from catalog'), {
-          error_code: 'acp_worker_upsert_failed',
-        });
-      }
-      return {
-        worker_runtimes: catalog,
-        catalog_item: catalogItem,
-      };
-    });
+
+        const applied = await configuration.upsertAcpWorker(id, body);
+        for (const agentCfg of projectedAgents()) {
+          if (agentCfg.mainRuntime === applied.runtimeId) {
+            agentCfg.mainRuntimeDisplayName = applied.launchConfig.display_name;
+          }
+          if (applied.workerRuntimesChanged) {
+            agentCfg.workerRuntimes = [...applied.workerRuntimes];
+            agentCfg.workerRuntime =
+              agentCfg.workerPolicy?.default_runtime ?? defaultWorkerRuntimeFor(applied.workerRuntimes);
+          }
+        }
+        const catalog = isDraft
+          ? await workerModelCatalog.recordDraftProbe(applied.runtimeId, applied.launchConfig, {
+              outcome: body.draft_probe_outcome,
+              detail: body.draft_probe_detail,
+            })
+          : metadataOnly
+            ? await workerModelCatalog.syncAfterMetadataEdit()
+            : verifiedProbe && acpWorkerConfigFingerprint(applied.launchConfig) === probedFingerprint
+              ? await workerModelCatalog.recordVerifiedProbe(applied.runtimeId, applied.launchConfig, verifiedProbe)
+              : await workerModelCatalog.refresh(undefined, [applied.runtimeId]);
+        await fanOutWorkerCatalog(catalog, applied.workerRuntimesChanged ? applied.workerRuntimes : undefined);
+        notifyImCapabilitiesChanged();
+        const catalogItem = catalog.find((item) => item.runtime === applied.runtimeId);
+        if (!catalogItem) {
+          throw Object.assign(new Error('Saved custom ACP worker missing from catalog'), {
+            error_code: 'acp_worker_upsert_failed',
+          });
+        }
+        return {
+          worker_runtimes: catalog,
+          catalog_item: catalogItem,
+        };
+      }),
+    );
   }
   async function applyNodeAcpWorkerDelete(runtimeId: CustomAcpWorkerRuntime) {
-    return mutate(async () => {
-      const applied = await configuration.deleteAcpWorker(runtimeId);
-      if (applied.workerRuntimesChanged) {
-        const nextDefaultRuntime = defaultWorkerRuntimeFor(applied.workerRuntimes);
-        for (const agentCfg of projectedAgents()) {
-          agentCfg.workerRuntimes = [...applied.workerRuntimes];
-          agentCfg.workerRuntime = agentCfg.workerPolicy?.default_runtime ?? nextDefaultRuntime;
+    return serializeAcpRuntime(runtimeId, () =>
+      mutate(async () => {
+        const applied = await configuration.deleteAcpWorker(runtimeId);
+        if (applied.workerRuntimesChanged) {
+          const nextDefaultRuntime = defaultWorkerRuntimeFor(applied.workerRuntimes);
+          for (const agentCfg of projectedAgents()) {
+            agentCfg.workerRuntimes = [...applied.workerRuntimes];
+            agentCfg.workerRuntime = agentCfg.workerPolicy?.default_runtime ?? nextDefaultRuntime;
+          }
         }
-      }
-      await workerModelCatalog.removeRuntime(applied.runtimeId);
-      const catalog = await workerModelCatalog.snapshot();
-      await fanOutWorkerCatalog(catalog, applied.workerRuntimesChanged ? applied.workerRuntimes : undefined);
-      notifyImCapabilitiesChanged();
-      return {
-        worker_runtimes: catalog,
-      };
-    });
+        await workerModelCatalog.removeRuntime(applied.runtimeId);
+        const catalog = await workerModelCatalog.snapshot();
+        await fanOutWorkerCatalog(catalog, applied.workerRuntimesChanged ? applied.workerRuntimes : undefined);
+        notifyImCapabilitiesChanged();
+        return {
+          worker_runtimes: catalog,
+        };
+      }),
+    );
   }
   const capabilityRequests = new CapabilityRequests({
     health: options.health,
