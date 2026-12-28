@@ -92,6 +92,35 @@ it.each([false, true])('uses the advertised workspace base for creation and conf
     expect(config.isFreshDefaultWorkspace('new')).toBe(false);
     expect((await stat(explicit.workspace_root!)).isDirectory()).toBe(true);
     expect(config.current('explicit')).toBeUndefined();
+
+    // Existing custom directory requires confirmExistingWorkspace: true when enforced by create intent.
+    await expect(
+      config.resolve(
+        canonicalAgentConfiguration({ agent_id: 'reuse-unconfirmed', features: {intelligent_ui:false,task_graph:false,dreaming:false}, workspace_root: join(home, 'explicit') }),
+        true,
+        undefined,
+        { confirmExistingWorkspace: false },
+      ),
+    ).rejects.toMatchObject({ error_code: 'workspace_confirmation_required' });
+    const confirmed = await config.resolve(
+      canonicalAgentConfiguration({ agent_id: 'reuse-confirmed', features: {intelligent_ui:false,task_graph:false,dreaming:false}, workspace_root: join(home, 'explicit') }),
+      true,
+      undefined,
+      { confirmExistingWorkspace: true },
+    );
+    expect(confirmed.workspace_root).toBe(join(home, 'explicit'));
+
+    // Existing regular file at custom path is rejected with workspace_target_not_directory.
+    const regularFile = join(home, 'not-a-dir.txt');
+    await writeFile(regularFile, 'hello');
+    await expect(
+      config.resolve(
+        canonicalAgentConfiguration({ agent_id: 'file-target', features: {intelligent_ui:false,task_graph:false,dreaming:false}, workspace_root: regularFile }),
+        true,
+        undefined,
+        { confirmExistingWorkspace: true },
+      ),
+    ).rejects.toMatchObject({ error_code: 'workspace_target_not_directory' });
   } finally { await rm(home, { recursive: true, force: true }); }
 });
 

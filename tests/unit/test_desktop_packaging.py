@@ -181,8 +181,8 @@ def test_desktop_shell_protocol_versions() -> None:
     )
     mac_proto = spec["platforms"]["desktop-darwin-arm64"]["shell_protocol"]
     win_proto = spec["platforms"]["desktop-win32-x64"]["shell_protocol"]
-    assert mac_proto == 10
-    assert win_proto == 11
+    assert mac_proto == 11
+    assert win_proto == 12
     assert (
         builder.PLATFORM_CONFIG["desktop-darwin-arm64"]["shell_protocol"] == mac_proto
     )

@@ -227,6 +227,11 @@ const workspaceFileMeta = z.object({
   html_preview_url: z.string().optional(),
 });
 export type DesktopWorkspaceFileMetaResponse = z.output<typeof workspaceFileMeta>;
+export const desktopPickDirectoryReply = z.discriminatedUnion('cancelled', [
+  z.object({ ok: z.literal(true), cancelled: z.literal(false), path: z.string().min(1) }),
+  z.object({ ok: z.literal(true), cancelled: z.literal(true), path: z.null() }),
+]);
+export type DesktopPickDirectoryReply = z.output<typeof desktopPickDirectoryReply>;
 const attention = ok.extend({route: z.string(), navigate_to: z.string().nullable()});
 const inspect = localAdminCommands.inspect.output.omit({scheduled_at_login: true});
 const connect = localAdminCommands.connect.output.extend({ownership: z.literal('managed_online')});
@@ -486,6 +491,7 @@ export const desktopHttp = {
   localLifecycle: jsonRoute('POST', '/desktop/v1/local-node/lifecycle', 'json', inspect),
   localConfig: jsonRoute('PUT', '/desktop/v1/local-node/config', 'json', inspect.extend({restarted: z.boolean()})),
   workspaceOpen: jsonRoute('POST', '/desktop/v1/workspace/open', 'json', localAdminCommands['resolve-workspace'].output),
+  workspacePickDirectory: jsonRoute('POST', '/desktop/v1/workspace/pick-directory', 'json', desktopPickDirectoryReply),
   workspaceFileMeta: jsonRoute('POST', '/desktop/v1/workspace/file-meta', 'json', workspaceFileMeta),
   workspaceFileRead: rawRoute('POST', '/desktop/v1/workspace/file-read', 'json'),
   workspaceHtmlPreview: rawRoute('GET', '/desktop/v1/workspace/html-preview', 'none'),
@@ -635,6 +641,7 @@ interface Bodies {
   localLifecycle: {action: 'start' | 'stop' | 'restart' | 'autostart'; enabled?: boolean};
   localConfig: DesktopLocalConfigInput;
   workspaceOpen: {agent_id: string; path: string; action: 'open' | 'reveal'};
+  workspacePickDirectory: {context_epoch: number; initial_path?: string | null; title?: string | null};
   workspaceFileMeta: {agent_id: string; path: string};
   workspaceFileRead: {agent_id: string; path: string; max_bytes?: number};
   trajectoryPrepare: {agent_id: string; session_id: string};

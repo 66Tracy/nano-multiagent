@@ -50,4 +50,14 @@
   background:none; padding:5px 0; cursor:pointer;
 }
 .create-workspace-choice button:hover { text-decoration:underline; }
+.create-workspace-choice button.create-workspace-picker-btn {
+  display:inline-flex; align-items:center; gap:6px;
+  padding:6px 12px; border:1px solid #dcd3f6; border-radius:9px;
+  background:#ffffff; color:var(--im-accent); font-size:13px; font-weight:600;
+  transition:background-color .15s ease, border-color .15s ease;
+}
+.create-workspace-choice button.create-workspace-picker-btn:hover:not(:disabled) {
+  background:#f3eeff; border-color:#c4b3f0; text-decoration:none;
+}
+.create-workspace-choice button:disabled { opacity:0.65; cursor:wait; text-decoration:none; }
 .create-workspace-choice code { flex-basis:100%; overflow-wrap:anywhere; font-size:13px; line-height:1.65; }
