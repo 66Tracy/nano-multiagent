@@ -270,6 +270,32 @@ describe('refactor-1019 CapabilityRequests resident fast path & strict fallback 
     expect(replied).toMatchObject({ error_code: 'catalog_timeout' });
     expect(inspect).not.toHaveBeenCalled();
   });
+
+  it('replies promptly with catalog_timeout on deadline abort even when inspector cleanup or worker probes hang', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'nano-node-deadline-race-'));
+    temps.push(dir);
+    const configuration = await makeNodeConfig(dir);
+    const inspect = vi.fn(() => new Promise<never>(() => {}));
+    const inspector = { inspect } as unknown as ConfigurationInspector;
+    const requests = new CapabilityRequests({
+      configuration,
+      inspector,
+      residentCatalog: async () => undefined,
+      workerCatalogSnapshot: () => new Promise<never>(() => {}),
+      packageManager: undefined as never,
+    });
+
+    vi.useFakeTimers();
+    let replied: unknown;
+    const pending = requests.catalog(
+      { agent_id: 'a1' },
+      { requestId: 'req-hung-cleanup', deadlineAt: Date.now() + 5_000 },
+      async value => { replied = value; },
+    );
+    await vi.advanceTimersByTimeAsync(5_000);
+    await pending;
+    expect(replied).toMatchObject({ error_code: 'catalog_timeout' });
+  });
 });
 
 describe('refactor-1019 WorkerModelCatalogManager SWR background auth refresh', () => {

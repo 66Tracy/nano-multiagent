@@ -45,6 +45,20 @@ interface InboundOptions {
   reportError(error: unknown): void;
 }
 
+const NODE_CONTROL_COMMANDS = new Set<string>([
+  'node.setup.request',
+  'node.models.catalog',
+  'node.workers.refresh',
+  'node.runtime_settings.update',
+  'node.acp_workers.probe',
+  'node.acp_workers.upsert',
+  'node.acp_workers.delete',
+  'node.browser.request',
+  'node.desktop_control.ensure',
+  'node.approval.resolve',
+  'agent.config.get',
+]);
+
 /** Route only after the relevant registration barrier, except for control and recovery frames. */
 export function createRelayInbound(options: InboundOptions) {
   const {
@@ -89,11 +103,19 @@ export function createRelayInbound(options: InboundOptions) {
       await dispatch(command, payload);
       return;
     }
+    if (command && NODE_CONTROL_COMMANDS.has(command)) {
+      if (options.updating()) return;
+      return options.trackAdmission(() => dispatch(command, payload));
+    }
     if (frame.type === 'agent.lifecycle.apply') {
       await agentLifecycle.apply(nodeNotices['agent.lifecycle.apply'].parse(payload));
       return;
     }
-    if (frame.type === 'relay.message' && agentLifecycle.synchronized && typeof payload.agent_id === 'string')
+    if (
+      (frame.type === 'relay.message' || Boolean(command)) &&
+      agentLifecycle?.synchronized &&
+      typeof payload.agent_id === 'string'
+    )
       await agentLifecycle.waitFor(payload.agent_id);
     else await connection.lifecycleSync;
     if (options.stopping()) return;

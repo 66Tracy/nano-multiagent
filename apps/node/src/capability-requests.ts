@@ -213,7 +213,10 @@ export class CapabilityRequests {
           }
         }
       }
-      const [workerRuntimesCatalog, desktopPermissions] = await Promise.all([workerCatalogPromise, desktopPermissionsPromise]);
+      const [workerRuntimesCatalog, desktopPermissions] = await raceWithSignal(
+        Promise.all([workerCatalogPromise, desktopPermissionsPromise]),
+        signal,
+      );
       return {...(agent?{agent_id:input.agent_id,workspace_root:workspace}:{}),capabilities:{
         ...projectCapabilities(catalog,config,agent?candidate:undefined,workerRuntimesCatalog,desktopPermissions),inherited_approval_rules:this.options.configuration.inheritedApproval(workspace).rules,
         ...(!agent?{default_workspace_template:this.options.configuration.defaultWorkspace('{agent_id}')}:{})}};
@@ -255,7 +258,10 @@ export class CapabilityRequests {
     try {
       let result:T | Failure;
       try {
-        result = await inspect(controller.signal,deadline);
+        const inspection = inspect(controller.signal,deadline);
+        // Let post-abort worker cleanup or background probes settle asynchronously instead of delaying the timeout reply past IM's rpcMs.
+        void inspection.catch(() => {});
+        result = await raceWithSignal(inspection, controller.signal);
         controller.signal.throwIfAborted();
         finish?.(result && typeof result === 'object' && 'error_code' in result ? result.error_code : undefined);
       } catch (error) {

@@ -53,14 +53,15 @@ it.each(cases)('checks deadlines, timeout and late replies for $command $action'
   for (const windows of [false, true]) {
     const send = vi.fn(() => true);
     const onLateReply = vi.fn();
-    const rpc = new NodeRpc({current: () => connection, send, windows: () => windows, updating: () => false, onLateReply});
+    const onUncorrelatedReply = vi.fn();
+    const rpc = new NodeRpc({current: () => connection, send, windows: () => windows, updating: () => false, onLateReply, onUncorrelatedReply});
     const start = Date.now();
     const id = {request_id: 'req'};
     const {ms, deadline} = budget(command, windows, action);
     // Only correlation and setup action affect scheduling. The release test exercises full wire bodies.
     const payload = action ? {...id, action} : id;
     const result = rpc.request('node', command, payload as NodeInput<NodeCommand>).catch(error => error);
-    expect(send).toHaveBeenCalledWith('node', {type: command, payload: deadline ? {...payload, deadline_at: start + ms} : payload});
+    expect(send).toHaveBeenCalledWith('node', {type: command, payload: deadline ? {...payload, deadline_at: start + ms, timeout_ms: ms} : payload});
     expect(rpc.accept({}, responseType, id)).toBe(false);
     expect(rpc.accept(connection, 'unknown.frame', id)).toBe(false);
     await vi.advanceTimersToNextTimerAsync();
@@ -80,6 +81,7 @@ it.each(cases)('checks deadlines, timeout and late replies for $command $action'
     }
     expect(rpc.accept(connection, responseType, id)).toBe(true);
     expect(onLateReply).toHaveBeenCalledTimes(config ? 1 : 0);
+    expect(onUncorrelatedReply).toHaveBeenCalledTimes(config ? 0 : 1);
     rpc.close();
     expect(vi.getTimerCount()).toBe(0);
   }
