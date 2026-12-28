@@ -1,7 +1,7 @@
 /// <reference lib="es2024.promise" />
 import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
-import { isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { join, resolve } from 'node:path';
 import {
   acpLaunchSignature,
   approvalDefaults,
@@ -2813,13 +2813,6 @@ export class CliMainRuntime {
           .find((v): v is string => typeof v === 'string' && v.trim().length > 0)
       : undefined;
     const locations = rawLocations.length > 0 ? rawLocations : (candidatePath ? [candidatePath] : undefined);
-    const isOutsideWorkspace = (() => {
-      if (!isFileOriented || !candidatePath || !cfg?.workspace) return false;
-      const root = resolve(cfg.workspace);
-      const target = isAbsolute(candidatePath) ? resolve(candidatePath) : resolve(root, candidatePath);
-      const rel = relative(root, target);
-      return rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel);
-    })();
     const explicitReason =
       typeof nestedInput.reason === 'string' && nestedInput.reason.trim() ? nestedInput.reason.trim() : undefined;
     const presentation = presentPermissionRequest(
@@ -2829,7 +2822,6 @@ export class CliMainRuntime {
         action_kind: actionKind,
         action_title: actionTitle,
         locations,
-        ...(isOutsideWorkspace ? { reason_code: 'outside_workspace' } : {}),
         ...(explicitReason ? { request_reason: explicitReason } : {}),
       },
       'zh',
@@ -2846,7 +2838,6 @@ export class CliMainRuntime {
         ...(actionKind ? { actionKind } : {}),
         ...(actionTitle ? { actionTitle } : {}),
         ...(locations?.length ? { locations } : {}),
-        ...(isOutsideWorkspace ? { reasonCode: 'outside_workspace' } : {}),
         ...(explicitReason ? { requestReason: explicitReason } : {}),
         ...(workerMeta ? { worker: workerMeta } : {}),
       },

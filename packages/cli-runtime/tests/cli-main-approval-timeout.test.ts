@@ -228,7 +228,8 @@ describe('CliMainRuntime ACP approval timeout & reject reason closure', () => {
       expect(req.actionKind).toBe('edit');
       expect(req.actionTitle).toBe('Write brief.md');
       expect(req.locations).toEqual([outsidePath]);
-      expect(req.reasonCode).toBe('outside_workspace');
+      expect(req.reasonCode).toBeUndefined();
+      expect(req.requestReason).toBeUndefined();
       expect(typeof req.expiresAt).toBe('number');
       expect(String(req.reason)).not.toContain('{"kind"');
 
@@ -409,7 +410,7 @@ describe('CliMainRuntime ACP approval timeout & reject reason closure', () => {
     ).rejects.toThrow(/timed_out/);
   });
 
-  it('does not fabricate outside_workspace for in-workspace ..-prefixed filenames or non-file target parameters', async () => {
+  it('extracts file locations accurately without promoting non-file targets or fabricating reasonCode', async () => {
     const root = mkdtempSync(join(tmpdir(), 'nano-acp-workspace-boundary-'));
     tempDirs.push(root);
     const workspace = join(root, 'workspace');

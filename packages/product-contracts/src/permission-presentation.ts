@@ -36,7 +36,7 @@ export type PermissionStatusTone =
   | 'timed_out'
   | 'neutral';
 
-export type PermissionReasonCode = 'outside_workspace';
+export type PermissionReasonCode = string;
 
 export type PermissionLocale = 'zh' | 'en';
 
@@ -465,12 +465,7 @@ function extractTarget(
 function resolveContextReason(
   input: PermissionPresentationInput,
   toolName: string | null,
-  locale: PermissionLocale,
 ): string | null {
-  const en = locale === 'en';
-  if (input.reason_code === 'outside_workspace') {
-    return en ? 'Target is outside the current workspace' : '目标位于当前工作区外';
-  }
   const explicitRequestReason = nonEmptyString(input.request_reason);
   if (explicitRequestReason && !isMachinePlaceholderReason(explicitRequestReason, toolName)) {
     return explicitRequestReason;
@@ -650,7 +645,7 @@ export function presentPermissionRequest(
   const category = resolveCategory(kind, toolName);
   const title = resolveTitle(category, toolName, rawActionTitle, args, locale);
   const target = extractTarget(category, locations, args);
-  const contextReason = resolveContextReason(input, toolName, locale);
+  const contextReason = resolveContextReason(input, toolName);
   const decisionReason = resolveDecisionReason(input, toolName);
   const { terminalOutcome, statusLabel, statusTone, shortStatusForPreview } = resolveStatusInfo(input, locale);
 

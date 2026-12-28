@@ -312,9 +312,6 @@ func presentPermissionRequest(permission: ChatPermission, locale: String = curre
     let explicitDecisionReason = isDenyState ? trimmedNonEmpty(permission.decision_reason) : nil
 
     let contextReason: String? = {
-        if permission.reason_code == "outside_workspace" {
-            return en ? "Target is outside the current workspace" : "目标位于当前工作区外"
-        }
         if let reqReason = trimmedNonEmpty(permission.request_reason),
            !isMachinePlaceholderPermissionReason(reqReason, toolName: toolName) {
             return reqReason

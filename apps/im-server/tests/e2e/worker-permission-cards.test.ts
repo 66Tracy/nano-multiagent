@@ -158,8 +158,7 @@ it('preserves decision_reason without overwriting request_reason, upgrades legac
       tool_name: 'write_file',
       action_kind: 'edit',
       locations: ['/Users/czj/.nanoassistant/outside/brief.md'],
-      reason_code: 'outside_workspace',
-      request_reason: '目标位于当前工作区外',
+      request_reason: '需要确认后继续写入',
       question: '申请写入文件：/Users/czj/.nanoassistant/outside/brief.md',
       tool_input: { kind: 'edit', input: { Path: '/Users/czj/.nanoassistant/outside/brief.md' } },
       options: [{ id: 'allow_once', label: 'Allow once' }, { id: 'deny', label: 'Deny' }],
@@ -191,8 +190,7 @@ it('preserves decision_reason without overwriting request_reason, upgrades legac
     request_id: 'req-reason',
     status: 'resolved',
     decision: 'deny',
-    reason_code: 'outside_workspace',
-    request_reason: '目标位于当前工作区外',
+    request_reason: '需要确认后继续写入',
     decision_reason: '不要写到工作区外',
   });
 

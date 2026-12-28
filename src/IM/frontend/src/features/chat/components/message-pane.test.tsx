@@ -3156,7 +3156,6 @@ it("suppresses duplicate fallback preview text above standalone permission card 
         tool_name: "write_file",
         action_kind: "edit",
         locations: ["/Users/czj/.nanoassistant/design-council/trial-event-extensions/brief.md"],
-        reason_code: "outside_workspace",
         tool_input: { Path: "/Users/czj/.nanoassistant/design-council/trial-event-extensions/brief.md" },
         question: "申请写入文件：/Users/czj/.nanoassistant/design-council/trial-event-extensions/brief.md",
         options: [

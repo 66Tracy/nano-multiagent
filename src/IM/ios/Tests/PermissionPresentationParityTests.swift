@@ -95,9 +95,9 @@ final class PermissionPresentationParityTests: XCTestCase {
         XCTAssertEqual(decodedTrimmed.tool_name, "")
         XCTAssertTrue(decodedTrimmed.options.isEmpty)
 
-        let full = Data(#"{"request_id":"r2","tool_name":"write_file","action_kind":"edit","locations":["/tmp/a.md"],"reason_code":"outside_workspace","status":"resolved","decision":"deny","decision_reason":"先不写","worker":{"workerId":"w1","label":"Chair","runtime":"antigravity"}}"#.utf8)
+        let full = Data(#"{"request_id":"r2","tool_name":"write_file","action_kind":"edit","locations":["/tmp/a.md"],"request_reason":"upstream policy check","status":"resolved","decision":"deny","decision_reason":"先不写","worker":{"workerId":"w1","label":"Chair","runtime":"antigravity"}}"#.utf8)
         let decodedFull = try JSONDecoder().decode(ChatPermission.self, from: full)
-        XCTAssertEqual(decodedFull.reason_code, "outside_workspace")
+        XCTAssertEqual(decodedFull.request_reason, "upstream policy check")
         XCTAssertEqual(decodedFull.decision_reason, "先不写")
         XCTAssertEqual(decodedFull.worker?.runtime, "antigravity")
     }

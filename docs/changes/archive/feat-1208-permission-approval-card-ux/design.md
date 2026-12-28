@@ -9,7 +9,7 @@
 ### 涉及范围
 
 - **共享契约与展示抽象**：`packages/product-contracts/src/chat.ts`、`packages/product-contracts/src/chat-codec.ts`、`packages/product-contracts/src/im-chat-http.ts`、`packages/product-contracts/src/runtime-notification.ts`、`packages/product-contracts/src/permission-presentation.ts`（新建并从 `packages/product-contracts/src/index.ts` barrel 统一导出）、`src/IM/shared/permission-presentation-vectors.json`（新建跨端回归向量）。
-- **外部 CLI & 标准 ACP 运行时**：`packages/cli-runtime/src/drivers/acp-driver.ts`（保留标准 ACP `title`/`locations`/`kind`）、`packages/cli-runtime/src/mcp/security-gate.ts`（将 `HostApprovalDecision` 扩展为兼容字符串与对象的联合类型并提供 `normalizeHostApprovalDecision` 解包辅助函数、扩展 `HostApprovalRequest` 可选语义字段）、`packages/cli-runtime/src/computer/computer-gate-executor.ts`（三处 `requestHumanApproval` 调用统一经 `normalizeHostApprovalDecision` 解包放行并透传拒绝理由与超时说明）、`packages/cli-runtime/src/runtime/cli-workers.ts`（一级子 Worker 透传真实 `worker` 元数据）、`packages/cli-runtime/src/runtime/cli-main-runtime.ts`（移除 `${toolName} ${JSON.stringify(summary)}` 拼接、透传 `approval.answer` 的 `params.reason` 与子 Worker 元数据、补齐基于 `askTimeoutSec` 的本地审批超时与工作区越界真实判定）。
+- **外部 CLI & 标准 ACP 运行时**：`packages/cli-runtime/src/drivers/acp-driver.ts`（保留标准 ACP `title`/`locations`/`kind`）、`packages/cli-runtime/src/mcp/security-gate.ts`（将 `HostApprovalDecision` 扩展为兼容字符串与对象的联合类型并提供 `normalizeHostApprovalDecision` 解包辅助函数、扩展 `HostApprovalRequest` 可选语义字段）、`packages/cli-runtime/src/computer/computer-gate-executor.ts`（三处 `requestHumanApproval` 调用统一经 `normalizeHostApprovalDecision` 解包放行并透传拒绝理由与超时说明）、`packages/cli-runtime/src/runtime/cli-workers.ts`（一级子 Worker 透传真实 `worker` 元数据）、`packages/cli-runtime/src/runtime/cli-main-runtime.ts`（移除 `${toolName} ${JSON.stringify(summary)}` 拼接、透传 `approval.answer` 的 `params.reason` 与子 Worker 元数据、补齐基于 `askTimeoutSec` 的本地审批超时收口，仅透传上游显式原因而不凭路径编造触发原因）。
 - **DSH 外部 Worker 与单线程审批**：`packages/dsh-integration/src/index.ts`（`askWorkerOwner` 停止向 `reason` 拼接 `JSON.stringify(safeSummary)` 并透传结构化元数据；`waitForApproval` 显式区分定时器到期 `timed_out` 与连接/进程不可用 `unavailable` 并为单线程审批一并下发 `expiresAt`）。
 - **节点审批桥接**：`packages/personal-assistant/src/worker-approvals.ts`（透传结构化审批字段并用共享 presenter 生成可读 `question`，不再搬运裸 JSON）、`packages/personal-assistant/src/single-thread.ts`（`approvalAdmitted` 透传 `expires_at` 与可选语义字段，`resolveApproval` 标准化透传 `timed_out`/`cancelled`/`unavailable`）。
 - **IM 中心服务端**：`apps/im-server/src/worker-permission-cards.ts`（`create`/`finish` 写入可读短句预览、并在结束会话最新消息时条件同步 `conversations.last_message_preview`）、`apps/im-server/src/conversation-actions.ts`（提交拒绝理由写入 `decision_reason` 并随 `permission.submitted` 广播，保留 `reason` 兼容而不覆盖请求侧 `request_reason`/`reason_code`）、`apps/im-server/src/message-records.ts`（`loadHistory(summary=true)` 对独立审批卡保留完整 `permission.value` 避免刷新裁切；`withHumanApproval` 与 `withSummary` 区分 `user_allow`/`user_deny` 与 `approval_timed_out`/`approval_cancelled`/`approval_unavailable`）、`apps/im-server/src/messaging.ts`（`conversationRows` 读取 `m.permission_request_json` 为独立审批卡及历史旧卡生成可读列表预览）、`apps/im-server/src/notification-projector.ts`（主时间线 `permission.request` 同样加载 `viewerLocales` 并输出对应语言可读 `preview_text`）。
@@ -47,7 +47,7 @@
 flowchart LR
   subgraph Runtime["外部引擎与 DSH 运行时"]
     ACP["acp-driver (Antigravity / acp:*)<br/>kind + locations + title + target"]
-    CLI["cli-main-runtime + cli-workers<br/>本地 askTimeoutSec 定时器<br/>工作区越界真实判定 + 拒绝理由回传"]
+    CLI["cli-main-runtime + cli-workers<br/>本地 askTimeoutSec 定时器<br/>拒绝理由与显式背景回传"]
     DSH["dsh-integration<br/>askWorkerOwner 干净元数据<br/>waitForApproval 全量 timed_out"]
   end
 
@@ -91,11 +91,11 @@ flowchart LR
 - **风险**：部分第三方 ACP harness 可能传泛化 `kind: "other"` 或把长文本塞进 `title`。应对：`title` 做长度截断与去重检查（若与 `tool_name` 或裸 JSON 重复则忽略），并从 `locations` 与 `tool_input` 兜底提取单行关键目标。
 
 ### 2. 分离请求背景（`request_reason` / `reason_code`）与用户决策理由（`decision_reason`），并打通全链路理由与子 Worker 透传
-- **理由**：`apps/im-server/src/conversation-actions.ts:483` 提交审批时会覆写 `card.reason`，且 `cli-main-runtime.ts:1170-1186` 丢弃了 `approval.answer` 携带的 `params.reason`，`chat-stream-reducer.ts` 也未同步 `decision_reason`。引入可选字段 `action_kind`、`action_title`、`locations`、`reason_code`（当前确定性枚举仅 `'outside_workspace'`）、`request_reason` 与 `decision_reason`：
+- **理由**：`apps/im-server/src/conversation-actions.ts:483` 提交审批时会覆写 `card.reason`，且 `cli-main-runtime.ts:1170-1186` 丢弃了 `approval.answer` 携带的 `params.reason`，`chat-stream-reducer.ts` 也未同步 `decision_reason`。引入可选字段 `action_kind`、`action_title`、`locations`、`reason_code`（保留扩展位，不由宿主凭路径猜测编造）、`request_reason` 与 `decision_reason`：
   - `conversation-actions.ts` 提交时写入 `decision_reason`（继续保留 `reason` 兼容既有消费方与 `invalidated` 场景），并在 `permission.submitted` 事件透传 `decision_reason`；
   - `chat-stream-reducer.ts` 在 `permission.submitted` / `permission.resolved` 中合并 `decision_reason` 与权限卡元数据；
   - `cli-main-runtime.ts` 扩展审批决断载荷携带 `reason?: string`（`HostApprovalDecision` 采用兼容既有字符串与对象的联合类型并由 `normalizeHostApprovalDecision` 统一解包），将用户拒绝理由与超时说明一并送达 `handleCliNativePermission`、`HostToolSecurityGate.enforce` 与 `HostComputerGateExecutor`（覆盖 `computer_use` 与 `desktop:read_clipboard` 三处审批点，同时兼容既有测试桩）；同时从 `cli-workers.ts` 透传一级子 Worker 的 `{ workerId, label, runtime, runtimeDisplayName }`，避免子 Worker 审批被标成主助手；
-  - 仅当宿主用 `path.resolve` + `path.relative` 确切判定目标位于 `cfg.workspace` 之外时才设置 `reason_code: 'outside_workspace'`，不编造 ACP 未提供的触发原因。
+  - 仅在上游引擎或审核明确提供说明时设置 `request_reason`，不由宿主凭路径反推或编造 ACP 未提供的触发原因。
 - **拒绝备选**：复用单一 `reason` 字段同时承载触发背景与拒绝理由——会导致留空拒绝时清掉触发背景或在终态误把触发背景当成用户拒绝理由。
 - **风险**：`worker-permission-cards.ts` 重试幂等校验需保持稳定。应对：仅比较同次请求不变的核心字段，不因提交后写入的 `decision_reason` 破坏幂等语义。
 
@@ -148,7 +148,7 @@ export type PermissionTerminalOutcome =
   | 'cancelled'
   | 'unavailable';
 
-export type PermissionReasonCode = 'outside_workspace';
+export type PermissionReasonCode = string;
 
 export interface PermissionPresentationInput {
   tool_name?: string | null;
@@ -217,8 +217,7 @@ export function isLegacyPermissionFallbackContent(
    - 网络/电脑/消息类：优先 `args.url` / `args.host` / `args.target` / `args.query` / `args.action`；
    - 旧卡若 `tool_input` 缺失且 `question` 含旧式 `toolName {json}`，尝试安全解析内嵌 JSON 的目标字段，绝不将原始 JSON 回显为 `target` 或 `contextReason`。
 4. **原因过滤**：
-   - `reason_code === 'outside_workspace'` → 本地化「目标位于当前工作区外」/ `"Target is outside the current workspace"`；
-   - 否则读取 `request_reason`（或未覆写的 `reason` / 非模板 `question`），显式过滤已知机器占位串（`"Worker requested permission."`、`"Permission required for ..."`、以 `{` 或 `toolName {` 开头或含 `\n{` 的旧裸 JSON 模板串），无真实原因返回 `null`。
+   - 仅读取上游明确提供的 `request_reason`（或未覆写的 `reason` / 非模板 `question`），显式过滤已知机器占位串（`"Worker requested permission."`、`"Permission required for ..."`、以 `{` 或 `toolName {` 开头或含 `\n{` 的旧裸 JSON 模板串），无真实原因返回 `null`（不凭路径猜测原因）。
 5. **用户拒绝理由**：优先读 `decision_reason`；兼容旧数据时，仅当 `status === 'resolved' && decision === 'deny'` 且 `reason` 非空且不等于机器占位/旧模板串时视为用户拒绝理由。
 
 ### 2. 扩展字段与运行时契约（向后兼容）
@@ -243,7 +242,7 @@ sequenceDiagram
 
   CLI->>DRV: session/request_permission (kind, title, locations, rawInput)
   DRV->>RT: onPermission(name, summary={kind, title, input, locations})
-  RT->>RT: 判定 outside_workspace + 计算 expiresAt(askTimeoutSec) + 启动定时器
+  RT->>RT: 计算 expiresAt(askTimeoutSec) + 启动定时器
   RT->>WA: emit approval.request (结构化字段 + expiresAt, 无裸JSON)
   WA->>IM: node.streaming_delta (worker_permission_request)
   IM->>UI: permission.request + 按查看者语言生成 preview_text (隐藏重复灰气泡)

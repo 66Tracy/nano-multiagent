@@ -2,13 +2,12 @@
   "version": 1,
   "cases": [
     {
-      "name": "acp_write_outside_workspace_pending",
+      "name": "acp_write_file_pending_no_fabricated_reason",
       "input": {
         "tool_name": "write_file",
         "action_kind": "edit",
         "action_title": "Write brief.md",
         "locations": ["/Users/czj/.nanoassistant/design-council/trial-event-extensions/brief.md"],
-        "reason_code": "outside_workspace",
         "tool_input": {
           "kind": "edit",
           "input": {
@@ -22,7 +21,7 @@
           "category": "write_file",
           "title": "申请写入文件",
           "target": "/Users/czj/.nanoassistant/design-council/trial-event-extensions/brief.md",
-          "contextReason": "目标位于当前工作区外",
+          "contextReason": null,
           "decisionReason": null,
           "terminalOutcome": null,
           "statusLabel": "等待确认",
@@ -33,7 +32,7 @@
           "category": "write_file",
           "title": "Request to write file",
           "target": "/Users/czj/.nanoassistant/design-council/trial-event-extensions/brief.md",
-          "contextReason": "Target is outside the current workspace",
+          "contextReason": null,
           "decisionReason": null,
           "terminalOutcome": null,
           "statusLabel": "Awaiting confirmation",

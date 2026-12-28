@@ -237,7 +237,6 @@ describe("PermissionCard — single-thread resolved vs standalone settled audit 
       tool_name: "write_file",
       action_kind: "edit",
       locations: ["/Users/czj/.nanoassistant/design-council/brief.md"],
-      reason_code: "outside_workspace",
       tool_input: { kind: "edit", input: { Path: "/Users/czj/.nanoassistant/design-council/brief.md" } },
       question: 'write_file {"kind":"edit","input":{"Path":"/Users/czj/.nanoassistant/design-council/brief.md"}}',
       status: "resolved",
@@ -260,7 +259,7 @@ describe("PermissionCard — single-thread resolved vs standalone settled audit 
     expect(screen.getByTestId("permission-title")).toHaveTextContent("申请写入文件");
     expect(screen.getByTestId("permission-status-badge")).toHaveTextContent(zhLabel);
     expect(screen.getByTestId("permission-target")).toHaveTextContent("brief.md");
-    expect(screen.getByTestId("permission-description")).toHaveTextContent("目标位于当前工作区外");
+    expect(screen.queryByTestId("permission-description")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /允许|拒绝/ })).not.toBeInTheDocument();
     if (decision === "deny") {
       expect(screen.getByTestId("permission-decision-reason")).toHaveTextContent("请先留在工作区内");
