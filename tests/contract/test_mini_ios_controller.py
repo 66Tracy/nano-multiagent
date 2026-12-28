@@ -675,3 +675,36 @@ def test_two_desktops_have_separate_workers_and_one_github_lane(dispatch, monkey
     assert not (second / "request.json").exists()
     assert (first / "request.json").read_text() == "first"
     assert (first / "out" / nonce).read_text() == "pass"
+
+
+@pytest.mark.parametrize(
+    "window, verdict, retry",
+    [(35, "cloud", True), (70, "cloud", False), (35, "fail", False)],
+)
+def test_late_v3_steps_requeue_only_first_resource_stop(
+    monkeypatch, tmp_path, fixture, window, verdict, retry
+):
+    run, pr, job = fixture
+    job.update(started_at="now", steps=[], name=job["name"].replace("iOS", "desktop"))
+    actual = dict(job, steps=[dict(name="Wait for authenticated Mini result v3")])
+    monkeypatch.setattr(c, "api", Mock(side_effect=[run, actual, pr]))
+    monkeypatch.setattr(c, "ROOT", tmp_path)
+    monkeypatch.setattr(c, "age", lambda _: 10)
+    monkeypatch.setattr(c, "ready", lambda _: True)
+    monkeypatch.setattr(c.time, "sleep", lambda _: None)
+    monkeypatch.setattr(
+        c,
+        "read_signal",
+        lambda name, root: "policy" if name.endswith(".reason") else verdict,
+    )
+    sent = []
+    monkeypatch.setattr(c, "notify", lambda run, job, msg: sent.append(msg))
+    guard = c.admission.Guard(dict(ios=tmp_path, desktop=tmp_path))
+    result = c.execute(run, job, "c" * 32, window, guard)
+    if retry:
+        assert result == (run, job) and sent == ["claimed"]
+    else:
+        assert result is None and sent == [
+            "claimed",
+            "fail" if verdict == "fail" else "cloud:policy",
+        ]

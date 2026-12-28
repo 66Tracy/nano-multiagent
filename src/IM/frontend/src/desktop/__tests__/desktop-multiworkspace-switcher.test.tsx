@@ -416,4 +416,128 @@ describe("Crewden Desktop multi-workspace switcher across AppShell rail and Desk
     expect(assign).toHaveBeenCalledWith("/register?invite=NEW-CODE");
   });
 
+  it("keeps keep-alive switch checked on stop failure, offers retry and force-remove escape hatch, and preserves notice even when removing the last remote crew", async () => {
+    setDesktopBootContextForTest({
+      imOrigin: "http://127.0.0.1:18011",
+      contextEpoch: 4,
+      platform: "darwin-arm64",
+      workspaceMode: "solo",
+      storageKey: "solo://local",
+      soloAvailable: true,
+      soloStartupState: "ready",
+    });
+
+    const base = makeWorkspacesFixture();
+    // Solo is active; only Beta is a saved remote crew so removing Beta enters `showAddForm` (the last remote crew case).
+    let snapshot: DesktopWorkspacesSnapshot = {
+      active_storage_key: "solo://local",
+      items: [
+        { ...base.items[0], is_active: true },
+        { ...base.items[2], is_active: false },
+      ],
+    };
+
+    const manageBodies: Array<Record<string, unknown>> = [];
+    let removeMode: "fail" | "foreign_notice" = "fail";
+
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === "/desktop/v1/workspaces") {
+        return Response.json(snapshot);
+      }
+      if (url === "/desktop/v1/workspaces/manage" && init?.method === "POST") {
+        const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+        manageBodies.push(body);
+        if (body.action === "update") {
+          return Response.json(
+            { code: "foreign_owner", detail: "owned by another account" },
+            { status: 403 },
+          );
+        }
+        if (body.action === "remove") {
+          if (body.force === true) {
+            snapshot = {
+              active_storage_key: "solo://local",
+              items: snapshot.items.filter((i) => i.storage_key !== body.storage_key),
+              notice: "已从列表移除；残留的后台节点进程未被关闭，请手动处理",
+            };
+            return Response.json(snapshot);
+          }
+          if (removeMode === "fail") {
+            return Response.json(
+              { code: "workspace_node_stop_failed", detail: "Gateway process did not stop" },
+              { status: 409 },
+            );
+          }
+          snapshot = {
+            active_storage_key: "solo://local",
+            items: snapshot.items.filter((i) => i.storage_key !== body.storage_key),
+            notice: "已从列表移除；未停止其他账号管理的本机节点",
+          };
+          return Response.json(snapshot);
+        }
+      }
+      return Response.json({});
+    }) as typeof fetch;
+
+    const user = userEvent.setup();
+    render(<DesktopWorkspaceSwitchDialog open onClose={() => {}} />);
+
+    await user.click(await screen.findByRole("button", { name: "Beta 协作空间的更多选项" }));
+
+    // 1. Turning off keep-alive fails with `foreign_owner`: checkbox stays checked and shows localized Chinese error.
+    const keepAliveToggle = screen.getByTestId(
+      "desktop-workspace-keepalive-https://team-beta.example.com",
+    );
+    expect(keepAliveToggle).toBeChecked();
+    await user.click(keepAliveToggle);
+    expect(await screen.findByRole("alert")).toHaveTextContent("其他账号管理");
+    expect(keepAliveToggle).toBeChecked();
+
+    // 2. Normal remove omits `force` from wire payload and on `workspace_node_stop_failed` switches confirm button to 重试 + reveals 仍要从列表移除.
+    await user.click(screen.getByRole("button", { name: "从这台电脑移除" }));
+    const confirmBtn = screen.getByTestId(
+      "desktop-workspace-confirm-remove-https://team-beta.example.com",
+    );
+    expect(confirmBtn).toHaveTextContent("确认移除");
+    await user.click(confirmBtn);
+    await waitFor(() => expect(confirmBtn).toHaveTextContent("重试"));
+    expect(manageBodies[1]).toEqual({
+      action: "remove",
+      storage_key: "https://team-beta.example.com",
+    });
+    expect("force" in manageBodies[1]!).toBe(false);
+    expect(
+      screen.getByTestId("desktop-workspace-force-remove-https://team-beta.example.com"),
+    ).toHaveTextContent("仍要从列表移除");
+
+    // 3. Cancel resets `forceRemoveEligible` so re-entering remove confirm hides force button and restores 确认移除.
+    await user.click(screen.getByRole("button", { name: "取消" }));
+    await user.click(screen.getByRole("button", { name: "从这台电脑移除" }));
+    expect(
+      screen.getByTestId("desktop-workspace-confirm-remove-https://team-beta.example.com"),
+    ).toHaveTextContent("确认移除");
+    expect(
+      screen.queryByTestId("desktop-workspace-force-remove-https://team-beta.example.com"),
+    ).toBeNull();
+
+    // 4. Trigger failure again, then click 仍要从列表移除 -> sends `force: true`, enters 加入团队 (since last remote removed), and keeps `notice` visible!
+    await user.click(
+      screen.getByTestId("desktop-workspace-confirm-remove-https://team-beta.example.com"),
+    );
+    const forceBtn = await screen.findByTestId(
+      "desktop-workspace-force-remove-https://team-beta.example.com",
+    );
+    await user.click(forceBtn);
+    expect(await screen.findByRole("heading", { name: "加入团队" })).toBeInTheDocument();
+    expect(screen.getByTestId("desktop-workspace-notice")).toHaveTextContent(
+      "残留的后台节点进程未被关闭",
+    );
+    expect(manageBodies[manageBodies.length - 1]).toEqual({
+      action: "remove",
+      storage_key: "https://team-beta.example.com",
+      force: true,
+    });
+  });
+
 });

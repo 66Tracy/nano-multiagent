@@ -1479,7 +1479,9 @@ export async function prepareSoloAgentClone(
           command: launch.command,
           args: launch.args,
           ...(launch.mode ? { mode: launch.mode } : {}),
-          ...(launch.env && Object.keys(launch.env).length > 0 ? { env: launch.env } : {}),
+          ...(launch.env && Object.keys(launch.env).length > 0
+            ? { env_updates: Object.entries(launch.env).map(([key, value]) => ({ key, value })) }
+            : {}),
         },
       });
     }

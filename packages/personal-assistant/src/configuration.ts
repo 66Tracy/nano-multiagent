@@ -24,7 +24,7 @@ export interface ConfigurationConflictDiagnostic {
 interface Receipt { transition?: ArchitectureTransition; kind: string; intent: Intent; candidate: CanonicalAgentConfiguration; status: 'pending' | 'applied' | 'rejected'; error_code?: string; message?: string; blocks?: CapabilityBlock[] }
 interface Options {
   current(agentId: string): Record<string, unknown> | undefined;
-  resolve(candidate: CanonicalAgentConfiguration, creating: boolean): Promise<CanonicalAgentConfiguration>;
+  resolve(candidate: CanonicalAgentConfiguration, creating: boolean, intent?: Intent): Promise<CanonicalAgentConfiguration>;
   verify?(candidate: CanonicalAgentConfiguration, intent: Intent): Promise<void>;
   persist(candidate: CanonicalAgentConfiguration): Promise<void>;
   prepare?(candidate: CanonicalAgentConfiguration, intent: Intent, transition?: ArchitectureTransition): Promise<ConfigurationPreparation>;
@@ -225,7 +225,7 @@ export class ConfigurationOperations {
         if (kind === 'apply' && !intent.expected_previous_fingerprint || kind === 'create' && intent.expected_previous_fingerprint != null) return reject('invalid_agent_config', 'Invalid expected previous fingerprint');
         if (intent.authorization_deadline !== undefined && Date.now() >= intent.authorization_deadline)
           return reject('runtime_verification_expired','Verification expired. Verify again.');
-        const candidate = await this.options.resolve(canonicalAgentConfiguration(intent.agent), kind === 'create');
+        const candidate = await this.options.resolve(canonicalAgentConfiguration(intent.agent), kind === 'create', intent);
         await this.options.verify?.(candidate,intent);
         receipt = { kind, intent: { ...intent, agent: canonicalAgentConfiguration(intent.agent) }, candidate, status: 'pending' };
         this.save(receipt);

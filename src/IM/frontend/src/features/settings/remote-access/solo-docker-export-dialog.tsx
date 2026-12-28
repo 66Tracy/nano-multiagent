@@ -372,6 +372,28 @@ export function SoloDockerExportDialog({
               {failed && <ManualCopy value={failed.value} />}
             </div>
 
+            {result.security_notice && (
+              <div
+                role="status"
+                data-testid="docker-export-security-notice"
+                style={{
+                  marginBottom: 14,
+                  padding: "10px 12px",
+                  borderRadius: 8,
+                  fontSize: 13,
+                  lineHeight: 1.55,
+                  background: "var(--im-warning-bg, rgba(217, 119, 6, 0.1))",
+                  border: "1px solid var(--im-warning-border, rgba(217, 119, 6, 0.35))",
+                  color: "var(--im-warning-text, #92400e)",
+                }}
+              >
+                {text(
+                  result.security_notice,
+                  "Exported to the destination folder. This storage volume does not support Windows NTFS private permissions; the archive contains your full history and session signing secret, so please delete it after deployment.",
+                )}
+              </div>
+            )}
+
             <div className="desktop-bridge-privacy-note">
               {text(
                 `启动后请使用管理员账号「${result.admin_username}」在「加入团队」连接 ${result.public_url}，并一键复用本机团队的模型服务与助手。确认新服务器运行正常后，即可删除本机导出的 .tar.gz 文件。`,

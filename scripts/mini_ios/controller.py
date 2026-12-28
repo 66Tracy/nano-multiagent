@@ -136,7 +136,7 @@ def ready(root):
 def current(run, job, claimed_sha=None):
     live = api(f"actions/runs/{run['id']}")
     actual = api(f"actions/jobs/{job['id']}")
-    return (
+    valid = (
         actual["id"] == job["id"]
         and actual["name"] == job["name"]
         and actual["started_at"] == job["started_at"]
@@ -150,6 +150,11 @@ def current(run, job, claimed_sha=None):
             claimed_sha,
         )
     )
+    # The jobs list can precede publication of the waiter steps. Only promote
+    # the same verified attempt; never infer support from the branch alone.
+    if valid and supports_standby(actual) and not supports_standby(job):
+        job["steps"] = actual["steps"]
+    return valid
 
 
 def safe_files(run):
@@ -290,7 +295,11 @@ def execute(run, job, nonce, window, guard, lane=None):
             )
         return
     notify(run, job, "claimed")
-    if not guard.begin(lane, nonce):
+    if not guard.begin(
+        lane,
+        nonce,
+        job=dict(ticket=ticket(run, job), pr=job["name"].split()[2], sha=sha),
+    ):
         notify(run, job, "cloud:policy")
         return
     request = root / "request.json"

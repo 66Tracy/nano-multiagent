@@ -429,3 +429,27 @@ def test_desktop_sandboxes_cannot_read_or_clean_other_slot(monkeypatch):
                 check=True,
             )
             assert (peer / "target/cache").read_text() == "other build"
+
+
+@pytest.mark.parametrize(
+    "task,second,floor",
+    [
+        ("ios", False, 28),
+        ("desktop", False, 28),
+        ("desktop", True, 28),
+        ("archive", False, 32),
+    ],
+)
+def test_external_slot_system_disk_limits(slot, monkeypatch, task, second, floor):
+    monkeypatch.setattr(worker, "TASK", task)
+    monkeypatch.setattr(worker, "SECOND", second)
+    monkeypatch.setattr(worker, "BASE", worker.external_slot(task))
+    monkeypatch.setattr(worker, "storage_reason", lambda *_: "")
+    monkeypatch.setattr(worker.subprocess, "check_output", lambda *a, **kw: b"1")
+    disk = Mock()
+    monkeypatch.setattr(worker.shutil, "disk_usage", lambda _: disk)
+    for active, threshold in [(False, floor), (True, 25)]:
+        disk.free = threshold * 2**30
+        assert worker.pressure_reason(active) == "disk"
+        disk.free += 1
+        assert worker.pressure_reason(active) == ""

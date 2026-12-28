@@ -379,6 +379,13 @@ impl TauriUiCoordinator {
                 let _ = win.unminimize();
             }
             let _ = win.set_focus();
+            let current_unread = *self.tray_unread.lock().unwrap();
+            crate::taskbar_badge::apply_window_unread_badge(&win, current_unread);
+            #[cfg(target_os = "windows")]
+            schedule_windows_taskbar_badge_resync(
+                app,
+                app.state::<Arc<TauriUiCoordinator>>().inner().clone(),
+            );
             if let Some(ref route) = effective_route {
                 self.set_current_route(route.clone());
                 if let Ok(encoded) = serde_json::to_string(route) {
@@ -509,11 +516,12 @@ impl TauriUiCoordinator {
 
         // Apply any unread count accumulated while running silently in `--background` mode.
         let current_unread = *self.tray_unread.lock().unwrap();
-        let _ = win.set_badge_count(if current_unread > 0 {
-            Some(current_unread as i64)
-        } else {
-            None
-        });
+        crate::taskbar_badge::apply_window_unread_badge(&win, current_unread);
+        #[cfg(target_os = "windows")]
+        schedule_windows_taskbar_badge_resync(
+            app,
+            app.state::<Arc<TauriUiCoordinator>>().inner().clone(),
+        );
 
         let state_for_hide = app.try_state::<Arc<HostSharedState>>().map(|s| s.inner().clone());
         let coord_clone = app.state::<Arc<TauriUiCoordinator>>().inner().clone();
@@ -558,6 +566,25 @@ impl TauriUiCoordinator {
             show_fatal_startup_dialog_async(err, log_path);
         }
     }
+}
+
+/// Re-apply the live unread taskbar overlay after Windows `explorer.exe` asynchronously creates
+/// the taskbar button following `Window::show()` or initial window creation.
+#[cfg(target_os = "windows")]
+fn schedule_windows_taskbar_badge_resync(app: &AppHandle, coord: Arc<TauriUiCoordinator>) {
+    let app_handle = app.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+        let app_for_main = app_handle.clone();
+        let _ = app_handle.run_on_main_thread(move || {
+            if let Some(win) = app_for_main.get_window(MAIN_WINDOW_LABEL) {
+                if win.is_visible().unwrap_or(false) {
+                    let live_unread = *coord.tray_unread.lock().unwrap();
+                    crate::taskbar_badge::apply_window_unread_badge(&win, live_unread);
+                }
+            }
+        });
+    });
 }
 
 impl DesktopUiBridge for TauriUiCoordinator {
@@ -635,12 +662,7 @@ impl DesktopUiBridge for TauriUiCoordinator {
         let tray_icon = self.tray_icon.lock().unwrap().clone();
         let _ = app.run_on_main_thread(move || {
             if let Some(win) = app_clone.get_window(MAIN_WINDOW_LABEL) {
-                let badge = if total_unread > 0 {
-                    Some(total_unread as i64)
-                } else {
-                    None
-                };
-                let _ = win.set_badge_count(badge);
+                crate::taskbar_badge::apply_window_unread_badge(&win, total_unread);
             }
             if let Some(item) = status_item {
                 let _ = item.set_text(format_status_label(zh, total_unread));
@@ -867,6 +889,21 @@ impl DesktopUiBridge for TauriUiCoordinator {
         let _ = app.run_on_main_thread(move || {
             crate::image_viewer_window::close_image_viewer_window(&app_clone);
         });
+    }
+
+    fn pick_directory(
+        &self,
+        initial_dir: Option<std::path::PathBuf>,
+        title: Option<String>,
+        guard: crate::directory_picker::PickerGuard,
+    ) -> tokio::sync::oneshot::Receiver<Result<Option<std::path::PathBuf>, String>> {
+        let Some(app) = self.app_handle.lock().unwrap().clone() else {
+            drop(guard);
+            let (tx, rx) = tokio::sync::oneshot::channel();
+            let _ = tx.send(Err("Desktop app handle is not ready".to_string()));
+            return rx;
+        };
+        crate::directory_picker::open_native_directory_picker(&app, initial_dir, title, guard)
     }
 }
 

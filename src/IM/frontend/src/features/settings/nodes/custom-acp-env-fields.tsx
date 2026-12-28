@@ -30,6 +30,7 @@ interface AcpTopBannersProps {
   probeFailed: boolean;
   probeResult: CustomAcpWorkerProbeResult | null;
   canSaveDraftWithoutProbe: boolean;
+  canSaveDraftOnError?: boolean;
   topErrorText: string | null;
   isEdit: boolean;
   launchDirty: boolean;
@@ -43,6 +44,7 @@ export function AcpTopBanners({
   probeFailed,
   probeResult,
   canSaveDraftWithoutProbe,
+  canSaveDraftOnError = false,
   topErrorText,
   isEdit,
   launchDirty,
@@ -103,6 +105,19 @@ export function AcpTopBanners({
       {!probing && topErrorText && (
         <div className="acp-banner error" role="alert" data-testid="acp-modal-error-banner">
           <div className="acp-banner-sub">{topErrorText}</div>
+          {canSaveDraftOnError && (
+            <div className="acp-banner-actions">
+              <button
+                type="button"
+                className="acp-modal-btn secondary compact"
+                data-testid="acp-save-draft-btn"
+                disabled={busy}
+                onClick={() => onSaveDraft("handshake_failed", topErrorText)}
+              >
+                {text("暂不验证，先保存配置", "Save configuration without verifying")}
+              </button>
+            </div>
+          )}
         </div>
       )}
 
