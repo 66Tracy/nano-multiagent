@@ -127,3 +127,65 @@
 - **`R1-W4`**：`accepted` — 已明确 TypeScript 消费方统一从既有白名单 barrel `@nano/product-contracts` 引用，不新增未登记子路径；已在 `design.md` `Runbook for Reviewer` 与 `本次审查安排` 补齐 `./src/IM/ios/scripts/build.sh unit-test` 可执行命令、短 `askTimeoutSec` ACP 超时复现步骤与 Gate 4 iOS 视觉验证深度口径。
 - **`R1-R1`**：`accepted` — 已在 `design.md`（「现状分析 / 关键决策 2 / M1 范围」）纳入 `cli-workers.ts` 向 `handleCliNativePermission` 透传一级子 Worker 的 `{ workerId, label, runtime, runtimeDisplayName }` 元数据。
 - **`R1-R2`**：`accepted` — 已在 `design.md`（「关键决策 3 / 本次审查安排 / M1 退出标准」）与 `specs/im/tool-timeline.md` 明确待决有效期展示、本地超期过渡禁用态及方案 A 单行拒绝理由回车不误触提交约定。
+
+
+## Round 2
+
+### Metadata
+
+- **Reviewer**: independent `change-design-reviewer` (subagent `bb5c0ae2-6c0d-47d7-834f-ac465ec00d02`)
+- **Target**: `unit/feat-1208-permission-approval-card-ux` @ `c7aa491575c5b991c4fccc08a28f275eba61393c`
+- **Worktree**: `/Users/czj/Repos/nano-multiagent/.worktrees/feat-1208-permission-approval-card-ux`
+- **review_mode**: `delta`
+- **mode_reason**: 本轮修订完全围绕 Round 1 提出的 3 CRITICAL / 4 WARNING / 2 Recommendations 展开，涉及有界改动（补充 M1 落点、调整 `HostApprovalDecision` 接口类型、修正 2 份 delta-spec 及文档链接）；需求、`spec.md`、核心架构边界与单 Milestone 结构未变。本轮重点核实全部 R1 问题闭环与新增修订的连带波及面，未变化部分沿用 Round 1 证据。
+- **started_at**: `2026-12-28T11:21:41+09:00`
+- **completed_at**: `2026-12-28T11:22:43+09:00`
+- **duration**: `1m 02s`
+
+### Verdict
+
+**Issues Found** — `1 CRITICAL / 0 WARNING`（`0 Recommendations`）
+
+### Coverage 与证据
+
+- **本轮 delta 范围核实**：
+  - 独立运行 `git diff 7e63bef9ce457a197d4114aef31c82befa61f810..HEAD --stat` 确认仅修改 `design.md`、`specs/im/agent-work.md`、`specs/im/tool-timeline.md` 与 `design-review.md`（Round 1 原文未改动，仅追加 `Author Resolutions`）。
+  - 独立运行 `./scripts/docs-check`（通过：`265 maintained Markdown sources, 77 required routes`）与 `python3 scripts/check_platform_parity.py --base-ref origin/develop`（通过：`8 changed file(s) verified`）。
+  - 针对 Round 2 新增的 `HostApprovalDecision` 对象化接口变更（`design.md:213`），检索全仓 `HostApprovalDecision` / `requestHumanApproval` 全部引用并核查 `packages/cli-runtime/src/computer/computer-gate-executor.ts:160-250` 与 `packages/cli-runtime/src/runtime/cli-main-runtime.ts:2366`，发现遗漏调用方导致 `computer_use` 审批放行被破坏（见 `R2-C1`）。
+  - 针对 Round 2 新增的 DSH `waitForApproval` 改动，核查 `packages/dsh-integration/src/index.ts:23,670-715,2322-2342`，确认 DSH 内部返回类型 `ApprovalOutcome` 与产品通知 `approval.resolved` 已解耦，改用独立定时器超时标记可同时满足 `@deepseek-ai/dsh-user-approval` 类型约束与单线程 `timed_out` 通知，无兼容性冲突。
+  - 对照 canonical `docs/specs/im/agent-work.md:36,69-75` 与 `docs/specs/im/tool-timeline.md:233`，确认修订后的两份 delta-spec 锚点准确、范围完整且无语义自相矛盾。
+- **未变化部分**：`spec.md`、`specs/gateway/tool-approval.md`、`specs/im/ios-client.md`、原型边界判断、一次性部署迁移、录屏计划与 Desktop/Node 架构红线（`retained_from: Round 1`，本轮无新增影响）。
+
+### 历史问题闭环
+
+| 原 Issue ID | Author Resolution | 本轮证据 | 状态 |
+|---|---|---|---|
+| `R1-C1` | `accepted` | `design.md`（现状分析 / 关键决策 3 / 接口与数据流 §2 / M1）已明确 `message-records.ts` `loadHistory(summary=true)` 对独立审批卡保留完整 `permission.value`，并纳入 `im-chat-http.ts` 与 `ChatModels.swift` 扩展字段及精简终态解码。 | `closed` |
+| `R1-C2` | `accepted` | `design.md`（现状分析 / 关键决策 4 / 5 / M1）已纳入 `dsh-integration/src/index.ts` `waitForApproval` 区分定时器超时 `timed_out` 与 `unavailable` 并下发 `expiresAt`、`single-thread.ts` 透传有效期与语义字段，以及 `withHumanApproval`/`withSummary` 隔离非用户拒绝。 | `closed` |
+| `R1-C3` | `accepted` | `specs/im/agent-work.md` 锚点已更正为 canonical `### Requirement: 工作轨迹保留可检查的执行明细` 且恢复 Web/Desktop（完整页与右侧 Work 栏）/ 原生 iOS 全范围；`design.md` 与 M1 已纳入 `AgentWorkView.swift` 与 `sidebar-agent-work-view.tsx`。 | `closed` |
+| `R1-W1` | `accepted` | `design.md`（关键决策 2 / 接口与数据流 §2-3 / M1）已纳入 `cli-main-runtime.ts` `approval.answer` 透传 `params.reason` 及 `conversation-actions.ts`/`chat-stream-reducer.ts` 同步 `decision_reason`。（该修订引入的新接口波及问题另记为 `R2-C1`。） | `closed` |
+| `R1-W2` | `accepted` | `design.md`（现状分析 / 关键决策 3 / M1）已纳入 `messaging.ts` `conversationRows` 读取 `permission_request_json` 派生预览（兼容历史旧卡）、`worker-permission-cards.ts` `finish()` 条件同步 `conversations.last_message_preview`、`notification-projector.ts` 主时间线查 `viewerLocales` 与 `use-global-message-toast.ts`。 | `closed` |
+| `R1-W3` | `accepted` | `design.md:303-306` 相对链接已修正为 `../../specs/...`，独立复跑 `./scripts/docs-check` 通过；`specs/im/tool-timeline.md` 已通过 `## RENAMED Requirements` 将标题改为 `待决权限卡提供轻量可选的拒绝理由入口`，与方案 A 正文一致。 | `closed` |
+| `R1-W4` | `accepted` | `design.md` 已明确 TypeScript 消费方统一经已登记白名单的 `@nano/product-contracts` barrel 引用；`Runbook for Reviewer` 已补全 `./src/IM/ios/scripts/build.sh unit-test` 与短 `askTimeoutSec` ACP 复现步骤，`本次审查安排` 已明确 iOS 验证深度与未实测边界。 | `closed` |
+| `R1-R1` | `accepted` | `design.md`（现状分析 / 关键决策 2 / M1）已纳入 `cli-workers.ts` 向 `handleCliNativePermission` 透传一级子 Worker 的 `{ workerId, label, runtime, runtimeDisplayName }` 元数据。 | `closed` |
+| `R1-R2` | `accepted` | `design.md`（关键决策 3 / 审查安排 / M1）与 `specs/im/tool-timeline.md` 已明确待决有效期提示、本地超期过渡禁用态及方案 A 单行拒绝理由回车不误触提交。 | `closed` |
+
+### Issues
+
+#### `R2-C1` [CRITICAL] `HostApprovalDecision` 改为对象形态但遗漏真实调用方 `computer-gate-executor.ts`，将导致 `computer_use` 审批放行被破坏
+- **位置**：`design.md`「现状分析 / 关键决策 2 / 接口与数据流 §2 / M1 范围」，涉及真实代码 `packages/cli-runtime/src/computer/computer-gate-executor.ts:7,52,166-245`、`packages/cli-runtime/src/runtime/cli-main-runtime.ts:2366`、`packages/cli-runtime/src/mcp/security-gate.ts:54,87,367`。
+- **证据**：
+  1. Round 2 将 `packages/cli-runtime/src/mcp/security-gate.ts` 中的 `HostApprovalDecision` 从 `'allowed-once' | 'rejected'` 改为纯对象类型 `{ outcome: 'allowed-once' | 'rejected' | 'timed-out'; reason?: string }`（`design.md:213`）。
+  2. 真实装配入口 `packages/cli-runtime/src/runtime/cli-main-runtime.ts:2366` 将 `this.requestOwnerApproval(slot, req, approvalSignal)` 直接传给 `HostComputerGateExecutor` 的 `requestHumanApproval`。
+  3. `packages/cli-runtime/src/computer/computer-gate-executor.ts:176,198,243` 三处均以字符串严格相等判断是否放行（`if (approved === 'allowed-once')`、`if (decision !== 'allowed-once')`、`if (decision === 'allowed-once')`），且该文件未被纳入 `design.md` 或 M1 范围；此外 `packages/cli-runtime/tests/` 下有 7 个测试文件的 `requestHumanApproval` 桩直接返回字符串 `'allowed-once'` / `'rejected'`。
+- **未修后果**：若按当前设计仅修改 `security-gate.ts` 与 `cli-main-runtime.ts` 而遗漏 `computer-gate-executor.ts`，不仅 `@nano/cli-runtime` 编译及既有测试会直接报错，而且在运行时即使用户在卡片上点击允许，`({ outcome: 'allowed-once' } === 'allowed-once')` 也会恒为 `false`，导致所有需人工确认的 `computer_use` 操作（含 `desktop:read_clipboard` 与单线程安全审核升级）全部被误判拒绝。
+- **修正方向**：将 `packages/cli-runtime/src/computer/computer-gate-executor.ts` 纳入 `design.md` 与 M1 范围并同步适配 `HostApprovalDecision`（推荐将 `HostApprovalDecision` 定义为兼容字符串与对象结果的联合类型并提供 `normalizeHostApprovalDecision` 辅助函数，在 `security-gate.ts` 与 `computer-gate-executor.ts` 统一解包 `outcome`/`reason` 透传拒绝理由与超时说明，同时保持既有测试桩向后兼容）。
+
+### Recommendations
+
+无。
+
+
+### Author Resolutions
+
+- **`R2-C1`**：`accepted` — 已将 `packages/cli-runtime/src/computer/computer-gate-executor.ts` 纳入 `design.md`（「现状分析 / 关键决策 2 / 接口与数据流 §2 / M1 范围」），并将 `HostApprovalDecision` 调整为兼容字符串与对象的联合类型 `HostApprovalOutcome | { outcome: HostApprovalOutcome; reason?: string }` + `normalizeHostApprovalDecision` 统一解包，覆盖 `HostToolSecurityGate.enforce`、`HostComputerGateExecutor` 全部三处人工确认点及既有测试桩兼容性。
