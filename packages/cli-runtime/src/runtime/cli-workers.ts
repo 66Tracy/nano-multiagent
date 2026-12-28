@@ -20,6 +20,7 @@ import { buildCliSkillContext } from '../drivers/cli-skills.js';
 import { resolveWorkerDispatch } from '../drivers/policy.js';
 import type { WorkerPermissionHandler } from '../drivers/worker-permissions.js';
 import type { HostEventLedger } from '../ledger/event-ledger.js';
+import type { CliWorkerLedgerStore } from '../ledger/worker-ledger.js';
 import type { HostComputerExecutor } from '../mcp/host-gateway.js';
 import type { ActiveTurnContext } from '../mcp/security-gate.js';
 import type { HostComputerGateExecutor } from '../computer/computer-gate-executor.js';
@@ -75,6 +76,10 @@ interface ManagedWorkerHandle {
   activeCallId: string;
   dispatchTurn?: ActiveTurnContext;
   launchedTurns: Set<string>;
+  launchedTurnsCount: number;
+  headSeq: number;
+  reportsCount: number;
+  createdAt: number;
   cliSessionId?: string;
   lastSummary: string;
   reports: Array<{ id: string; time: number; text: string }>;
@@ -148,6 +153,93 @@ export class LocalCliWorkers {
       redact: options.redact,
       redactJson: options.redactJson,
     });
+  }
+
+  private get workerStore(): CliWorkerLedgerStore | undefined {
+    return (this.options.ledger as Partial<HostEventLedger> | undefined)?.cliWorkers;
+  }
+
+  private nowMs(): number {
+    return this.options.nowMs?.() ?? Date.now();
+  }
+
+  private persistWorker(worker: ManagedWorkerHandle): void {
+    const store = this.workerStore;
+    if (!store) return;
+    store.upsertWorker({
+      workerId: worker.workerId,
+      rootSessionId: worker.rootSessionId,
+      agentId: worker.agentId,
+      label: worker.label,
+      runtime: worker.runtime,
+      ...(worker.runtimeDisplayName ? { runtimeDisplayName: worker.runtimeDisplayName } : {}),
+      cwd: worker.cwd,
+      ...(worker.requestedModel ? { requestedModel: worker.requestedModel } : {}),
+      ...(worker.requestedReasoningEffort ? { requestedReasoningEffort: worker.requestedReasoningEffort } : {}),
+      hadThreadOrigin: Boolean(worker.hadThreadOrigin),
+      state: worker.state,
+      ...(worker.cliSessionId ? { cliSessionId: worker.cliSessionId } : {}),
+      lastSummary: worker.lastSummary,
+      ...(worker.settledTokens !== undefined ? { settledTokens: worker.settledTokens } : {}),
+      missingTokens: Boolean(worker.missingTokens),
+      createdAt: worker.createdAt,
+      updatedAt: this.nowMs(),
+    });
+  }
+
+  private recordReport(worker: ManagedWorkerHandle, reportId: string, text: string): void {
+    const time = this.nowMs();
+    const store = this.workerStore;
+    if (store) {
+      store.appendReport(worker.workerId, { id: reportId, time, text });
+      worker.reportsCount += 1;
+      return;
+    }
+    worker.reports.push({ id: reportId, time, text });
+    worker.reportsCount = worker.reports.length;
+  }
+
+  private maybeEvictWorker(worker: ManagedWorkerHandle): void {
+    if (!this.workerStore) return;
+    if (this.workers.get(worker.workerId) !== worker) return;
+    if (worker.state === 'starting' || worker.state === 'running') return;
+    if (worker.driver || worker.bridge || worker.closing) return;
+    if (worker.thread || worker.switching || worker.pendingHandback) return;
+    this.workers.delete(worker.workerId);
+  }
+
+  private hydrateWorkerFromStore(workerId: string): ManagedWorkerHandle | undefined {
+    const store = this.workerStore;
+    if (!store) return undefined;
+    const persisted = store.getWorker(workerId);
+    if (!persisted || persisted.rootSessionId !== this.options.rootSessionId) return undefined;
+    const handle: ManagedWorkerHandle = {
+      workerId: persisted.workerId,
+      rootSessionId: persisted.rootSessionId,
+      agentId: persisted.agentId,
+      label: persisted.label,
+      runtime: persisted.runtime,
+      ...(persisted.runtimeDisplayName ? { runtimeDisplayName: persisted.runtimeDisplayName } : {}),
+      cwd: persisted.cwd,
+      ...(persisted.requestedModel ? { requestedModel: persisted.requestedModel } : {}),
+      ...(persisted.requestedReasoningEffort ? { requestedReasoningEffort: persisted.requestedReasoningEffort } : {}),
+      hadThreadOrigin: persisted.hadThreadOrigin,
+      state: persisted.state,
+      activeCallId: '',
+      launchedTurns: new Set<string>(),
+      launchedTurnsCount: persisted.launchedTurnsCount,
+      headSeq: persisted.headSeq,
+      reportsCount: store.countReports(workerId),
+      createdAt: persisted.createdAt,
+      ...(persisted.cliSessionId ? { cliSessionId: persisted.cliSessionId } : {}),
+      lastSummary: persisted.lastSummary,
+      ...(persisted.settledTokens !== undefined ? { settledTokens: persisted.settledTokens } : {}),
+      missingTokens: persisted.missingTokens,
+      reports: [],
+      events: [],
+    };
+    this.workers.set(workerId, handle);
+    return handle;
   }
 
   private flushThreadConsumed(worker: ManagedWorkerHandle): void {
@@ -231,7 +323,10 @@ export class LocalCliWorkers {
       worker.configDirty = false;
     }
     if (worker.bridge === bridge) worker.bridge = undefined;
-    if (!driver && !bridge) return worker.closing ?? Promise.resolve();
+    if (!driver && !bridge) {
+      if (!worker.closing) this.maybeEvictWorker(worker);
+      return worker.closing ?? Promise.resolve();
+    }
     const prev = worker.closing ?? Promise.resolve();
     // Defer teardown by one microtask so an active TurnEvents.onEnd callback resolves events.finished first.
     const next = Promise.resolve()
@@ -242,6 +337,7 @@ export class LocalCliWorkers {
       })
       .finally(() => {
         if (worker.closing === next) worker.closing = undefined;
+        this.maybeEvictWorker(worker);
       });
     worker.closing = next;
     return next;
@@ -269,6 +365,7 @@ export class LocalCliWorkers {
     const totalTokens = typeof usage === 'number' ? usage : (usage?.total_tokens ?? null);
     if (totalTokens !== null) worker.settledTokens = (worker.settledTokens ?? 0) + totalTokens;
     else worker.missingTokens = true;
+    this.persistWorker(worker);
     this.emitWorkerChange(worker, worker.activeCallId, undefined, { id: randomUUID(), totalTokens });
 
     const activeDriver = settledDriver ?? worker.driver;
@@ -320,7 +417,7 @@ export class LocalCliWorkers {
     if (worker.pendingHandback) {
       const report = JSON.stringify({
         ...worker.pendingHandback,
-        usage: { turns: worker.launchedTurns.size, total_tokens: worker.settledTokens ?? null, tokens_partial: !!worker.missingTokens },
+        usage: { turns: worker.launchedTurnsCount, total_tokens: worker.settledTokens ?? null, tokens_partial: !!worker.missingTokens },
       });
       worker.pendingHandback = undefined;
       this.options.onWorkerCallback(worker.workerId, worker.label, state, this.options.redact ? this.options.redact(report) : report, true);
@@ -331,6 +428,7 @@ export class LocalCliWorkers {
     } else if (!worker.threadTurn) {
       this.options.onWorkerCallback(worker.workerId, worker.label, state, clean);
     }
+    this.maybeEvictWorker(worker);
   }
 
   private async ensureWorkerDriver(
@@ -369,6 +467,7 @@ export class LocalCliWorkers {
       worker.threadTurn = !!worker.thread;
       worker.state = 'running';
       worker.activeCallId = callId;
+      this.persistWorker(worker);
       this.emitWorkerChange(worker, callId);
       signal.throwIfAborted();
       const driver = await this.ensureWorkerDriver(worker, wasRunning);
@@ -379,8 +478,10 @@ export class LocalCliWorkers {
       if (target && worker.thread) {
         worker.thread = undefined;
         worker.state = 'completed';
+        this.persistWorker(worker);
         this.emitWorkerChange(worker, callId);
         await this.undelegate(worker, 'rebind_failed', randomUUID(), new AbortController().signal);
+        this.maybeEvictWorker(worker);
       } else {
         this.finish(worker, 'failed', String(error));
       }
@@ -396,7 +497,7 @@ export class LocalCliWorkers {
     if ('thread_target' in args && !threadTarget) throw new Error('thread_target must be a non-empty thread reference.');
     if (action !== 'start') {
       const workerId = String(args.worker_id ?? '');
-      const worker = this.workers.get(workerId);
+      const worker = this.workers.get(workerId) ?? this.hydrateWorkerFromStore(workerId);
       if (!worker) throw new Error(`Unknown worker: ${workerId}`);
       if (worker.switching) throw new Error('Worker is busy changing thread ownership.');
       worker.switching = true;
@@ -416,6 +517,7 @@ export class LocalCliWorkers {
         return await this.send(worker, prompt, threadTarget, callId, signal);
       } finally {
         worker.switching = false;
+        this.maybeEvictWorker(worker);
       }
     }
 
@@ -461,6 +563,7 @@ export class LocalCliWorkers {
       typeof args.reasoning_effort === 'string' && args.reasoning_effort.trim() ? args.reasoning_effort.trim() : undefined;
 
     const workerId = `w_${randomUUID().slice(0, 12)}`;
+    const now = this.nowMs();
     const handle: ManagedWorkerHandle = {
       workerId,
       rootSessionId: this.options.rootSessionId,
@@ -476,11 +579,16 @@ export class LocalCliWorkers {
       activeCallId: callId,
       dispatchTurn: this.options.getActiveTurn?.(),
       launchedTurns: new Set<string>(),
+      launchedTurnsCount: 0,
+      headSeq: -1,
+      reportsCount: 0,
+      createdAt: now,
       lastSummary: '',
       reports: [],
       events: [],
     };
     this.workers.set(workerId, handle);
+    this.persistWorker(handle);
     this.emitWorkerChange(handle, callId);
 
     try {
@@ -488,9 +596,11 @@ export class LocalCliWorkers {
       await this.launch(handle, prompt);
     } catch (error) {
       handle.state = 'failed';
+      this.persistWorker(handle);
       this.emitWorkerChange(handle, callId);
       await this.closeWorkerRuntime(handle);
       if (handle.thread) await this.undelegate(handle, 'undelegate', randomUUID(), new AbortController().signal);
+      this.maybeEvictWorker(handle);
       throw error;
     }
 
@@ -554,11 +664,17 @@ export class LocalCliWorkers {
 
     const bridge = await workerReportBridge(
       async (reportId, message) => {
-        handle.reports.push({ id: reportId, time: Date.now(), text: message });
-        this.workRecorder.appendEvent(handle, 'assistant/message', {
-          turn: 1,
-          message: { id: reportId, content: [{ type: 'text', text: message }] },
-        });
+        const clean = this.options.redact ? this.options.redact(message) : message;
+        this.recordReport(handle, reportId, clean);
+        this.workRecorder.appendEvent(
+          handle,
+          'assistant/message',
+          {
+            turn: 1,
+            message: { id: reportId, content: [{ type: 'text', text: clean }] },
+          },
+          this.nowMs(),
+        );
         this.options.onWorkChanged(this.options.rootSessionId);
       },
       computerCall,
@@ -621,7 +737,7 @@ export class LocalCliWorkers {
           : undefined,
         onReport: async (reportId, message) => {
           const clean = this.options.redact ? this.options.redact(message) : message;
-          handle.reports.push({ id: reportId, time: Date.now(), text: clean });
+          this.recordReport(handle, reportId, clean);
           this.options.onWorkChanged(this.options.rootSessionId);
         },
         onDetail: async (_id, detail: RuntimeWorkerDetail) => {
@@ -646,7 +762,10 @@ export class LocalCliWorkers {
       handle.bridge = bridge;
       handle.driver = driver;
       handle.runtimeFingerprint = runtimeFingerprint;
-      if (driver.sessionId) handle.cliSessionId = driver.sessionId;
+      if (driver.sessionId) {
+        handle.cliSessionId = driver.sessionId;
+        this.persistWorker(handle);
+      }
       return driver;
     } catch (error) {
       await bridge.close().catch(() => {});
@@ -658,6 +777,7 @@ export class LocalCliWorkers {
     await this.warmPool.prepareForLaunch(handle.workerId);
     const driver = await this.openWorkerRuntime(handle, false);
     handle.state = 'running';
+    this.persistWorker(handle);
     this.emitWorkerChange(handle, handle.activeCallId);
     void driver.send(prompt).catch(error => this.finish(handle, 'failed', String(error)));
   }
@@ -677,7 +797,25 @@ export class LocalCliWorkers {
   /** Handle `read_worker` MCP calls. */
   async read(args: Record<string, unknown>): Promise<Record<string, unknown>> {
     const workerId = typeof args.worker_id === 'string' ? args.worker_id : undefined;
+    const store = this.workerStore;
     if (!workerId) {
+      if (store) {
+        const persisted = store.listWorkersForRoot(this.options.rootSessionId);
+        return {
+          workers: persisted.map(w => {
+            const live = this.workers.get(w.workerId);
+            return {
+              worker_id: w.workerId,
+              label: live?.label ?? w.label,
+              runtime: live?.runtime ?? w.runtime,
+              state: live?.state ?? w.state,
+              ...(live?.thread ? { thread_target: live.thread.target } : {}),
+              summary: live?.lastSummary ?? w.lastSummary,
+              reports_count: w.reportsCount,
+            };
+          }),
+        };
+      }
       return {
         workers: [...this.workers.values()].map(w => ({
           worker_id: w.workerId,
@@ -690,16 +828,31 @@ export class LocalCliWorkers {
         })),
       };
     }
-    const w = this.workers.get(workerId);
-    if (!w) throw new Error(`Unknown worker: ${workerId}`);
+    const hot = this.workers.get(workerId);
+    if (store) {
+      const persisted = store.getWorker(workerId);
+      const belongs = persisted && persisted.rootSessionId === this.options.rootSessionId;
+      if (!hot && !belongs) throw new Error(`Unknown worker: ${workerId}`);
+      const meta = hot ?? persisted!;
+      return {
+        worker_id: meta.workerId,
+        label: meta.label,
+        runtime: meta.runtime,
+        state: meta.state,
+        ...(hot?.thread ? { thread_target: hot.thread.target } : {}),
+        summary: meta.lastSummary,
+        reports: store.listReports(workerId),
+      };
+    }
+    if (!hot) throw new Error(`Unknown worker: ${workerId}`);
     return {
-      worker_id: w.workerId,
-      label: w.label,
-      runtime: w.runtime,
-      state: w.state,
-      ...(w.thread ? { thread_target: w.thread.target } : {}),
-      summary: w.lastSummary,
-      reports: w.reports,
+      worker_id: hot.workerId,
+      label: hot.label,
+      runtime: hot.runtime,
+      state: hot.state,
+      ...(hot.thread ? { thread_target: hot.thread.target } : {}),
+      summary: hot.lastSummary,
+      reports: hot.reports,
     };
   }
 
@@ -716,7 +869,9 @@ export class LocalCliWorkers {
     const worker = this.workers.get(params.workerId);
     if (!worker || !worker.thread || worker.thread.canonical !== params.threadTarget ||
         (params.bindingCreatedAt !== undefined && worker.thread.bindingCreatedAt !== params.bindingCreatedAt)) {
-      return { delivered: false, state: worker?.state ?? 'missing' };
+      const persisted = !worker ? this.workerStore?.getWorker(params.workerId) : undefined;
+      const state = worker?.state ?? (persisted?.rootSessionId === this.options.rootSessionId ? persisted.state : 'missing');
+      return { delivered: false, state };
     }
     if ((!worker.driver || worker.driver.ended) && !worker.cliSessionId) {
       return { delivered: false, state: worker.state };
@@ -729,6 +884,7 @@ export class LocalCliWorkers {
     try {
       worker.threadTurn = true;
       worker.state = 'running';
+      this.persistWorker(worker);
       const driver = await this.ensureWorkerDriver(worker, wasRunning);
       if (messageId && !wasRunning) this.threadConsumption.recordPending(worker.workerId, messageId);
       await driver.send(deliveryText);
@@ -744,14 +900,16 @@ export class LocalCliWorkers {
   }
 
   async stopThread(workerId: string): Promise<{ stopped: boolean; state: ManagedWorkerHandle['state'] | 'missing' }> {
-    const worker = this.workers.get(workerId);
+    const worker = this.workers.get(workerId) ?? this.hydrateWorkerFromStore(workerId);
     if (!worker) return { stopped: false, state: 'missing' };
     this.threadConsumption.clear(workerId);
     worker.thread = undefined;
     await worker.driver?.stop().catch(() => {});
     await this.closeWorkerRuntime(worker);
     worker.state = 'interrupted';
+    this.persistWorker(worker);
     this.emitWorkerChange(worker, worker.activeCallId);
+    this.maybeEvictWorker(worker);
     return { stopped: true, state: worker.state };
   }
 
@@ -761,31 +919,34 @@ export class LocalCliWorkers {
       this.threadConsumption.clear(workerId);
       worker.thread = undefined;
       await this.closeWorkerRuntime(worker);
+      this.maybeEvictWorker(worker);
     }
     return { released: true };
   }
 
-  listWorkChildren(): RuntimeWorkCatalog {
-    return this.workRecorder.listWorkChildren(this.workers.values());
+  listWorkChildren(afterId?: string, limit?: number): RuntimeWorkCatalog {
+    return this.workRecorder.listWorkChildren(this.workers.values(), afterId, limit);
   }
 
-  workChildPage(childId: string, afterSeq = -1): RuntimeWorkPage {
-    return this.workRecorder.workChildPage(this.workers.get(childId), afterSeq);
+  workChildPage(childId: string, afterSeq = -1, limit?: number): RuntimeWorkPage {
+    return this.workRecorder.workChildPage(this.workerStore ? childId : this.workers.get(childId), afterSeq, limit);
   }
 
   hasActiveWorkers(): boolean {
     return [...this.workers.values()].some(w => w.thread || w.state === 'starting' || w.state === 'running');
   }
 
-  /** Close idle worker subprocesses and report bridges while retaining resumable `cliSessionId` state. */
+  /** Close idle worker subprocesses and report bridges while retaining resumable `cliSessionId` state in SQLite. */
   async closeIdle(): Promise<void> {
     const idle = [...this.workers.values()].filter(w => w.state !== 'starting' && w.state !== 'running');
     await Promise.allSettled(idle.map(w => this.closeWorkerRuntime(w)));
+    for (const w of idle) this.maybeEvictWorker(w);
   }
 
   async closeAll(): Promise<void> {
     const list = [...this.workers.values()];
     await Promise.allSettled(list.map(w => this.closeWorkerRuntime(w)));
+    for (const w of list) this.maybeEvictWorker(w);
   }
 
   private emitWorkerChange(

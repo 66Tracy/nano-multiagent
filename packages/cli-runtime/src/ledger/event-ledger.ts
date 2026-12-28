@@ -3,7 +3,9 @@ import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import type { SourceEligibility } from '../knowledge/memory-documents.js';
 import type { DreamingScheduleState } from '../knowledge/dreaming-schedule.js';
-import { selectDreamingBatch, type DreamingReferences, type DreamingRequest, type SourceEvent } from './dreaming-sources.js';
+import type { DreamingReferences, DreamingRequest } from './dreaming-sources.js';
+import { DreamingIncrementalIndex } from './dreaming-index.js';
+import { CliWorkerLedgerStore } from './worker-ledger.js';
 import type {
   MainAgentRuntime,
   ModelRunProjection,
@@ -93,7 +95,9 @@ export interface LedgerDreamingRunRecord {
  */
 export class HostEventLedger {
   readonly dbPath: string;
+  readonly cliWorkers: CliWorkerLedgerStore;
   private readonly db: DatabaseSync;
+  private readonly dreamingIndex: DreamingIncrementalIndex;
   private readonly pendingWorkerChanges = new Map<string, LedgerWorkerChange[]>();
 
   /** Read retired CLI sessions without registering the Agent or initializing a new ledger. */
@@ -131,7 +135,8 @@ export class HostEventLedger {
         owner_id TEXT NOT NULL DEFAULT '',
         owner_ref TEXT,
         config_dirty INTEGER NOT NULL DEFAULT 0,
-        updated_at INTEGER NOT NULL
+        updated_at INTEGER NOT NULL,
+        last_business_event_time INTEGER
       );
       CREATE TABLE IF NOT EXISTS events (
         session_id TEXT NOT NULL,
@@ -226,10 +231,33 @@ export class HostEventLedger {
     if (!sessionColumns.some(col => col.name === 'last_wake_cli_session_id')) {
       this.db.exec('ALTER TABLE sessions ADD COLUMN last_wake_cli_session_id TEXT');
     }
+    if (!sessionColumns.some(col => col.name === 'last_business_event_time')) {
+      this.db.exec('ALTER TABLE sessions ADD COLUMN last_business_event_time INTEGER');
+      this.db.exec(`
+        UPDATE sessions
+        SET last_business_event_time = (
+          SELECT MAX(e.time)
+          FROM events e
+          WHERE e.session_id = sessions.session_id
+            AND (
+              e.type = 'tool/result'
+              OR (
+                e.type = 'user/message'
+                AND COALESCE(json_extract(e.payload_json, '$.source.channel'), '') NOT IN (
+                  'proactive_review', 'proactive_nightly', 'heartbeat', 'dreaming-receipt'
+                )
+              )
+            )
+        )
+      `);
+    }
+    this.db.exec('CREATE INDEX IF NOT EXISTS idx_sessions_agent ON sessions (agent_id, last_business_event_time)');
     const outputColumns = this.db.prepare('PRAGMA table_info(turn_model_output)').all() as Array<{ name?: unknown }>;
     if (!outputColumns.some(col => col.name === 'last_output_seq')) {
       this.db.exec('ALTER TABLE turn_model_output ADD COLUMN last_output_seq INTEGER NOT NULL DEFAULT 0');
     }
+    this.cliWorkers = new CliWorkerLedgerStore(this.db);
+    this.dreamingIndex = new DreamingIncrementalIndex(this.db);
   }
 
   /** Create or update a durable session header record. */
@@ -266,14 +294,25 @@ export class HostEventLedger {
       configDirty: existing?.configDirty ?? false,
       updatedAt: now,
     };
-    const existingWake = this.getWakeMemoryState(params.sessionId);
     this.db
       .prepare(`
-        INSERT OR REPLACE INTO sessions (
+        INSERT INTO sessions (
           session_id, agent_id, conversation_id, main_runtime, cli_session_id,
-          model, reasoning_effort, revision, cwd, owner_id, owner_ref, config_dirty, updated_at,
-          last_wake_memory_hash, last_wake_policy_hash, last_wake_cli_session_id
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          model, reasoning_effort, revision, cwd, owner_id, owner_ref, config_dirty, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(session_id) DO UPDATE SET
+          agent_id = excluded.agent_id,
+          conversation_id = excluded.conversation_id,
+          main_runtime = excluded.main_runtime,
+          cli_session_id = excluded.cli_session_id,
+          model = excluded.model,
+          reasoning_effort = excluded.reasoning_effort,
+          revision = excluded.revision,
+          cwd = excluded.cwd,
+          owner_id = excluded.owner_id,
+          owner_ref = excluded.owner_ref,
+          config_dirty = excluded.config_dirty,
+          updated_at = excluded.updated_at
       `)
       .run(
         record.sessionId,
@@ -289,9 +328,6 @@ export class HostEventLedger {
         record.ownerRef,
         record.configDirty ? 1 : 0,
         record.updatedAt,
-        existingWake.memoryHash,
-        existingWake.policyHash,
-        existingWake.cliSessionId,
       );
     return record;
   }
@@ -398,23 +434,10 @@ export class HostEventLedger {
     });
   }
 
-  /** Recover latest substantive business event timestamp across restarts for Dreaming quiet-gate evaluation. */
+  /** Recover latest substantive business event timestamp across restarts in O(1) via indexed session watermark. */
   latestBusinessEventTime(agentId: string): number | undefined {
     const row = this.db
-      .prepare(`
-        SELECT MAX(e.time) AS max_time
-        FROM events e JOIN sessions s ON s.session_id = e.session_id
-        WHERE s.agent_id = ?
-          AND (
-            e.type = 'tool/result'
-            OR (
-              e.type = 'user/message'
-              AND COALESCE(json_extract(e.payload_json, '$.source.channel'), '') NOT IN (
-                'proactive_review', 'proactive_nightly', 'heartbeat', 'dreaming-receipt'
-              )
-            )
-          )
-      `)
+      .prepare('SELECT MAX(last_business_event_time) AS max_time FROM sessions WHERE agent_id = ?')
       .get(agentId) as { max_time?: number | null } | undefined;
     return typeof row?.max_time === 'number' && Number.isFinite(row.max_time) && row.max_time > 0
       ? row.max_time
@@ -483,9 +506,26 @@ export class HostEventLedger {
       max_seq: number;
     };
     const seq = Number(row.max_seq) + 1;
-    this.db
-      .prepare('INSERT INTO events (session_id, seq, turn, time, type, payload_json) VALUES (?, ?, ?, ?, ?, ?)')
-      .run(sessionId, seq, turn, time, type, JSON.stringify(data));
+    const trackBusinessTime = isBusinessActivityEvent(type, data) && Number.isFinite(time) && time > 0;
+    this.db.exec('BEGIN');
+    try {
+      this.db
+        .prepare('INSERT INTO events (session_id, seq, turn, time, type, payload_json) VALUES (?, ?, ?, ?, ?, ?)')
+        .run(sessionId, seq, turn, time, type, JSON.stringify(data));
+      if (trackBusinessTime) {
+        this.db
+          .prepare(`
+            UPDATE sessions
+            SET last_business_event_time = MAX(COALESCE(last_business_event_time, 0), ?)
+            WHERE session_id = ?
+          `)
+          .run(time, sessionId);
+      }
+      this.db.exec('COMMIT');
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw error;
+    }
     return { seq, time, type, data };
   }
 
@@ -941,8 +981,7 @@ export class HostEventLedger {
 
   /** Exclude withdrawn inputs and Inbox calls from future consolidation without rewriting Work history. */
   restrictDreamingSource(change: { sessionId: string; inputId?: string; toolCallId?: string }): void {
-    const source = change.inputId ? 'input:' + change.inputId : 'call:' + change.toolCallId;
-    this.db.prepare('INSERT OR IGNORE INTO dreaming_withdrawn VALUES (?, ?)').run(change.sessionId, source);
+    this.dreamingIndex.restrictSource(change);
   }
 
   /** Freeze eligible facts in ledger insertion order, including paired host results from open turns. */
@@ -953,28 +992,12 @@ export class HostEventLedger {
     request?: DreamingRequest,
     excludeTaskContextIds?: ReadonlySet<string>,
   ) {
-    const rows = this.db.prepare(`
-      SELECT e.session_id, s.conversation_id, e.turn, e.time, e.type, e.payload_json
-      FROM events e JOIN sessions s ON s.session_id=e.session_id
-      WHERE s.agent_id=? AND e.type IN ('user/message','tool/call','tool/result')
-        AND (e.type!='user/message' OR NOT EXISTS (
-          SELECT 1 FROM inputs i WHERE i.session_id=e.session_id
-            AND i.input_id=json_extract(e.payload_json,'$.id') AND i.status='withdrawn'))
-        AND (e.type='tool/result' OR NOT EXISTS (
-          SELECT 1 FROM dreaming_withdrawn w WHERE w.session_id=e.session_id
-            AND w.source_id=CASE e.type
-              WHEN 'user/message' THEN 'input:' || json_extract(e.payload_json,'$.id')
-              ELSE 'call:' || json_extract(e.payload_json,'$.callId') END))
-      ORDER BY e.rowid
-    `).iterate(agentId);
-    const seen = this.db.prepare('SELECT 1 FROM dreaming_consumed WHERE source_key=?');
-    return selectDreamingBatch(rows as unknown as Iterable<SourceEvent>, agentId, refs,
-      key => !!seen.get(key), policy, request, excludeTaskContextIds);
+    return this.dreamingIndex.dreamingBatch(agentId, refs, policy, request, excludeTaskContextIds);
   }
 
   /** Acknowledge only the frozen source keys, in a single durable SQLite operation. */
   confirmDreamingBatch(keys: readonly string[]): void {
-    this.db.prepare('INSERT OR IGNORE INTO dreaming_consumed SELECT value FROM json_each(?)').run(JSON.stringify(keys));
+    this.dreamingIndex.confirmBatch(keys);
   }
 
   /** Build a bounded summary (<= maxBytes) of recent user/assistant/tool exchanges for handoff or rehydration. */
@@ -1075,6 +1098,24 @@ export class HostEventLedger {
   close(): void {
     this.db.close();
   }
+}
+
+const NON_BUSINESS_ACTIVITY_CHANNELS = new Set([
+  'proactive_review',
+  'proactive_nightly',
+  'heartbeat',
+  'dreaming-receipt',
+]);
+
+function isBusinessActivityEvent(type: string, data: Record<string, unknown>): boolean {
+  if (type === 'tool/result') return true;
+  if (type !== 'user/message') return false;
+  const source = data.source;
+  const channel =
+    source && typeof source === 'object' && !Array.isArray(source) && typeof (source as Record<string, unknown>).channel === 'string'
+      ? ((source as Record<string, unknown>).channel as string)
+      : '';
+  return !NON_BUSINESS_ACTIVITY_CHANNELS.has(channel);
 }
 
 function extractTextFromBlocks(content: unknown): string {

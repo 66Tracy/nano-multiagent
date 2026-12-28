@@ -64,6 +64,11 @@ import {
 import { CliCatalogInspector, cliMainToolsForConfig } from './catalog-inspector.js';
 import { buildCliMainSystemPrompt } from './prompt-builder.js';
 import { LocalCliWorkers } from './cli-workers.js';
+import {
+  projectPersistedWorkChild,
+  projectPersistedWorkChildPage,
+  projectPersistedWorkChildren,
+} from './cli-worker-work.js';
 import { WorkerWarmPool, type WorkerWarmPoolPolicy } from './worker-warm-pool.js';
 import type { HostScheduler } from '../scheduler/host-scheduler.js';
 import {
@@ -603,7 +608,11 @@ export class CliMainRuntime {
     if (slot) return { agentId: slot.agentId, ledger: this.ledgerFor(slot.agentId) };
     for (const agentId of this.agents.keys()) {
       const ledger = this.ledgerFor(agentId);
-      if (ledger.getSession(rootSessionId) || ledger.listDreamingRuns(agentId, rootSessionId).length > 0) {
+      if (
+        ledger.getSession(rootSessionId)
+        || ledger.listDreamingRuns(agentId, rootSessionId).length > 0
+        || ledger.cliWorkers.hasWorkersForRoot(rootSessionId)
+      ) {
         return { agentId, ledger };
       }
     }
@@ -656,13 +665,19 @@ export class CliMainRuntime {
     return false;
   }
 
-  /** Recover the latest substantive activity time for `agentId` across live slots and durable SQLite events. */
-  getLastActivityAtForAgent(agentId: string): number | undefined {
+  /** Read the latest in-memory activity timestamp across live session slots without querying SQLite. */
+  getLiveLastActivityAtForAgent(agentId: string): number | undefined {
     let latest = 0;
     for (const slot of this.sessions.values()) {
       if (slot.agentId !== agentId) continue;
       if (slot.lastActivityAt && slot.lastActivityAt > latest) latest = slot.lastActivityAt;
     }
+    return latest > 0 ? latest : undefined;
+  }
+
+  /** Recover the latest substantive activity time for `agentId` across live slots and durable SQLite events. */
+  getLastActivityAtForAgent(agentId: string): number | undefined {
+    let latest = this.getLiveLastActivityAtForAgent(agentId) ?? 0;
     if (this.agents.has(agentId)) {
       const persisted = this.ledgerFor(agentId).latestBusinessEventTime(agentId);
       if (persisted && persisted > latest) latest = persisted;
@@ -1030,19 +1045,31 @@ export class CliMainRuntime {
       }
 
       case 'session.work.children': {
-        const slot = this.sessions.get(String(params.sessionId));
-        return slot?.workers?.listWorkChildren() ?? { children: [] };
+        const rootSessionId = String(params.sessionId);
+        const afterId = typeof params.afterId === 'string' && params.afterId ? params.afterId : undefined;
+        const slot = this.sessions.get(rootSessionId);
+        if (slot?.workers) {
+          return slot.workers.listWorkChildren(afterId);
+        }
+        const resolved = this.resolveLedgerForRootSession(rootSessionId);
+        if (resolved) {
+          return projectPersistedWorkChildren(resolved.ledger.cliWorkers, rootSessionId, afterId);
+        }
+        return { children: [] };
       }
 
       case 'session.work.targets': {
         const rootSessionId = String(params.sessionId);
         const childId = typeof params.childId === 'string' ? params.childId : undefined;
         const slot = this.sessions.get(rootSessionId);
-        const workerChildren = slot?.workers?.listWorkChildren().children ?? [];
+        const resolved = this.resolveLedgerForRootSession(rootSessionId);
         if (childId) {
-          const workerMatch = workerChildren.filter(child => child.id === childId);
+          const persistedWorker = resolved?.ledger.cliWorkers.getWorker(childId);
+          if (persistedWorker && persistedWorker.rootSessionId === rootSessionId) {
+            return { children: [projectPersistedWorkChild(persistedWorker)] };
+          }
+          const workerMatch = slot?.workers?.listWorkChildren().children.filter(child => child.id === childId) ?? [];
           if (workerMatch.length > 0) return { children: workerMatch };
-          const resolved = this.resolveLedgerForRootSession(rootSessionId);
           const run = resolved?.ledger.getDreamingRunByChild(childId);
           if (resolved && run && run.rootSessionId === rootSessionId) {
             return {
@@ -1061,7 +1088,9 @@ export class CliMainRuntime {
           }
           return { children: [] };
         }
-        return { children: workerChildren };
+        if (slot?.workers) return slot.workers.listWorkChildren();
+        if (resolved) return projectPersistedWorkChildren(resolved.ledger.cliWorkers, rootSessionId);
+        return { children: [] };
       }
 
       case 'session.work.child': {
@@ -1079,17 +1108,10 @@ export class CliMainRuntime {
         if (slot?.workers) {
           return slot.workers.workChildPage(childId, afterSeq);
         }
-        if (!resolved) {
-          throw new Error(`Unknown CLI session: ${rootSessionId}`);
+        if (resolved) {
+          return projectPersistedWorkChildPage(resolved.ledger.cliWorkers, rootSessionId, childId, afterSeq);
         }
-        return {
-          durable: true,
-          events: [],
-          modelRuns: [],
-          modelVersion: '0:0',
-          throughSeq: Math.max(-1, afterSeq),
-          more: false,
-        };
+        throw new Error(`Unknown CLI session: ${rootSessionId}`);
       }
 
       case 'session.work.workers.confirm': {
