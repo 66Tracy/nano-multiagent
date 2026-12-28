@@ -333,8 +333,9 @@
     & .crew-account-heading h1 { margin: 0; font-size: 24px; }
     & .crew-account-heading p { display: none; }
     & .desktop-server-bar, & .desktop-server-callout { margin-bottom: 10px; padding: 7px 10px; }
-    & .im-auth-config-retry { margin-bottom: 4px; padding: 4px 8px; font-size: 11.5px; gap: 6px; }
-    & .im-auth-config-retry .im-auth-alert { margin: 0; padding: 0; border: 0; background: transparent; font-size: 11.5px; line-height: 1.25; }
+    & .im-auth-config-retry { display: flex; align-items: center; justify-content: space-between; margin-bottom: 4px; padding: 4px 8px; font-size: 11.5px; gap: 6px; }
+    & .im-auth-config-retry .im-auth-alert { margin: 0; padding: 0; border: 0; background: transparent; font-size: 11.5px; line-height: 1.25; flex: 1; min-width: 0; }
+    & .im-auth-config-retry .im-auth-inline-btn { padding: 3px 9px; font-size: 11.5px; flex-shrink: 0; }
     &:has(.im-auth-config-retry) .product-header { min-height: 32px; }
     &:has(.im-auth-config-retry) .crew-account-main { padding: 2px 0 4px; }
     &:has(.im-auth-config-retry) .crew-account-form-region { padding: 4px 12px; }
@@ -342,7 +343,9 @@
     &:has(.im-auth-config-retry) .crew-account-heading h1 { font-size: 19px; line-height: 1.2; }
     &:has(.im-auth-config-retry) .desktop-server-bar,
     &:has(.im-auth-config-retry) .desktop-server-callout { margin-bottom: 4px; padding: 4px 8px; }
+    &:has(.im-auth-config-retry) .desktop-server-callout .desktop-btn.compact { min-height: 24px; padding: 2px 7px; font-size: 11px; }
     &:has(.im-auth-config-retry) .desktop-server-callout .local-field { margin-top: 4px !important; }
+    &:has(.im-auth-config-retry) .desktop-server-callout .desktop-text-input { min-height: 30px; padding: 4px 8px; font-size: 12px; }
     &:has(.im-auth-config-retry) .desktop-private-http-hint { margin-top: 3px; padding: 3px 6px; font-size: 11px; line-height: 1.25; }
     &:has(.im-auth-config-retry) .im-auth-form { gap: 4px; }
     &:has(.im-auth-config-retry) .im-auth-field { gap: 2px; }
@@ -351,7 +354,8 @@
     &:has(.im-auth-config-retry) .im-auth-password-toggle { width: 30px; height: 30px; }
     &:has(.im-auth-config-retry) .im-auth-submit { min-height: 34px; }
     &:has(.im-auth-config-retry) .im-auth-footer { margin-top: 2px; font-size: 11.5px; line-height: 1.3; }
-    &:has(.im-auth-config-retry) .desktop-solo-footer-entry { margin-top: 2px; padding-top: 3px; border-top: 0; font-size: 11px; line-height: 1.25; }
+    &:has(.im-auth-config-retry) .desktop-solo-footer-entry { margin-top: 2px; padding-top: 2px; border-top: 0; font-size: 11px; line-height: 1.25; }
+    &:has(.im-auth-config-retry) .desktop-solo-footer-entry > span { display: none; }
     & .desktop-server-editor-head {
       display: grid;
       grid-template-columns: minmax(0, 1fr) auto;
