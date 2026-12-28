@@ -203,7 +203,7 @@ assert int((root/"lease-1").read_text())>=int(stamp)+5
     )
 
 
-@pytest.mark.parametrize("internal,external", [(34, 101), (41, 100)])
+@pytest.mark.parametrize("internal,external", [(28, 101), (41, 100)])
 def test_disk_margins_for_pair(machine, monkeypatch, internal, external):
     g, sample = machine
     sample()
@@ -216,7 +216,7 @@ def test_disk_margins_for_pair(machine, monkeypatch, internal, external):
     monkeypatch.setattr(
         a,
         "resources",
-        lambda: (32 if internal == 34 else 41, 50 if external == 100 else 101, True),
+        lambda: (25 if internal == 28 else 41, 50 if external == 100 else 101, True),
     )
     g.tick()
     assert (g.roots["desktop"] / "stop-2").exists()
@@ -289,7 +289,7 @@ def test_desktop_pair_sheds_only_newer_lease(machine):
 @pytest.mark.parametrize(
     "reason,free,external,pressure,swap",
     [
-        ("internal_disk", 32, 101, True, 0),
+        ("internal_disk", 25, 101, True, 0),
         ("external_disk", 41, 50, True, 0),
         ("swap", 41, 101, True, a.HEAVY_SWAP),
         ("memory_pressure", 41, 101, False, 0),
@@ -340,8 +340,22 @@ def test_guard_rotation_and_write_failure_do_not_break_protection(machine, monke
     path = g.root / "guard.jsonl"
     path.unlink()
     path.mkdir()
-    monkeypatch.setattr(a, "resources", lambda: (32, 101, True))
+    monkeypatch.setattr(a, "resources", lambda: (25, 101, True))
     sample(5)
     g.tick()
     assert g.stopped("desktop")
     assert (g.root / "lease-1").read_text() == "1205"
+
+
+def test_disk_pair_survives_simulator_dip(machine, monkeypatch):
+    g, sample = machine
+    sample()
+    assert g.begin("ios", "1")
+    monkeypatch.setattr(a, "resources", lambda: (28.01, 101, True))
+    assert g.begin("desktop", "2")
+    for free in (31.94, 28, 25.01, 25):
+        monkeypatch.setattr(a, "resources", lambda: (free, 101, True))
+        sample(5)
+        g.tick()
+        assert g.stopped("desktop") == (free <= 25)
+        assert not g.stopped("ios")

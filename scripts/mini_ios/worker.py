@@ -160,7 +160,10 @@ def pressure_reason(active=False, slot_fd=None):
     if reason:
         return reason
     free = shutil.disk_usage(HOME).free / 2**30
-    if free <= (25 if active else 32):
+    # External iOS and Desktop slots must honor the controller's pair threshold.
+    paired_slot = TASK in ("ios", "desktop") and BASE == external_slot(TASK)
+    admission_floor = 28 if paired_slot else 32
+    if free <= (25 if active else admission_floor):
         return "disk"
     pressure = subprocess.check_output(
         ["/usr/sbin/sysctl", "-n", "kern.memorystatus_vm_pressure_level"], timeout=3
