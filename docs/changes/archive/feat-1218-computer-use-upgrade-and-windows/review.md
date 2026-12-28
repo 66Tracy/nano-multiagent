@@ -25,12 +25,12 @@
 
 ### 五端对齐与保留项核对（Platform Parity）
 
-| 能力面 / 端 | 处置状态 | 依据 / 覆盖位置 | 说明 |
+| 场景/端 | 判断 | 测试 | 理由 |
 |---|---|---|---|
-| creation/Web | retained | `src/IM/frontend/src/features/settings/agents/cli-main-runtime.test.tsx` | 本单仅变更已有 Agent 详情页 `Capabilities` 的桌面权限/恢复态文案与徽标拆分，未改变 Web 端新建 Agent 流程或表单契约，既有创建行为完整保留。 |
-| settings/Web & Desktop | pass | `src/IM/frontend/src/features/settings/agents/agent-desktop-permissions-card.tsx`、`agent-desktop-permissions-card.test.tsx` | 支持 `win32` 桌面控制状态、`needs_permissions` 与 `needs_recovery` 徽标拆分及平台中性就绪/准备文案。 |
-| settings/iOS | pass | `src/IM/ios/NanoIM/Features/Agents/AgentModels.swift`、`AgentConfigView.swift`、`AgentCapabilityQueueStoreTests.swift` | 同步支持 `win32` 平台判断、`needsPermissionBadge` vs `needsRecoveryBadge` 拆分及非 Mac 主机中性文案。 |
-| desktop-shell/macOS & Windows | pass | `apps/desktop/src/host_server.rs`、`apps/desktop/src/local_node/desktop_driver.rs`、`apps/desktop/src/local_node/archive.rs` | 双平台随包 `seed-archives/` 分发与非安装器上下文校验解压，macOS 保留 Gatekeeper 扩展属性，Windows 使用内置 `tar.exe -xf` 并校验双可执行文件。 |
+| creation/Web | retained | src/IM/frontend/src/features/settings/agents/cli-main-runtime.test.tsx | 本单仅变更已有 Agent 详情页 `Capabilities` 的桌面权限/恢复态文案与徽标拆分，未改变 Web 端新建 Agent 流程或表单契约，既有创建行为完整保留。 |
+| settings/Web & Desktop | pass | src/IM/frontend/src/features/settings/agents/agent-desktop-permissions-card.test.tsx | 支持 `win32` 桌面控制状态、`needs_permissions` 与 `needs_recovery` 徽标拆分及平台中性就绪/准备文案。 |
+| settings/iOS | pass | src/IM/ios/Tests/AgentCapabilityQueueStoreTests.swift | 同步支持 `win32` 平台判断、`needsPermissionBadge` vs `needsRecoveryBadge` 拆分及非 Mac 主机中性文案。 |
+| desktop-shell/macOS & Windows | pass | tests/unit/test_desktop_packaging.py | 双平台随包 `seed-archives/` 分发与非安装器上下文校验解压，macOS 保留 Gatekeeper 扩展属性，Windows 使用内置 `tar.exe -xf` 并校验双可执行文件。 |
 
 ## Findings 与关闭
 
