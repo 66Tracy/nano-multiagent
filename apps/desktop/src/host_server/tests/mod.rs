@@ -50,6 +50,7 @@ mod solo_recovery;
 mod startup_deep_links;
 mod startup_progress;
 mod terminal;
+mod terminal_flow;
 mod transfer_fixture;
 mod websocket;
 mod workspace_files;

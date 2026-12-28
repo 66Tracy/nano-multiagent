@@ -1,6 +1,5 @@
 import { ChevronDown, ChevronUp, RotateCcw, Search, Terminal as TerminalIcon, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { closeDesktopSidebarTerminal } from "../../../desktop/desktop-api";
 import { useTranslation } from "../../../i18n";
 import type { ArtifactTab } from "./artifact-types";
 import type { PooledTerminalInstance, PooledTerminalMetadata } from "./sidebar-terminal-runtime";
@@ -34,6 +33,10 @@ export function SidebarTerminalView({
   const instanceRef = useRef<PooledTerminalInstance | null>(null);
   const findInputRef = useRef<HTMLInputElement | null>(null);
   const restartingRef = useRef(false);
+  const mountedRef = useRef(true);
+  const activeTabIdRef = useRef(tabId);
+  activeTabIdRef.current = tabId;
+  const nextForceNewRef = useRef(false);
   const prevFindNonceRef = useRef(findNonce);
   const onUpdateTabRef = useRef(onUpdateTab);
   onUpdateTabRef.current = onUpdateTab;
@@ -49,6 +52,7 @@ export function SidebarTerminalView({
     status: "starting",
     exitCode: source?.exitCode ?? null,
     errorMessage: null,
+    truncatedCount: 0,
     searchMatch: { active: 0, total: 0 },
   });
   const [showFind, setShowFind] = useState(false);
@@ -84,6 +88,13 @@ export function SidebarTerminalView({
     });
   }, []);
 
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
   // Dynamically load xterm runtime only when mounted on Desktop.
   useEffect(() => {
     if (!tabId) return;
@@ -94,10 +105,13 @@ export function SidebarTerminalView({
 
     void import("./sidebar-terminal-runtime").then(runtime => {
       if (disposed) return;
+      const forceNew = nextForceNewRef.current;
+      nextForceNewRef.current = false;
       const entry = runtime.ensurePooledTerminal({
         tabId,
         conversationId,
         agentId,
+        forceNew,
         onSessionMetadata: syncTabFromMeta,
       });
       activeEntry = entry;
@@ -165,21 +179,31 @@ export function SidebarTerminalView({
   }, []);
 
   const handleRestart = useCallback(() => {
-    if (!tabId || restartingRef.current) return;
+    const targetTabId = activeTabIdRef.current;
+    if (!targetTabId || restartingRef.current) return;
+    const currentEntry = instanceRef.current;
+    if (currentEntry && currentEntry.tabId === targetTabId && typeof currentEntry.restart === "function") {
+      currentEntry.restart();
+      return;
+    }
     restartingRef.current = true;
     void import("./sidebar-terminal-runtime")
-      .then(async runtime => {
-        const oldSessionId = runtime.disposePooledTerminal(tabId);
-        if (oldSessionId) {
-          // Await close before restarting so the host does not re-attach to the terminating session.
-          await closeDesktopSidebarTerminal(oldSessionId).catch(() => {});
+      .then(runtime => {
+        if (!mountedRef.current || activeTabIdRef.current !== targetTabId) return;
+        if (runtime.restartPooledTerminal(targetTabId)) {
+          return;
         }
+        nextForceNewRef.current = true;
         setRestartSeq(n => n + 1);
       })
       .finally(() => {
         restartingRef.current = false;
       });
-  }, [tabId]);
+  }, []);
+
+  const handleDismissTruncation = useCallback(() => {
+    instanceRef.current?.dismissTruncationNotice();
+  }, []);
 
   const handleReconnect = useCallback(() => {
     instanceRef.current?.reconnect();
@@ -293,6 +317,30 @@ export function SidebarTerminalView({
             onClick={handleCloseFind}
           >
             <X size={14} />
+          </button>
+        </div>
+      )}
+
+      {/* Lightweight non-intrusive truncation notice when high-rate output skipped frames */}
+      {meta.truncatedCount > 0 && (
+        <div
+          className="sidebar-browser-banner is-info"
+          role="status"
+          data-testid="sidebar-terminal-truncated-banner"
+        >
+          <span className="sidebar-browser-banner-text">
+            {zh
+              ? `高速输出已省略部分日志（跳过 ${meta.truncatedCount} 段）`
+              : `High output rate — omitted earlier logs (${meta.truncatedCount} chunk${meta.truncatedCount === 1 ? "" : "s"} skipped)`}
+          </span>
+          <button
+            type="button"
+            className="sidebar-browser-banner-close"
+            aria-label={zh ? "关闭提示" : "Dismiss notice"}
+            data-testid="sidebar-terminal-truncated-dismiss"
+            onClick={handleDismissTruncation}
+          >
+            <X size={13} />
           </button>
         </div>
       )}

@@ -2,6 +2,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as desktopApi from "../../../desktop/desktop-api";
 
 const mockTerminalWrites: string[] = [];
+const pendingWriteCallbacks: Array<() => void> = [];
+let holdWriteCallbacks = false;
+let throwOnNextWrite = false;
 const mockTerminalReset = vi.fn();
 const mockTerminalDispose = vi.fn();
 
@@ -15,8 +18,19 @@ vi.mock("@xterm/xterm", () => ({
     onData() {}
     onResize() {}
     focus() {}
-    write(data: string) {
+    write(data: string, callback?: () => void) {
+      if (throwOnNextWrite) {
+        throwOnNextWrite = false;
+        throw new Error("write data discarded, use flow control to avoid losing data");
+      }
       mockTerminalWrites.push(data);
+      if (callback) {
+        if (holdWriteCallbacks) {
+          pendingWriteCallbacks.push(callback);
+        } else {
+          callback();
+        }
+      }
     }
     reset() {
       mockTerminalReset();
@@ -55,6 +69,7 @@ class FakeWebSocket {
 
   readonly url: string;
   readyState = FakeWebSocket.CONNECTING;
+  sent: string[] = [];
   onopen: (() => void) | null = null;
   onmessage: ((ev: { data: string }) => void) | null = null;
   onerror: (() => void) | null = null;
@@ -65,7 +80,9 @@ class FakeWebSocket {
     FakeWebSocket.instances.push(this);
   }
 
-  send() {}
+  send(payload: string) {
+    this.sent.push(payload);
+  }
   close() {
     this.readyState = FakeWebSocket.CLOSED;
   }
@@ -92,6 +109,9 @@ describe("sidebar-terminal-runtime reconnect, resync, and orphan teardown", () =
     vi.useFakeTimers();
     FakeWebSocket.instances = [];
     mockTerminalWrites.length = 0;
+    pendingWriteCallbacks.length = 0;
+    holdWriteCallbacks = false;
+    throwOnNextWrite = false;
     mockTerminalReset.mockClear();
     mockTerminalDispose.mockClear();
     vi.stubGlobal("WebSocket", FakeWebSocket as unknown as typeof WebSocket);
@@ -197,5 +217,120 @@ describe("sidebar-terminal-runtime reconnect, resync, and orphan teardown", () =
       shell_name: "zsh",
     });
     await vi.waitFor(() => expect(closeSpy).toHaveBeenCalledWith("term-orphaned-new"));
+  });
+
+  it("applies xterm write-callback high/low watermarks for pause/resume and surfaces resync/write truncation", async () => {
+    const runtime = await import("./sidebar-terminal-runtime");
+    holdWriteCallbacks = true;
+    vi.spyOn(desktopApi, "createDesktopSidebarTerminal").mockResolvedValue({
+      session_id: "term-flow-1",
+      ticket: "tkt-flow-1",
+      cwd: "/tmp",
+      cwd_label: "/tmp",
+      shell_name: "zsh",
+      reattached: false,
+    });
+
+    const entry = runtime.ensurePooledTerminal({
+      tabId: "tab-flow-1",
+      conversationId: "conv-1",
+    });
+    await vi.waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
+    const ws = FakeWebSocket.instances[0]!;
+    ws.emitOpen();
+
+    // Burst output above high watermark triggers pause and chunks writes to <= TERMINAL_WRITE_CHUNK_CHARS.
+    const burst = "A".repeat(runtime.TERMINAL_HIGH_WATERMARK_CHARS + 128 * 1024);
+    ws.emitMessage({ type: "output", data: burst });
+    expect(ws.sent).toContain(JSON.stringify({ type: "pause" }));
+    expect(mockTerminalWrites.every(chunk => chunk.length <= runtime.TERMINAL_WRITE_CHUNK_CHARS)).toBe(true);
+
+    // Draining pending callbacks down to low watermark triggers resume.
+    while (pendingWriteCallbacks.length > 0) {
+      pendingWriteCallbacks.shift()!();
+    }
+    expect(ws.sent).toContain(JSON.stringify({ type: "resume" }));
+
+    // Server resync with skipped > 0 surfaces truncatedCount and can be dismissed.
+    ws.emitMessage({ type: "resync", data: "replayed", skipped: 6 });
+    expect(entry.meta.truncatedCount).toBe(6);
+    entry.dismissTruncationNotice();
+    expect(entry.meta.truncatedCount).toBe(0);
+
+    // Defensive guard: if xterm ever throws on write, record truncation instead of crashing or silent loss.
+    throwOnNextWrite = true;
+    ws.emitMessage({ type: "output", data: "overflow-chunk" });
+    expect(entry.meta.truncatedCount).toBe(1);
+  });
+
+  it("protects shared sessions on stale reattached responses while closing leaked stale new sessions", async () => {
+    const runtime = await import("./sidebar-terminal-runtime");
+    type CreateReply = Awaited<ReturnType<typeof desktopApi.createDesktopSidebarTerminal>>;
+    const pending: Array<(reply: CreateReply) => void> = [];
+    const createSpy = vi.spyOn(desktopApi, "createDesktopSidebarTerminal").mockImplementation(
+      () =>
+        new Promise(resolve => {
+          pending.push(resolve);
+        }),
+    );
+    const closeSpy = vi.spyOn(desktopApi, "closeDesktopSidebarTerminal").mockResolvedValue({ ok: true });
+
+    // 1. Initial connect in flight; user triggers restart() -> sends force_new: true.
+    const entry = runtime.ensurePooledTerminal({
+      tabId: "tab-own-1",
+      conversationId: "conv-1",
+    });
+    expect(createSpy).toHaveBeenCalledTimes(1);
+    entry.restart();
+    expect(createSpy).toHaveBeenCalledTimes(2);
+    expect(createSpy.mock.calls[1]?.[0]).toMatchObject({ tab_id: "tab-own-1", force_new: true });
+
+    // Restart finishes first with session S2.
+    pending[1]!({
+      session_id: "term-s2",
+      ticket: "tkt-s2",
+      cwd: "/tmp",
+      cwd_label: "/tmp",
+      shell_name: "zsh",
+      reattached: false,
+    });
+    await vi.waitFor(() => expect(entry.meta.sessionId).toBe("term-s2"));
+
+    // Late initial create resolves as reattached to S2 -> MUST NOT close S2!
+    pending[0]!({
+      session_id: "term-s2",
+      ticket: "tkt-stale",
+      cwd: "/tmp",
+      cwd_label: "/tmp",
+      shell_name: "zsh",
+      reattached: true,
+    });
+    await Promise.resolve();
+    expect(closeSpy).not.toHaveBeenCalled();
+
+    // 2. Two overlapping reconnects: stale reconnect spawned a distinct new session S3 -> MUST close S3!
+    entry.reconnect();
+    entry.reconnect();
+    expect(pending).toHaveLength(4);
+    pending[3]!({
+      session_id: "term-s4",
+      ticket: "tkt-s4",
+      cwd: "/tmp",
+      cwd_label: "/tmp",
+      shell_name: "zsh",
+      reattached: false,
+    });
+    await vi.waitFor(() => expect(entry.meta.sessionId).toBe("term-s4"));
+
+    pending[2]!({
+      session_id: "term-s3-leaked",
+      ticket: "tkt-s3",
+      cwd: "/tmp",
+      cwd_label: "/tmp",
+      shell_name: "zsh",
+      reattached: false,
+    });
+    await vi.waitFor(() => expect(closeSpy).toHaveBeenCalledWith("term-s3-leaked"));
+    expect(closeSpy).not.toHaveBeenCalledWith("term-s4");
   });
 });
