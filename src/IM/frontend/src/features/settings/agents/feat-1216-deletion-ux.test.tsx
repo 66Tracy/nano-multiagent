@@ -1,7 +1,7 @@
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createTestQueryClient, withMemoryDataRouter } from "../../../test/query-providers";
+import { createTestQueryClient, withMemoryDataRouter, withMemoryRouter } from "../../../test/query-providers";
 import { useAuthStore } from "../../auth/auth-store";
 import { AgentDeletionCard, AgentDeletionDialog, AgentDeletionStatus, useAgentDeletion } from "./agent-deletion";
 import { AgentLifecycleChatNotice } from "./agent-lifecycle";
@@ -130,5 +130,49 @@ describe("feat-1216 deletion UX and PA recovery", () => {
     const client = createTestQueryClient();
     render(withMemoryDataRouter(client, <AgentLifecycleChatNotice agentId="pa_1" name="Xiaoman" deleted />));
     expect(screen.getByText(/History is kept read-only/)).toBeVisible();
+  });
+
+  it("enables Create personal assistant in PersonalAgentDialog once nodes load asynchronously", async () => {
+    const { PersonalAgentDialog } = await import("../../personal-agent/personal-agent-dialog");
+    const original = useAuthStore.getState().user;
+    useAuthStore.setState({ user: { id: "owner-1", owner_id: "owner-1" } as never });
+    vi.stubGlobal("fetch", vi.fn(async () =>
+      Response.json({
+        revision: "1",
+        services: [],
+        models: [{ provider: "openai", model: "openai:gpt-5", display_name: "GPT-5" }],
+        catalog: [],
+        main_runtimes: [],
+        default_model: "openai:gpt-5",
+        workspace_base: "/Users/owner/workspaces",
+      }),
+    ));
+    const client = createTestQueryClient();
+    const { rerender } = render(
+      withMemoryRouter(
+        client,
+        <PersonalAgentDialog state={{ binding: null, policy: null }} nodes={[]} onClose={vi.fn()} onCreated={vi.fn()} />,
+      ),
+    );
+    try {
+      const dialog = await screen.findByRole("dialog");
+      expect(within(dialog).getByRole("button", { name: "Create personal assistant" })).toBeDisabled();
+      rerender(
+        withMemoryRouter(
+          client,
+          <PersonalAgentDialog
+            state={{ binding: null, policy: null }}
+            nodes={[{ node_id: "node-1", node_name: "My Mac", status: "online" }]}
+            onClose={vi.fn()}
+            onCreated={vi.fn()}
+          />,
+        ),
+      );
+      await waitFor(() =>
+        expect(within(dialog).getByRole("button", { name: "Create personal assistant" })).toBeEnabled(),
+      );
+    } finally {
+      useAuthStore.setState({ user: original });
+    }
   });
 });

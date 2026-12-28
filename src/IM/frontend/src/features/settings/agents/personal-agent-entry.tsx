@@ -79,12 +79,12 @@ export function PersonalAgentEntry({state, failed, search, agent, isMobile, isAc
   const ownerId = useAuthStore(s => ownerIdForUser(s.user));
   const binding = configuredPersonalAgent(state);
   const [showCreateDialog, setShowCreateDialog] = useState(false);
-  const nodesQuery = useQuery({
-    queryKey: ['settings', 'nodes'],
-    queryFn: ({ signal }) => listNodes(signal),
-    enabled: showCreateDialog,
-  });
   const canOfferCreate = !failed && state !== undefined && !binding && !state.creation && !search.trim();
+  const nodesQuery = useQuery({
+    queryKey: ['chat', 'nodes'],
+    queryFn: ({ signal }) => listNodes(signal),
+    enabled: canOfferCreate || showCreateDialog,
+  });
   const matches = binding && `${binding.display_name} ${binding.agent_id} ${t('pa.label')} ${agent?.description ?? ''}`.toLowerCase().includes(search.trim().toLowerCase());
   return <>
     {failed && <div className="agents-pa-feedback" role="status"><span>{t('pa.retry')}</span><button onClick={onRetry} type="button">{t('agents.retry')}</button></div>}
