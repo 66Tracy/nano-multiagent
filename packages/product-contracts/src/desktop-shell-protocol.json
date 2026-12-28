@@ -1,10 +1,10 @@
 {
   "platforms": {
     "desktop-darwin-arm64": {
-      "shell_protocol": 9
+      "shell_protocol": 10
     },
     "desktop-win32-x64": {
-      "shell_protocol": 10
+      "shell_protocol": 11
     }
   },
   "optional_capabilities": {
@@ -21,5 +21,5 @@
       "fallback": "in-page ChatImageViewerCanvas lightbox when host lacks capability or returns 404/405/non-auth runtime error"
     }
   },
-  "contract_fingerprint": "e917cb670425a6f915119d5a71a777952b7bc5a5741b458a005ef40c80d530aa"
+  "contract_fingerprint": "0d66fc0df090c1ef6ab99f1beff92e2e6f66827a336ad74d3ce0fb51143b0e3e"
 }
