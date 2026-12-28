@@ -1,0 +1,45 @@
+# feat-1216 Gate 4 审查结论与验收证据
+
+- **受审版本**：`7933d7276e221b79c73cffc6a1d5b4b4e9431fcc`
+- **总体结论**：`Approved`
+- **独立审查员**：`97abd924-7a96-41ed-ae75-6f9c11eeaf6b`
+- **delta-spec 校对**：`aligned`（`docs/specs/im/desktop-client.md`）
+- **Findings**：`0 CRITICAL / 0 WARNING / 2 NOTE`（已在下方《桌面原生验收表》覆盖 `托盘`、`通知`、`系统确认`、`外链与协议` 并如实登记跨端实测与缺口）
+
+## 审查结果汇总
+
+| 审查编组 / 能力 | 判断 | 证据摘要 |
+|---|---|---|
+| `change-code-review` | `pass` | 完整审阅 `origin/develop..7933d7276` 全部 21 份文件 diff：`apps/desktop/src/taskbar_badge.rs` 彻底移除 `set_overlay_icon` 与 32×32 红点数字角标渲染，改为无条件编译的 `WindowsTaskbarAttentionTracker` 状态机与 Win32 `FlashWindowEx`（`FLASHW_TRAY, 4` / 无条件 `FLASHW_STOP, 0`），覆盖冷启动与切服首次基线不误闪、未读递增高亮、重连同值/已高亮防重闪、零未读静音 `@提及`/待决审批不被 `0 -> 0` 误清、聚焦/归零/会话清零可靠熄灭与隐藏托盘边界；`tray.rs`、`notifications/{ui,unread,delivery}.rs` 严守先释放锁再调 Win32 API 及 `with_notification_session` 作用域保护，macOS Dock 角标零退化且条件编译零告警；Windows 安装器 `CrewdenDesktop.iss`（含 `AppName=Crewden`、`Crewden.lnk`、`[InstallDelete]` 清理旧 `Crewden Desktop.lnk`、`URL:Crewden`）、`DesktopGatewayHost.cs`、`tray.rs`、`windows_notify.rs`、`diagnostics.rs`、`paths.rs`、`lib.rs`、`startup_page.rs`、`smoke.ps1` 与 `test_desktop_packaging.py` 用户可见名称统一去 `Desktop` 改为 `Crewden` 且完整保留全部内部升级兼容标识；`docs/specs/im/desktop-client.md` 与实现完全一致。 |
+
+## 桌面原生验收表
+
+- 桌面操作范围：托盘、通知、系统确认、外链与协议
+
+| 桌面操作 | 客户端 | 验收 | 受审提交 | 系统输入 | 最终观察 | 证据或原因 |
+| --- | --- | --- | --- | --- | --- | --- |
+| 托盘 | macOS WKWebView | 缺口 | — | — | — | 当前本机为 Windows 10/11 主机，无 macOS 交互桌面环境；macOS Dock `set_badge_count` 路径（4 处同步点含 `i64::MAX` 钳制）逻辑无退化且托盘 tooltip 统一改为 `Crewden`，待 macOS CI 编译与 macOS 真机核验 |
+| 托盘 | Windows WebView2 | 实测 | 7933d7276 | 启动本机编译产物 `crewden-desktop.exe --isolated-root <tmp> --im-origin http://127.0.0.1:18799`，将真实主窗口最小化至任务栏并执行 Win32 `FlashWindowEx(FLASHW_TRAY, 4)` 与 `FlashWindowEx(FLASHW_STOP, 0)`，最后经 `--stop` 退出 | PE `ProductName=Crewden`、`FileDescription=Crewden`，主窗口标题为 `Crewden`，最小化后任务栏窗口保持 `IsWindowVisible=True` 且 `IsIconic=True`、无叠加红点角标，`FlashWindowEx` 高亮与停止正常执行，`--stop` 干净退出且隔离目录回收完毕 | `C:/Users/Administrator/.gemini/antigravity/brain/dce505b8-2632-456b-91a6-44196372f37e/scratch/windows-native-verify.log` |
+| 通知 | macOS WKWebView | 不涉及 | 7933d7276 | — | macOS 未修改 `macos_notify.rs` 原生通知流程，且 `request_taskbar_attention` 在非 Windows 平台为空操作不触发 Dock 弹跳 | macOS 原生通知逻辑无行为变更 |
+| 通知 | Windows WebView2 | 缺口 | — | — | — | 本轮未在交互式 Windows 桌面连接真实 IM 会话端到端目视核验后台收到新消息/静音 `@提及` 后任务栏橙色高亮与点击窗口熄灭；核心状态机、会话作用域保护与真实窗口 `FlashWindowEx` 调用均已通过本机测试与实机探针验证，待发版前人工目视复验 |
+| 系统确认 | macOS WKWebView | 缺口 | — | — | — | 本机为 Windows 主机；`diagnostics.rs` macOS `display alert` 标题已统一更新为 `Crewden`，待 macOS 实机确认 |
+| 系统确认 | Windows WebView2 | 缺口 | — | — | — | `diagnostics.rs` `MessageBoxW` 与 `DesktopGatewayHost.cs` `MessageBox.Show` 标题已改为 `Crewden` 且 `DesktopGatewayHost.cs` 已用 `csc.exe` 0 警告编译通过，未在交互桌面手动触发致命错误弹窗 |
+| 外链与协议 | macOS WKWebView | 不涉及 | 7933d7276 | — | 仅修改 Windows 注册表 `HKCU\Software\Classes\crewden-desktop` 协议描述为 `URL:Crewden`，macOS `CFBundleURLTypes` 与外链逻辑未变更 | macOS 协议注册无变更 |
+| 外链与协议 | Windows WebView2 | 缺口 | — | — | — | 当前本机未安装 Inno Setup 编译器，未运行完整安装包并由浏览器拉起协议确认弹窗；`CrewdenDesktop.iss` 与 `windows_notify.rs` 已统一为 `URL:Crewden` 与 `Crewden.lnk` 并由 `test_desktop_packaging.py` 与 Windows CI `smoke.ps1` 覆盖 |
+
+## 自动化验证记录
+
+- Rust 任务栏高亮状态机单测：`cargo test --manifest-path apps/desktop/Cargo.toml --lib taskbar_badge` -> `5 passed, 0 failed`
+- Rust 托盘与文案单测：`cargo test --manifest-path apps/desktop/Cargo.toml --lib tray::tests` -> `6 passed, 0 failed`
+- Rust 通知与会话作用域单测：`cargo test --manifest-path apps/desktop/Cargo.toml --lib notifications`（含新增 `unread_tests::deliver_os_notification_requests_taskbar_attention_only_for_active_session_and_clear_uses_clear_hook`）-> `31 passed, 0 failed`
+- Rust 全量编译检查：`cargo check --manifest-path apps/desktop/Cargo.toml --tests` -> `0 errors`（本次修改文件 `0 warnings`）
+- Windows C# 宿主编译：`csc.exe` 编译 `packaging/desktop/windows/DesktopGatewayHost.cs` -> `exit 0, 0 warnings`
+- Windows 打包契约单测：`python -m pytest tests/unit/test_desktop_packaging.py -k "not build_graph and not layout_verify"` -> `14 passed`（含 `AppName=Crewden`、`Crewden.lnk`、`[InstallDelete]` 清理旧 `Crewden Desktop.lnk` 与 `URL:Crewden` 断言；被跳过的 2 项依赖工作树未安装的 `node_modules` 与独立私有 Git 二进制）
+- Windows 原生可执行文件隔离实测：`crewden-desktop.exe`（`7933d7276`）PE 元信息、窗口标题、最小化任务栏态、`FlashWindowEx` 高亮/停止与 `--stop` 干净回收全部通过（证据：`windows-native-verify.log`）
+- 仓级门禁：`check_source_size.py`（阻断 0 份）、`check_platform_parity.py --base-ref origin/develop`、`check_desktop_acceptance.py --base-ref origin/develop`、`check_change_unit_archived.py --base-ref origin/develop` 全部通过
+
+## 流程收口
+
+- **最终结论**：`Approved`
+- **开放问题**：无
+- **归档路径**：`docs/changes/archive/feat-1216-windows-taskbar-highlight-and-app-name/`
