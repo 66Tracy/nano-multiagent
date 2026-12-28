@@ -88,6 +88,7 @@ fn lru_eviction_prefers_oldest_non_audible_before_audible() {
                 last_http_status: Some(200),
                 last_nav_failed: false,
                 visibility_gen: 0,
+                last_bounds: None,
             },
         );
     }
@@ -306,4 +307,112 @@ fn macos_sidebar_shortcut_whitelist_forwards_workspace_and_search_keys() {
     );
     assert_eq!(macos::match_macos_sidebar_shortcut(true, false, false, false, "s"), None);
     assert_eq!(macos::match_macos_sidebar_shortcut(true, false, false, false, "e"), None);
+}
+
+#[test]
+fn logical_bounds_to_physical_rect_scales_coordinates_for_mixed_dpi_moves() {
+    let bounds = LogicalBounds {
+        x: 400.0,
+        y: 80.0,
+        width: 320.0,
+        height: 480.0,
+    };
+    let rect = bounds.to_physical_rect(1.5);
+    assert_eq!(rect.position, tauri::PhysicalPosition::new(600, 120).into());
+    assert_eq!(rect.size, tauri::PhysicalSize::new(480, 720).into());
+
+    // Invalid scale factor falls back safely to 1.0.
+    let fallback = bounds.to_physical_rect(f64::NAN);
+    assert_eq!(fallback.position, tauri::PhysicalPosition::new(400, 80).into());
+    assert_eq!(fallback.size, tauri::PhysicalSize::new(320, 480).into());
+}
+
+#[cfg(target_os = "windows")]
+#[test]
+fn windows_process_failed_filter_only_tears_down_fatal_browser_or_main_render_exits() {
+    use webview2_com::Microsoft::Web::WebView2::Win32::{
+        COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED,
+        COREWEBVIEW2_PROCESS_FAILED_KIND_FRAME_RENDER_PROCESS_EXITED,
+        COREWEBVIEW2_PROCESS_FAILED_KIND_GPU_PROCESS_EXITED,
+        COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED,
+        COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_UNRESPONSIVE,
+        COREWEBVIEW2_PROCESS_FAILED_KIND_SANDBOX_HELPER_PROCESS_EXITED,
+        COREWEBVIEW2_PROCESS_FAILED_KIND_UNKNOWN_PROCESS_EXITED,
+        COREWEBVIEW2_PROCESS_FAILED_KIND_UTILITY_PROCESS_EXITED,
+    };
+
+    assert!(windows::is_fatal_webview2_process_failure(
+        COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED
+    ));
+    assert!(windows::is_fatal_webview2_process_failure(
+        COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED
+    ));
+    for recoverable in [
+        COREWEBVIEW2_PROCESS_FAILED_KIND_GPU_PROCESS_EXITED,
+        COREWEBVIEW2_PROCESS_FAILED_KIND_UTILITY_PROCESS_EXITED,
+        COREWEBVIEW2_PROCESS_FAILED_KIND_FRAME_RENDER_PROCESS_EXITED,
+        COREWEBVIEW2_PROCESS_FAILED_KIND_SANDBOX_HELPER_PROCESS_EXITED,
+        COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_UNRESPONSIVE,
+        COREWEBVIEW2_PROCESS_FAILED_KIND_UNKNOWN_PROCESS_EXITED,
+    ] {
+        assert!(
+            !windows::is_fatal_webview2_process_failure(recoverable),
+            "recoverable process exit {recoverable:?} must not tear down sidebar tab"
+        );
+    }
+}
+
+#[cfg(target_os = "windows")]
+#[test]
+fn windows_teardown_wipes_retired_profiles_and_persists_locked_uuids_for_cold_restart() {
+    use std::fs::OpenOptions;
+    use std::os::windows::fs::OpenOptionsExt;
+
+    let (dir, mgr, store) = make_test_manager();
+    let unlocked_uuid = store
+        .lock()
+        .unwrap()
+        .ensure_partition_uuid("https://team-a", "u1")
+        .unwrap();
+    let locked_uuid = store
+        .lock()
+        .unwrap()
+        .ensure_partition_uuid("https://team-b", "u2")
+        .unwrap();
+
+    let unlocked_dir = store.lock().unwrap().profile_dir_for_uuid(unlocked_uuid);
+    let locked_dir = store.lock().unwrap().profile_dir_for_uuid(locked_uuid);
+    fs::create_dir_all(&unlocked_dir).unwrap();
+    fs::write(unlocked_dir.join("Cookies"), b"session-a").unwrap();
+    fs::create_dir_all(&locked_dir).unwrap();
+    let locked_cookies = locked_dir.join("Cookies");
+    fs::write(&locked_cookies, b"session-b").unwrap();
+
+    let lock_handle = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .share_mode(0)
+        .open(&locked_cookies)
+        .unwrap();
+
+    let mut retired = store.lock().unwrap().retire_identity("https://team-a", "u1");
+    retired.extend(store.lock().unwrap().retire_identity("https://team-b", "u2"));
+    assert!(unlocked_dir.exists(), "retire_identity must defer deletion until after teardown");
+
+    mgr.teardown_and_wipe_partitions(retired);
+    assert!(!unlocked_dir.exists(), "unlocked retired profile must be wiped after teardown");
+    assert!(locked_dir.exists(), "locked profile remains until handle closes");
+
+    // Release the lock and simulate next cold startup: SidebarStore::load sweeps pending_cleanup_uuids.
+    drop(lock_handle);
+    let paths = DesktopPaths::resolve(&crate::config::DesktopCliOptions {
+        isolated_root: Some(dir.path().to_path_buf()),
+        ..Default::default()
+    })
+    .unwrap();
+    let _cold_reloaded = SidebarStore::load(&paths);
+    assert!(
+        !locked_dir.exists(),
+        "cold startup must sweep persisted pending_cleanup_uuids before any WebView2 opens"
+    );
 }

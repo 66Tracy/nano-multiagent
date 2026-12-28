@@ -1,12 +1,13 @@
 use super::platform::{
-    configure_hidden_command, resolve_windows_system_binary, standalone_node_rel_path,
+    configure_hidden_command, normalize_windows_verbatim_path, resolve_windows_system_binary,
+    standalone_node_rel_path,
 };
 use super::publish_seed_directory;
 use serde_json::Value;
 use std::fs;
 use std::io;
-use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::path::{Component, Path, PathBuf};
+use std::process::{Command, Stdio};
 
 pub(super) fn create_seed_directory(path: &Path) -> Result<(), String> {
     fs::create_dir_all(path).map_err(|e| format!("Create seed directory {}: {e}", path.display()))
@@ -176,6 +177,20 @@ pub(crate) fn extract_tar_gz(archive: &Path, dest: &Path) -> Result<(), String> 
 }
 
 pub(super) fn extract_tar_members(archive: &Path, dest: &Path, members: &[&str]) -> Result<(), String> {
+    for member in members {
+        if member.is_empty()
+            || member.starts_with('-')
+            || Path::new(member).is_absolute()
+            || Path::new(member).components().any(|c| {
+                matches!(
+                    c,
+                    Component::ParentDir | Component::RootDir | Component::Prefix(_)
+                )
+            })
+        {
+            return Err(format!("Refusing unsafe tar member path: {member}"));
+        }
+    }
     let program = if cfg!(target_os = "windows") {
         resolve_windows_system_binary("tar.exe")
     } else {
@@ -186,13 +201,21 @@ pub(super) fn extract_tar_members(archive: &Path, dest: &Path, members: &[&str])
             PathBuf::from("tar")
         }
     };
+    // Stream the archive over stdin and pass `dest` via wide CreateProcessW `current_dir`
+    // so Windows inbox `tar.exe` (narrow ANSI argv) handles arbitrary Unicode paths cleanly.
+    let file = fs::File::open(archive)
+        .map_err(|e| format!("Extract {} to {}: {e}", archive.display(), dest.display()))?;
+    let work_dir = if cfg!(target_os = "windows") {
+        normalize_windows_verbatim_path(dest.to_path_buf())
+    } else {
+        dest.to_path_buf()
+    };
     let mut cmd = Command::new(program);
     configure_hidden_command(&mut cmd);
     let out = cmd
-        .arg("-xzf")
-        .arg(archive)
-        .arg("-C")
-        .arg(dest)
+        .current_dir(&work_dir)
+        .stdin(Stdio::from(file))
+        .args(["-xzf", "-"])
         .args(members)
         .output()
         .map_err(|e| format!("Extract {} to {}: {e}", archive.display(), dest.display()))?;

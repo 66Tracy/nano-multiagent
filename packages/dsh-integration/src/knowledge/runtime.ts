@@ -470,11 +470,12 @@ export class KnowledgeRuntime extends Service {
     for (const work of active) work.controller.abort();
     await Promise.allSettled(active.map(value => value.task));
   }
-  /** Settle only this Agent's accepted reviews and maintenance writes. */
+  /** Settle only this Agent's accepted reviews, maintenance writes, and open memory watchers. */
   async stopAgent(agentId: string) {
     await this.dreaming.stopAgent(agentId);
     for (const work of this.active.values()) if (work.agentId === agentId) work.controller.abort();
     await Promise.allSettled([...this.tasks].filter(([, owner]) => owner === agentId).map(([task]) => task));
+    await this.documents.closeAgent(agentId);
   }
   async stop() {
     this.stopping = true; await this.dreaming.stop(); await this.documents.stop(); for (const work of this.active.values()) work.controller.abort();

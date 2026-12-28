@@ -154,7 +154,11 @@ export function createAgentLifecycle(options: LifecycleOptions) {
       const identity = { agentId, revision: intent.revision, operationId: intent.operation_id };
       if (plan.dsh) {
         const ordinary = await runtime.startOrdinary();
-        await ordinary.request('agent.deletion.purge', { ...identity, plan: plan.dsh });
+        await ordinary.request('agent.deletion.purge', {
+          ...identity,
+          plan: plan.dsh,
+          agentHome: configuration.agentHome(agentId),
+        });
       }
       await hosts.cliMainRuntime?.request('agent.deletion.purge', {
         ...identity,
