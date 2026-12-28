@@ -120,13 +120,60 @@ describe('consumer models UX (feat-1202)', () => {
     expect(within(afterRemove[0]!).getByLabelText('模型 ID')).toHaveValue('claude-opus-4-5');
     expect(afterRemove[1]).toHaveAttribute('data-expanded', 'false');
 
-    // Clicking "+ 添加模型" appends a blank row, auto-expands it, and focuses its Model ID input.
+    // Clicking "+ 添加模型" appends a blank row, auto-expands it without a dead "收起" button, and focuses its Model ID input.
     await user.click(screen.getByRole('button', { name: '＋ 添加模型' }));
     const afterAdd = screen.getAllByTestId('model-compact-row');
     expect(afterAdd).toHaveLength(3);
     expect(afterAdd[2]).toHaveAttribute('data-expanded', 'true');
+    expect(within(afterAdd[2]!).queryByTestId('model-compact-toggle')).toBeNull();
     const newIdInput = within(afterAdd[2]!).getByLabelText('模型 ID');
     expect(newIdInput).toBeVisible();
     expect(newIdInput).toHaveFocus();
+  });
+
+  it('portals ModelIdCombobox menu to document.body (escaping container overflow), sorts dated snapshots below primary models, and disables already-added models', async () => {
+    const user = userEvent.setup();
+    vi.mocked(setupNode).mockResolvedValue({
+      ...multiModelStatus,
+      services: [],
+      catalog: [
+        {
+          provider: 'openai',
+          display_name: 'OpenAI',
+          models: [
+            { id: 'chat-latest', name: 'Chat Latest' },
+            { id: 'gpt-4o-2024-08-06', name: 'GPT-4o (2024-08-06)' },
+            { id: 'gpt-5.4', name: 'GPT-5.4' },
+            { id: 'gpt-4.1', name: 'GPT-4.1' },
+          ],
+        },
+      ],
+    });
+
+    const { container } = mountModelsPage();
+    await user.click(await screen.findByRole('button', { name: '＋ 添加服务' }));
+    await user.click(await screen.findByRole('button', { name: '＋ 添加模型' }));
+
+    // New row opens its combobox menu in document.body portal (outside .model-compact-list container!)
+    const menu = await screen.findByTestId('model-id-combobox-menu');
+    expect(document.body.contains(menu)).toBe(true);
+    expect(container.contains(menu)).toBe(false);
+
+    // Primary models (gpt-5.4, gpt-4.1) appear BEFORE dated snapshot (gpt-4o-2024-08-06), and already-added chat-latest is disabled at the end with "已添加"
+    const options = within(menu).getAllByRole('option');
+    expect(options.map((el) => el.querySelector('.model-combobox-option-id')?.textContent)).toEqual([
+      'gpt-5.4',
+      'gpt-4.1',
+      'gpt-4o-2024-08-06',
+      'chat-latest',
+    ]);
+    expect(options[3]).toBeDisabled();
+    expect(options[3]).toHaveTextContent('已添加');
+
+    await user.click(options[0]!);
+    const rows = screen.getAllByTestId('model-compact-row');
+    expect(within(rows[1]!).getByLabelText('模型 ID')).toHaveValue('gpt-5.4');
+    // Once filled, the collapse button becomes available
+    expect(within(rows[1]!).getByTestId('model-compact-toggle')).toBeEnabled();
   });
 });

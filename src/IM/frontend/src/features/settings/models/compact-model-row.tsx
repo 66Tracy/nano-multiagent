@@ -64,6 +64,7 @@ export function CompactModelRow({
   disabled,
   prefix,
   provider,
+  takenModelIds = [],
   offeredLevels,
   reasoningErr,
   text,
@@ -89,6 +90,7 @@ export function CompactModelRow({
   disabled: boolean;
   prefix: string;
   provider?: CatalogProvider;
+  takenModelIds?: readonly string[];
   offeredLevels: readonly ReasoningEffortLevel[];
   reasoningErr: string | null;
   text: Text;
@@ -103,9 +105,10 @@ export function CompactModelRow({
   const showCompactHeader = !firstRun && totalCount > 1;
   const trimmedDisplay = model.display_name?.trim() ?? '';
   const trimmedId = model.id.trim();
+  const isPendingNewRow = !trimmedId && isExpanded;
   const primaryTitle =
     (trimmedDisplay ? humanizeModelLabel(trimmedDisplay) : humanizeModelLabel(trimmedId)) ||
-    text('新模型（待填写 ID）', 'New model (enter ID)');
+    text('新模型', 'New model');
   const showSecondaryId = Boolean(trimmedId && primaryTitle !== trimmedId);
   const hasImage = model.input?.includes('image') ?? false;
   const contextTag = formatContextBadge(model.context_window);
@@ -124,6 +127,11 @@ export function CompactModelRow({
         <div className="model-compact-summary">
           <div className="model-compact-main">
             <span className="model-compact-name">{primaryTitle}</span>
+            {isPendingNewRow && (
+              <span className="model-cap-pill is-neutral">
+                {text('请选择或输入模型 ID', 'Select or type model ID')}
+              </span>
+            )}
             {showSecondaryId && <code className="model-compact-id">{trimmedId}</code>}
             {contextTag && <span className="model-cap-pill is-neutral">{contextTag}</span>}
             {hasImage && (
@@ -134,21 +142,23 @@ export function CompactModelRow({
             )}
           </div>
           <div className="model-compact-actions">
-            <button
-              type="button"
-              className={`model-btn-sm ${isExpanded ? 'model-btn-tint' : 'model-btn-outline'}`}
-              data-testid="model-compact-toggle"
-              aria-expanded={isExpanded}
-              disabled={disabled || (!canCollapse && isExpanded)}
-              onClick={onToggleExpand}
-            >
-              <span>{isExpanded ? text('收起', 'Collapse') : text('调参', 'Configure')}</span>
-              {isExpanded ? (
-                <ChevronUp size={13} aria-hidden="true" />
-              ) : (
-                <ChevronDown size={13} aria-hidden="true" />
-              )}
-            </button>
+            {!isPendingNewRow && (
+              <button
+                type="button"
+                className={`model-btn-sm ${isExpanded ? 'model-btn-tint' : 'model-btn-outline'}`}
+                data-testid="model-compact-toggle"
+                aria-expanded={isExpanded}
+                disabled={disabled || (!canCollapse && isExpanded)}
+                onClick={onToggleExpand}
+              >
+                <span>{isExpanded ? text('收起', 'Collapse') : text('调参', 'Configure')}</span>
+                {isExpanded ? (
+                  <ChevronUp size={13} aria-hidden="true" />
+                ) : (
+                  <ChevronDown size={13} aria-hidden="true" />
+                )}
+              </button>
+            )}
             <button
               type="button"
               className="model-remove"
@@ -195,6 +205,9 @@ export function CompactModelRow({
                 disabled={disabled}
                 value={model.id}
                 options={!custom && provider ? provider.models : []}
+                takenIds={!custom ? takenModelIds : []}
+                takenLabel={text('已添加', 'Added')}
+                placeholder={text('选择或输入模型 ID', 'Select or type model ID')}
                 emptyText={text(
                   '没有匹配的内置模型，可直接输入模型 ID。',
                   'No matching catalog model. Type any model ID directly.',
@@ -207,14 +220,17 @@ export function CompactModelRow({
           )}
           {!firstRun && (
             <>
-              <label>
-                {text('模型显示名称', 'Model display name')}
+              <div className="model-field">
+                <label htmlFor={`${prefix}-model-display-${index}`}>
+                  {text('模型显示名称', 'Model display name')}
+                </label>
                 <input
+                  id={`${prefix}-model-display-${index}`}
                   value={model.display_name ?? ''}
                   onChange={(e) => onChangeModel({ display_name: e.target.value })}
                   placeholder={text('可选', 'Optional')}
                 />
-              </label>
+              </div>
               {!showCompactHeader && (
                 <button
                   type="button"

@@ -616,6 +616,10 @@ export function ModelServiceEditor({
     const autoExpanded = firstRun || draft.models.length === 1 || !model.id.trim() || Boolean(reasoningErr);
     const isExpanded = autoExpanded || Boolean(openRows[rowKey]);
     const canCollapse = !firstRun && draft.models.length > 1 && Boolean(model.id.trim()) && !reasoningErr;
+    const takenModelIds = draft.models
+      .filter((_, i) => i !== index)
+      .map(item => item.id.trim())
+      .filter(Boolean);
 
     return (
       <CompactModelRow
@@ -642,6 +646,7 @@ export function ModelServiceEditor({
         disabled={disabled}
         prefix={prefix}
         provider={provider}
+        takenModelIds={takenModelIds}
         offeredLevels={offeredLevels}
         reasoningErr={reasoningErr}
         text={text}
