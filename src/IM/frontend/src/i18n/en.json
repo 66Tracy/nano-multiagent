@@ -207,6 +207,7 @@
     "loadedCount": "{{count}} shown",
     "loadMore": "Load more",
     "title": "People",
+    "resizeList": "Resize people list (double-click to reset)",
     "subtitle": "Browse teammates, their public personal assistants, and managed Agents.",
     "search": "Search teammates by name or @username…",
     "count": "{{count}} members",
@@ -568,6 +569,7 @@
     }
   },
   "agents": {
+    "resizeList": "Resize agents list (double-click to reset)",
     "capabilityFeedback": {
       "requiredByOne": "Turn off “{{feature}}” first",
       "requiredByMany": "Turn off the features using this capability first",
