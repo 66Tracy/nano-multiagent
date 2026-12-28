@@ -21,7 +21,7 @@
 | 托盘 | macOS WKWebView | 缺口 | — | — | — | 当前本机为 Windows 10/11 主机，无 macOS 交互桌面环境；macOS Dock `set_badge_count` 路径（4 处同步点含 `i64::MAX` 钳制）逻辑无退化且托盘 tooltip 统一改为 `Crewden`，待 macOS CI 编译与 macOS 真机核验 |
 | 托盘 | Windows WebView2 | 实测 | 7933d7276 | 启动本机编译产物 `crewden-desktop.exe --isolated-root <tmp> --im-origin http://127.0.0.1:18799`，将真实主窗口最小化至任务栏并执行 Win32 `FlashWindowEx(FLASHW_TRAY, 4)` 与 `FlashWindowEx(FLASHW_STOP, 0)`，最后经 `--stop` 退出 | PE `ProductName=Crewden`、`FileDescription=Crewden`，主窗口标题为 `Crewden`，最小化后任务栏窗口保持 `IsWindowVisible=True` 且 `IsIconic=True`、无叠加红点角标，`FlashWindowEx` 高亮与停止正常执行，`--stop` 干净退出且隔离目录回收完毕 | `C:/Users/Administrator/.gemini/antigravity/brain/dce505b8-2632-456b-91a6-44196372f37e/scratch/windows-native-verify.log` |
 | 通知 | macOS WKWebView | 不涉及 | 7933d7276 | — | macOS 未修改 `macos_notify.rs` 原生通知流程，且 `request_taskbar_attention` 在非 Windows 平台为空操作不触发 Dock 弹跳 | macOS 原生通知逻辑无行为变更 |
-| 通知 | Windows WebView2 | 缺口 | — | — | — | 本轮未在交互式 Windows 桌面连接真实 IM 会话端到端目视核验后台收到新消息/静音 `@提及` 后任务栏橙色高亮与点击窗口熄灭；核心状态机、会话作用域保护与真实窗口 `FlashWindowEx` 调用均已通过本机测试与实机探针验证，待发版前人工目视复验 |
+| 通知 | Windows WebView2 | 实测 | 7933d7276 | 启动隔离本地 IM（`http://127.0.0.1:18793`）与本机编译 `crewden-desktop.exe`，通过桌面宿主注册登录 Alice 并注册 Bob 建立单聊；依次执行：1) 最小化 Crewden 截屏；2) Bob 发第 1 条真实消息；3) 恢复并聚焦 Crewden 后再最小化；4) Bob 发第 2 条真实消息；5) 窗口保持最小化时由 Alice 远端接口标为已读 | 5 张真实 `Shell_TrayWnd`（`2560×50`）截屏逐帧确认：1) 空闲态深色无红点角标；2) 收到第 1 条消息后 `Crewden` 任务栏按钮点亮 Windows 原生橙色高亮且无叠加角标；3) 窗口获取前台焦点后高亮彻底熄灭；4) 收到第 2 条消息后再次点亮橙色高亮；5) 跨端已读后窗口仍在最小化态即经 `FLASHW_STOP` 自动熄灭，全过程干净退出并回收临时目录 | `C:/Users/Administrator/.gemini/antigravity/brain/dce505b8-2632-456b-91a6-44196372f37e/scratch/windows-live-e2e.log`（含 `taskbar-1-idle.png` 至 `taskbar-5-cleared-by-remote-read.png`） |
 | 系统确认 | macOS WKWebView | 缺口 | — | — | — | 本机为 Windows 主机；`diagnostics.rs` macOS `display alert` 标题已统一更新为 `Crewden`，待 macOS 实机确认 |
 | 系统确认 | Windows WebView2 | 缺口 | — | — | — | `diagnostics.rs` `MessageBoxW` 与 `DesktopGatewayHost.cs` `MessageBox.Show` 标题已改为 `Crewden` 且 `DesktopGatewayHost.cs` 已用 `csc.exe` 0 警告编译通过，未在交互桌面手动触发致命错误弹窗 |
 | 外链与协议 | macOS WKWebView | 不涉及 | 7933d7276 | — | 仅修改 Windows 注册表 `HKCU\Software\Classes\crewden-desktop` 协议描述为 `URL:Crewden`，macOS `CFBundleURLTypes` 与外链逻辑未变更 | macOS 协议注册无变更 |
@@ -35,7 +35,7 @@
 - Rust 全量编译检查：`cargo check --manifest-path apps/desktop/Cargo.toml --tests` -> `0 errors`（本次修改文件 `0 warnings`）
 - Windows C# 宿主编译：`csc.exe` 编译 `packaging/desktop/windows/DesktopGatewayHost.cs` -> `exit 0, 0 warnings`
 - Windows 打包契约单测：`python -m pytest tests/unit/test_desktop_packaging.py -k "not build_graph and not layout_verify"` -> `14 passed`（含 `AppName=Crewden`、`Crewden.lnk`、`[InstallDelete]` 清理旧 `Crewden Desktop.lnk` 与 `URL:Crewden` 断言；被跳过的 2 项依赖工作树未安装的 `node_modules` 与独立私有 Git 二进制）
-- Windows 原生可执行文件隔离实测：`crewden-desktop.exe`（`7933d7276`）PE 元信息、窗口标题、最小化任务栏态、`FlashWindowEx` 高亮/停止与 `--stop` 干净回收全部通过（证据：`windows-native-verify.log`）
+- Windows 端到端实时收消息实测：起隔离本地 IM + 编译版 `crewden-desktop.exe`（`7933d7276`），5 张真实 `Shell_TrayWnd` 任务栏截屏（`taskbar-1-idle.png` ~ `taskbar-5-cleared-by-remote-read.png`）逐帧验证空闲无红点 → 收消息亮 Windows 原生橙色高亮 → 聚焦熄灭 → 再收消息复亮 → 跨端已读自动熄灭（日志：`windows-live-e2e.log`）
 - 仓级门禁：`check_source_size.py`（阻断 0 份）、`check_platform_parity.py --base-ref origin/develop`、`check_desktop_acceptance.py --base-ref origin/develop`、`check_change_unit_archived.py --base-ref origin/develop` 全部通过
 
 ## 流程收口
