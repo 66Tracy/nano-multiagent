@@ -344,6 +344,17 @@ export function ModelIdCombobox({
             setShowAll(true);
             setOpen(true);
           }}
+          onClick={() => {
+            if (!open && !disabled) {
+              setShowAll(true);
+              setOpen(true);
+            }
+          }}
+          onBlur={e => {
+            const next = e.relatedTarget as Node | null;
+            if (next && (rootRef.current?.contains(next) || menuRef.current?.contains(next))) return;
+            setOpen(false);
+          }}
           onChange={e => {
             setShowAll(false);
             setOpen(true);

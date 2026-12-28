@@ -162,13 +162,16 @@ describe("feat-1207 authentic brand logos, status matrix, preset gallery, and vi
       checked_at: "2026-12-28T00:00:00Z",
     });
 
+    const onClearError = vi.fn();
+
     render(
       <CustomAcpWorkerModal
         open={true}
         editingItem={null}
         existingIds={["acp:cursor"]}
         submitting={false}
-        errorMessage={null}
+        errorMessage="上一次连接失败"
+        onClearError={onClearError}
         onClose={vi.fn()}
         onProbe={onProbe}
         onSubmit={vi.fn()}
@@ -179,6 +182,7 @@ describe("feat-1207 authentic brand logos, status matrix, preset gallery, and vi
     expect(screen.queryByLabelText("可执行命令")).toBeNull();
 
     await user.click(screen.getByTestId("acp-preset-card-cursor"));
+    expect(onClearError).toHaveBeenCalledTimes(1);
     expect(screen.getByTestId("acp-preset-command-summary")).toHaveTextContent("cursor-agent acp");
 
     await user.click(screen.getByTestId("acp-toggle-advanced-fields-btn"));

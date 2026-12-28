@@ -175,11 +175,21 @@ describe('consumer models UX (feat-1202)', () => {
     const rows = screen.getAllByTestId('model-compact-row');
     expect(within(rows[1]!).getByLabelText('模型 ID')).toHaveValue('gpt-5.4');
     // Once filled, the collapse button becomes available
-    expect(within(rows[1]!).getByTestId('model-compact-toggle')).toBeEnabled();
+    // Escape closes the combobox; clicking the already-focused input reopens it; Tabbing away dismisses it
+    const modelIdInput = within(rows[1]!).getByLabelText('模型 ID');
+    await user.click(modelIdInput);
+    expect(screen.getByTestId('model-id-combobox-menu')).toBeInTheDocument();
+    await user.keyboard('{Escape}');
+    expect(screen.queryByTestId('model-id-combobox-menu')).toBeNull();
+    await user.click(modelIdInput);
+    expect(screen.getByTestId('model-id-combobox-menu')).toBeInTheDocument();
+    await user.tab();
+    expect(screen.queryByTestId('model-id-combobox-menu')).toBeNull();
   });
 
   it('maps extended built-in DSH providers to authentic official vector logos', () => {
     const cases: Array<[string, string]> = [
+      ['ant-ling', 'bailing'],
       ['nvidia', 'nvidia'],
       ['meta', 'llama'],
       ['baseten', 'baseten'],
@@ -195,5 +205,6 @@ describe('consumer models UX (feat-1202)', () => {
     for (const [providerId, expectedSvgKey] of cases) {
       expect(resolveProviderBrand(providerId)?.svgKey).toBe(expectedSvgKey);
     }
+    expect(resolveProviderBrand('radius')).toBeNull();
   });
 });

@@ -454,8 +454,7 @@ export function CustomAcpWorkerModal({
 
   function handleSelectPreset(presetId: string) {
     setSelectedPresetId(presetId);
-    setLocalError(null);
-    setSaveFailureDetail(null);
+    clearErrors();
     setProbeResult(null);
     if (presetId === CUSTOM_ACP_PRESET_ID) {
       setAdvancedFieldsOpen(true);

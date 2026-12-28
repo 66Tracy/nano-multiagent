@@ -102,6 +102,7 @@ export function resolveProviderBrand(
     return { svgKey: "github-copilot", tone: "neutral" };
   }
   if (hay.includes("azure")) return { svgKey: "azure", tone: "gemini" };
+  if (hay.includes("ant-ling") || hay.includes("bailing")) return { svgKey: "bailing", tone: "neutral" };
   if (hay.includes("bedrock") || hay.includes("amazonaws")) return { svgKey: "amazon-bedrock", tone: "neutral" };
   if (hay.includes("nvidia")) return { svgKey: "nvidia", tone: "neutral" };
   if (/\bmeta\b/.test(hay) || hay.includes("llama")) return { svgKey: "llama", tone: "neutral" };
@@ -113,6 +114,7 @@ export function resolveProviderBrand(
   if (hay.includes("vercel")) return { svgKey: "vercel", tone: "neutral" };
   if (hay.includes("xiaomi") || /\bmimo\b/.test(hay)) return { svgKey: "xiaomi", tone: "neutral" };
   if (hay.includes("api.openai.com") || /\bopenai\b/.test(hay)) return { svgKey: "openai", tone: "openai" };
+  // Providers without an authentic official SVG in local upstream packs (e.g. `radius`) intentionally fall back to monogram tiles rather than fabricated icons.
   return null;
 }
 
