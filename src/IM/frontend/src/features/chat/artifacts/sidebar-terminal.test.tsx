@@ -318,7 +318,7 @@ describe("feat-1031 M3: SidebarTerminalView & active-child close guard", () => {
     const tabA: ArtifactTab = {
       key: "terminal:term-a",
       title: "终端 A",
-      source: { kind: "terminal", tabId: "term-a" },
+      source: { kind: "terminal", tabId: "term-a", sessionId: null },
       artifactKind: "terminal",
       openedAt: Date.now(),
     };
