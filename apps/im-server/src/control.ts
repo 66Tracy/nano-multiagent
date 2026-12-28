@@ -683,7 +683,10 @@ export class ConfigOperations {
       {
         operation_id: op.operation_id,
         ...(candidate.runtime_verification && {runtime_verification:candidate.runtime_verification}),
-        ...(candidate.authorization_deadline && {authorization_deadline:candidate.authorization_deadline}),
+        ...(candidate.authorization_deadline && {
+          authorization_deadline:candidate.authorization_deadline,
+          authorization_timeout_ms:Math.max(0, candidate.authorization_deadline - Date.now()),
+        }),
         ...(op.operation_kind === 'create' && candidate.initial_role !== undefined ? {initial_role:candidate.initial_role} : {}),
         candidate_fingerprint: op.candidate_fingerprint,
         expected_previous_fingerprint: op.expected_previous_fingerprint,

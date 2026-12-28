@@ -84,6 +84,11 @@ export class RuntimePartitions {
   isDormant(key: string): boolean {
     return this.partitions.get(key)?.state === 'dormant';
   }
+  /** Wait for an already in-flight partition launch without initiating a new launch. */
+  async waitForPartitionStart(key: string): Promise<void> {
+    const pending = this.starting.get(key);
+    if (pending) await pending;
+  }
   /** Shut down the ordinary DSH partition and return it to `dormant` when zero DSH agents remain. */
   async reclaimDormantOrdinaryIfEmpty(): Promise<boolean> {
     const ordinary = this.partitions.get('ordinary');
@@ -109,7 +114,8 @@ export class RuntimePartitions {
     current.generation++;
     return true;
   }
-  availableFor(agentId: string) { return this.options.allowed?.(agentId) !== false && this.agents.get(agentId)?.runtime.available === true; }
+  isRetired(agentId: string) { return this.options.retired?.(agentId) === true; }
+  availableFor(agentId: string) { return this.options.allowed?.(agentId) !== false && !this.isRetired(agentId) && this.agents.get(agentId)?.runtime.available === true; }
   private agentId(value: Record<string, unknown>): string | undefined {
     const ids = [value.agentId, value.rootAgentId].filter((id): id is string => typeof id === 'string');
     for (const id of [value.rootSessionId, value.parentSessionId, value.sessionId]) if (typeof id === 'string') {
