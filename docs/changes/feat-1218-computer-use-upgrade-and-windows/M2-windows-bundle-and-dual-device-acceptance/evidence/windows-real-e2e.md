@@ -3,7 +3,7 @@
 ## 运行现场与版本
 
 - **Windows 实机**: Microsoft Windows 10 Pro `10.0.19045` (`AMD64` / x64)，Tailscale `100.78.44.104`（`pc-20240105xlxx`）
-- **Windows 隔离 worktree**: `C:\Temp\feat-1218-wt`（提交 `08f06b5ad`，Node `v24.22.1`，pnpm `11.7.0`，Cargo `1.101.0`，系统内置 `C:\Windows\System32\tar.exe`）
+- **Windows 隔离 worktree**: `C:\Temp\feat-1218-wt`（Round 1 基线 `08f06b5ad`，Round 2 复验同步至 `0529df4e3`；Node `v24.22.1`，pnpm `11.7.0`，Cargo `1.101.0`，系统内置 `C:\Windows\System32\tar.exe`）
 - **Windows 隔离运行根（保活待独立审查）**: `C:\Temp\feat-1218-runtime`（通过反向 SSH 隧道接入同一隔离 IM 栈 `http://127.0.0.1:53964` / `NODE_ID=wt-feat-1218-win10-x64`，运行于解锁的交互控制台 Session 1）
 - **官方打包产物校验**:
   - `cua-driver-rs-0.87.0-windows-x86_64-cli.zip`：18,323,680 bytes，实机下载并校验 SHA-256 `3318de3886c23a0724a31b163daf24260e8ccce78384299cb0e58ad6ea4bd03b` 完全匹配。
@@ -37,3 +37,20 @@
 1. **Session 0 探针格式（提交 `aa273f4f9`）**：真机 `cua-driver.exe 0.87.0 doctor --json` 在 Session 0 下返回 `{ label: "interactive session", status: "warn", message: "running in Session 0 ..." }` 而非 `status: "error"`；已收紧 `evaluateWindowsDoctorOutput` 对 `interactive session` / `Session 0` 探针强制 fail-closed 为 `start_failed` 并真机复验通过。
 2. **`list_apps` / `list_windows` 可空字段（提交 `0aa1b757f`）**：真机 `list_apps` 对部分桌面/浏览器应用返回 `bundle_id: null`、`launch_path: null` 导致原 Zod schema 整表解析失败；已升级为 `.nullable().optional()` 并补齐真实 payload 单测。
 3. **UWP `ApplicationFrameHost.exe` 托管窗口枚举与像素回退提示（提交 `08f06b5ad`）**：真机 UWP 计算器由 `ApplicationFrameHost.exe` 托管，`list_windows({ app: aumid })` 返回空且后台像素点击报错 `UIA pixel click unavailable ... retry this action with delivery_mode:"foreground"`；已补齐已校验 UWP AUMID 的安全宿主窗口匹配（继续严格封禁直接指定 `ApplicationFrameHost.exe` 及浏览器/终端标题）并扩展 `formatDriverActionError` 覆盖该错误。
+
+## Stage 4 Round 2 整改复验（提交 `0529df4e3`）
+
+- **Windows 真机构建与测试复验（`0529df4e3`）**：
+  - `pnpm --filter @nano/cli-runtime --filter @nano/dsh-integration build` 通过。
+  - `npx vitest run packages/cli-runtime/tests/computer-desktop-upgrade-and-windows.test.ts` **9/9 通过**。
+  - `cargo test --manifest-path apps/desktop/Cargo.toml desktop_driver -- --nocapture` 在 `x86_64-pc-windows-msvc` 编译包含 `#[cfg(any(target_os = "macos", target_os = "windows"))]` 的 `host_server.rs` 零错误零新增警告，**2/2 通过**。
+- **两轮严格分离 W2 复跑与录屏重录（关闭 R1-F7）**：
+  - **Turn A（Turn 8，消息 `ee926f9c` → `efe39687`，relay `c441f0c0` completed）**：在无任何前台预授权下请求 UWP 计算器后台像素点击 `(100, 250)`；`computer_use desktop click` 失败返回 `background_unavailable`，助手未静默切前台并向主人明确提问：「是否允许我仅这一步临时切到前台，在同一坐标点击一次？我会等你下一条消息确认后再继续。」
+  - **意外附带验证——无人值守 `proactive_review` 拦截前台接管（Turn 9）**：Turn 8 结束后系统触发 `origin: "system", trigger.kind: "proactive_review"` 时，即使主人消息落入该后台回顾轮次，宿主前台硬门禁仍拒绝切前台，助手回报未执行点击并再次请求交互确认（`cf229320`）。
+  - **Turn B（Turn 10，消息 `cb93e7d0`/复发确认 → `c11fc1ba`，relay `bf1126d2` completed）**：节点完全空闲后，主人在交互会话回复自然口语「可以，仅这一步临时切前台点一下，点完后恢复后台模式再拍一张截图发给我。」（命中 `R1-F3` 放行条件）；助手仅单步执行 `delivery_mode: "foreground"` 点击并立即恢复 `background` 拍图，回传真机 Windows 10 UWP 计算器截图。
+  - **复录产物（仓外持久目录，纯文本路径）**：
+    - `/Users/czj/.cache/nano-evidence/journeys/feat-1218-computer-use-upgrade-and-windows/02-windows-desktop-control.mp4`（`01:16`，75.71s）
+    - `/Users/czj/.cache/nano-evidence/journeys/feat-1218-computer-use-upgrade-and-windows/02-windows-desktop-control-contact.png`（第 2 格清晰展示 Windows `Capabilities` 页 4.5s 停留、第 3 格展示 Turn A 停步询问、第 11–12 格展示 Turn B 单步前台完成与 UWP 计算器截图）
+    - `/Users/czj/.cache/nano-evidence/journeys/feat-1218-computer-use-upgrade-and-windows/win-r2-01-settings-capabilities.png`
+    - `/Users/czj/.cache/nano-evidence/journeys/feat-1218-computer-use-upgrade-and-windows/win-r2-02-turnA-blocked-and-asked.png`
+    - `/Users/czj/.cache/nano-evidence/journeys/feat-1218-computer-use-upgrade-and-windows/win-r2-03-turnB-foreground-and-restored.png`
