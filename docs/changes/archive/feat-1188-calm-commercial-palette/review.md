@@ -4,7 +4,7 @@
 
 - 本次问题与需求/设计位置：应用内（Web、macOS/Windows Desktop、iOS 浅色与深色）消除“满屏深紫”，拆分浅紫（`tint`）、米黄（`hero` / `butter`）、炭黑墨色（`action`）与深品牌紫（`brand`）四类角色并统一设置中心及 Agent 设置/工作页强调层级、补齐产品视觉规范与契约守护测试；见 `spec.md`、`design.md`、`design-review.md`、`prototype.html` 与 `specs/im/agents-nodes.md`。
 - 实际 `executed_base` / `validated_at`：`1c536de853a2cde84e5493cbd73b8b78c0ddcceb` / `f837dadd19b0a6031a881277752dd39f9b16547b`（Round 1 `pre_fix_head` 为 `59925b55873732efe2012e505c3ae9454d9244b8`）。
-- 最终 `effective_base` / `effective_through` 与保留依据：`66c80c9f565ebaa7b1aef7ac21b531fa60d7e0bb`（`origin/develop`） / `fdd9660d55c9b84d4b1b6ba000a99b18363a3aeb`；按 `change-merge` 核对目标分支增量（PR #972 `feat-1181-solo-team-invite-and-share`），由 `test_web_palette_contract.py` 自动检出并把 `feat-1181` 新增 `solo-team-invite-dialog.css`、`agent-settings.css`、`team-join.css`、`people-directory.css`、`app-shell.css` 的遗留 `--im-accent*` 与深紫字面量同步迁移至 `--im-action` / `--im-tint*` / `--im-overlay` / `--im-focus`，复跑 57 项配色守护测试、`npx tsc --noEmit`、`feat-1181` 及相关 7 套 Vitest（21 tests）与前端生产构建全部通过，原独立审查结论有效保留。
+- 最终 `effective_base` / `effective_through` 与保留依据：`437bd3def`（`origin/develop`） / `19e486e74`；在 `fdd9660d5` 后完成暖米黄主 CTA 与浅紫表面精细化调优（`84a40a9ab`），并按 `change-merge` 同步 `origin/develop`（`437bd3def`，含 `feat-1221`、`bugfix-1220`、`feat-1216`、`feat-1217`、`feat-1208`、`bugfix-1200`），同步清理上游新增的 14 处遗留 `--im-accent` 与 `desktop.css` 空间切换弹窗 9 处深紫字面量、柔和 `/pair` 与弹窗聚焦光晕（`3ed6bd17b`、`aaf8d49b5`、`19e486e74`）；经独立集成代码与前端体验复审通过（`Approved`），无存活 findings。
 - 整体结论：`Approved`
 
 ## 审查结果
@@ -17,6 +17,7 @@
 | Group 1 Q4 & Q5：官网零回归、产品规范与 `agents-nodes.md` delta-spec 校对 | `change-code-review`（独立代码审查者，Round 1–2） | `aligned` | `features/home/product-entry.css` 作用域收窄至 `.public-home.product-entry`，官网 3 套 Vitest 与实拍无变化；`docs/product/web-im-principles.md`、`AGENTS.md` 与 `./scripts/docs-check` 通过；`specs/im/agents-nodes.md` 与 canonical `docs/specs/im/agents-nodes.md` 及实现完全对齐，其余 `docs/specs/im/*` 为 `no spec delta`。 |
 | Group 2 主界面、品牌识别、设置中心全分区、Desktop 本机节点与 Agent 设置/工作页真实体验 | `frontend-experience-review`（独立前端体验审查者，Round 1 full + Round 2 closure/delta） | `pass` | 在隔离 `--profile daily` 活栈上经 Playwright（`1280×800`、`900×640`、`390×844`，含 Desktop 本机节点与 Solo owner 上下文及真实 `mouse.down()` 按压交互）逐页实操核验：浅紫侧栏与选中底温暖安静，每区块 `<= 1` 个实心主按钮，米黄 hero 严格受控，受控工具浅紫锁定态、停用后深墨色「启用」与各状态语义色清晰易读；证据位于 `~/.cache/nano-evidence/feat-1188-m1/` 与 `~/.cache/nano-evidence/feat-1188-stage4-review/`。 |
 | Group 2 跨端一致性、macOS Desktop 原生启动页与 iOS 浅色/深色实机模拟器体验 | `frontend-experience-review`（独立前端体验审查者，Round 1–2） | `pass` | macOS Desktop 原生 WKWebView（`macos-desktop-startup.png`、`macos-desktop-onboarding.png`）与 iOS 模拟器真浅色/真深色（`~/.cache/nano-evidence/feat-1188-m2/01..11` 及 `feat-1188-stage4-review/28..31`）与 Web 呈现同一四角色体系；iOS 深色 `ToggleOn`（`#9c93c4`）在助手设置、能力、自动化及聊天详情置顶/免打扰上开/关两态一眼可辨；Windows WebView2 无本机交互会话按设计记为环境缺口（共用同一 `startup_page.rs` 与前端产物）。 |
+| 同步 `origin/develop`（`437bd3def`）及暖米黄主 CTA 调优后的集成代码与活栈复审 | `change-code-review` + `change-merge`（`subagent:b65fb5cf-b168-4c4c-a6b6-bd71767670f1`）与 `frontend-experience-review`（`subagent:8e390e8d-8d41-47dc-a2c0-2965f4d55b64`） · `patch/delta` + Round 2 `closure` | `pass` | 独立核实 `fdd9660d5..19e486e74` 完整保留 `feat-1221`、`bugfix-1220`、`feat-1216`、`feat-1217`、`feat-1208`、`bugfix-1200` 业务语义，全仓 `--im-accent` 为 `0`，`test_web_palette_contract.py` + `test_ios_palette_contract.py`（57 passed）全绿；活栈双视口（`1280×800` & `900×640`）实测 `/login`、`/join`、`/pair`（倾斜故事卡片 `-3°`/`+2°` 与单层柔和聚焦光晕）及 `/settings/company` 三模式加入策略卡协调无溢出（证据 `~/.cache/nano-evidence/feat-1207-stage4-delta-ux/`）。 |
 
 ### 五端关键场景复核
 
@@ -52,7 +53,7 @@
 - 重要目标和关键设计覆盖：`spec.md` 全部 6 项 Requirements / 10 个 Scenarios、`design.md` 全部 8 项关键决策、五端对齐矩阵与原型方案 C `must-match` 均已实现并经独立审查验证通过。
 - 开放问题 / pending / inconclusive：无
 - 最终 delta 校对：`specs/im/agents-nodes.md` 已逐句核对并归并至 `docs/specs/im/agents-nodes.md`（更新 `> 对齐: feat-1188`）；其余包与规范文件无契约增量。
-- 版本变化后保留 / 补验的判断与依据：从 `validated_at`（`f837dadd1`）同步 `origin/develop`（`66c80c9f5`，含 `feat-1181`）至 `fdd9660d5` 时，仅解决样式冲突并将 `feat-1181` 新增邀请弹窗/分享按钮的 `--im-accent*` 与深紫字面量对齐到本单语义 token；57 项配色契约测试、`npx tsc --noEmit`、21 项相关 Vitest 与前端构建全绿，不改变已审业务行为，原独立审查结论有效保留。
+- 版本变化后保留 / 补验的判断与依据：从 `validated_at`（`f837dadd1`）经 `84a40a9ab` 暖米黄主 CTA 调优并同步 `origin/develop`（`437bd3def`）至 `19e486e74`，全仓 `--im-accent` 保持清零，上游新增 `desktop.css` 空间切换弹窗与 `/pair` 聚焦光晕同步迁移对齐，并经独立代码与前端体验复审通过（`Approved`）；iOS 与 macOS Desktop 启动页未引入语义回退，既有实测结论有效保留。
 - 关键旅程录屏：已交付 `~/.cache/nano-evidence/journeys/feat-1188-calm-commercial-palette/01-settings-and-agent-palette-1280x800.mp4`（`1280×800`，中文界面，覆盖登录主界面 → 设置中心各分区 → 节点列表与连接节点弹窗 → 节点详情 → Agent 能力受控工具锁定态与助手设置修改保存；同步修正未改变所录页面的交互与静止配色）。
 - 测试资源回收结果：隔离 E2E 栈 `/tmp/nano-e2e-feat-1188` 已执行 `e2e-down.sh` 并删除目录、核实端口 `52476` 已释放；本轮新建模拟器 `nano-feat-1188`（`BF615F5F-E680-48BD-B1B1-59B51EAE3EE9`）已 `shutdown` 并 `delete`；`/tmp/nano-ios-feat-1188*` 与 `/tmp/f1188-*` 临时构建目录已清理；无例外保留运行资源。
 - 交付范围与剩余事项：unit 归档至 `docs/changes/archive/feat-1188-calm-commercial-palette/`，推送分支 `unit/feat-1188-calm-commercial-palette` 并向 `develop` 创建 PR；保留开发 worktree `.worktrees/feat-1188-calm-commercial-palette` 待 PR 合入后按规则清理。
