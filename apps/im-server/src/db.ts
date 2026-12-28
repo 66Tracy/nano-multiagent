@@ -334,6 +334,12 @@ export function openDatabase(path: string, options: { soloMode?: boolean; regist
     migrate("agent-execution-mode-v1", () => {
       addColumn("agent_profiles", "execution_mode", "TEXT NOT NULL DEFAULT 'super'");
     });
+    // Support team welcome copy and capped no-approval open join on centralized servers.
+    migrate("team-open-join-v1", () => {
+      addColumn("team_settings", "welcome_note", "TEXT");
+      addColumn("team_settings", "open_join_enabled", "INTEGER NOT NULL DEFAULT 0");
+      addColumn("team_settings", "open_join_max_members", "INTEGER");
+    });
     db.exec("COMMIT");
   } catch (error) {
     db.exec("ROLLBACK");
