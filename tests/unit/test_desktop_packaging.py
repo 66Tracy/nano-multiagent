@@ -264,7 +264,7 @@ def test_windows_desktop_offers_location_only_for_first_install():
     )
     assert "DisableDirPage=auto" in setup
     assert "UsePreviousAppDir=yes" in setup
-    assert "AppendDefaultDirName=yes" in setup
+    assert "AppendDefaultDirName=no" in setup
     assert "MinVersion=10.0.17763" in setup
     assert "DefaultDirName={localappdata}\\CrewdenDesktop\\bin" in setup
     assert "PrepareInstallHostArgs(" in setup

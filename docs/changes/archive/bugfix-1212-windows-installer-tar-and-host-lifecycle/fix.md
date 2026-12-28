@@ -23,13 +23,13 @@
   - `apps/desktop/src/local_node/archive.rs`：`extract_tar_members` 改用 `fs::File::open(archive)` 作为 `Stdio::from(file)` 标准输入并配合 `Command::current_dir(normalize_windows_verbatim_path(dest))` 调用 `tar -xzf - [members...]`，避免经 `tar.exe` 窄字符 `argv` 传递非 ACP 路径；同时校验 `members` 拒绝 `-` 选项注入、绝对路径与 `..` 穿越。
   - `apps/node/src/update-slot-integrity.ts` 与 `apps/node/src/update-worker.ts`：新增 `extractTarGz(archivePath, destDir, signal)`，通过 `createReadStream(archivePath)` 管道写入 `execFile(TAR_BIN, ['-xzf', '-'], { cwd: workDir })` 替换全部 `tar -xzf <archive> -C <dest>` 调用，兼容 `release-commands.cjs` 预加载测试桩并正确处理 Unicode 路径与中止信号。
 - **Windows 安装器（BUG-W08 / W11 / W12 / W27）**：
-  - `packaging/desktop/windows/CrewdenDesktop.iss`：设置 `MinVersion=10.0.17763` 与 `AppendDefaultDirName=yes`；卸载阶段增加 `if FileExists(HostExe) then` 守卫；将 `IsWebView2Installed()` 与 `MicrosoftEdgeWebView2Setup.exe /silent /install` 前移至 `PrepareToInstall`（早于目录创建、停止旧服务及 `[Files]`/`[Icons]`/`[Registry]` 写入）并提供清晰中英文离线独立安装包指引，移除 `ssPostInstall` 安装逻辑。
+  - `packaging/desktop/windows/CrewdenDesktop.iss`：设置 `MinVersion=10.0.17763` 并保持 `AppendDefaultDirName=no`（因 `DefaultDirName` 以 `\bin` 结尾，避免“浏览”向用户新建目录追加 `\bin`，空目录与管理员重装由 `PrepareInstall` 放行）；卸载阶段增加 `if FileExists(HostExe) then` 守卫；将 `IsWebView2Installed()` 与 `MicrosoftEdgeWebView2Setup.exe /silent /install` 前移至 `PrepareToInstall`（早于目录创建、停止旧服务及 `[Files]`/`[Icons]`/`[Registry]` 写入）并提供清晰中英文离线独立安装包指引，移除 `ssPostInstall` 安装逻辑。
   - `packaging/desktop/windows/install-location.ps1`：调整非空无关目录拒绝测试顺序以与 DEC-W02 允许用户新建空目录的契约保持一致。
 - **DesktopGatewayHost 与 GatewayHost 生命周期加固（BUG-W08 / W09 / W10 / W11 / W13 / W28）**：
   - `packaging/desktop/windows/DesktopGatewayHost.cs`：
     - `PrepareInstall` 识别 `User` 与提权 `TokenOwner`（`WindowsIdentity.GetCurrent().Owner`）；允许非根、非重解析点、归属合法的完全空目录并施加受保护单用户 ACL；非空目录仅允许既有 Crewden Desktop 目录（匹配受保护 ACL 或含 `CrewdenDesktop.exe`/`DesktopGatewayHost.exe`/`data\{desktop,nano,webview}` 标记）并修复 ACL，其余非空目录拒绝且不改 ACL。
     - `Birth(int pid)` 对 `error == 87 || error == 5` 统一返回 `""`。
-    - `StopInstallation` 统一以 `try/catch` + `WaitForExit(35000)` 包裹覆盖安装与卸载的 `--stop` 调用并回退到进程 `Kill()`；任务管道停止改为 `catch (Exception)` 回退 `task.Stop(0)`。
+    - `StopInstallation` 统一以 `try/catch` + `WaitForExit(35000)` 包裹覆盖安装与卸载的 `--stop` 调用并回退到进程 `Kill()`；任务管道停止改为 `catch (Exception)` 回退 `task.Stop(0)`；`InstalledTasks` 与 `RemoveOwnedPointers` 新增 `CanonicalPath` 统一展开 8.3 短路径与 verbatim 前缀，避免安装路径含 8.3 短段（如 `ADMINI~1`）时卸载遗留计划任务。
     - `Stop` 对 `TimeoutException`/`IOException` 回退 `TerminateMatchingProcess` 与 `task.Stop(0)`（保留身份不匹配异常抛出）；`Start` 退出栅栏保护判空 `started != null`。
     - `Serve()` 每次重启循环迭代刷新 `ApplyDesktopHostEnv(package, config)`，并在 `ResolveDesktopHomeForProxy` 支持从 `config` 推导 `--dev-repo-root` 同级 `desktop\proxy-broker.json`。
     - `Read()` 增加 `FileShare.ReadWrite | FileShare.Delete` 共享冲突重试及格式异常容错；`SelectedPackage()` 使用 `TryGetValue` 安全取值并严格校验 `.desktop-switch.json` 与 `.node-update.json` 活跃租约。

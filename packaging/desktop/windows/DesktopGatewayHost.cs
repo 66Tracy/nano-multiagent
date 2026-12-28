@@ -317,10 +317,33 @@ internal static class DesktopGatewayHost {
             Regex.IsMatch(taskName, "^" + Regex.Escape(expectedBase) + @"-Update-[0-9a-f]{32}$", RegexOptions.IgnoreCase);
     }
 
+    static string CanonicalPath(string raw) {
+        string clean = StripVerbatimPrefix(raw);
+        if (String.IsNullOrEmpty(clean)) return clean;
+        try { clean = Path.GetFullPath(clean); } catch { }
+        // Expand 8.3 short segments on the deepest existing ancestor even if the leaf was deleted.
+        try {
+            string probe = clean;
+            var suffix = new Stack<string>();
+            while (!String.IsNullOrEmpty(probe) && !Directory.Exists(probe) && !File.Exists(probe)) {
+                string parent = Path.GetDirectoryName(probe);
+                if (String.IsNullOrEmpty(parent) || String.Equals(parent, probe, StringComparison.OrdinalIgnoreCase)) break;
+                suffix.Push(Path.GetFileName(probe));
+                probe = parent;
+            }
+            if (!String.IsNullOrEmpty(probe) && (Directory.Exists(probe) || File.Exists(probe))) {
+                string expanded = Path.GetFullPath(probe);
+                while (suffix.Count > 0) expanded = Path.Combine(expanded, suffix.Pop());
+                clean = expanded;
+            }
+        } catch { }
+        return clean;
+    }
+
     // Uninstall cannot depend on an active session or a current version pointer:
     // an old version can still own the registered action after logout or an upgrade.
     static List<string> InstalledTasks(dynamic folder, string versions, bool updates) {
-        string normalizedVersions = Path.GetFullPath(StripVerbatimPrefix(versions)).TrimEnd('\\', '/');
+        string normalizedVersions = CanonicalPath(versions).TrimEnd('\\', '/');
         var names = new List<string>();
         foreach (dynamic task in folder.GetTasks(0)) {
             string name = task.Name;
@@ -329,7 +352,7 @@ internal static class DesktopGatewayHost {
             if (actions.Count != 1) continue;
             dynamic action = actions[1];
             if (action.Type != 0) continue;
-            string path = action.Path;
+            string path = CanonicalPath((string)action.Path);
             if (!Regex.IsMatch(path, "^" + Regex.Escape(normalizedVersions) + @"\\[a-f0-9]{64}\\apps\\node\\lib\\DesktopGatewayHost\.exe$", RegexOptions.IgnoreCase)) continue;
             Match args = Regex.Match((string)action.Arguments, updates ? "^worker \"([^\"]+)\" " : "^serve \"([^\"]+)\" ");
             if (!args.Success) continue;
@@ -413,7 +436,7 @@ internal static class DesktopGatewayHost {
 
     static void RemoveOwnedPointers(string install, string versions) {
         install = StripVerbatimPrefix(install);
-        string normalizedVersions = Path.GetFullPath(StripVerbatimPrefix(versions)).TrimEnd('\\', '/');
+        string normalizedVersions = CanonicalPath(versions).TrimEnd('\\', '/');
         string connections = Path.Combine(install, "connections");
         if (!Directory.Exists(connections)) return;
         foreach (string connection in Directory.GetDirectories(connections)) {
@@ -423,7 +446,7 @@ internal static class DesktopGatewayHost {
                 active.TryGetValue("version_root", out root) && root is string) {
                 string parent = Path.GetDirectoryName(StripVerbatimPrefix((string)root));
                 if (!String.IsNullOrEmpty(parent) &&
-                    String.Equals(Path.GetFullPath(parent).TrimEnd('\\', '/'), normalizedVersions, StringComparison.OrdinalIgnoreCase))
+                    String.Equals(CanonicalPath(parent).TrimEnd('\\', '/'), normalizedVersions, StringComparison.OrdinalIgnoreCase))
                     File.Delete(Path.Combine(connection, ".desktop-active.json"));
             }
         }
