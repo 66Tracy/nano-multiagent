@@ -1,4 +1,10 @@
 use super::identity::{local_node_caller, authenticate_local_session_caller};
+use super::local_bridge::{
+    apply_desktop_autostart_flag, delete_acp_worker_local_bridge, desktop_active_file_for_config,
+    inspect_local_bridge, is_bridge_fallback_code, probe_acp_worker_local_bridge,
+    refresh_workers_local_bridge, resolve_workspace_config_path, upsert_acp_worker_local_bridge,
+    LocalBridgeCallOutcome,
+};
 use super::startup::require_seed_ready;
 use super::*;
 
@@ -55,6 +61,50 @@ pub(super) async fn handle_local_inspect(
         authenticate_local_session_caller(&state, &headers).await?;
     let owner_id = caller.owner_id;
     let log_query = query.log_query;
+
+    // Fast-path: query the running daemon directly over LocalNodeBridge (0 child processes on 10s polls).
+    if state.host_config.read().unwrap().context_epoch != epoch {
+        return Ok(LocalAdminResult {
+            status: StatusCode::CONFLICT.as_u16(),
+            ok: false,
+            body: json!({ "detail": "当前团队已切换" }),
+        }
+        .into_response());
+    }
+    if let Some(config_path) = resolve_workspace_config_path(&state.paths, &storage_key) {
+        let desktop_active = desktop_active_file_for_config(&config_path)
+            .is_some_and(|path| path.is_file());
+        if config_path.is_file() && desktop_active {
+            let endpoint = local_node_bridge_endpoint(&config_path);
+            if let LocalBridgeCallOutcome::Ok(mut inspect_body) = inspect_local_bridge(
+                &endpoint,
+                &owner_id,
+                log_query.as_deref(),
+                Duration::from_secs(3),
+            )
+            .await
+            {
+                if LocalAdminCommand::Inspect.valid_output(&inspect_body) {
+                    if state.host_config.read().unwrap().context_epoch != epoch {
+                        return Ok(LocalAdminResult {
+                            status: StatusCode::CONFLICT.as_u16(),
+                            ok: false,
+                            body: json!({ "detail": "当前团队已切换" }),
+                        }
+                        .into_response());
+                    }
+                    apply_desktop_autostart_flag(&state.paths, &mut inspect_body);
+                    return Ok(LocalAdminResult {
+                        status: StatusCode::OK.as_u16(),
+                        ok: true,
+                        body: inspect_body,
+                    }
+                    .into_response());
+                }
+            }
+        }
+    }
+
     let result = local_admin_task(move || {
         if state.host_config.read().unwrap().context_epoch != epoch {
             return Ok(LocalAdminResult {
@@ -125,6 +175,37 @@ pub(super) async fn handle_local_refresh_workers(
     _input: Option<Json<EmptyUpdaterBody>>,
 ) -> Result<LocalAdminResult, Response> {
     let (_, caller) = local_node_caller(&state, &headers).await?;
+    require_seed_ready(&state)?;
+    let storage_key = state.host_config.read().unwrap().storage_key();
+    if let Some(config_path) = resolve_workspace_config_path(&state.paths, &storage_key) {
+        if config_path.is_file() {
+            let endpoint = local_node_bridge_endpoint(&config_path);
+            match refresh_workers_local_bridge(&endpoint, &caller.owner_id, Duration::from_secs(20)).await {
+                LocalBridgeCallOutcome::Ok(res) if res.get("workers").is_some_and(Value::is_array) => {
+                    let body = json!({
+                        "worker_runtimes": res["worker_runtimes"],
+                        "workers": res["workers"],
+                        "delegated_to_daemon": true,
+                    });
+                    if LocalAdminCommand::RefreshWorkers.valid_output(&body) {
+                        return Ok(LocalAdminResult { status: StatusCode::OK.as_u16(), ok: true, body });
+                    }
+                }
+                LocalBridgeCallOutcome::Error { code, .. } if is_bridge_fallback_code(&code) => {}
+                LocalBridgeCallOutcome::Error { status, code, message } => {
+                    return Ok(LocalAdminResult { status, ok: false, body: json!({ "code": code, "detail": message }) });
+                }
+                LocalBridgeCallOutcome::Timeout => {
+                    return Ok(LocalAdminResult {
+                        status: StatusCode::GATEWAY_TIMEOUT.as_u16(),
+                        ok: false,
+                        body: json!({ "code": "local_node_bridge_timeout", "detail": "本机节点刷新执行引擎超时，请稍后重试" }),
+                    });
+                }
+                LocalBridgeCallOutcome::Ok(_) | LocalBridgeCallOutcome::Unreachable => {}
+            }
+        }
+    }
     invoke_local_admin(state, LocalAdminCommand::RefreshWorkers, caller.owner_id, None, None).await
 }
 
@@ -134,6 +215,36 @@ pub(super) async fn handle_local_probe_acp_worker(
     Json(body): Json<Value>,
 ) -> Result<LocalAdminResult, Response> {
     let (_, caller) = local_node_caller(&state, &headers).await?;
+    require_seed_ready(&state)?;
+    if !LocalAdminCommand::AcpWorkerProbe.valid_input(&body) {
+        return Err(json_error(StatusCode::INTERNAL_SERVER_ERROR, "Invalid local-admin AcpWorkerProbe request".to_string()));
+    }
+    let storage_key = state.host_config.read().unwrap().storage_key();
+    if let Some(config_path) = resolve_workspace_config_path(&state.paths, &storage_key) {
+        if config_path.is_file() {
+            let endpoint = local_node_bridge_endpoint(&config_path);
+            match probe_acp_worker_local_bridge(&endpoint, &caller.owner_id, &body, Duration::from_secs(40)).await {
+                LocalBridgeCallOutcome::Ok(res) => {
+                    let out = json!({ "probe": res["probe"], "delegated_to_daemon": true });
+                    if LocalAdminCommand::AcpWorkerProbe.valid_output(&out) {
+                        return Ok(LocalAdminResult { status: StatusCode::OK.as_u16(), ok: true, body: out });
+                    }
+                }
+                LocalBridgeCallOutcome::Error { code, .. } if is_bridge_fallback_code(&code) => {}
+                LocalBridgeCallOutcome::Error { status, code, message } => {
+                    return Ok(LocalAdminResult { status, ok: false, body: json!({ "code": code, "detail": message }) });
+                }
+                LocalBridgeCallOutcome::Timeout => {
+                    return Ok(LocalAdminResult {
+                        status: StatusCode::GATEWAY_TIMEOUT.as_u16(),
+                        ok: false,
+                        body: json!({ "code": "acp_worker_bridge_timeout", "detail": "本机节点探测自定义 ACP 引擎超时，请稍后重试" }),
+                    });
+                }
+                LocalBridgeCallOutcome::Unreachable => {}
+            }
+        }
+    }
     invoke_local_admin(state, LocalAdminCommand::AcpWorkerProbe, caller.owner_id, None, Some(body)).await
 }
 
@@ -143,6 +254,41 @@ pub(super) async fn handle_local_upsert_acp_worker(
     Json(body): Json<Value>,
 ) -> Result<LocalAdminResult, Response> {
     let (_, caller) = local_node_caller(&state, &headers).await?;
+    require_seed_ready(&state)?;
+    if !LocalAdminCommand::AcpWorkerUpsert.valid_input(&body) {
+        return Err(json_error(StatusCode::INTERNAL_SERVER_ERROR, "Invalid local-admin AcpWorkerUpsert request".to_string()));
+    }
+    let storage_key = state.host_config.read().unwrap().storage_key();
+    if let Some(config_path) = resolve_workspace_config_path(&state.paths, &storage_key) {
+        if config_path.is_file() {
+            let endpoint = local_node_bridge_endpoint(&config_path);
+            match upsert_acp_worker_local_bridge(&endpoint, &caller.owner_id, &body, Duration::from_secs(40)).await {
+                LocalBridgeCallOutcome::Ok(res) if res.get("workers").is_some_and(Value::is_array) => {
+                    let out = json!({
+                        "worker_runtimes": res["worker_runtimes"],
+                        "workers": res["workers"],
+                        "catalog_item": res["catalog_item"],
+                        "delegated_to_daemon": true,
+                    });
+                    if LocalAdminCommand::AcpWorkerUpsert.valid_output(&out) {
+                        return Ok(LocalAdminResult { status: StatusCode::OK.as_u16(), ok: true, body: out });
+                    }
+                }
+                LocalBridgeCallOutcome::Error { code, .. } if is_bridge_fallback_code(&code) => {}
+                LocalBridgeCallOutcome::Error { status, code, message } => {
+                    return Ok(LocalAdminResult { status, ok: false, body: json!({ "code": code, "detail": message }) });
+                }
+                LocalBridgeCallOutcome::Timeout => {
+                    return Ok(LocalAdminResult {
+                        status: StatusCode::GATEWAY_TIMEOUT.as_u16(),
+                        ok: false,
+                        body: json!({ "code": "acp_worker_bridge_timeout", "detail": "本机节点保存并探测自定义 ACP 引擎超时，请稍后重试" }),
+                    });
+                }
+                LocalBridgeCallOutcome::Ok(_) | LocalBridgeCallOutcome::Unreachable => {}
+            }
+        }
+    }
     invoke_local_admin(state, LocalAdminCommand::AcpWorkerUpsert, caller.owner_id, None, Some(body)).await
 }
 
@@ -152,6 +298,40 @@ pub(super) async fn handle_local_delete_acp_worker(
     Json(body): Json<Value>,
 ) -> Result<LocalAdminResult, Response> {
     let (_, caller) = local_node_caller(&state, &headers).await?;
+    require_seed_ready(&state)?;
+    if !LocalAdminCommand::AcpWorkerDelete.valid_input(&body) {
+        return Err(json_error(StatusCode::INTERNAL_SERVER_ERROR, "Invalid local-admin AcpWorkerDelete request".to_string()));
+    }
+    let storage_key = state.host_config.read().unwrap().storage_key();
+    if let Some(config_path) = resolve_workspace_config_path(&state.paths, &storage_key) {
+        if config_path.is_file() {
+            let endpoint = local_node_bridge_endpoint(&config_path);
+            match delete_acp_worker_local_bridge(&endpoint, &caller.owner_id, &body, Duration::from_secs(10)).await {
+                LocalBridgeCallOutcome::Ok(res) if res.get("workers").is_some_and(Value::is_array) => {
+                    let out = json!({
+                        "worker_runtimes": res["worker_runtimes"],
+                        "workers": res["workers"],
+                        "delegated_to_daemon": true,
+                    });
+                    if LocalAdminCommand::AcpWorkerDelete.valid_output(&out) {
+                        return Ok(LocalAdminResult { status: StatusCode::OK.as_u16(), ok: true, body: out });
+                    }
+                }
+                LocalBridgeCallOutcome::Error { code, .. } if is_bridge_fallback_code(&code) => {}
+                LocalBridgeCallOutcome::Error { status, code, message } => {
+                    return Ok(LocalAdminResult { status, ok: false, body: json!({ "code": code, "detail": message }) });
+                }
+                LocalBridgeCallOutcome::Timeout => {
+                    return Ok(LocalAdminResult {
+                        status: StatusCode::GATEWAY_TIMEOUT.as_u16(),
+                        ok: false,
+                        body: json!({ "code": "acp_worker_bridge_timeout", "detail": "本机节点删除自定义 ACP 引擎超时，请稍后重试" }),
+                    });
+                }
+                LocalBridgeCallOutcome::Ok(_) | LocalBridgeCallOutcome::Unreachable => {}
+            }
+        }
+    }
     invoke_local_admin(state, LocalAdminCommand::AcpWorkerDelete, caller.owner_id, None, Some(body)).await
 }
 

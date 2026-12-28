@@ -738,7 +738,8 @@ async function requestBridgeDeleteAcpWorker(
   });
 }
 
-function catalogToDesktopProbeItems(catalog: readonly WorkerRuntimeCatalogItem[]): DesktopWorkerProbeItem[] {
+/** Project worker catalog entries into Desktop local-node probe rows. */
+export function catalogToDesktopProbeItems(catalog: readonly WorkerRuntimeCatalogItem[]): DesktopWorkerProbeItem[] {
   return catalog.map(item => ({
     runtime: item.runtime,
     ...(item.display_name ? { display_name: item.display_name } : {}),

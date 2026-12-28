@@ -70,3 +70,279 @@ pub(crate) async fn ping_local_bridge_with_timeout(
 pub(crate) async fn ping_local_bridge(endpoint: &str) -> Option<Value> {
     ping_local_bridge_with_timeout(endpoint, Duration::from_millis(600)).await
 }
+
+pub(super) enum LocalBridgeCallOutcome {
+    Ok(Value),
+    Error { status: u16, code: String, message: String },
+    Timeout,
+    Unreachable,
+}
+
+pub(super) fn map_local_bridge_error_status(code: &str) -> u16 {
+    match code {
+        "foreign_owner" => StatusCode::FORBIDDEN.as_u16(),
+        "acp_worker_not_found" => StatusCode::NOT_FOUND.as_u16(),
+        "node_updating"
+        | "node_busy"
+        | "cannot_delete_last_enabled_runtime"
+        | "acp_worker_in_use_by_main_agent" => StatusCode::CONFLICT.as_u16(),
+        "invalid_env_var"
+        | "invalid_worker_runtimes"
+        | "unregistered_approval_model"
+        | "invalid_node_runtime_settings"
+        | "invalid_acp_worker"
+        | "acp_worker_probe_failed" => StatusCode::UNPROCESSABLE_ENTITY.as_u16(),
+        _ => StatusCode::INTERNAL_SERVER_ERROR.as_u16(),
+    }
+}
+
+pub(super) fn is_bridge_fallback_code(code: &str) -> bool {
+    matches!(code, "unknown_method" | "unsupported" | "invalid_params")
+}
+
+pub(super) fn resolve_workspace_config_path(
+    paths: &DesktopPaths,
+    storage_key: &str,
+) -> Option<PathBuf> {
+    paths.connection_config_path(storage_key).ok()
+}
+
+pub(super) fn desktop_active_file_for_config(config_path: &Path) -> Option<PathBuf> {
+    Some(config_path.parent()?.join(".desktop-active.json"))
+}
+
+pub(super) fn apply_desktop_autostart_flag(paths: &DesktopPaths, body: &mut Value) {
+    if matches!(
+        body["ownership"].as_str(),
+        Some("managed_online" | "managed_stopped")
+    ) {
+        let task = body
+            .as_object_mut()
+            .and_then(|obj| obj.remove("scheduled_at_login"));
+        let enabled = task.as_ref().and_then(Value::as_bool) == Some(true)
+            || (body["autostart"] == true && crate::autostart::get_desktop_login_autostart(paths));
+        body["autostart"] = json!(enabled);
+    }
+}
+
+async fn connect_bridge_for_rpc(
+    endpoint: &str,
+    timeout_dur: Duration,
+) -> Result<(BoxedIpcRead, BoxedIpcWrite), LocalBridgeCallOutcome> {
+    match tokio::time::timeout(timeout_dur, connect_local_bridge_ipc(endpoint)).await {
+        Ok(Ok(streams)) => Ok(streams),
+        Ok(Err(_)) => Err(LocalBridgeCallOutcome::Unreachable),
+        Err(_) => Err(LocalBridgeCallOutcome::Timeout),
+    }
+}
+
+async fn read_local_bridge_rpc_reply(
+    reader: BoxedIpcRead,
+    expected_id: &str,
+    expected_reply: LocalBridgeReply,
+    timeout_dur: Duration,
+) -> LocalBridgeCallOutcome {
+    let mut lines = BufReader::new(reader).lines();
+    let line = match tokio::time::timeout(timeout_dur, lines.next_line()).await {
+        Ok(Ok(Some(line))) => line,
+        Ok(Ok(None)) | Ok(Err(_)) => return LocalBridgeCallOutcome::Unreachable,
+        Err(_) => return LocalBridgeCallOutcome::Timeout,
+    };
+    let Ok(parsed) = serde_json::from_str::<Value>(&line) else {
+        return LocalBridgeCallOutcome::Unreachable;
+    };
+    if parsed["id"].as_str() != Some(expected_id) {
+        return LocalBridgeCallOutcome::Unreachable;
+    }
+    if expected_reply.valid(&parsed) {
+        return LocalBridgeCallOutcome::Ok(parsed["result"].clone());
+    }
+    if LocalBridgeReply::Failure.valid(&parsed) {
+        let code = parsed["code"]
+            .as_str()
+            .unwrap_or("local_bridge_error")
+            .to_string();
+        let message = parsed["message"]
+            .as_str()
+            .unwrap_or("Local node operation failed")
+            .to_string();
+        return LocalBridgeCallOutcome::Error {
+            status: map_local_bridge_error_status(&code),
+            code,
+            message,
+        };
+    }
+    LocalBridgeCallOutcome::Unreachable
+}
+
+pub(super) async fn inspect_local_bridge(
+    endpoint: &str,
+    owner_id: &str,
+    log_query: Option<&str>,
+    timeout_dur: Duration,
+) -> LocalBridgeCallOutcome {
+    let (reader, mut writer) = match connect_bridge_for_rpc(endpoint, timeout_dur).await {
+        Ok(streams) => streams,
+        Err(outcome) => return outcome,
+    };
+    let mut fields = json!({ "id": "inspect", "ownerId": owner_id });
+    if let Some(q) = log_query.filter(|s| !s.trim().is_empty()) {
+        fields["logQuery"] = json!(q);
+    }
+    if write_local_bridge(&mut writer, LocalBridgeMethod::Inspect, fields)
+        .await
+        .is_err()
+    {
+        return LocalBridgeCallOutcome::Unreachable;
+    }
+    read_local_bridge_rpc_reply(reader, "inspect", LocalBridgeReply::Inspect, timeout_dur).await
+}
+
+pub(super) async fn update_runtime_settings_local_bridge(
+    endpoint: &str,
+    owner_id: &str,
+    worker_runtimes: Value,
+    tool_approval_model: Value,
+    environment: Value,
+    timeout_dur: Duration,
+) -> LocalBridgeCallOutcome {
+    let (reader, mut writer) = match connect_bridge_for_rpc(endpoint, timeout_dur).await {
+        Ok(streams) => streams,
+        Err(outcome) => return outcome,
+    };
+    let fields = json!({
+        "id": "update-runtime-settings",
+        "ownerId": owner_id,
+        "worker_runtimes": worker_runtimes,
+        "tool_approval_model": tool_approval_model,
+        "environment": environment,
+    });
+    if write_local_bridge(&mut writer, LocalBridgeMethod::UpdateRuntimeSettings, fields)
+        .await
+        .is_err()
+    {
+        return LocalBridgeCallOutcome::Unreachable;
+    }
+    read_local_bridge_rpc_reply(
+        reader,
+        "update-runtime-settings",
+        LocalBridgeReply::UpdateRuntimeSettings,
+        timeout_dur,
+    )
+    .await
+}
+
+pub(super) async fn refresh_workers_local_bridge(
+    endpoint: &str,
+    owner_id: &str,
+    timeout_dur: Duration,
+) -> LocalBridgeCallOutcome {
+    let (reader, mut writer) = match connect_bridge_for_rpc(endpoint, timeout_dur).await {
+        Ok(streams) => streams,
+        Err(outcome) => return outcome,
+    };
+    let fields = json!({ "id": "refresh-workers", "ownerId": owner_id });
+    if write_local_bridge(&mut writer, LocalBridgeMethod::RefreshWorkers, fields)
+        .await
+        .is_err()
+    {
+        return LocalBridgeCallOutcome::Unreachable;
+    }
+    read_local_bridge_rpc_reply(
+        reader,
+        "refresh-workers",
+        LocalBridgeReply::RefreshWorkers,
+        timeout_dur,
+    )
+    .await
+}
+
+pub(super) async fn probe_acp_worker_local_bridge(
+    endpoint: &str,
+    owner_id: &str,
+    body: &Value,
+    timeout_dur: Duration,
+) -> LocalBridgeCallOutcome {
+    let (reader, mut writer) = match connect_bridge_for_rpc(endpoint, timeout_dur).await {
+        Ok(streams) => streams,
+        Err(outcome) => return outcome,
+    };
+    let mut fields = body.clone();
+    if let Some(obj) = fields.as_object_mut() {
+        obj.insert("id".to_string(), json!("probe-acp-worker"));
+        obj.insert("ownerId".to_string(), json!(owner_id));
+    }
+    if write_local_bridge(&mut writer, LocalBridgeMethod::ProbeAcpWorker, fields)
+        .await
+        .is_err()
+    {
+        return LocalBridgeCallOutcome::Unreachable;
+    }
+    read_local_bridge_rpc_reply(
+        reader,
+        "probe-acp-worker",
+        LocalBridgeReply::ProbeAcpWorker,
+        timeout_dur,
+    )
+    .await
+}
+
+pub(super) async fn upsert_acp_worker_local_bridge(
+    endpoint: &str,
+    owner_id: &str,
+    body: &Value,
+    timeout_dur: Duration,
+) -> LocalBridgeCallOutcome {
+    let (reader, mut writer) = match connect_bridge_for_rpc(endpoint, timeout_dur).await {
+        Ok(streams) => streams,
+        Err(outcome) => return outcome,
+    };
+    let mut fields = body.clone();
+    if let Some(obj) = fields.as_object_mut() {
+        obj.insert("id".to_string(), json!("upsert-acp-worker"));
+        obj.insert("ownerId".to_string(), json!(owner_id));
+    }
+    if write_local_bridge(&mut writer, LocalBridgeMethod::UpsertAcpWorker, fields)
+        .await
+        .is_err()
+    {
+        return LocalBridgeCallOutcome::Unreachable;
+    }
+    read_local_bridge_rpc_reply(
+        reader,
+        "upsert-acp-worker",
+        LocalBridgeReply::UpsertAcpWorker,
+        timeout_dur,
+    )
+    .await
+}
+
+pub(super) async fn delete_acp_worker_local_bridge(
+    endpoint: &str,
+    owner_id: &str,
+    body: &Value,
+    timeout_dur: Duration,
+) -> LocalBridgeCallOutcome {
+    let (reader, mut writer) = match connect_bridge_for_rpc(endpoint, timeout_dur).await {
+        Ok(streams) => streams,
+        Err(outcome) => return outcome,
+    };
+    let mut fields = body.clone();
+    if let Some(obj) = fields.as_object_mut() {
+        obj.insert("id".to_string(), json!("delete-acp-worker"));
+        obj.insert("ownerId".to_string(), json!(owner_id));
+    }
+    if write_local_bridge(&mut writer, LocalBridgeMethod::DeleteAcpWorker, fields)
+        .await
+        .is_err()
+    {
+        return LocalBridgeCallOutcome::Unreachable;
+    }
+    read_local_bridge_rpc_reply(
+        reader,
+        "delete-acp-worker",
+        LocalBridgeReply::DeleteAcpWorker,
+        timeout_dur,
+    )
+    .await
+}
