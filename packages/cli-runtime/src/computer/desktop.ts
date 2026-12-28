@@ -89,6 +89,7 @@ function descriptionsForPlatform(platform: NodeJS.Platform): Record<string, stri
 const rawAppSchema = z.object({
   bundle_id: z.string().nullable().optional(),
   aumid: z.string().nullable().optional(),
+  kind: z.string().nullable().optional(),
   name: z.string().nullable().optional(),
   launch_path: z.string().nullable().optional(),
   executable_path: z.string().nullable().optional(),
@@ -260,7 +261,7 @@ function formatDriverActionError(error: unknown, mode: 'background' | 'foregroun
       'This window belongs to an elevated (Administrator) process protected by Windows UIPI. Stop and inform the owner; do not attempt to bypass UAC or privilege isolation.',
     );
   }
-  if (/background_unavailable/i.test(message)) {
+  if (/background_unavailable|pixel (?:click|input|drag|type) unavailable|retry this action with delivery_mode:"foreground"/i.test(message)) {
     return new Error(
       'Background input was refused by this window (background_unavailable). Try an accessibility element action (snapshot + click/type with element_token) first, or ask the owner for explicit confirmation before retrying this single step with delivery_mode="foreground".',
     );
@@ -647,12 +648,13 @@ export class DesktopBackend implements ComputerBackend {
       const states = appsResponseSchema.parse(await client.callStructured('list_apps', {}, signal)).apps;
       const matchingApps = states.filter(
         (entry) =>
-          entry.running !== false &&
-          entry.pid > 0 &&
+          (entry.running !== false && entry.pid > 0 || entry.kind === 'uwp') &&
           (windowsExeOrNameMatches(entry.aumid, app) ||
             windowsExeOrNameMatches(entry.bundle_id, app) ||
+            windowsExeOrNameMatches(entry.bundle_id, app.split('!')[0]) ||
             windowsExeOrNameMatches(entry.executable_path, app) ||
             windowsExeOrNameMatches(entry.launch_path, app) ||
+            (entry.launch_path && entry.launch_path.toLowerCase().includes(app.toLowerCase())) ||
             windowsExeOrNameMatches(entry.name, app)),
       );
       for (const matched of matchingApps) {
@@ -664,9 +666,35 @@ export class DesktopBackend implements ComputerBackend {
         });
       }
       const queryName = app.includes('!') ? app : app.replace(/\.exe$/i, '');
-      const rawRows = windowsResponseSchema.parse(
+      let rawRows = windowsResponseSchema.parse(
         await client.callStructured('list_windows', { app: queryName }, signal),
       ).windows;
+      // On Windows 10/11, UWP top-level windows are hosted under `ApplicationFrameHost.exe` and
+      // `list_windows({ app: aumid })` returns empty. For validated non-restricted UWP AUMIDs,
+      // inspect hosted frame windows safely while blocking browsers/terminals/IDEs.
+      if (rawRows.length === 0 && (app.includes('!') || matchingApps.some((m) => m.kind === 'uwp'))) {
+        const allWindows = windowsResponseSchema.parse(
+          await client.callStructured('list_windows', {}, signal),
+        ).windows;
+        const candidateNames = matchingApps
+          .map((m) => m.name?.trim().toLowerCase())
+          .filter((v): v is string => Boolean(v));
+        const pkgHint = app.split('!')[0]!.split('_')[0]!.split('.').pop()?.toLowerCase() ?? '';
+        rawRows = allWindows.filter((row) => {
+          const hostApp = row.app ?? row.app_name ?? row.bundle_id;
+          const hostPath = row.executable_path ?? row.launch_path;
+          const isHost =
+            windowsExeOrNameMatches(hostPath, 'applicationframehost.exe') ||
+            windowsExeOrNameMatches(hostApp, 'applicationframehost.exe');
+          if (!isHost) return false;
+          const rowTitle = (row.title ?? '').trim().toLowerCase();
+          if (!rowTitle) return false;
+          if (candidateNames.some((n) => n === rowTitle || n.includes(rowTitle) || rowTitle.includes(n))) {
+            return true;
+          }
+          return pkgHint.length >= 4 && rowTitle.includes(pkgHint);
+        });
+      }
       const rows: RawWindow[] = [];
       for (const row of rawRows) {
         if (row.layer !== undefined && row.layer !== null && row.layer !== 0) continue;
@@ -675,7 +703,8 @@ export class DesktopBackend implements ComputerBackend {
         // Re-verify each observed window's role so UWP/ApplicationFrameHost cannot smuggle a browser or terminal.
         if (winPath || winApp || row.aumid) {
           const isFrameHost =
-            winPath && basename(winPath.replaceAll('\\', '/')).toLowerCase() === 'applicationframehost.exe';
+            windowsExeOrNameMatches(winPath, 'applicationframehost.exe') ||
+            windowsExeOrNameMatches(winApp, 'applicationframehost.exe');
           if (!isFrameHost) {
             checkWindowsDesktopRole({
               app: winApp ?? app,

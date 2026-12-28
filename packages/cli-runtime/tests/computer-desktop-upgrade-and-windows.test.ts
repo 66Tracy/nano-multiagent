@@ -423,8 +423,12 @@ describe('feat-1218: desktop 0.87.0 protocol, Windows support, and foreground se
       const clickAfterBatch = await backend.prepare('click', { element_token: 's00000003:4' }, signal);
       expect(clickAfterBatch.evidence).toContain('Done');
 
-      // background_unavailable and UIPI errors produce clear self-explanatory guidance.
+      // background_unavailable, UWP pixel unavailable, and UIPI errors produce clear self-explanatory guidance.
       call.mockRejectedValueOnce(new Error('background_unavailable: occluded'));
+      await expect((await backend.prepare('click', { x: 10, y: 20 }, signal)).run(signal)).rejects.toThrow(
+        /explicit confirmation.*foreground/i,
+      );
+      call.mockRejectedValueOnce(new Error('UIA pixel click unavailable for pid 6932. retry this action with delivery_mode:"foreground".'));
       await expect((await backend.prepare('click', { x: 10, y: 20 }, signal)).run(signal)).rejects.toThrow(
         /explicit confirmation.*foreground/i,
       );
