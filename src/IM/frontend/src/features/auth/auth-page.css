@@ -19,7 +19,7 @@
 .crew-account .im-auth-label-row { font-size: 13px; font-weight: 600; }
 .crew-account .im-auth-field input { min-height: 44px; padding: 10px 14px; border: 1px solid var(--im-border-strong); border-radius: 10px; background: #fcfbfe; font-size: 14.5px; line-height: 1.45; }
 .crew-account .im-auth-field input:hover:not(:disabled) { border-color: #b5a5dc; background: #fff; }
-.crew-account .im-auth-field input:focus-visible { background: #fff; border-color: var(--im-focus); box-shadow: 0 0 0 3px rgb(169 150 232 / 0.22); }
+.crew-account .im-auth-field input:focus-visible { background: #fff; border-color: var(--im-focus); box-shadow: 0 0 0 3px rgb(169 150 232 / 0.22); outline: none; }
 .crew-account .im-auth-field input[aria-invalid='true'] { border-color: var(--im-danger); }
 .crew-account .im-auth-field input:disabled { background: #f4f0fa; }
 .crew-account .im-auth-password-input { padding-right: 48px !important; }

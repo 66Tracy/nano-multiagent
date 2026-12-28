@@ -393,7 +393,7 @@
 .desktop-space-join-row .desktop-text-input:focus,
 .desktop-space-join-row .desktop-text-input:focus-visible {
   border-color: var(--im-action);
-  box-shadow: 0 0 0 3px var(--im-focus);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--im-focus) 24%, transparent);
   outline: none;
 }
 
