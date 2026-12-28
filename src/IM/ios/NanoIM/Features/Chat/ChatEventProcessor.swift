@@ -147,6 +147,16 @@ extension ChatStore {
             }
             return
         }
+        if event.event_type == "conversation.hidden" {
+            if let chat { await conversationUpdates.applyHidden(chat) }
+            return
+        }
+        if event.event_type == "conversation.unhidden" {
+            if let chat { inbox.setInspectedHidden(false, for: chat) }
+            journal.needsList = true
+            scheduleRefresh()
+            return
+        }
         if event.event_type == "conversation.membership_changed" || event.event_type == "conversation.deleted" {
             previews.invalidateMessagePreviews(conversationID: chat)
             NotificationCenter.default.post(name: .nanoTaskAccessReset, object: client)
@@ -267,7 +277,12 @@ extension ChatStore {
         }
         if let chat, !convergedOwnEchoInPlace { journal.dirtyChats.insert(chat) }
         let hasLoadedList = inbox.listPhase != .loadingFirst || !inbox.conversations.isEmpty || inbox.inspectedConversation != nil
-        if ChatEventProcessor.shouldRefreshConversationList(for: event, hasLoadedList: hasLoadedList) {
+        let isRunningPlaceholderForUnlisted =
+            event.event_type == "message.created"
+            && data["delivery_status"].stringValue == "running"
+            && chat != nil
+            && !inbox.conversations.contains(where: { $0.id == chat })
+        if !isRunningPlaceholderForUnlisted && ChatEventProcessor.shouldRefreshConversationList(for: event, hasLoadedList: hasLoadedList) {
             journal.needsList = true
         }
         let receiptsChangedForSelectedChat = event.event_type == "message.receipts_changed" && chat != nil && chat == selectedID

@@ -127,6 +127,7 @@ export class Gateway {
       },
       groupReply: (id, options) => this.groupReply(id, options),
       publishCommitted: (frame) => ctx.messaging.publishCommitted(frame),
+      publishUnhidden: (conversationId, userIds) => ctx.messaging.publishUnhidden(conversationId, userIds),
       wakePersonalEvent: (eventId) => ctx.messaging.wakePersonalEvent(eventId),
       onThreadReply: (messageId) => ctx.threadTitles?.onThreadReply(messageId),
       deliverRelays: (relays) => ctx.messaging.deliverRelays(relays),

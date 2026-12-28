@@ -132,6 +132,7 @@ const routes = {
   '/im/v1/conversations/:conversation_id/external-agent-messages/:shadow_message_id': route({ PUT: 'json' }),
   '/im/v1/conversations/:conversation_id/external-incoming': route({ POST: 'json' }),
   '/im/v1/conversations/:conversation_id/fork': route({ POST: 'json' }),
+  '/im/v1/conversations/:conversation_id/hide': route({ POST: 'json' }),
   '/im/v1/conversations/:conversation_id/images': route({ ...get, POST: 'binary' }),
   '/im/v1/conversations/:conversation_id/images/:image_id': read,
   '/im/v1/conversations/:conversation_id/interaction-background/discard': route({ POST: 'json' }),

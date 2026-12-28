@@ -94,8 +94,8 @@ extension Conversation: IMHTTPReply {
 }
 
 extension EmptyResponse: IMHTTPBody, IMHTTPReply {
-    static let imRequests: Set<IMNativeOperation> = [.chatJoinConversation, .chatRelayWsTicket, .chatRetryProcessing, .controlRefreshWorkers]
-    static let imReplies: Set<IMNativeOperation> = [.chatDeleteConversation, .chatDiscardInteractionBackground, .chatRemoveParticipant, .controlDeleteJob, .nodeUpdateBegin, .nodeUpdateCancel]
+    static let imRequests: Set<IMNativeOperation> = [.chatHideConversation, .chatJoinConversation, .chatRelayWsTicket, .chatRetryProcessing, .controlRefreshWorkers]
+    static let imReplies: Set<IMNativeOperation> = [.chatDeleteConversation, .chatDiscardInteractionBackground, .chatHideConversation, .chatRemoveParticipant, .controlDeleteJob, .nodeUpdateBegin, .nodeUpdateCancel]
 }
 
 extension InteractionDraft: IMHTTPReply {

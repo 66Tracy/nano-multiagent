@@ -1632,7 +1632,11 @@
       "renameTitle": "Rename conversation",
       "name": "Conversation name",
       "saveFailed": "Could not save. Please try again.",
-      "saving": "Saving…"
+      "saving": "Saving…",
+      "removeFromList": "Remove from list",
+      "offlineBadge": "Offline",
+      "removedToast": "Removed from list",
+      "removeFailed": "Failed to remove. Try again."
     },
     "list": {
       "header": "Messages",

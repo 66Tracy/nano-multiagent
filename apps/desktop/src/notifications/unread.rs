@@ -97,6 +97,19 @@ impl NotificationCenterState {
         ui.update_unread_badge(0);
     }
 
+    pub fn remove_conversation(&self, cid: &str, ui: &dyn DesktopUiBridge) {
+        if cid.is_empty() {
+            return;
+        }
+        let total: u64 = {
+            let mut guard = self.conversations.lock().unwrap();
+            guard.remove(cid);
+            guard.values().map(|c| c.unread).sum()
+        };
+        self.set_unread(total);
+        ui.update_unread_badge(total);
+    }
+
     pub fn replace_conversations(&self, items: &[Value], ui: &dyn DesktopUiBridge) {
         let mut next: HashMap<String, ConvSummaryEntry> = HashMap::with_capacity(items.len());
         for item in items {

@@ -5,7 +5,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { subscribeUserStream } from "../../realtime/user-stream";
 import { listConversations } from "./chat-api";
 import { evictUserAvatarBlobs, resetFailedAvatarBlobs } from "./components/avatar-blob-store";
-import { composerStoreFor, forgetComposerConversation, restoreComposerMembership } from "./components/composer-draft-store";
+import { composerStoreFor, clearComposerConversationDraft, forgetComposerConversation, restoreComposerMembership } from "./components/composer-draft-store";
 import { invalidateAuthConfig } from "../auth/use-auth-config";
 import { useAuthStore } from "../auth/auth-store";
 import { getMe } from "../auth/auth-api";
@@ -152,6 +152,27 @@ export function useMembershipCache() {
         if (typeof id === "string" && typeof messageId === "string") {
           void client.invalidateQueries({ queryKey: ["chat", "message-process", id], predicate: query => query.queryKey[5] === messageId });
         }
+        return;
+      }
+      if (event.eventType === "conversation.hidden") {
+        const id = event.payload.conversation_id;
+        if (typeof id !== "string") return;
+        const activeUserId = useAuthStore.getState().user?.id;
+        client.setQueryData<Conversation[]>(["chat", "conversations"], rows => rows?.filter(c => c.id !== id));
+        client.setQueryData<Conversation>(["chat", "conversation-detail", id, activeUserId], chat => chat && {
+          ...chat, is_hidden: true, is_pinned: false, unread_count: 0, main_unread_count: 0, unread_thread_count: 0,
+        });
+        if (activeUserId) void removeConversationFromCache(activeUserId, id);
+        clearComposerConversationDraft(composerStoreFor(activeUserId ?? null), id);
+        return;
+      }
+      if (event.eventType === "conversation.unhidden") {
+        const id = event.payload.conversation_id;
+        if (typeof id === "string") {
+          const activeUserId = useAuthStore.getState().user?.id;
+          client.setQueryData<Conversation>(["chat", "conversation-detail", id, activeUserId], chat => chat && { ...chat, is_hidden: false });
+        }
+        void refresh(true).catch(() => {});
         return;
       }
       if (event.eventType !== "conversation.membership_changed" && event.eventType !== "conversation.deleted") return;
