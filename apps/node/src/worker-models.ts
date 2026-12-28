@@ -1536,6 +1536,20 @@ export class WorkerModelCatalogManager {
     return buildWorkerRuntimeCatalog(this.nodeConfig(), probes, this.cache, this.fresh, this.failed, acpLaunches, authStates);
   }
 
+  /** Return a non-blocking catalog snapshot from in-memory and disk cache, triggering background warmup if cold. */
+  async immediateSnapshot(): Promise<WorkerRuntimeCatalogItem[]> {
+    await this.ensureLoaded();
+    const acpLaunches = await this.loadAcpLaunches();
+    const probes = this.lastProbes;
+    if (probes.length === 0 || !this.hasWarmAuthCache(probes)) {
+      this.startColdWarmup();
+    }
+    const authStates = new Map<ExternalCliRuntime, CliAuthProbeOutcome>(
+      [...this.authCache.entries()].map(([rt, entry]) => [rt, entry.outcome]),
+    );
+    return buildWorkerRuntimeCatalog(this.nodeConfig(), probes, this.cache, this.fresh, this.failed, acpLaunches, authStates);
+  }
+
   /** Fast catalog snapshot using SWR (<=60s) zero-token auth check + disk/memory model cache. */
   async snapshot(probes?: DesktopWorkerProbeItem[]): Promise<WorkerRuntimeCatalogItem[]> {
     await this.ensureLoaded();

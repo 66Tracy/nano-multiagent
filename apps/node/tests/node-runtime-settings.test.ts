@@ -1,3 +1,4 @@
+import net from 'node:net';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -5,9 +6,11 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { load } from 'js-yaml';
 import { NodeConfiguration, type NodeConfigurationFile } from '../src/configuration.js';
 import { projectCapabilities } from '../src/capabilities.js';
-import { updateLocalNodeConfig } from '../src/local-admin.js';
-import { LocalNodeBridge } from '../src/local-bridge.js';
+import { requestBridgeUpdateRuntimeSettings, updateLocalNodeConfig } from '../src/local-admin.js';
+import { LocalNodeBridge, localNodeBridgeEndpoint } from '../src/local-bridge.js';
 import { atomicPrivate, processBirth } from '../src/lifecycle.js';
+import { installWorkerCatalog } from '../src/worker-catalog-service.js';
+import { WorkerModelCatalogManager } from '../src/worker-models.js';
 
 const tempDirs: string[] = [];
 
@@ -221,5 +224,260 @@ describe('LocalNodeBridge & updateLocalNodeConfig zero-restart hot-apply', () =>
     } finally {
       await bridge.close();
     }
+  });
+
+  it('returns 504 runtime_settings_bridge_timeout without restarting or overwriting config when bridge hangs, and returns unreachable promptly when absent or closed', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'nano-node-hot-timeout-'));
+    tempDirs.push(dir);
+    const configPath = join(dir, 'config.yaml');
+    await writeFile(configPath, JSON.stringify(sampleConfig(dir), null, 2), 'utf8');
+    const beforeRaw = await readFile(configPath, 'utf8');
+
+    const birth = await processBirth(process.pid);
+    await atomicPrivate(join(dir, '.gateway-state.json'), {
+      pid: process.pid,
+      process_start: birth ?? 'test-birth',
+      config_path: configPath,
+      ready: true,
+    });
+
+    // 1. Absent bridge -> immediate unreachable (does not wait for timeoutMs)
+    const absentStart = Date.now();
+    const absent = await requestBridgeUpdateRuntimeSettings(
+      configPath,
+      'owner-1',
+      { tool_approval_model: 'deepseek:chat' },
+      5_000,
+    );
+    expect(absent).toEqual({ kind: 'unreachable' });
+    expect(Date.now() - absentStart).toBeLessThan(2_000);
+
+    // 2. Hanging bridge socket -> 504 runtime_settings_bridge_timeout, config.yaml untouched, no restart
+    const endpoint = localNodeBridgeEndpoint(configPath);
+    const serverSockets = new Set<net.Socket>();
+    const hangingServer = net.createServer(sock => {
+      serverSockets.add(sock);
+      sock.once('close', () => serverSockets.delete(sock));
+    });
+    await new Promise<void>((resolveListen, rejectListen) => {
+      hangingServer.once('error', rejectListen);
+      hangingServer.listen(endpoint, () => resolveListen());
+    });
+    try {
+      await expect(
+        updateLocalNodeConfig({
+          origin: 'http://127.0.0.1:8011',
+          ownerId: 'owner-1',
+          configPath,
+          bridgeTimeoutMs: 120,
+          update: {
+            worker_runtimes: ['dsh', 'codex'],
+            tool_approval_model: 'deepseek:chat',
+            proxy: { enabled: false, url: '', no_proxy: '' },
+            environment: [],
+          },
+        }),
+      ).rejects.toMatchObject({ status: 504, errorCode: 'runtime_settings_bridge_timeout' });
+      expect(await readFile(configPath, 'utf8')).toBe(beforeRaw);
+    } finally {
+      for (const s of serverSockets) s.destroy();
+      await new Promise<void>(r => hangingServer.close(() => r()));
+      await rm(endpoint, { force: true }).catch(() => {});
+    }
+
+    // 3. Prematurely closing bridge socket -> immediate unreachable (does not wait for timeoutMs)
+    const closingServer = net.createServer(sock => {
+      sock.destroy();
+    });
+    await new Promise<void>((resolveListen, rejectListen) => {
+      closingServer.once('error', rejectListen);
+      closingServer.listen(endpoint, () => resolveListen());
+    });
+    try {
+      const closeStart = Date.now();
+      const closed = await requestBridgeUpdateRuntimeSettings(
+        configPath,
+        'owner-1',
+        { tool_approval_model: 'deepseek:chat' },
+        5_000,
+      );
+      expect(closed).toEqual({ kind: 'unreachable' });
+      expect(Date.now() - closeStart).toBeLessThan(2_000);
+    } finally {
+      await new Promise<void>(r => closingServer.close(() => r()));
+      await rm(endpoint, { force: true }).catch(() => {});
+    }
+  });
+});
+
+describe('installWorkerCatalog applyNodeRuntimeSettings non-blocking hot-apply', () => {
+  it('completes approval model hot-update without blocking on cold probes, hanging partitions, or dormant reclaim, and skips unnecessary worker catalog fan-out', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'nano-node-nonblock-'));
+    tempDirs.push(dir);
+    const configPath = join(dir, 'config.yaml');
+    const cfgData = sampleConfig(dir);
+    cfgData.gateway!.environment = { NANO_OWNER_CONFIG_ROOT: dir };
+    await writeFile(configPath, JSON.stringify(cfgData, null, 2), 'utf8');
+
+    const config = await NodeConfiguration.read(configPath);
+    const abort = new AbortController();
+    // Simulate hanging executable discovery and auth probes on Windows intranet.
+    const manager = new WorkerModelCatalogManager(
+      () => config.ownerRoot,
+      () => config.value,
+      () => new Promise(() => {}),
+      () => ({}),
+      { signal: abort.signal, probeAuth: () => new Promise(() => {}) },
+    );
+
+    const agentCfg = {
+      agentId: 'agent-1',
+      workerRuntimes: ['dsh', 'codex'],
+      workerRuntime: 'dsh',
+      approval: {
+        reviewer: { provider: 'deepseek', model: 'deepseek-reasoner' },
+      },
+      guardrailEnabled: true,
+    } as never;
+
+    const catalogCalls: unknown[] = [];
+    const approvalCalls: unknown[] = [];
+    const errors: unknown[] = [];
+    const hangPartition = {
+      key: 'ordinary',
+      agents: [agentCfg],
+      runtime: {
+        available: true,
+        request: vi.fn((method: string, params: unknown) => {
+          if (method === 'runtime.workers.catalog.updated') {
+            catalogCalls.push(params);
+            return new Promise(() => {});
+          }
+          if (method === 'runtime.approval.reviewer.updated') {
+            approvalCalls.push(params);
+            return new Promise(() => {});
+          }
+          return Promise.resolve({ ok: true });
+        }),
+      },
+    };
+    const reclaimHang = vi.fn(() => new Promise<boolean>(() => {}));
+    const invalidateSpy = vi.fn();
+    const relayRequest = vi.fn(async () => ({ ok: true }));
+
+    const workers = installWorkerCatalog({
+      health: {} as never,
+      catalog: { manager, launches: [], syncAcpLaunches: vi.fn() } as never,
+      configuration: config,
+      agents: [agentCfg],
+      runtime: {
+        partitions: new Map([['ordinary', hangPartition]]),
+        isDormant: () => false,
+        startOrdinary: vi.fn(async () => {}),
+      } as never,
+      relay: { ready: true, request: relayRequest } as never,
+      inspector: { invalidate: invalidateSpy } as never,
+      release: { kind: 'source', version: 'source' } as never,
+      nodeRedaction: { registerValues: vi.fn() } as never,
+      cli: () => undefined,
+      reclaimDormantOrdinary: reclaimHang,
+      updating: () => false,
+      trackAdmission: fn => fn(),
+      reportError: err => errors.push(err),
+      partitionRpcTimeoutMs: 120,
+      propagationWaitMs: 80,
+    });
+
+    const startMs = Date.now();
+    const res = await workers.applyNodeRuntimeSettings({
+      tool_approval_model: 'deepseek:chat',
+    });
+    const elapsedMs = Date.now() - startMs;
+
+    expect(elapsedMs).toBeLessThan(1_000);
+    expect(res.tool_approval_model).toBe('deepseek:chat');
+    expect((agentCfg as { approval: { reviewer: unknown } }).approval.reviewer).toEqual({
+      provider: 'deepseek',
+      model: 'deepseek-chat',
+    });
+    expect(catalogCalls).toHaveLength(0);
+    expect(approvalCalls).toEqual([{ reviewer: { provider: 'deepseek', model: 'deepseek-chat' } }]);
+    // Must notify IM without invalidating warm ConfigurationInspector tool/skill cache.
+    expect(invalidateSpy).not.toHaveBeenCalled();
+    expect(relayRequest).toHaveBeenCalledWith('node.capabilities.changed', { node_id: 'node-1' });
+
+    const disk = load(await readFile(configPath, 'utf8')) as NodeConfigurationFile;
+    expect(disk.llm.tool_approval_model).toBe('deepseek:chat');
+
+    // Wait past partitionRpcTimeoutMs to verify the timed-out partition RPC reports an error instead of leaking forever.
+    await new Promise(resolve => setTimeout(resolve, 180));
+    expect(errors.some(err => String(err).includes('runtime.approval.reviewer.updated timed out'))).toBe(true);
+
+    // Changing worker_runtimes DOES trigger fanOutWorkerCatalog and still finishes within propagationWaitMs even when hanging.
+    const rtStartMs = Date.now();
+    const rtRes = await workers.applyNodeRuntimeSettings({
+      worker_runtimes: ['dsh', 'codex', 'claude'],
+    });
+    expect(Date.now() - rtStartMs).toBeLessThan(1_000);
+    expect(catalogCalls).toHaveLength(1);
+    expect(rtRes.worker_runtimes.find(item => item.runtime === 'claude')?.enabled).toBe(true);
+
+    abort.abort();
+  });
+
+  it('completes healthy partition approval reviewer propagation synchronously before returning', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'nano-node-fast-prop-'));
+    tempDirs.push(dir);
+    const configPath = join(dir, 'config.yaml');
+    const cfgData = sampleConfig(dir);
+    cfgData.gateway!.environment = { NANO_OWNER_CONFIG_ROOT: dir };
+    await writeFile(configPath, JSON.stringify(cfgData, null, 2), 'utf8');
+
+    const config = await NodeConfiguration.read(configPath);
+    const manager = new WorkerModelCatalogManager(
+      () => config.ownerRoot,
+      () => config.value,
+      async () => [{ runtime: 'dsh', source: 'builtin', available: true, resolved_path: process.execPath, detail: 'Ready' }],
+      () => ({}),
+    );
+
+    let appliedInPartition = false;
+    const fastPartition = {
+      key: 'ordinary',
+      agents: [],
+      runtime: {
+        available: true,
+        request: vi.fn(async (method: string) => {
+          if (method === 'runtime.approval.reviewer.updated') {
+            await new Promise(resolve => setTimeout(resolve, 15));
+            appliedInPartition = true;
+          }
+          return { ok: true };
+        }),
+      },
+    };
+
+    const workers = installWorkerCatalog({
+      health: {} as never,
+      catalog: { manager, launches: [], syncAcpLaunches: vi.fn() } as never,
+      configuration: config,
+      agents: [],
+      runtime: {
+        partitions: new Map([['ordinary', fastPartition]]),
+        isDormant: () => false,
+        startOrdinary: vi.fn(async () => {}),
+      } as never,
+      relay: { ready: false, request: vi.fn() } as never,
+      inspector: { invalidate: vi.fn() } as never,
+      release: { kind: 'source', version: 'source' } as never,
+      nodeRedaction: { registerValues: vi.fn() } as never,
+      cli: () => undefined,
+      updating: () => false,
+      trackAdmission: fn => fn(),
+      reportError: () => {},
+    });
+
+    await workers.applyNodeRuntimeSettings({ tool_approval_model: 'deepseek:chat' });
+    expect(appliedInPartition).toBe(true);
   });
 });

@@ -67,6 +67,11 @@ export function localizeConfigSaveError(err: unknown, zh: boolean): string {
       ? "本机服务正在升级切换中，请稍候完成后再保存。"
       : "The local service is currently updating; please try again once it finishes.";
   }
+  if (code === "runtime_settings_bridge_timeout") {
+    return zh
+      ? "本机节点热更新响应超时（未重启本机服务）。请稍候刷新状态确认是否已生效，或重新点击保存；若节点持续无响应，可手动重启本机节点。"
+      : "Hot-applying local node settings timed out (local service was not restarted). Refresh shortly to check status or save again, or restart the local node manually if unresponsive.";
+  }
   if (code === "restart_rolled_back" || raw.includes("rolled back")) {
     return zh
       ? "新设置重启后未能正常就绪，已自动回退至原先可用的设置与运行状态。"
