@@ -286,3 +286,64 @@ def test_desktop_pair_sheds_only_newer_lease(machine):
     g.end("desktop")
     assert not g.begin("archive", "four")
     assert g.begin("ios", "four")
+
+
+@pytest.mark.parametrize(
+    "reason,free,external,pressure,swap",
+    [
+        ("cpu", 41, 101, True, 0),
+        ("internal_disk", 32, 101, True, 0),
+        ("external_disk", 41, 50, True, 0),
+        ("swap", 41, 101, True, 16384),
+        ("memory_pressure", 41, 101, False, 0),
+    ],
+)
+def test_dual_trace_identifies_decision_and_jobs(
+    machine, monkeypatch, reason, free, external, pressure, swap
+):
+    g, sample = machine
+    sample()
+    assert g.begin("ios", "private1", job={"pr": "#995", "ticket": "123/1/ios"})
+    assert g.begin("desktop", "private2", job={"sha": "a" * 40})
+    for _ in range(3):
+        sample(5, idle=10)
+        g.tick()
+    monkeypatch.setattr(a, "resources", lambda: (free, external, pressure))
+    sample(5, idle=10, swap_growth_bytes=swap)
+    g.tick()
+    g.end("desktop")
+    log = (g.root / "guard.jsonl").read_text()
+    assert "private" not in log
+    events = [json.loads(line) for line in log.splitlines()]
+    assert [e["low_idle_seconds"] for e in events if e["event"] == "sample"] == [
+        0,
+        5,
+        10,
+    ]
+    stops = [e for e in events if e["event"] == "stop"]
+    assert [e["lane"] for e in stops] == (
+        ["desktop"] if pressure else ["ios", "desktop"]
+    )
+    last = stops[-1]
+    assert last["jobs"]["ios"]["pr"] == "#995"
+    assert last["jobs"]["desktop"]["sha"] == "a" * 40
+    assert last["reason"] == reason
+    assert last["internal_gib"] == free and last["external_gib"] == external
+    assert last["swap_growth_bytes"] == swap and last["memory_normal"] == pressure
+    if pressure:
+        assert last["low_idle_seconds"] == 15
+
+
+def test_guard_rotation_and_write_failure_do_not_break_protection(machine, monkeypatch):
+    g, sample = machine
+    sample()
+    monkeypatch.setattr(a, "LOG_BYTES", 1)
+    assert g.begin("ios", "1") and g.begin("desktop", "2")
+    assert (g.root / "guard.jsonl.1").exists()
+    path = g.root / "guard.jsonl"
+    path.unlink()
+    path.mkdir()
+    sample(5, swap_growth_bytes=1)
+    g.tick()
+    assert g.stopped("desktop")
+    assert (g.root / "lease-1").read_text() == "1205"

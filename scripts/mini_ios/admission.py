@@ -9,6 +9,7 @@ import time
 from pathlib import Path
 
 GIB = 2**30
+LOG_BYTES = 4 * 1024 * 1024
 
 
 def desktop_window(elapsed, prediction, running="desktop"):
@@ -98,6 +99,7 @@ class Guard:
         self.root = roots["ios"]
         self.lock = threading.Lock()
         self.live = {}
+        self.jobs = {}
         self.cooldown = self.root / "dual-trip"
         self.since = None
 
@@ -145,7 +147,22 @@ class Guard:
         temp.chmod(0o644)
         temp.replace(path)
 
-    def begin(self, task, nonce):
+    def record(self, event, **details):
+        """Keep a bounded local trace without exposing lease tokens or build output."""
+        path = self.root / "guard.jsonl"
+        try:
+            line = json.dumps(
+                dict(at=time.time(), event=event, jobs=self.jobs, **details)
+            )
+            if path.exists() and path.stat().st_size >= LOG_BYTES:
+                path.replace(self.root / "guard.jsonl.1")
+            with path.open("a") as log:
+                log.write(line + "\n")
+        except OSError:
+            # Diagnostic storage must not block a stop or break lease renewal.
+            pass
+
+    def begin(self, task, nonce, *, job=None):
         with self.lock:
             if self.paused() or task not in self.roots:
                 return False
@@ -163,11 +180,15 @@ class Guard:
             except OSError:
                 self.live.pop(task)
                 raise
+            self.jobs[task] = dict(job or {}, started_at=time.time())
+            self.record("begin", lane=task)
             return True
 
     def end(self, task):
         with self.lock:
             nonce = self.live.pop(task)
+            self.record("end", lane=task)
+            self.jobs.pop(task, None)
             root = self.roots[task]
             for prefix in ("lease-", "stop-"):
                 (root / (prefix + nonce)).unlink(missing_ok=True)
@@ -175,11 +196,12 @@ class Guard:
     def stopped(self, task):
         return (self.roots[task] / ("stop-" + self.live[task])).exists()
 
-    def stop(self, tasks, reason):
+    def stop(self, tasks, reason, **details):
         for task in tasks:
             if not self.stopped(task):
                 print("stop", task, reason, flush=True)
                 (self.roots[task] / ("stop-" + self.live[task])).touch()
+                self.record("stop", lane=task, reason=reason, **details)
 
     def check(self):
         if self.paused():
@@ -189,8 +211,18 @@ class Guard:
             return
         data = budget(self.root)
         internal, external, normal = resources()
+        metrics = dict(
+            internal_gib=internal, external_gib=external, memory_normal=normal
+        )
+        if data is not None:
+            for key in ("captured_at", "idle", "idle_60s", "swap_growth_bytes"):
+                metrics[key] = data[key]
         if data is None or not normal:
-            self.stop(self.live, "resource monitor")
+            self.stop(
+                self.live,
+                "invalid_budget" if data is None else "memory_pressure",
+                **metrics,
+            )
             return
         now = time.time()
         if data["idle"] < 15:
@@ -198,9 +230,10 @@ class Guard:
                 self.since = now
         else:
             self.since = None
+        metrics["low_idle_seconds"] = now - self.since if self.since is not None else 0
         reason = ""
         if internal <= 32 or external <= 50:
-            reason = "disk"
+            reason = "internal_disk" if internal <= 32 else "external_disk"
         elif data["swap_growth_bytes"]:
             reason = "swap"
         elif self.since is not None and now - self.since >= 15:
@@ -208,8 +241,10 @@ class Guard:
         # Single workers enforce their own limits. Do not shed the first
         # job again for the same rolling swap or CPU sample.
         if reason:
-            self.stop([next(reversed(self.live))], reason)
+            self.stop([next(reversed(self.live))], reason, **metrics)
             self.cooldown.write_text(str(int(now)))
+        else:
+            self.record("sample", **metrics)
 
     def tick(self):
         with self.lock:

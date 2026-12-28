@@ -290,7 +290,11 @@ def execute(run, job, nonce, window, guard, lane=None):
             )
         return
     notify(run, job, "claimed")
-    if not guard.begin(lane, nonce):
+    if not guard.begin(
+        lane,
+        nonce,
+        job=dict(ticket=ticket(run, job), pr=job["name"].split()[2], sha=sha),
+    ):
         notify(run, job, "cloud:policy")
         return
     request = root / "request.json"
