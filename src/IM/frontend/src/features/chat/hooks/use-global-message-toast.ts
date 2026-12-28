@@ -1,3 +1,5 @@
+import { presentPermissionRequest } from "@nano/product-contracts/permission-presentation";
+import type { ChatPermission } from "@nano/product-contracts";
 import { formatStickerPreview, type MessageSticker } from "@nano/product-contracts/default-emojis";
 import { mentionNameMap, mentionPlainText } from "../components/mention-parser";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -244,15 +246,20 @@ export function buildNotificationCandidate(event: UserStreamEvent): Notification
     if (status !== "pending") return null;
     const reqId = normalizeText(nested.request_id) ?? normalizeText(payload.request_id) ?? normalizeText(payload.message_id);
     if (!reqId) return null;
-    const toolName = normalizeText(nested.tool_name) ?? normalizeText(payload.tool_name);
-    const question = normalizeText(nested.question) ?? normalizeText(payload.question);
-    const fallback = i18n.language.startsWith("en")
-      ? (toolName ? `Approval requested for ${toolName}` : "Tool approval requested")
-      : (toolName ? `请求授权执行 ${toolName}` : "工具权限待确认");
+    const locale = i18n.language.startsWith("en") ? "en" : "zh";
+    const presentation = presentPermissionRequest(
+      {
+        ...(nested as unknown as ChatPermission),
+        tool_name: normalizeText(nested.tool_name) ?? normalizeText(payload.tool_name) ?? undefined,
+        question: normalizeText(nested.question) ?? normalizeText(payload.question) ?? undefined,
+        status,
+      },
+      locale,
+    );
     return {
       messageKey: `perm:${reqId}`,
       senderName: extractSenderName(payload),
-      preview: question ?? fallback,
+      preview: presentation.previewText,
       createdAt: normalizeText(payload.created_at) ?? undefined
     };
   }

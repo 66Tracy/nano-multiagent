@@ -1,9 +1,17 @@
 import type { ProtocolFrame } from '@nano/channels';
-import type { AgentConfiguration, ChatStreamFact, RuntimePort, WorkerPermissionRequest } from '@nano/product-contracts';
+import {
+  isMachinePlaceholderReason,
+  presentPermissionRequest,
+  type AgentConfiguration,
+  type ChatStreamFact,
+  type RuntimePort,
+  type WorkerPermissionRequest,
+} from '@nano/product-contracts';
 import type { NodeStore } from './store.js';
 
 interface Approval {
   requestId: string; sessionId: string; callId?: string; toolName: string; reason?: string; summary?: string;
+  actionKind?: string; actionTitle?: string; locations?: string[]; reasonCode?: string; requestReason?: string;
   worker?: {
     workerId: string;
     label: string;
@@ -82,7 +90,24 @@ export class WorkerApprovals {
           label: agentCfg?.displayName ?? agentId,
           runtime: (agentCfg?.mainRuntime && agentCfg.mainRuntime !== 'dsh' ? agentCfg.mainRuntime : 'codex'),
         };
-    const reasonText = request.reason ?? request.summary ?? `Allow ${request.toolName}?`;
+    const toolInput = request.toolInput?.arguments ?? request.input ?? {};
+    const rawReason = request.requestReason ?? request.reason ?? request.summary;
+    const cleanRequestReason = rawReason && !isMachinePlaceholderReason(rawReason, request.toolName) ? rawReason : undefined;
+    const presentation = presentPermissionRequest(
+      {
+        tool_name: request.toolName,
+        tool_input: toolInput,
+        action_kind: request.actionKind,
+        action_title: request.actionTitle,
+        locations: request.locations,
+        reason_code: request.reasonCode,
+        request_reason: cleanRequestReason,
+      },
+      'zh',
+    );
+    const questionText = presentation.target
+      ? `${presentation.title}：${presentation.target}`
+      : presentation.title;
     const expiresAt = request.expiresAt ?? Date.now() + 10 * 60 * 1000;
     request.expiresAt = expiresAt;
     const payload: WorkerPermissionRequest = {
@@ -90,8 +115,15 @@ export class WorkerApprovals {
       session_id: request.sessionId, run_id: request.sessionId, worker: workerMeta, expires_at: expiresAt,
       permission_request: {
         request_id: request.requestId, call_id: request.callId ?? request.requestId, tool_name: request.toolName,
-        question: reasonText, reason: reasonText, status: 'pending',
-        tool_input: request.toolInput?.arguments ?? request.input ?? {},
+        question: questionText,
+        ...(cleanRequestReason ? { reason: cleanRequestReason, request_reason: cleanRequestReason } : {}),
+        ...(request.actionKind ? { action_kind: request.actionKind } : {}),
+        ...(request.actionTitle ? { action_title: request.actionTitle } : {}),
+        ...(request.locations?.length ? { locations: request.locations } : {}),
+        ...(request.reasonCode ? { reason_code: request.reasonCode } : {}),
+        expires_at: expiresAt,
+        status: 'pending',
+        tool_input: toolInput,
         options: [{id: 'allow_once', label: 'Allow once', description: ''}, {id: 'deny', label: 'Deny', description: ''}],
       },
     };

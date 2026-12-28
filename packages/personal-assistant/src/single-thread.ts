@@ -1121,10 +1121,17 @@ export class SingleThread {
     pending.messageId = delivery.messageId;
     this.options.store.saveCommand(`task-approval-visible:${request.sessionId}:${activeTurn}`,'visible');
     const call = request.callId === undefined ? undefined : this.options.store.toolCall(request.sessionId,request.callId);
+    const toolInput = argumentsObject(request.toolInput?.arguments ?? call?.data.arguments ?? '{}');
     await this.delta({ kind: 'permission_request', message_id: delivery.messageId, session_id: request.sessionId,
       agent_id: this.binding(request.sessionId).agentId, run_id: request.sessionId,
       permission_request: { request_id: request.requestId, tool_name: request.toolName, reason: request.reason, call_id: request.callId,
-        tool_input: argumentsObject(request.toolInput?.arguments ?? call?.data.arguments ?? '{}'), question: request.reason ?? 'Allow this action?', status: 'pending',
+        ...(request.requestReason ? { request_reason: request.requestReason } : request.reason ? { request_reason: request.reason } : {}),
+        ...(request.actionKind ? { action_kind: request.actionKind } : {}),
+        ...(request.actionTitle ? { action_title: request.actionTitle } : {}),
+        ...(request.locations?.length ? { locations: request.locations } : {}),
+        ...(request.reasonCode ? { reason_code: request.reasonCode } : {}),
+        ...(typeof request.expiresAt === 'number' ? { expires_at: request.expiresAt } : {}),
+        tool_input: toolInput, question: request.reason ?? 'Allow this action?', status: 'pending',
         options: [{ id: 'allow_once', label: 'Allow once', description: '' }, { id: 'deny', label: 'Deny', description: '' }],
       },
     });
@@ -1136,8 +1143,13 @@ export class SingleThread {
     if (!pending) return;
     pending.outcome = result.outcome;
     if (!pending.posted) return;
+    const normalizedOutcome =
+      result.outcome === 'allowed-once' ? 'allow_once'
+      : result.outcome === 'rejected' ? 'deny'
+      : result.outcome === 'timed-out' ? 'timed_out'
+      : result.outcome;
     await this.delta({ kind: 'permission_resolved', message_id: pending.messageId, permission_request: {request_id:result.requestId},
-      decision: pending.decision ?? (result.outcome === 'allowed-once' ? 'allow_once' : result.outcome === 'rejected' ? 'deny' : result.outcome),
+      decision: pending.decision ?? normalizedOutcome,
       session_id: pending.sessionId, run_id: pending.sessionId, agent_id: this.binding(pending.sessionId).agentId });
     this.pendingApprovals.delete(result.requestId);
   }
@@ -1252,7 +1264,21 @@ interface BufferedStream {
   lastIndex?: number;
   timer?: ReturnType<typeof setTimeout>;
 }
-interface Approval { lifecycle_revision?:number; toolInput?:{arguments?:unknown}; requestId: string; sessionId: string; toolName: string; callId?: string; reason?: string }
+interface Approval {
+  lifecycle_revision?: number;
+  toolInput?: { arguments?: unknown };
+  requestId: string;
+  sessionId: string;
+  toolName: string;
+  callId?: string;
+  reason?: string;
+  expiresAt?: number;
+  actionKind?: string;
+  actionTitle?: string;
+  locations?: string[];
+  reasonCode?: string;
+  requestReason?: string;
+}
 interface Stream { sessionId: string; frame: { type: string; attemptId: string; turn?: number; index?: number; chunk?: { type: string; text?: string } } }
 function runtimeBinding(binding: SessionBinding, ownerRef?: string) {
   const { conversationId: _conversation, ...runtime } = binding;

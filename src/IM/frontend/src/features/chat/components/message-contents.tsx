@@ -9,6 +9,7 @@ import { useTranslation } from "../../../i18n";
 import { EventSourceProposalCard } from "./event-source-proposal-card";
 import { CredentialRequestCard } from "./credential-request-card";
 import { MessageTaskCards } from "./message-task-cards";
+import { isLegacyPermissionFallbackContent } from "@nano/product-contracts/permission-presentation";
 import { isVideoAttachment } from "@nano/product-contracts/im-media-http";
 import { AttachmentChip, isRasterImageMime } from "../attachments/attachment-chip";
 import type { Actor, Message } from "../chat-types";
@@ -175,6 +176,22 @@ export function MessageContents({message, participants, bodyRef, onCopyCode, rea
   const historyMessageId = !message.system_notice && (message.delivery_status === "completed" || message.delivery_status === "sent" ||
     (isHuman && message.delivery_status === "pending")) ? message.id : undefined;
   const enlargeHumanInlineEmoji = Boolean(visibleText) && isHuman && !message.pa_agent_id && !message.attachments?.length && shouldEnlargeInlineEmojis(visibleText);
+  const permissionList = message.permission_requests ?? [];
+  const hasProcessPanel =
+    Boolean(message.process_summary) ||
+    Boolean(message.tool_calls && message.tool_calls.length > 0) ||
+    Boolean(message.thinking && message.thinking.length > 0) ||
+    Boolean(message.background_returns && message.background_returns.length > 0) ||
+    Boolean(message.reply_process && message.reply_process.length > 0);
+  const isStandalonePermissionMessage =
+    isAgent &&
+    permissionList.length > 0 &&
+    !hasProcessPanel &&
+    !(message.attachments && message.attachments.length > 0) &&
+    !message.interactive &&
+    !(message.task_cards && message.task_cards.length > 0) &&
+    (permissionList.some((req) => Boolean(req.worker)) ||
+      isLegacyPermissionFallbackContent(message.content, permissionList));
 
   return <WorkspaceAgentContext.Provider value={workspaceOwnerAgentId}>
     {message.sticker && !message.content && (
@@ -186,7 +203,7 @@ export function MessageContents({message, participants, bodyRef, onCopyCode, rea
         historyMessageId={historyMessageId}
       />
     )}
-    {message.content && (
+    {message.content && !isStandalonePermissionMessage && (
       <div
         ref={bodyRef}
         data-history-chat={message.conversation_id}
@@ -293,12 +310,13 @@ export function MessageContents({message, participants, bodyRef, onCopyCode, rea
     {isAgent && message.delivery_status === "completed" && message.token_usage && (
       <TokenChip usage={message.token_usage} dataTestId={`message-token-chip-${message.id}`} />
     )}
-    {isAgent && (message.permission_requests ?? [])
-      .filter((req) => req.status !== "resolved")
+    {isAgent && permissionList
+      .filter((req) => isStandalonePermissionMessage || Boolean(req.worker) || req.status !== "resolved")
       .map((req) => (
         <PermissionCard
           key={req.request_id}
           request={req}
+          standalone={isStandalonePermissionMessage || Boolean(req.worker)}
           readOnly={readOnly}
           disabled={!!req.agent_id && !(participants ?? []).some(p => p.type === "agent" && p.id === req.agent_id)}
           conversationId={message.conversation_id}

@@ -1074,14 +1074,69 @@ func agentWorkStatus(_ status: String) -> String {
 
 struct AgentWorkPermissionView: View {
     let payload: [String: JSONValue]
+    @State private var showRaw = false
+
     private var status: String { payload["status"]?.agentString ?? "pending" }
+    private var presentation: PermissionPresentation { presentPermissionPayload(payload) }
+
+    private var statusSymbol: String {
+        switch presentation.statusTone {
+        case "allowed": return "checkmark.circle.fill"
+        case "denied": return "xmark.circle.fill"
+        case "timed_out": return "clock.badge.exclamationmark"
+        case "submitted": return "clock.arrow.circlepath"
+        case "neutral": return "slash.circle"
+        default: return "lock.shield"
+        }
+    }
+
+    private var statusColor: Color {
+        switch presentation.statusTone {
+        case "allowed": return .green
+        case "denied": return .red
+        case "timed_out", "pending": return .orange
+        case "submitted": return NanoTheme.accent
+        default: return NanoTheme.muted
+        }
+    }
+
     var body: some View {
+        let viewModel = presentation
         VStack(alignment: .leading, spacing: 8) {
-            Label(payload["tool_name"]?.agentString ?? L("权限请求", "Permission request"), systemImage: "lock.shield")
-            if let input = payload["tool_input"] { JSONDetailView(value: input) }
-            if status == "resolved" { Text(L("已确认：", "Confirmed: ") + (payload["decision"]?.agentString ?? "")) }
-            else if status == "submitted" { Text(L("已提交，等待确认；决定可能已经生效。", "Submitted, awaiting confirmation; the decision may already be effective.")) }
-            else { Text(L("历史权限记录（只读）", "Historical permission record (read-only)")).font(.caption).foregroundStyle(NanoTheme.muted) }
+            HStack(alignment: .center, spacing: 6) {
+                Image(systemName: statusSymbol)
+                    .foregroundStyle(statusColor)
+                Text(viewModel.title)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(NanoTheme.ink)
+                Spacer(minLength: 4)
+                Text(status == "pending" ? L("历史未结算审批记录", "Unsettled historical approval") : viewModel.statusLabel)
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(statusColor)
+            }
+            if let target = viewModel.target {
+                Text(target)
+                    .font(.system(.caption, design: .monospaced))
+                    .foregroundStyle(NanoTheme.ink)
+                    .lineLimit(3)
+            }
+            if let contextReason = viewModel.contextReason {
+                Text(contextReason)
+                    .font(.caption)
+                    .foregroundStyle(NanoTheme.muted)
+            }
+            if let decisionReason = viewModel.decisionReason {
+                Text(L("拒绝说明：", "Denial note: ") + decisionReason)
+                    .font(.caption)
+                    .foregroundStyle(.red)
+            }
+            if let input = payload["tool_input"] {
+                DisclosureGroup(L("查看原始参数", "Inspect raw parameters"), isExpanded: $showRaw) {
+                    JSONDetailView(value: input)
+                }
+                .font(.caption)
+                .foregroundStyle(NanoTheme.muted)
+            }
         }
     }
 }

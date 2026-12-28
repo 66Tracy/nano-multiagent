@@ -43,9 +43,12 @@ import {
   findSticker,
   formatStickerPreview,
   interactiveResponse,
+  isLegacyPermissionFallbackContent,
   modelInteractiveContent,
   normalizeAttachmentUrlPath,
+  presentPermissionRequest,
   type AgentPublication,
+  type ChatPermission,
   type AttachmentAnnotationAnchor,
   type AttachmentAnnotationBatchItem,
   type AttachmentAnnotationBatchItemInput,
@@ -426,7 +429,7 @@ export class Messaging {
     if (!visible.length) return [];
     const ids = JSON.stringify(visible.map(({c}) => c.id));
     const previews = new Map(all(this.db, `
-      SELECT c.id, m.content, m.sticker_json, m.system_notice_json, m.sender_type, m.sender_display_name, m.sender_source_id,
+      SELECT c.id, m.content, m.permission_request_json, m.sticker_json, m.system_notice_json, m.sender_type, m.sender_display_name, m.sender_source_id,
         u.display_name AS account_display_name, i.message_id AS card_id, i.preview_title,
         CASE WHEN i.message_id IS NOT NULL THEN json_extract(m.attachments_json, '$[0].file_name') END AS card_attachment_name,
         r.revision, ap.node_id,
@@ -458,7 +461,21 @@ export class Messaging {
     // Stored previews can end inside a mention tag. Resolve from the full message
     // before truncating so existing conversations also recover on refresh.
     const storedPreview = c.last_message_preview || lastMessage?.card_attachment_name || c.last_message_preview;
-    const content = lastMessage?.content?.trim() ?? "";
+    const rawContent = lastMessage?.content?.trim() ?? "";
+    const permissionPreview = (() => {
+      if (!lastMessage?.permission_request_json) return null;
+      try {
+        const perms = JSON.parse(String(lastMessage.permission_request_json)) as ChatPermission[];
+        if (!Array.isArray(perms) || perms.length === 0) return null;
+        if (perms.some(p => Boolean(p.worker)) || isLegacyPermissionFallbackContent(rawContent, perms)) {
+          return presentPermissionRequest(perms[0]!, 'zh').previewText;
+        }
+      } catch {
+        // Ignore malformed permission_request_json.
+      }
+      return null;
+    })();
+    const content = permissionPreview ?? rawContent;
     const lastSticker = lastMessage?.sticker_json
       ? (() => { try { return JSON.parse(lastMessage.sticker_json) as MessageSticker; } catch { return null; } })()
       : null;

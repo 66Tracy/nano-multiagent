@@ -2570,8 +2570,9 @@ describe("MessagePane", () => {
       const fetch = vi.spyOn(globalThis, "fetch").mockResolvedValue(Response.json({status: "submitted", decision: "allow_once"}));
       try {
         const view = render(<MessagePane {...props} messages={[message]} />);
-        const region = within(screen.getByRole("region", {name: /command/i}));
-        expect(region.getByText(question)).toBeVisible();
+        const region = within(screen.getByRole("region", {name: /Request to run command/i}));
+        expect(region.getByTestId("permission-target")).toHaveTextContent("chmod +x /tmp/check");
+        await userEvent.click(region.getByTestId("permission-details-toggle"));
         expect(region.getByTestId("permission-tool-input")).toHaveTextContent("chmod +x /tmp/check");
         await userEvent.click(region.getByRole("button", {name: /allow once/i}));
         expect(fetch).toHaveBeenCalledWith(expect.stringContaining("/c1/permissions/worker-approval"), expect.objectContaining({
@@ -2580,15 +2581,15 @@ describe("MessagePane", () => {
         view.unmount();
         render(<MessagePane {...props} messages={[{...message, content: question + "\n\n已取消",
           permission_requests: [{...card, status: "resolved", decision: "cancelled"}]}]} />);
-        expect(screen.getByText(question)).toBeVisible();
-        expect(screen.getByText("已取消")).toBeVisible();
+        expect(screen.getByTestId("permission-status-badge")).toHaveTextContent(/Cancelled · Not run/i);
+        expect(screen.getByTestId("permission-target")).toHaveTextContent("chmod +x /tmp/check");
         expect(screen.queryByRole("button", {name: /allow once/i})).not.toBeInTheDocument();
       } finally { fetch.mockRestore(); }
     });
 
     it("renders the pending PermissionCard INSIDE the bubble (feat-434 合一气泡)", () => {
       const { container } = render(pane(DIRECT_CONV, { messages: [AGENT_MSG_WITH_PERM] }));
-      expect(screen.getByText(/Allow bash to run this command/i)).toBeInTheDocument();
+      expect(screen.getByTestId("permission-title")).toHaveTextContent("Request to run command");
       expect(screen.getByRole("button", { name: /allow once/i })).toBeInTheDocument();
       expect(screen.getByRole("button", { name: /deny/i })).toBeInTheDocument();
       // feat-434 决策 1/3: the card now lives inside the agent bubble card, not as a

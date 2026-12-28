@@ -71,12 +71,12 @@ it('binds worker approvals to the owner DM and original call across retries, rep
   expect((await stream(resolution)).type).toBe('ack');
   const events=db.prepare('SELECT event_type FROM conversation_events WHERE message_id=? ORDER BY event_id').all(mid);
   expect(events.map(e=>e.event_type)).toEqual(['message.created','permission.request','permission.submitted','permission.resolved','message.completed']);
-  expect((await read(cid)).body.items[0].message).toMatchObject({content:'Build worker requests: git status\n\n已允许本次操作',
+  expect((await read(cid)).body.items[0].message).toMatchObject({content:'[权限审批 · 已允许] 申请执行命令：git status',
     delivery_status:'completed',permission_requests:[{request_id:'approval-id',status:'resolved',decision:'allow_once',tool_name:'command',question:original.permission_request.question,tool_input:{command:'git status'},options:[{id:'allow_once'},{id:'deny'}]}]});
 
   const summary = await http('GET',`/im/v1/conversations/${cid}/messages?view=summary`,undefined,tokens.alice);
-  expect(summary.body.items[0].message).toMatchObject({content:'Build worker requests: git status\n\n已允许本次操作',
-    permission_requests:[{status:'resolved',decision:'allow_once'}]});
+  expect(summary.body.items[0].message).toMatchObject({content:'[权限审批 · 已允许] 申请执行命令：git status',
+    permission_requests:[{request_id:'approval-id',status:'resolved',decision:'allow_once',worker,tool_name:'command',tool_input:{command:'git status'}}]});
 
   const newRequest = (id:string, deadline:number) => ({...original,expires_at:deadline,permission_request:{...original.permission_request,request_id:id}});
   const cancelled = (await stream(newRequest('cancelled', Date.now()+60_000))).payload.message_id;
@@ -84,7 +84,10 @@ it('binds worker approvals to the owner DM and original call across retries, rep
   expect((await answer(cid,cancelled,'cancelled','allow_once')).body).toMatchObject({status:'resolved',decision:'cancelled'});
   const expired = (await stream(newRequest('lost', Date.now()+500))).payload.message_id;
   await expect.poll(() => db.prepare('SELECT content FROM messages WHERE id=?').get(expired)?.content)
-    .toBe('Build worker requests: git status\n\n已超时');
+    .toBe('[权限审批 · 已超时] 申请执行命令：git status（未执行）');
+  const convList = await http('GET', '/im/v1/conversations', undefined, tokens.alice);
+  const dmSummary = (convList.body.items ?? convList.body).find((item: { id: string }) => item.id === cid);
+  expect(dmSummary?.last_message_preview).toBe('[权限审批 · 已超时] 申请执行命令：git status（未执行）');
   expect((await answer(cid,expired,'lost','allow_once')).status).toBe(409);
   expect((await stream(newRequest('already-expired', Date.now()-1))).type).toBe('error');
   expect(db.prepare("SELECT count(*) n FROM conversation_events WHERE event_type='permission.submitted'").get()?.n).toBe(1);
@@ -122,4 +125,95 @@ it('uses the authoritative PA binding even when owner_id and user id differ', as
   const reply = await answer();
   expect(reply.status,reply.body).toBe(200);
   expect(reply.body.decided_by).toBe('alice');
+}, 30_000);
+
+it('preserves decision_reason without overwriting request_reason, upgrades legacy raw-JSON conversation previews, and distinguishes non-deny tool approvals', async () => {
+  const { withHumanApproval } = await import('../../src/message-records.js');
+  expect(
+    withHumanApproval({ id: 'c1', name: 'bash', status: 'failed' }, [{ call_id: 'c1', status: 'resolved', decision: 'timed_out' }]),
+  ).toMatchObject({ approval: 'approval_timed_out' });
+  expect(
+    withHumanApproval({ id: 'c2', name: 'bash', status: 'failed' }, [{ call_id: 'c2', status: 'resolved', decision: 'cancelled' }]),
+  ).toMatchObject({ approval: 'approval_cancelled' });
+  expect(
+    withHumanApproval({ id: 'c3', name: 'bash', status: 'failed' }, [{ call_id: 'c3', status: 'resolved', decision: 'deny', decided_by: 'alice' }]),
+  ).toMatchObject({ approval: 'user_deny', reason: 'denied' });
+
+  const center = await start();
+  const node = await bind(center);
+  const db = new DatabaseSync(center.dbPath);
+  cleanups.push(() => db.close());
+  const { http, tokens } = center;
+  const created = await node.frames.send('node.streaming_delta', {
+    node_id: node.node,
+    kind: 'worker_permission_request',
+    agent_id: 'global',
+    session_id: 's-reason',
+    run_id: 's-reason',
+    worker: { workerId: 'w-reason', runtime: 'antigravity', label: '设计主席' },
+    expires_at: Date.now() + 60_000,
+    permission_request: {
+      request_id: 'req-reason',
+      call_id: 'call-reason',
+      tool_name: 'write_file',
+      action_kind: 'edit',
+      locations: ['/Users/czj/.nanoassistant/outside/brief.md'],
+      reason_code: 'outside_workspace',
+      request_reason: '目标位于当前工作区外',
+      question: '申请写入文件：/Users/czj/.nanoassistant/outside/brief.md',
+      tool_input: { kind: 'edit', input: { Path: '/Users/czj/.nanoassistant/outside/brief.md' } },
+      options: [{ id: 'allow_once', label: 'Allow once' }, { id: 'deny', label: 'Deny' }],
+    },
+  });
+  expect(created.type, created).toBe('ack');
+  const { message_id: mid, conversation_id: cid } = created.payload;
+
+  const denyResp = await http('POST', `/im/v1/conversations/${cid}/permissions/req-reason`, {
+    message_id: mid,
+    decision: 'deny',
+    reason: '不要写到工作区外',
+  }, tokens.alice);
+  expect(denyResp.status).toBe(200);
+  const resolved = await node.frames.send('node.streaming_delta', {
+    node_id: node.node,
+    kind: 'permission_resolved',
+    message_id: mid,
+    agent_id: 'global',
+    session_id: 's-reason',
+    run_id: 's-reason',
+    permission_request: { request_id: 'req-reason' },
+    decision: 'deny',
+  });
+  expect(resolved.type, resolved).toBe('ack');
+
+  const summary = await http('GET', `/im/v1/conversations/${cid}/messages?view=summary`, undefined, tokens.alice);
+  expect(summary.body.items[0].message.permission_requests[0]).toMatchObject({
+    request_id: 'req-reason',
+    status: 'resolved',
+    decision: 'deny',
+    reason_code: 'outside_workspace',
+    request_reason: '目标位于当前工作区外',
+    decision_reason: '不要写到工作区外',
+  });
+
+  // Simulate a pre-upgrade legacy raw-JSON message sitting at the tail of the conversation.
+  const legacyJsonQuestion = 'write_file {"kind":"edit","input":{"Path":"/Users/czj/.nanoassistant/design-council/brief.md"}}';
+  db.prepare('UPDATE messages SET content=?, permission_request_json=? WHERE id=?').run(
+    `${legacyJsonQuestion}\n\n已超时`,
+    JSON.stringify([{
+      request_id: 'req-reason',
+      tool_name: 'write_file',
+      question: legacyJsonQuestion,
+      tool_input: { kind: 'edit', input: { Path: '/Users/czj/.nanoassistant/design-council/brief.md' } },
+      status: 'resolved',
+      decision: 'timed_out',
+      worker: { workerId: 'w-reason', runtime: 'antigravity', label: '设计主席' },
+    }]),
+    mid,
+  );
+  db.prepare('UPDATE conversations SET last_message_preview=? WHERE id=?').run(`${legacyJsonQuestion}\n\n已超时`, cid);
+
+  const convs = await http('GET', '/im/v1/conversations', undefined, tokens.alice);
+  const dm = (convs.body.items ?? convs.body).find((item: { id: string }) => item.id === cid);
+  expect(dm?.last_message_preview).toBe('[权限审批 · 已超时] 申请写入文件：/Users/czj/.nanoassistant/design-council/brief.md（未执行）');
 }, 30_000);
