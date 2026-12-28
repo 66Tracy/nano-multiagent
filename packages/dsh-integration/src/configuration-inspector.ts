@@ -2,7 +2,7 @@
 import {inspectionTimeouts} from '@nano/product-contracts';
 import {createHash, randomUUID} from 'node:crypto';
 import {execFile} from 'node:child_process';
-import {writeFileSync} from 'node:fs';
+import {existsSync, writeFileSync} from 'node:fs';
 import {lstat, mkdir, mkdtemp, readdir, readFile, rm} from 'node:fs/promises';
 import {isAbsolute, join} from 'node:path';
 import {isDeepStrictEqual, promisify} from 'node:util';
@@ -919,7 +919,15 @@ async function otherGroupMemberAlive(pgid: number): Promise<boolean> {
 async function processInfo(pid: number): Promise<{command:string;startMs?:number;children?:number[]} | undefined> {
   if (process.platform === 'win32') {
     // Recovery must verify the inspection ID before acting on a reused PID.
-    const {stdout} = await execute('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
+    const candidate = join(
+      process.env.SystemRoot || process.env.WINDIR || 'C:\\Windows',
+      'System32',
+      'WindowsPowerShell',
+      'v1.0',
+      'powershell.exe',
+    );
+    const powershell = existsSync(candidate) ? candidate : 'powershell.exe';
+    const {stdout} = await execute(powershell, ['-NoProfile', '-NonInteractive', '-Command',
       `$ErrorActionPreference='Stop'
        $p = $null
        $children = @()

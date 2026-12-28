@@ -93,7 +93,17 @@ export async function probeModels(
   let phase: Phase = 'startup';
   let expiredPhase: Phase | undefined;
   let currentModel: string | undefined;
-  const abort = () => { client?.process.kill('SIGKILL'); };
+  let treeKill: Promise<void> | undefined;
+  const terminateClient = () => {
+    const proc = client?.process;
+    if (!proc || proc.exitCode !== null || proc.signalCode !== null) return;
+    if (proc.pid) {
+      treeKill ??= terminateRuntimeTree(proc.pid).catch(() => { proc.kill('SIGKILL'); });
+    } else {
+      proc.kill('SIGKILL');
+    }
+  };
+  const abort = () => { terminateClient(); };
   const armDeadline = (nextPhase: Phase, ms: number) => {
     clearTimeout(timer);
     phase = nextPhase;
@@ -111,6 +121,7 @@ export async function probeModels(
     const localDeadlineMs = process.platform === 'win32' ? 120_000 : 30_000;
     armDeadline('startup', localDeadlineMs);
     await Promise.race([client.rpc.request('model.probe.ready', {}), client.exited.then(() => { throw new Error('Verifier exited before initialization'); })]);
+    if (expiredPhase) throw new Error(`Model probe deadline expired during ${expiredPhase}`);
     armDeadline('preparation', localDeadlineMs);
     client.rpc.onNotification((method, notice) => {
       if (expiredPhase || method !== 'model.setup.notice' || notice.id !== 'probe' || notice.state !== 'testing') return;
@@ -120,6 +131,7 @@ export async function probeModels(
     });
     const result = await client.rpc.request('model.setup.test', { id: 'probe', ...candidate }) as ProbeResult | undefined;
     signal.throwIfAborted();
+    if (expiredPhase) throw new Error(`Model probe deadline expired during ${expiredPhase}`);
     return result ?? {};
   } catch (error) {
     signal.throwIfAborted();
@@ -135,11 +147,8 @@ export async function probeModels(
     signal.removeEventListener('abort', abort);
     try {
       if (client) {
-        if (client.process.pid) {
-          await terminateRuntimeTree(client.process.pid).catch(() => { client!.process.kill('SIGKILL'); });
-        } else {
-          client.process.kill('SIGKILL');
-        }
+        terminateClient();
+        await treeKill;
         await client.exited.catch(() => {});
       }
     } finally {

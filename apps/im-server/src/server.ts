@@ -466,12 +466,12 @@ export async function createServer(options: ServerOptions = {}) {
     ctx.gateway.shutdown();
   });
   const wsProtocol = parsed.protocol === "https:" ? "wss" : "ws";
-  const connectHosts = new Set<string>([`${wsProtocol}://${parsed.host}`]);
+  // CSP Level 3 host-source rejects bracketed IPv6 literals (e.g. [::1]); 'self' covers same-origin IPv6 WS.
+  const addCspConnectHost = (hosts: Set<string>, protocol: "ws" | "wss", host: string) => { if (!host.startsWith("[")) hosts.add(`${protocol}://${host}`); };
+  const connectHosts = new Set<string>(); addCspConnectHost(connectHosts, wsProtocol, parsed.host);
   if (classifyOriginSecurity(parsed.origin).kind === "loopback_http") {
     const portSuffix = parsed.port ? `:${parsed.port}` : "";
-    connectHosts.add(`ws://localhost${portSuffix}`);
-    connectHosts.add(`ws://127.0.0.1${portSuffix}`);
-    connectHosts.add(`ws://[::1]${portSuffix}`);
+    connectHosts.add(`ws://localhost${portSuffix}`); connectHosts.add(`ws://127.0.0.1${portSuffix}`);
   }
   const publicIdentity = new Set<string>([
     identityHttp.lanIdentity.route.url,
@@ -569,7 +569,7 @@ export async function createServer(options: ServerOptions = {}) {
                 if (typeof item === "string") {
                   try {
                     const u = new URL(item);
-                    dynamicConnectHosts.add(`${u.protocol === "https:" ? "wss" : "ws"}://${u.host}`);
+                    addCspConnectHost(dynamicConnectHosts, u.protocol === "https:" ? "wss" : "ws", u.host);
                   } catch { /* ignore */ }
                 }
               }
@@ -577,7 +577,7 @@ export async function createServer(options: ServerOptions = {}) {
           } catch { /* ignore */ }
         }
         if (typeof req.headers.host === "string" && isTrustedBrowserOrigin(ctx, `http://${req.headers.host}`)) {
-          dynamicConnectHosts.add(`ws://${req.headers.host}`);
+          addCspConnectHost(dynamicConnectHosts, "ws", req.headers.host);
         }
       }
       reply.header(

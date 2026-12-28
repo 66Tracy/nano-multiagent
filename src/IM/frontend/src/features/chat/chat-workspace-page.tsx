@@ -640,7 +640,7 @@ export function ChatWorkspacePage() {
               && initialFirstUnreadMessageId === undefined
               && (displayConversation.main_unread_count ?? (displayConversation.unread_thread_count ? 0 : displayConversation.unread_count) ?? 0) > 0
             }
-            directReadThroughId={displayConversation.type === "direct" ? streamState.readThroughMessageId : undefined}
+            directReadThroughId={displayConversation.type === "direct" && streamState.conversation_id === displayConversation.id ? streamState.readThroughMessageId : undefined}
             focusMessageId={locatorMessageId}
             initialThreadId={activeConversation || showSavedHistory ? threadLocator : null}
             threadMessageId={explicitLocator}

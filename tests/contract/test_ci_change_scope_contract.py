@@ -707,7 +707,7 @@ def test_macos_wire_prepares_tauri_inputs_and_keeps_native_checks() -> None:
         step = job["steps"][-1]
         assert (
             step["run"]
-            == "bash .github/scripts/mac-wire.sh ${{ needs.changes.outputs.package_mac != 'true' }}"
+            == "bash .github/scripts/mac-wire.sh ${{ github.job == 'mac-15' || needs.changes.outputs.package_mac != 'true' }}"
         )
         assert "if" not in step and "continue-on-error" not in step
         assert step["env"]["npm_config_cache"] == "${{ runner.temp }}/npm-cache"

@@ -108,6 +108,9 @@ def test_inno_setup_manifest_defines_default_checked_desktop_shortcut_and_close_
     assert "CloseApplications=yes" in iss_text
     assert "AppMutex=" not in iss_text
     assert "function PrepareToInstall" in iss_text
+    assert "--prepare-seed" not in iss_text
+    assert "PrepareFailed" not in iss_text
+    assert "RedirectionGuard=no" not in iss_text
     assert '#include "WindowsHostArgs.generated.iss"' in iss_text
     assert "PrepareOverwriteHostArgs(InstalledExe, DesktopHome(''))" in iss_text
     host_args = (
@@ -264,8 +267,17 @@ def test_windows_desktop_offers_location_only_for_first_install():
     )
     assert "DisableDirPage=auto" in setup
     assert "UsePreviousAppDir=yes" in setup
+    assert "AppendDefaultDirName=no" in setup
+    assert "MinVersion=10.0.17763" in setup
     assert "DefaultDirName={localappdata}\\CrewdenDesktop\\bin" in setup
     assert "PrepareInstallHostArgs(" in setup
+    assert "if FileExists(HostExe) then begin" in setup
+    assert "ssPostInstall" not in setup
+    assert setup.index("function IsWebView2Installed()") < setup.index(
+        "function PrepareToInstall("
+    )
+    prepare_body = setup[setup.index("function PrepareToInstall(") :]
+    assert "if not IsWebView2Installed() then begin" in prepare_body
     assert "uninsdeletevalue" in setup
     assert "if ExitCode = 2 then begin" in setup
     assert "Result := CustomMessage('PathTooLong');" in setup

@@ -16,15 +16,16 @@ RUNS = f"actions/workflows/{CI}/runs"
 # the only downstream job is Mac CI coverage (permissions: {}). Never retry
 # node-release.yml, whose downstream jobs can sign or publish.
 WORKFLOWS = {
-    "ci.yml": "626883a8407ab8225928d51b11edd4f06950b930",
-    "desktop-candidate.yml": "79ca497b4e9f31c3e8b73014811d57b7e48c3531",
+    "ci.yml": "4c7dc5b62e8feb00787e7a24385f63f93e75d55f",
+    "desktop-candidate.yml": "dc8d8e435b973760e6de4b8bd7aaf1292f8a0c86",
 }
+DAILY = "Desktop wire contracts (macos-15)"
 MACS = {
     "iOS test": "macos-26",
     "iOS archive": "macos-26",
-    "Desktop wire contracts (macos-15)": "macos-15",
+    DAILY: "macos-15",
     "Desktop wire contracts (macos-26)": "macos-26",
-    "desktop-candidate / macos-arm64": "macos-15",
+    "desktop-candidate / macos-arm64": "macos-26",
 }
 UNACQUIRED = (
     "The job was not acquired by Runner of type hosted even after multiple attempts"
@@ -122,12 +123,13 @@ def retry(run, pr_number, history, now):
         return
     rid, attempt = run["id"], run["run_attempt"]
     previous = history.get(str(rid), [])
-    if len(previous) >= len(BACKOFF) or any(x["attempt"] >= attempt for x in previous):
+    if any(x["attempt"] >= attempt for x in previous):
         return
     updated = datetime.fromisoformat(
         run["updated_at"].replace("Z", "+00:00")
     ).timestamp()
-    if not BACKOFF[len(previous)] <= now - updated < 86400:
+    delay = BACKOFF[min(len(previous), len(BACKOFF) - 1)]
+    if now - updated < delay:
         return
     page = api(f"actions/runs/{rid}/jobs?filter=latest&per_page=100")
     jobs = page["jobs"]
@@ -140,11 +142,25 @@ def retry(run, pr_number, history, now):
     ):
         return
     cancelled = [j for j in jobs if j["conclusion"] == "cancelled"]
-    if not cancelled or not all(capacity(j) for j in cancelled):
-        return
-    target = next((j for j in cancelled if j["run_attempt"] == attempt), None)
-    if not target:
-        return
+    # Only the latest develop dispatch can keep retrying 15. Its SHA is
+    # immutable even if develop advances while the hosted queue is full.
+    daily = run["event"] == "workflow_dispatch" and pr_number is None
+    target = next(
+        (j for j in cancelled if j["run_attempt"] == attempt and j["name"] == DAILY),
+        None,
+    )
+    nightly = daily and target is not None
+    if nightly:
+        if not capacity(target):
+            return
+    else:
+        if len(previous) >= len(BACKOFF) or now - updated >= 86400:
+            return
+        if not cancelled or not all(capacity(j) for j in cancelled):
+            return
+        target = next((j for j in cancelled if j["run_attempt"] == attempt), None)
+        if not target:
+            return
     if target["name"] in (
         "iOS archive",
         "Desktop wire contracts (macos-15)",
@@ -163,7 +179,7 @@ def retry(run, pr_number, history, now):
         ):
             print("Unreviewed workflow", rid, name, flush=True)
             return
-    if not still_current(run, source, pr_number):
+    if not nightly and not still_current(run, source, pr_number):
         return
     fresh = latest(run["event"], run["head_branch"])
     if not eligible(fresh) or (
