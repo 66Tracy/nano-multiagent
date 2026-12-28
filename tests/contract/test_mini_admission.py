@@ -52,8 +52,8 @@ def machine(tmp_path, monkeypatch):
         dict(captured_at=1201),
         dict(window_end=1100),
         dict(swap_growth_bytes=1),
-        dict(idle_60s=54),
-        dict(idle=24),
+        dict(idle_60s=24),
+        dict(idle=9),
         dict(idle=float("nan")),
     ],
 )
@@ -67,26 +67,18 @@ def test_budget_required(machine, delta):
 
 
 @pytest.mark.parametrize("first,second", [("ios", "desktop"), ("desktop", "ios")])
-def test_shed_newest_and_recover(machine, first, second):
+def test_saturated_cpu_preserves_both_leases(machine, first, second):
     g, sample = machine
-    sample()
+    sample(idle=10, idle_60s=25)
     assert g.begin(first, "1")
     assert g.begin(second, "2")
-    for _ in range(3):
-        sample(5, idle=14)
+    for _ in range(30):
+        sample(5, idle=0, idle_60s=0)
         g.tick()
-        assert not (g.roots[second] / "stop-2").exists()
-    sample(5, idle=14)
-    g.tick()
-    assert (g.roots[second] / "stop-2").exists()
-    assert not (g.roots[first] / "stop-1").exists()
-    g.end(second)
-    sample(5)
-    g.tick()
-    assert (g.roots[first] / "lease-1").read_text() == "1225"
-    assert not g.dual_ok()
-    sample(600)
-    assert g.dual_ok()
+        assert not g.stopped(first) and not g.stopped(second)
+    assert (g.roots[first] / "lease-1").read_text() == "1350"
+    assert (g.roots[second] / "lease-2").read_text() == "1350"
+    assert not g.cooldown.exists()
 
 
 def test_swap_sheds_only_second_then_reopens(machine):
@@ -95,10 +87,13 @@ def test_swap_sheds_only_second_then_reopens(machine):
     for _ in range(2):
         assert g.begin("ios", "1")
         assert g.begin("desktop", "2")
-        for _ in range(2):
-            sample(5, swap_growth_bytes=4096)
+        for v in [4096, a.HEAVY_SWAP, a.HEAVY_SWAP, a.HEAVY_SWAP]:
+            sample(5, swap_growth_bytes=v)
             g.tick()
-            assert g.stopped("desktop") and not g.stopped("ios")
+            assert not g.stopped("desktop") and not g.stopped("ios")
+        sample(5, swap_growth_bytes=a.HEAVY_SWAP + 4096)
+        g.tick()
+        assert g.stopped("desktop") and not g.stopped("ios")
         g.end("desktop")
         sample(5, swap_growth_bytes=4096)
         g.tick()
@@ -106,7 +101,9 @@ def test_swap_sheds_only_second_then_reopens(machine):
         g.end("ios")
         sample(5)
         assert not g.dual_ok()
-        sample(60)
+        sample(19)
+        assert not g.dual_ok()
+        sample(1)
         assert g.dual_ok()
 
 
@@ -276,8 +273,9 @@ def test_desktop_pair_sheds_only_newer_lease(machine):
     assert g.begin("desktop2", "two")
     for lane in g.roots:
         assert not g.begin(lane, "three")
-    sample(5, swap_growth_bytes=4096)
-    g.tick()
+    for v in [4096, 8192, 16384, a.HEAVY_SWAP]:
+        sample(5, swap_growth_bytes=v)
+        g.tick()
     assert g.stopped("desktop2") and not g.stopped("desktop")
     g.end("desktop2")
     assert not g.begin("desktop2", "three")
@@ -291,10 +289,9 @@ def test_desktop_pair_sheds_only_newer_lease(machine):
 @pytest.mark.parametrize(
     "reason,free,external,pressure,swap",
     [
-        ("cpu", 41, 101, True, 0),
         ("internal_disk", 32, 101, True, 0),
         ("external_disk", 41, 50, True, 0),
-        ("swap", 41, 101, True, 16384),
+        ("swap", 41, 101, True, a.HEAVY_SWAP),
         ("memory_pressure", 41, 101, False, 0),
     ],
 )
@@ -306,7 +303,7 @@ def test_dual_trace_identifies_decision_and_jobs(
     assert g.begin("ios", "private1", job={"pr": "#995", "ticket": "123/1/ios"})
     assert g.begin("desktop", "private2", job={"sha": "a" * 40})
     for _ in range(3):
-        sample(5, idle=10)
+        sample(5, idle=10, swap_growth_bytes=1 if swap else 0)
         g.tick()
     monkeypatch.setattr(a, "resources", lambda: (free, external, pressure))
     sample(5, idle=10, swap_growth_bytes=swap)
@@ -343,7 +340,8 @@ def test_guard_rotation_and_write_failure_do_not_break_protection(machine, monke
     path = g.root / "guard.jsonl"
     path.unlink()
     path.mkdir()
-    sample(5, swap_growth_bytes=1)
+    monkeypatch.setattr(a, "resources", lambda: (32, 101, True))
+    sample(5)
     g.tick()
     assert g.stopped("desktop")
     assert (g.root / "lease-1").read_text() == "1205"

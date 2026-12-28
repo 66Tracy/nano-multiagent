@@ -205,7 +205,7 @@ def idle_enough():
         if len(reports) < 4:
             return False
         idle = int(reports[-1].split()[2])
-        return 25 <= idle <= 100
+        return 10 <= idle <= 100
     except (OSError, subprocess.SubprocessError, IndexError, ValueError):
         return False
 
@@ -331,9 +331,13 @@ def _observe(proc, job, sample_pressure):
             publish("guard", "sample " + type(exc).__name__)
             return stopped("sample")
         busy_since = (busy_since or time.monotonic()) if busy else None
-        limit = 40 if job is None else 90
-        too_busy = busy_since is not None and time.monotonic() - busy_since >= limit
-        if too_busy and proc.poll() is None:
+        # Only the one-time simulator warmup has a CPU timeout.
+        if (
+            job is None
+            and busy_since is not None
+            and time.monotonic() - busy_since >= 40
+            and proc.poll() is None
+        ):
             publish("guard", "cpu")
             return stopped("cpu")
         if job and not busy and (BASE / "work/session.env.sync").exists():
@@ -482,7 +486,7 @@ def execute(job):
                     str(TOOLS / "worker.sb"),
                     "/bin/bash",
                     "-c",
-                    'read -r go && exec /bin/bash "$@"',
+                    'read -r go && exec /usr/bin/nice -n 3 /bin/bash "$@"',
                     "worker",
                     str(TOOLS / "run.sh"),
                     job["sha"],
