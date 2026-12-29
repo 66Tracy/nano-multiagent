@@ -154,7 +154,7 @@ export function AgentProfilePage() {
             </button>
         </AgentIdentity>
         {!work && signature && <OverviewSignature key={signature} text={signature} />}
-        {showLifecycleNotice && !deletionState && <AgentLifecycleStatus lifecycle={lifecycle} online={activeAgent.status === "online"} />}
+        {showLifecycleNotice && !deletionBlocking && <AgentLifecycleStatus lifecycle={lifecycle} online={activeAgent.status === "online"} />}
         {activeIsOwner && deletionState && <AgentDeletionStatus deletion={deletion} online={activeAgent.status === "online"} />}
         {query.isError && <p role="status" className="im-agent-footer-status">{t("computers.stale")} <button type="button" className="im-settings-action" onClick={() => void query.refetch()}>{t("agents.retry")}</button></p>}
         {(send.isError || messageOwner.isError) && <p role="alert" className="im-agent-footer-status error">{t("chat.contacts.failed")}</p>}

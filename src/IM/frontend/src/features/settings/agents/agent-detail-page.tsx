@@ -53,7 +53,7 @@ import {
 } from "./model-reasoning-field";
 import { AgentSignatureField, supportsSignatureGeneration, invalidSignature, type SignatureIntent } from "./agent-signature-field";
 import { normalizedAgentFields, patchForMainRuntimeChange } from "./agent-draft-fields";
-import { useRuntimeVerification, RuntimeFeedback, runtimeLabel, runtimeRecoveryReason } from "./runtime-verification";
+import { useRuntimeVerification, RuntimeFeedback, runtimeLabel, knownRuntimeRecoveryReason } from "./runtime-verification";
 import { AgentModelField } from "./agent-model-field";
 import { AgentPluginsPanel } from "./agent-plugins-panel";
 import { BrowserPairingSection } from "../nodes/browser-pairing-section";
@@ -1230,8 +1230,17 @@ function AgentDetailPageContent({agentId, personal=false}: EditorProps & {agentI
     // but preserve optimistic capability toggle state while an async capability change is settling.
     if (baseConfig.current && !localCapBusy) setDraft(baseConfig.current);
     if(!jumpTarget.current)return;
-    const target=bodyRef.current?.querySelector<HTMLElement>(`[data-group="${jumpTarget.current}"]`);
+    const wanted = jumpTarget.current;
     jumpTarget.current=undefined;
+    if (wanted === "delete") {
+      const banner = document.querySelector<HTMLElement>('[data-testid="agent-deletion-status"]');
+      if (banner) {
+        banner.scrollIntoView?.({ behavior: "smooth", block: "center" });
+        banner.focus?.({ preventScroll: true });
+        return;
+      }
+    }
+    const target=bodyRef.current?.querySelector<HTMLElement>(`[data-group="${wanted}"]`);
     target?.scrollIntoView?.({block:"start"});
     target?.focus({preventScroll:true});
   },[activeSection]);
@@ -1273,13 +1282,18 @@ function AgentDetailPageContent({agentId, personal=false}: EditorProps & {agentI
     void deletion.query.refetch();
     const banner = document.querySelector<HTMLElement>('[data-testid="agent-deletion-status"]');
     if (banner) {
-      banner.scrollIntoView({ behavior: "smooth", block: "center" });
-      banner.focus();
+      banner.scrollIntoView?.({ behavior: "smooth", block: "center" });
+      banner.focus?.();
+      return;
+    }
+    if (activeSection !== "config") {
+      jumpTarget.current = "delete";
+      setActiveSection("config");
       return;
     }
     const card = document.querySelector<HTMLElement>('[data-group="delete"]');
-    card?.scrollIntoView({ behavior: "smooth", block: "center" });
-    card?.focus();
+    card?.scrollIntoView?.({ behavior: "smooth", block: "center" });
+    card?.focus?.();
   };
   const detailQuery = settings.query;
   const syncedDesktopPerms = detailQuery.data?.capabilities?.desktop_permissions ?? null;
@@ -1751,9 +1765,8 @@ function AgentDetailPageContent({agentId, personal=false}: EditorProps & {agentI
       }
       if (next.runtime_verification) {
         const current = runtimeLabel(detailQuery.data!.config, mainRuntimes, platformDefaultModel);
-        const reason = code && code !== "invalid_agent_config"
-          ? runtimeRecoveryReason(code)
-          : formattedError.summary;
+        const reason = (code && code !== "invalid_agent_config" ? knownRuntimeRecoveryReason(code) : null)
+          ?? formattedError.summary;
         setErrorMessage(status && status < 500
           ? (zh ? `切换未生效，仍使用 ${current}。` : `Switch declined. Still using ${current}. `) + reason
           : (zh ? "尚未确认切换结果，请刷新设置核实。" : "Switch not confirmed. Refresh settings to check."));

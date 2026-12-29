@@ -1989,7 +1989,10 @@ struct AgentConfigView: View {
                 if (error as? APIError)?.code == "agent_busy" {
                     self.error = agentError(error)
                 } else if switching, let api = error as? APIError, api.status < 500 {
-                    let reasonText = api.code != nil ? runtimeRecoveryReason(api.code) : formatted.summary
+                    let specificReason = (api.code != nil && api.code != "invalid_agent_config")
+                        ? knownRuntimeRecoveryReason(api.code)
+                        : nil
+                    let reasonText = specificReason ?? formatted.summary
                     self.error = L("切换未生效，仍使用 ", "Switch declined. Still using ") + currentEngine + " · " + reasonText
                 } else if (error as? APIError)?.code != nil || inferAgentConfigErrorCode(from: (error as? APIError)?.detail) != nil {
                     self.error = formatted.summary

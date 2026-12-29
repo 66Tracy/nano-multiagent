@@ -28,8 +28,8 @@ export function runtimeLabel(candidate: Candidate, entries: readonly WorkerRunti
   return engine + " · " + (modelName || text("默认模型", "Default model"));
 }
 
-/** Explain only known rejection codes without exposing runtime diagnostics. */
-export function runtimeRecoveryReason(code?: string | null) {
+/** Return a specific runtime/verification recovery reason when the code is known; otherwise null. */
+export function knownRuntimeRecoveryReason(code?: string | null): string | null {
   switch (code) {
     case "node_updating": return text("所属电脑正在更新，请等更新完成后重试。", "The computer is updating. Retry when the update finishes.");
     case "agent_deletion_cleanup_incomplete": return text("该助手此前的删除清理中途受阻，请先查看删除状态并重试完成清理。", "A previous deletion cleanup did not finish on this computer. Check deletion status to retry cleanup.");
@@ -54,8 +54,14 @@ export function runtimeRecoveryReason(code?: string | null) {
     case "network_unreachable": return text("无法连接模型服务，请检查电脑的网络和服务地址。", "Check the computer’s network and the service URL.");
     case "empty_response": return text("模型没有返回内容，请重试或换一个模型。", "No reply from the model. Retry or choose another model.");
     case "connection_failed": return text("引擎连接失败，请检查引擎设置后重试。", "Could not connect. Check the engine settings and retry.");
-    default: return text("请检查电脑连接和模型设置后重试。", "Check the computer connection and model settings, then retry.");
+    default: return null;
   }
+}
+
+/** Explain only known rejection codes without exposing runtime diagnostics. */
+export function runtimeRecoveryReason(code?: string | null) {
+  return knownRuntimeRecoveryReason(code)
+    ?? text("请检查电脑连接和模型设置后重试。", "Check the computer connection and model settings, then retry.");
 }
 
 /** Keep a verification and any exception bound to the exact draft that started it. */

@@ -1,5 +1,5 @@
 import { join } from 'node:path';
-import { reconcileDormantDeletionOwners } from '@nano/dsh-integration/client';
+import { reconcileDormantDeletionOwners, rollbackDormantDeletionOwner } from '@nano/dsh-integration/client';
 import { typedRuntimeRequest } from '@nano/product-contracts/runtime-rpc';
 import {
   type AgentDeletionLedger,
@@ -101,7 +101,7 @@ export function createAgentLifecycle(options: LifecycleOptions) {
       }
     }
   }
-  const ordinaryDshHome = home ? join(home, '.dsh-runtime', 'ordinary') : undefined;
+  const ordinaryDshHome = home || undefined;
   const rollbackRuntimeFence = async (agentId: string, revision?: number, forceUnpurged = false) => {
     const ordinaryPartition = runtime.partitions?.get('ordinary');
     if (ordinaryPartition?.runtime.available) {
@@ -113,14 +113,7 @@ export function createAgentLifecycle(options: LifecycleOptions) {
       return;
     }
     if (!ordinaryDshHome) return;
-    const skipOthers = new Set(
-      agents.map((item) => item.agentId).filter((id) => id !== agentId),
-    );
-    await reconcileDormantDeletionOwners(
-      ordinaryDshHome,
-      skipOthers,
-      (id) => id === agentId && forceUnpurged,
-    );
+    await rollbackDormantDeletionOwner(ordinaryDshHome, agentId, { revision, forceUnpurged });
   };
   const deletions = new NodeAgentDeletions(deletionLedger, {
     isTouched: (agentId) => inbox.isDeletedAgent?.(agentId) === true,

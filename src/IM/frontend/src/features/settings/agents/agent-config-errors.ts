@@ -26,7 +26,11 @@ export function formatAgentConfigError(input: {
 }): FormattedAgentConfigError {
   const { code, zh, nodeName } = input;
   const rawDetail = (input.detail ?? "").trim();
-  const normalizedCode = (code ?? "").trim() || inferCodeFromDetail(rawDetail);
+  const trimmedCode = (code ?? "").trim();
+  const inferred = inferCodeFromDetail(rawDetail);
+  const normalizedCode = (!trimmedCode || trimmedCode === "invalid_agent_config")
+    ? (inferred || trimmedCode || null)
+    : trimmedCode;
   const diagnostic = buildDiagnostic(normalizedCode, rawDetail);
   const host = (nodeName ?? "").trim() || (zh ? "运行电脑" : "Computer");
 

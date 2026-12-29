@@ -419,5 +419,13 @@ struct AgentCapabilityQueueStoreTests {
         let postPurge = AgentDeletionSnapshot.Operation(operation_id: "op2", state: "failed", failure_stage: "cleanup", purged: true, error_detail: "EPERM")
         #expect(postPurge.isBlocking == true)
         #expect(postPurge.isPrePurgeFailure == false)
+
+        // F-05: mapped business codes and legacy invalid_agent_config never degrade into generic model/connection hints
+        #expect(knownRuntimeRecoveryReason("workspace_parent_missing") == nil)
+        #expect(knownRuntimeRecoveryReason("invalid_agent_config") == nil)
+        let workspaceErr = formatAgentConfigError(code: "workspace_parent_missing", detail: "ENOENT parent")
+        #expect(workspaceErr.diagnostic?.contains("workspace_parent_missing") == true)
+        let legacyInvalidFence = formatAgentConfigError(code: "invalid_agent_config", detail: "Error: Agent deletion requested")
+        #expect(legacyInvalidFence.recoveryAction == .viewDeletion)
     }
 }

@@ -295,4 +295,46 @@ describe('feat-1247 IM pending config convergence, safe direct delete, two-stage
     expect(res.json().pending_operation?.operation_id).toBe('op-cold');
     expect(res.json().live_capabilities?.features?.some((ft: { key: string }) => ft.key === 'computer_use')).toBe(true);
   });
+
+  it('pre-purge POST /deletion/retry enforces preview when pending config exists and preserves pending op on unsafe preview (F-04)', async () => {
+    const f = setup();
+    const now = new Date().toISOString();
+    const candidate = { agent_id: 'a', display_name: 'Agent', default_model: 'gpt-5' };
+    f.db.prepare(
+      `INSERT INTO agent_deletions(agent_id,operation_id,request_id,owner_id,node_id,node_epoch,revision,profile_version,workspace_json,state,error_detail,purged,failure_stage,auto_stopped)
+       VALUES('a','op-retry-pre','req-retry-pre','o1','n',1,1,3,NULL,'failed','plan check failed',0,'plan',0)`,
+    ).run();
+    f.db.prepare(
+      `INSERT INTO agent_config_operations(operation_id,agent_id,owner_id,node_id,operation_kind,candidate_fingerprint,expected_profile_version,candidate_json,previous_candidate_json,status,gateway_result_json,created_at,updated_at)
+       VALUES('op-pend-retry','a','o1','n','apply','fp-r',3,?,?,'pending',?,?,?)`,
+    ).run(JSON.stringify(candidate), JSON.stringify(candidate), JSON.stringify({ status: 'pending', reason: 'waiting_idle' }), now, now);
+
+    // Preview failure must reject with 409 agent_configuration_pending_unsafe without cancelling the pending config op
+    let previewCalls = 0;
+    f.handlers['agent.deletion.preview'] = () => {
+      previewCalls += 1;
+      if (previewCalls === 1) throw new Error('preview unavailable');
+      return { workspace: null };
+    };
+    const blocked = await f.app.inject({
+      method: 'POST',
+      url: '/im/v1/agents/a/deletion/retry',
+      headers: { 'x-user': 'u1' },
+      payload: { operation_id: 'op-retry-pre' },
+    });
+    expect(blocked.statusCode).toBe(409);
+    expect(JSON.stringify(blocked.json())).toContain('agent_configuration_pending_unsafe');
+    expect(f.db.prepare("SELECT status FROM agent_config_operations WHERE operation_id='op-pend-retry'").get()).toEqual({ status: 'pending' });
+
+    // Once preview succeeds, retry safely supersedes the pending config op and starts deletion
+    const retried = await f.app.inject({
+      method: 'POST',
+      url: '/im/v1/agents/a/deletion/retry',
+      headers: { 'x-user': 'u1' },
+      payload: { operation_id: 'op-retry-pre' },
+    });
+    expect(retried.statusCode).toBe(202);
+    expect(previewCalls).toBe(2);
+    expect(f.db.prepare("SELECT status FROM agent_config_operations WHERE operation_id='op-pend-retry'").get()).toEqual({ status: 'rejected' });
+  });
 });

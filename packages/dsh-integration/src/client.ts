@@ -27,6 +27,7 @@ export {
 export { SecretRedactionRegistry } from './credentials/redaction.js';
 export {
   reconcileDormantDeletionOwners,
+  rollbackDormantDeletionOwner,
   type DormantDeletionOwnersReconcileResult,
 } from './dormant-deletion-owners.js';
 

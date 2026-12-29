@@ -96,10 +96,60 @@ export function deletionUnavailableReason(
   return null;
 }
 
+function formatDeletionFailureDetail(
+  rawDetail: string | undefined,
+  isPrePurgeFailure: boolean,
+  failureStage: string | undefined,
+  zh: boolean,
+): { summary?: string; diagnostic?: string } {
+  const trimmed = (rawDetail ?? "").trim();
+  const l = (zhText: string, enText: string) => zh ? zhText : enText;
+  if (!trimmed) {
+    return isPrePurgeFailure
+      ? {}
+      : {
+          summary: l(
+            "本地数据已部分清理，无法恢复使用。请先关闭占用目录的程序后重试完成清理。",
+            "Local data was partially cleared and cannot be restored. Retry cleanup to finish deletion.",
+          ),
+        };
+  }
+  const looksTechnical = /(?:EPERM|EBUSY|ENOENT|EACCES|Error:|Historical|Pre-delete|workspace|session|conflict|timeout|failed|not permitted|not confirmed)/i.test(trimmed)
+    && !/[\u4e00-\u9fff]/.test(trimmed);
+  if (!zh || !looksTechnical) {
+    return { summary: trimmed };
+  }
+  if (/EPERM|EBUSY|EACCES|not permitted|busy|locked/i.test(trimmed)) {
+    return {
+      summary: isPrePurgeFailure
+        ? "本地目录或文件正被占用，本次删除未开始。请关闭相关程序后重试。"
+        : "本地目录或文件正被占用，清理中途受阻。请关闭相关程序后重试完成清理。",
+      diagnostic: trimmed,
+    };
+  }
+  if (failureStage === "stop" || /stop/i.test(trimmed)) {
+    return {
+      summary: "停止助手未在超时前确认，助手已恢复可用，可稍后重试删除。",
+      diagnostic: trimmed,
+    };
+  }
+  if (isPrePurgeFailure) {
+    return {
+      summary: "删除前安全核对未通过，助手与文件均未被改动，可查看诊断信息或稍后重试。",
+      diagnostic: trimmed,
+    };
+  }
+  return {
+    summary: "本地数据已部分清理，无法恢复使用。请查看诊断信息并在排除占用后重试完成清理。",
+    diagnostic: trimmed,
+  };
+}
+
 export function AgentDeletionStatus({ deletion, online }: { deletion: AgentDeletionHandle; online: boolean }) {
   const { i18n } = useTranslation();
   const zh = i18n.language.startsWith("zh");
   const l = (zhText: string, enText: string) => zh ? zhText : enText;
+  const [diagOpen, setDiagOpen] = useState(false);
   const view = deletion.query.data;
   const operation = view?.operation;
   const mutation = deletion.mutation;
@@ -125,14 +175,17 @@ export function AgentDeletionStatus({ deletion, online }: { deletion: AgentDelet
           ? l("已删除", "Deleted")
           : l("正在永久删除…", "Deleting permanently…");
 
-  const detail = operation.error_detail
-    || (operation.state === "stopping"
-      ? l("确认停止后将自动进入永久清理，无需再次操作。", "Permanent cleanup starts automatically once stopped.")
-      : operation.state === "deleting"
-        ? l("正在清理本地执行数据，同电脑上其他助手不受影响。", "Cleaning up local execution data. Other assistants on this computer are unaffected.")
-        : isFailed && !isPrePurgeFailure
-          ? l("本地数据已部分清理，无法恢复使用。请先关闭占用目录的程序后重试完成清理。", "Local data was partially cleared and cannot be restored. Retry cleanup to finish deletion.")
-          : undefined);
+  const formattedFailure = isFailed
+    ? formatDeletionFailureDetail(operation.error_detail, isPrePurgeFailure, operation.failure_stage, zh)
+    : undefined;
+  const detail = isFailed
+    ? formattedFailure?.summary
+    : (operation.error_detail
+      || (operation.state === "stopping"
+        ? l("确认停止后将自动进入永久清理，无需再次操作。", "Permanent cleanup starts automatically once stopped.")
+        : operation.state === "deleting"
+          ? l("正在清理本地执行数据，同电脑上其他助手不受影响。", "Cleaning up local execution data. Other assistants on this computer are unaffected.")
+          : undefined));
 
   return (
     <div
@@ -145,6 +198,23 @@ export function AgentDeletionStatus({ deletion, online }: { deletion: AgentDelet
       <div className="im-agent-deletion-banner-copy">
         <strong>{title}</strong>
         {detail && <span>{detail}</span>}
+        {formattedFailure?.diagnostic && (
+          <div className="mt-1 text-xs" data-testid="agent-deletion-diagnostic">
+            <button
+              type="button"
+              className="cursor-pointer text-slate-500 underline"
+              aria-expanded={diagOpen}
+              onClick={() => setDiagOpen(open => !open)}
+            >
+              {l("查看诊断信息", "Diagnostic details")}
+            </button>
+            {diagOpen && (
+              <pre className="mt-1 whitespace-pre-wrap rounded bg-slate-100 p-2 font-mono text-[11px] text-slate-700">
+                {formattedFailure.diagnostic}
+              </pre>
+            )}
+          </div>
+        )}
         {mutation.isError && <span role="alert">{mutation.error.message}</span>}
       </div>
       {isFailed && (
@@ -370,10 +440,19 @@ export function AgentDeletionCard({
   const l = (zhText: string, enText: string) => zh ? zhText : enText;
   const view = deletion.query.data;
   const operation = view?.operation;
+  const blocking = isBlockingAgentDeletionOperation(operation);
+  const prePurgeFailed = Boolean(operation && !blocking && operation.state === "failed");
   const reason = deletionUnavailableReason(view, online, zh, deletion.query.isError);
-  const disabled = Boolean(operation) || !view?.eligible || !online || deletion.query.isError;
+  const disabled = blocking || (!prePurgeFailed && !view?.eligible) || !online || deletion.query.isError || (prePurgeFailed && deletion.mutation.isPending);
+  const handleAction = () => {
+    if (prePurgeFailed && operation) {
+      deletion.mutation.mutate({ operation_id: operation.operation_id });
+      return;
+    }
+    onOpenDelete();
+  };
 
-  if (operation) return null;
+  if (blocking) return null;
 
   return (
     <section className="im-agent-card im-agent-delete-card" tabIndex={-1} data-group="delete">
@@ -393,15 +472,15 @@ export function AgentDeletionCard({
                 ? l("仍在运行时将先自动停止。", " If still running, it will be stopped automatically first.")
                 : "")}
         </p>
-        {reason && <span className="im-agent-delete-card-reason" role="status">{reason}</span>}
+        {!prePurgeFailed && reason && <span className="im-agent-delete-card-reason" role="status">{reason}</span>}
       </div>
       <button
         type="button"
         className="im-agent-delete-card-btn"
         disabled={disabled}
-        onClick={onOpenDelete}
+        onClick={handleAction}
       >
-        {l("删除助手", "Delete assistant")}
+        {prePurgeFailed ? l("重试删除", "Retry deletion") : l("删除助手", "Delete assistant")}
       </button>
     </section>
   );

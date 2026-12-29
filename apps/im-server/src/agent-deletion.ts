@@ -584,34 +584,60 @@ export function registerAgentDeletionRoutes(app: FastifyInstance, ctx: ImContext
     }
 
     // Pre-purge non-blocking failures revalidate current eligibility, workspace witness, and lifecycle revision.
-    if (saved.workspace_json) {
-      const priorWorkspace = JSON.parse(saved.workspace_json) as AgentWorkspaceWitness;
-      const preview = await ctx.gateway.request(profile.node_id, 'agent.deletion.preview', { agent_id: profile.agent_id });
-      if (!preview.workspace || preview.workspace.witness !== priorWorkspace.witness) {
-        clearNonBlockingFailedDeletion(db, profile.agent_id);
-        fail(409, 'workspace_confirmation_changed');
+    // Serialize with active config operations so pending recovery and safe-scope preview cannot race.
+    const executePrePurgeRetry = async () => {
+      const currentProfile = authorized(req).profile;
+      const initialCheck = eligibility(currentProfile);
+      let effectivePendingOp = initialCheck.pendingOp;
+      if (effectivePendingOp) {
+        await tryBoundedConfigRecovery(currentProfile);
+        effectivePendingOp = activeConfigOperation(db, currentProfile.agent_id, currentProfile.owner_id);
       }
-    }
-    let disablePlan: ReturnType<AgentLifecycles['prepareDisableForDeletionInTransaction']> | null = null;
-    const updated = transaction(db, () => {
-      const { profile: current } = authorized(req);
-      const { state, stopped, reason, pendingOp } = eligibility(current);
-      if (reason) fail(409, reason);
-      if (pendingOp) {
+      const postCheck = eligibility(authorized(req).profile);
+      if (postCheck.reason) fail(409, postCheck.reason);
+
+      if (saved.workspace_json || effectivePendingOp) {
+        let preview: { workspace?: AgentWorkspaceWitness | null };
+        try {
+          preview = await ctx.gateway.request(currentProfile.node_id, 'agent.deletion.preview', { agent_id: currentProfile.agent_id });
+        } catch {
+          if (effectivePendingOp) fail(409, 'agent_configuration_pending_unsafe');
+          fail(409, 'node_unavailable');
+        }
+        if (saved.workspace_json) {
+          const priorWorkspace = JSON.parse(saved.workspace_json) as AgentWorkspaceWitness;
+          if (!preview.workspace || preview.workspace.witness !== priorWorkspace.witness) {
+            clearNonBlockingFailedDeletion(db, currentProfile.agent_id);
+            fail(409, 'workspace_confirmation_changed');
+          }
+        }
+      }
+      let disablePlan: ReturnType<AgentLifecycles['prepareDisableForDeletionInTransaction']> | null = null;
+      const updated = transaction(db, () => {
+        const { profile: current } = authorized(req);
+        const { state, stopped, reason, pendingOp } = eligibility(current);
+        if (reason) fail(409, reason);
+        if (pendingOp) {
+          db.prepare(
+            "UPDATE agent_config_operations SET status='rejected',error_code='agent_deletion_requested',error_message='Superseded by agent deletion',updated_at=? WHERE agent_id=? AND status IN ('pending','gateway_applied','compensating')",
+          ).run(now(), current.agent_id);
+        }
+        if (!stopped) {
+          disablePlan = lifecycles.prepareDisableForDeletionInTransaction(current.agent_id, user.id, `${saved.request_id}:retry:${Date.now()}`);
+        }
+        const targetRevision = disablePlan ? disablePlan.state.revision : state.revision;
+        const nextState = disablePlan ? 'stopping' : 'waiting_node';
         db.prepare(
-          "UPDATE agent_config_operations SET status='rejected',error_code='agent_deletion_requested',error_message='Superseded by agent deletion',updated_at=? WHERE agent_id=? AND status IN ('pending','gateway_applied','compensating')",
-        ).run(now(), current.agent_id);
-      }
-      if (!stopped) {
-        disablePlan = lifecycles.prepareDisableForDeletionInTransaction(current.agent_id, user.id, `${saved.request_id}:retry:${Date.now()}`);
-      }
-      const targetRevision = disablePlan ? disablePlan.state.revision : state.revision;
-      const nextState = disablePlan ? 'stopping' : 'waiting_node';
-      db.prepare(
-        "UPDATE agent_deletions SET state=?,revision=?,profile_version=?,node_epoch=?,error_detail=NULL,failure_stage=NULL,auto_stopped=? WHERE operation_id=?",
-      ).run(nextState, targetRevision, current.profile_version, conn.node_epoch, disablePlan ? 1 : 0, saved.operation_id);
-      return one(db, 'SELECT * FROM agent_deletions WHERE operation_id=?', saved.operation_id) as Row;
-    });
+          "UPDATE agent_deletions SET state=?,revision=?,profile_version=?,node_epoch=?,error_detail=NULL,failure_stage=NULL,auto_stopped=? WHERE operation_id=?",
+        ).run(nextState, targetRevision, current.profile_version, conn.node_epoch, disablePlan ? 1 : 0, saved.operation_id);
+        return one(db, 'SELECT * FROM agent_deletions WHERE operation_id=?', saved.operation_id) as Row;
+      });
+      return { updated, disablePlan };
+    };
+    const retryOutcome = activeConfigOperation(db, profile.agent_id, profile.owner_id)
+      ? await configurationOperations(ctx).serialized(profile.agent_id, executePrePurgeRetry)
+      : await executePrePurgeRetry();
+    const { updated, disablePlan } = retryOutcome;
     if (disablePlan) {
       const plan = disablePlan as ReturnType<AgentLifecycles['prepareDisableForDeletionInTransaction']>;
       lifecycles.dispatchDisableEffects(plan.state, user.id, plan.interrupted, plan.withdrawals);

@@ -1,7 +1,9 @@
 import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { reconcileDormantDeletionOwners, rollbackDormantDeletionOwner } from '@nano/dsh-integration/client';
 import {
   AgentDeletionLedger,
   NodeAgentDeletions,
@@ -156,5 +158,72 @@ describe('feat-1247 two-stage deletion fence rollback and orphan reconciliation'
     expect(outcome.recovered.sort()).toEqual(['dormant-only-orphan', 'orphan-clean']);
     expect(outcome.reportedIncomplete).toEqual(['orphan-half']);
     ledger.close();
+  });
+
+  it('re-runs d.purge() on retry when the first purge attempt fails mid-way (F-02)', async () => {
+    const dir = tempDir();
+    const ledger = new AgentDeletionLedger(join(dir, 'deletions.sqlite3'));
+    let purgeAttempts = 0;
+    let finalizeAttempts = 0;
+    const reports: Array<{ state: string; detail?: string; purged?: boolean }> = [];
+
+    const runner = new NodeAgentDeletions(ledger, {
+      assertStopped: () => {},
+      plan: async () => ({ sessionIds: ['s-1'] }),
+      purge: async () => {
+        purgeAttempts += 1;
+        if (purgeAttempts === 1) throw new Error('EPERM: locked session log');
+      },
+      finalize: async () => {
+        finalizeAttempts += 1;
+      },
+      report: async (_intent, state, detail, meta) => {
+        reports.push({ state, detail, purged: meta?.purged });
+      },
+      rollback: async () => {
+        throw new Error('rollback must not be called once purge started');
+      },
+    });
+
+    const intent = { agent_id: 'a-purge-retry', operation_id: 'op-pr-1', revision: 2 };
+    await runner.apply(intent);
+
+    // After mid-purge failure: purgeStarted=true (forbids rollback), runtimePurged NOT set yet, finalize not called
+    const saved = ledger.read('a-purge-retry');
+    expect(saved?.purgeStarted).toBe(true);
+    expect(saved?.runtimePurged).toBeUndefined();
+    expect(ledger.remove('a-purge-retry')).toBe(false);
+    expect(finalizeAttempts).toBe(0);
+    expect(reports.at(-1)).toMatchObject({ state: 'failed', purged: true });
+
+    // Retry must re-run d.purge() rather than skipping it, then finish finalize and mark complete
+    await runner.apply(intent);
+    expect(purgeAttempts).toBe(2);
+    expect(finalizeAttempts).toBe(1);
+    expect(ledger.read('a-purge-retry')?.complete).toBe(true);
+    expect(reports.at(-1)).toMatchObject({ state: 'deleted', purged: true });
+    ledger.close();
+  });
+
+  it('rolls back a single dormant owner directly under home without touching sibling owners (F-01)', async () => {
+    const home = tempDir();
+    const ownersDir = join(home, 'storages', 'nano_agent_deletion', 'owners');
+    await mkdir(ownersDir, { recursive: true });
+    await writeFile(join(ownersDir, 'target.json'), JSON.stringify({ version: 1, record: { revision: 3, sessionIds: [], purged: false } }));
+    await writeFile(join(ownersDir, 'sibling.json'), JSON.stringify({ version: 1, record: { revision: 5, sessionIds: [], purged: false } }));
+    await writeFile(join(ownersDir, 'purged-agent.json'), JSON.stringify({ version: 1, record: { revision: 2, sessionIds: ['s1'], purged: true } }));
+
+    // Single-target dormant rollback removes ONLY target.json and never scans/removes sibling.json
+    expect(await rollbackDormantDeletionOwner(home, 'target', { revision: 3 })).toBe(true);
+    await expect(readFile(join(ownersDir, 'target.json'), 'utf8')).rejects.toThrow();
+    expect(JSON.parse(await readFile(join(ownersDir, 'sibling.json'), 'utf8')).record.revision).toBe(5);
+
+    // Purged owner refuses rollback
+    expect(await rollbackDormantDeletionOwner(home, 'purged-agent', { revision: 2, forceUnpurged: true })).toBe(false);
+
+    // Reconcile directly against home (matching runtime-hosts.ts ordinary partition home) cleans remaining unpurged sibling
+    const reconciled = await reconcileDormantDeletionOwners(home, new Set(), () => false);
+    expect(reconciled.removed).toEqual(['sibling']);
+    expect(reconciled.retainedPurged).toEqual(['purged-agent']);
   });
 });

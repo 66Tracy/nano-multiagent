@@ -7,8 +7,16 @@ interface DeletionPlan extends Record<string, unknown> {
 export interface AgentDeletionReceipt {
   intent: AgentDeletionIntent;
   plan?: DeletionPlan;
+  /** Durable marker written immediately before `purge()` begins; forbids rollback even if `purge()` fails mid-way. */
+  purgeStarted?: true;
+  /** Durable marker written only after `purge()` succeeds so retries re-run `purge()` if an earlier attempt failed. */
   runtimePurged?: true;
   complete?: true;
+}
+
+/** Return true once destructive cleanup has started (or completed) and rollback is forbidden. */
+export function hasDeletionPurgeStarted(receipt?: AgentDeletionReceipt | null): boolean {
+  return Boolean(receipt?.purgeStarted || receipt?.runtimePurged);
 }
 
 export interface AgentDeletionReportMeta {
@@ -60,11 +68,11 @@ export class AgentDeletionLedger {
   /**
    * Remove a pre-purge deletion receipt when deletion failed before touching data.
    *
-   * Refuses to remove any receipt that has already started purging (`runtimePurged`) or completed.
+   * Refuses to remove any receipt that has already started purging (`purgeStarted` / `runtimePurged`) or completed.
    */
   remove(agentId: string): boolean {
     const saved = this.read(agentId);
-    if (!saved || saved.complete || saved.runtimePurged) return false;
+    if (!saved || saved.complete || hasDeletionPurgeStarted(saved)) return false;
     this.db.prepare('DELETE FROM deletions WHERE agent_id=?').run(agentId);
     return true;
   }
@@ -102,9 +110,9 @@ export class NodeAgentDeletions {
       await d.report(intent, 'deleted', undefined, { purged: true });
       return;
     }
-    let stage: AgentDeletionFailureStage = receipt.runtimePurged ? 'cleanup' : 'stop';
+    let stage: AgentDeletionFailureStage = hasDeletionPurgeStarted(receipt) ? 'cleanup' : 'stop';
     try {
-      if (!receipt.runtimePurged) {
+      if (!hasDeletionPurgeStarted(receipt)) {
         stage = 'stop';
         d.assertStopped(intent);
       }
@@ -117,24 +125,28 @@ export class NodeAgentDeletions {
       }
       stage = 'cleanup';
       if (!receipt.runtimePurged) {
+        if (!receipt.purgeStarted) {
+          receipt.purgeStarted = true;
+          this.ledger.save(receipt);
+        }
+        await d.purge(intent, receipt.plan);
         receipt.runtimePurged = true;
         this.ledger.save(receipt);
-        await d.purge(intent, receipt.plan);
       }
       await d.finalize(intent, receipt.plan);
       const { agent_id, operation_id, revision } = intent;
       this.ledger.save({ intent: { agent_id, operation_id, revision }, complete: true });
     } catch (error) {
       const detail = error instanceof Error ? error.message : String(error);
-      const touched = Boolean(receipt.runtimePurged) || stage === 'cleanup' || d.isTouched?.(intent.agent_id) === true;
+      const touched = hasDeletionPurgeStarted(receipt) || stage === 'cleanup' || d.isTouched?.(intent.agent_id) === true;
       if (!touched) {
         await d.rollback?.(intent).catch(() => {});
         this.ledger.remove(intent.agent_id);
         await d.report(intent, 'failed', detail, { purged: false, failure_stage: stage });
         return;
       }
-      if (!receipt.runtimePurged) {
-        receipt.runtimePurged = true;
+      if (!hasDeletionPurgeStarted(receipt)) {
+        receipt.purgeStarted = true;
         this.ledger.save(receipt);
       }
       await d.report(intent, 'failed', detail, { purged: true, failure_stage: 'cleanup' });
@@ -180,7 +192,7 @@ export async function reconcileOrphanDeletionFences(options: {
   }
 
   for (const [agentId, receipt] of orphanReceipts) {
-    const touched = Boolean(receipt.runtimePurged) || options.isTouched(agentId);
+    const touched = hasDeletionPurgeStarted(receipt) || options.isTouched(agentId);
     if (!touched) {
       try {
         await options.rollbackRuntimeFence(agentId, receipt.intent.revision, true);
@@ -205,7 +217,7 @@ export async function reconcileOrphanDeletionFences(options: {
       options.knownDeletionAgentIds,
       (agentId) => {
         const saved = options.ledger.read(agentId);
-        return !saved?.runtimePurged && !saved?.complete && !options.isTouched(agentId);
+        return !hasDeletionPurgeStarted(saved) && !saved?.complete && !options.isTouched(agentId);
       },
     );
     for (const agentId of dormant.removed) {

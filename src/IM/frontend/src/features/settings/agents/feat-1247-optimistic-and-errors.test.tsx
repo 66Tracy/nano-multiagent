@@ -1,5 +1,5 @@
 import { featureDependencies } from "@nano/product-contracts/capabilities";
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -10,6 +10,7 @@ import { useAgentCapabilityQueueStore, projectOptimisticCapabilityConfig } from 
 import { AgentConfigToastHost } from "./agent-config-toast-host";
 import { useAgentConfigToastStore } from "./agent-config-toast-store";
 import { formatAgentConfigError } from "./agent-config-errors";
+import { knownRuntimeRecoveryReason } from "./runtime-verification";
 import { AgentDeletionCard, AgentDeletionDialog, AgentDeletionStatus, useAgentDeletion } from "./agent-deletion";
 import { AgentFeatureField } from "./agent-behavior-fields";
 import type { AgentConfig, CapabilitySnapshot, PendingConfigOperation } from "./im-agent-config-api";
@@ -325,11 +326,13 @@ describe("feat-1247 optimistic switches, structured errors, toast priority, and 
     const user = userEvent.setup();
     render(withMemoryDataRouter(client, <DeletionUxHarness agentId="ag-1247" />));
 
-    // Pre-purge failure shows both Retry deletion and Dismiss
+    // Pre-purge failure shows both Retry deletion and Dismiss on banner, and keeps bottom AgentDeletionCard visible (F-06)
     expect(await screen.findByText(/Pre-deletion check failed|删除前核对未通过/)).toBeVisible();
-    expect(screen.getByRole("button", { name: /Retry deletion|重试删除/ })).toBeVisible();
-    const dismissBtn = screen.getByRole("button", { name: /Dismiss|关闭提示/ });
+    const statusBanner = screen.getByTestId("agent-deletion-status");
+    expect(within(statusBanner).getByRole("button", { name: /Retry deletion|重试删除/ })).toBeVisible();
+    const dismissBtn = within(statusBanner).getByRole("button", { name: /Dismiss|关闭提示/ });
     expect(dismissBtn).toBeVisible();
+    expect(document.querySelector('[data-group="delete"]')).not.toBeNull();
 
     await user.click(dismissBtn);
     await waitFor(() => expect(dismissed).toBe(true));
@@ -338,5 +341,27 @@ describe("feat-1247 optimistic switches, structured errors, toast priority, and 
     const deleteBtn = await screen.findByRole("button", { name: /Delete assistant|删除助手/ });
     await user.click(deleteBtn);
     expect(await screen.findByTestId("agent-delete-pending-config-note")).toBeVisible();
+  });
+
+  it("does not degrade mapped business codes into generic model/connection hints on runtime switch (F-05)", () => {
+    expect(knownRuntimeRecoveryReason("workspace_parent_missing")).toBeNull();
+    expect(knownRuntimeRecoveryReason("capability_in_use")).toBeNull();
+    expect(knownRuntimeRecoveryReason("invalid_agent_config")).toBeNull();
+
+    const workspaceErr = formatAgentConfigError({
+      code: "workspace_parent_missing",
+      detail: "ENOENT parent dir",
+      zh: true,
+    });
+    expect(workspaceErr.summary).toContain("工作区路径不可用");
+    expect(workspaceErr.summary).not.toContain("模型设置");
+
+    const legacyFence = formatAgentConfigError({
+      code: "invalid_agent_config",
+      detail: "Error: Agent deletion requested",
+      zh: true,
+    });
+    expect(legacyFence.summary).toContain("删除记录");
+    expect(legacyFence.recoveryAction).toBe("view_deletion");
   });
 });

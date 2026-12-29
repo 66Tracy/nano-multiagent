@@ -50,7 +50,8 @@ struct RuntimeCandidate: Equatable {
     }
 }
 
-func runtimeRecoveryReason(_ code: String?) -> String {
+/// Return a specific runtime/verification recovery reason when the code is known; otherwise nil.
+func knownRuntimeRecoveryReason(_ code: String?) -> String? {
     switch code {
     case "agent_deletion_cleanup_incomplete": return L("该助手此前的删除清理中途受阻，当前不可修改配置。请先前往删除状态重试完成清理。", "A previous deletion cleanup did not finish on this computer. Retry cleanup from deletion status.")
     case "agent_deletion_requested": return L("该助手存在未完成的删除记录，当前无法保存配置。请前往查看删除状态。", "This assistant has an active deletion record and cannot save changes. Check deletion status.")
@@ -76,8 +77,13 @@ func runtimeRecoveryReason(_ code: String?) -> String {
     case "network_unreachable": return L("无法连接模型服务，请检查电脑的网络和服务地址。", "Check the computer’s network and the service URL.")
     case "empty_response": return L("模型没有返回内容，请重试或换一个模型。", "No reply from the model. Retry or choose another model.")
     case "connection_failed": return L("引擎连接失败，请检查引擎设置后重试。", "Could not connect. Check the engine settings and retry.")
-    default: return L("请检查电脑连接和模型设置后重试。", "Check the computer and model settings, then retry.")
+    default: return nil
     }
+}
+
+func runtimeRecoveryReason(_ code: String?) -> String {
+    knownRuntimeRecoveryReason(code)
+        ?? L("请检查电脑连接和模型设置后重试。", "Check the computer and model settings, then retry.")
 }
 
 enum AgentConfigErrorRecoveryAction: Equatable, Sendable {
@@ -106,7 +112,10 @@ func formatAgentConfigError(
 ) -> FormattedAgentConfigError {
     let trimmedDetail = detail?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
     let trimmedCode = code?.trimmingCharacters(in: .whitespacesAndNewlines)
-    let resolvedCode = (trimmedCode?.isEmpty == false ? trimmedCode : nil) ?? inferAgentConfigErrorCode(from: trimmedDetail)
+    let inferredCode = inferAgentConfigErrorCode(from: trimmedDetail)
+    let resolvedCode: String? = (trimmedCode == nil || trimmedCode!.isEmpty || trimmedCode == "invalid_agent_config")
+        ? (inferredCode ?? (trimmedCode?.isEmpty == false ? trimmedCode : nil))
+        : trimmedCode
     let host = (computerName?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 }
         ?? L("运行电脑", "Computer")
     var diagParts: [String] = []

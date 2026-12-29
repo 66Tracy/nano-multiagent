@@ -250,7 +250,7 @@ export function createAgentConfiguration(options: AgentConfigurationOptions) {
     resolve: async (candidate, creating, intent) => {
       const deletion = deletionLedger.read(candidate.agent_id);
       if (deletion || inbox.isDeletedAgent(candidate.agent_id)) {
-        const incomplete = Boolean(deletion?.runtimePurged) || inbox.isDeletedAgent(candidate.agent_id);
+        const incomplete = Boolean(deletion?.purgeStarted || deletion?.runtimePurged) || inbox.isDeletedAgent(candidate.agent_id);
         throw Object.assign(
           new Error(
             incomplete
