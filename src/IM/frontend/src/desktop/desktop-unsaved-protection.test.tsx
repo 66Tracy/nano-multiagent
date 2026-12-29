@@ -20,22 +20,14 @@ import { DesktopNetworkProxyEditor } from "./desktop-network-proxy-dialog";
 import { makeSnapshot, registerUpdaterEnvironment } from "./desktop-updater-test-fixture";
 import { DesktopRouteAttentionLayout, useDesktopAttentionReporter, useDesktopUnsavedForm } from "./use-desktop-unsaved-form";
 
-function makeProxySnapshot(
-  overrides: Partial<DesktopNetworkProxySnapshot> = {},
-): DesktopNetworkProxySnapshot {
+function makeProxySnapshot(overrides: Partial<DesktopNetworkProxySnapshot> = {}): DesktopNetworkProxySnapshot {
   return {
     revision: 1,
     mode: "system",
     manual: { url: "", no_proxy: "localhost,127.0.0.1", username: "", has_password: false },
     system_observed: {
-      enabled: false,
-      http_url: null,
-      https_url: null,
-      socks_url: null,
-      bypass_list: "",
-      pac_detected: false,
-      active_origin: null,
-      has_saved_password: false,
+      enabled: false, http_url: null, https_url: null, socks_url: null,
+      bypass_list: "", pac_detected: false, active_origin: null, has_saved_password: false,
     },
     effective: { route: "direct", display_url: null, protocol: null },
     auth_required: null,
@@ -48,12 +40,7 @@ describe("Desktop updater unsaved-form & attention reconciler protection", () =>
 
   it("blocks silent reload for queued, uploading, and failed composer uploads across route switches until cleared", async () => {
     const user = userEvent.setup();
-    setDesktopBootContextForTest({
-      imOrigin: "https://im.crewden.work",
-      contextEpoch: 2,
-      platform: "win32-x64",
-    });
-
+    setDesktopBootContextForTest({ imOrigin: "https://im.crewden.work", contextEpoch: 2, platform: "win32-x64" });
     const attentionPayloads: Array<Record<string, unknown>> = [];
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
@@ -61,17 +48,13 @@ describe("Desktop updater unsaved-form & attention reconciler protection", () =>
         attentionPayloads.push(JSON.parse(String(init.body ?? "{}")));
         return Response.json({ ok: true });
       }
-      if (url === "/desktop/v1/network-proxy") {
-        return Response.json(makeProxySnapshot());
-      }
-      return Response.json({ ok: true });
+      return Response.json(url === "/desktop/v1/network-proxy" ? makeProxySnapshot() : { ok: true });
     }) as typeof fetch;
 
-    function NavProbe() {
+    const NavProbe = () => {
       const navigate = useNavigate();
       return <button type="button" onClick={() => navigate("/settings/account")}>go-settings</button>;
-    }
-
+    };
     renderRouter({
       routes: [{
         element: <DesktopRouteAttentionLayout />,
@@ -82,36 +65,22 @@ describe("Desktop updater unsaved-form & attention reconciler protection", () =>
       }],
       initialEntries: ["/chat/c1"],
     });
-
     await waitFor(() => expect(attentionPayloads.at(-1)).toMatchObject({ current_route: "/chat/c1", has_unsaved_form: false }));
 
     const store = composerStoreFor("u1");
     const file = new File(["binary"], "report.pdf", { type: "application/pdf" });
-
     for (const status of ["queued", "uploading", "failed"] as const) {
       act(() => {
         writeComposerSnapshot(store, threadDraftKey("c1", "root-1"), {
-          ...EMPTY_COMPOSER_SNAPSHOT,
-          uploads: [{ id: `up-${status}`, file, status }],
+          ...EMPTY_COMPOSER_SNAPSHOT, uploads: [{ id: `up-${status}`, file, status }],
         });
       });
       expect(hasAnyVolatileComposerUploads()).toBe(true);
-      await waitFor(() =>
-        expect(attentionPayloads.at(-1)).toMatchObject({
-          current_route: "/chat/c1",
-          has_unsaved_form: true,
-        }),
-      );
+      await waitFor(() => expect(attentionPayloads.at(-1)).toMatchObject({ current_route: "/chat/c1", has_unsaved_form: true }));
     }
 
-    // Switching routes keeps has_unsaved_form=true while volatile thread upload remains.
     await user.click(screen.getByRole("button", { name: "go-settings" }));
-    await waitFor(() =>
-      expect(attentionPayloads.at(-1)).toMatchObject({
-        current_route: "/settings/account",
-        has_unsaved_form: true,
-      }),
-    );
+    await waitFor(() => expect(attentionPayloads.at(-1)).toMatchObject({ current_route: "/settings/account", has_unsaved_form: true }));
 
     // Once upload completes ("ready"), protection clears back to false.
     act(() => {
@@ -377,38 +346,20 @@ describe("Desktop updater unsaved-form & attention reconciler protection", () =>
   });
 
   it("ref-counts dual reporters (AppShell + layout) and never deadlocks after unmount during in-flight POST", async () => {
-    setDesktopBootContextForTest({
-      imOrigin: "https://im.crewden.work",
-      contextEpoch: 4,
-      platform: "win32-x64",
-    });
-
+    setDesktopBootContextForTest({ imOrigin: "https://im.crewden.work", contextEpoch: 4, platform: "win32-x64" });
     const posted: Array<Record<string, unknown>> = [];
     let stallFirst = true;
     globalThis.fetch = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       if (url === "/desktop/v1/attention" && init?.method === "POST") {
-        const body = JSON.parse(String(init.body ?? "{}")) as Record<string, unknown>;
-        posted.push(body);
-        if (stallFirst) {
-          stallFirst = false;
-          // Intentionally never settles while first tree unmounts.
-          return new Promise<Response>(() => {});
-        }
+        posted.push(JSON.parse(String(init.body ?? "{}")) as Record<string, unknown>);
+        if (stallFirst) { stallFirst = false; return new Promise<Response>(() => {}); }
         return Promise.resolve(Response.json({ ok: true }));
       }
-      if (url === "/desktop/v1/network-proxy") {
-        return Promise.resolve(Response.json(makeProxySnapshot()));
-      }
-      return Promise.resolve(Response.json({ ok: true }));
+      return Promise.resolve(Response.json(url === "/desktop/v1/network-proxy" ? makeProxySnapshot() : { ok: true }));
     }) as typeof fetch;
 
-    function InnerShellReporter() {
-      useDesktopAttentionReporter();
-      return <div data-testid="inner-shell">shell</div>;
-    }
-
-    // 1. Unmount while first POST is stalled -> remount must NOT deadlock on stale attentionInFlight.
+    const InnerShellReporter = () => { useDesktopAttentionReporter(); return <div data-testid="inner-shell">shell</div>; };
     const firstRender = renderRouter({
       routes: [{ element: <DesktopRouteAttentionLayout />, children: [{ path: "/chat/c1", element: <InnerShellReporter /> }] }],
       initialEntries: ["/chat/c1"],
@@ -416,7 +367,6 @@ describe("Desktop updater unsaved-form & attention reconciler protection", () =>
     expect(posted).toHaveLength(1);
     firstRender.unmount();
 
-    // 2. Remount with nested reporter + partial unmount keeps listeners active for remaining reporter.
     function ToggleShell() {
       const [showShell, setShowShell] = useState(true);
       const [dirty, setDirty] = useState(false);
@@ -429,7 +379,6 @@ describe("Desktop updater unsaved-form & attention reconciler protection", () =>
         </>
       );
     }
-
     renderRouter({
       routes: [{ element: <DesktopRouteAttentionLayout />, children: [{ path: "/chat/c1", element: <ToggleShell /> }] }],
       initialEntries: ["/chat/c1"],
