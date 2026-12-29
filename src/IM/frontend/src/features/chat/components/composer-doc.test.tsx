@@ -344,4 +344,34 @@ describe("composer-doc schema, paste sanitization, CRLF & legacy round-trip", ()
     expect(readComposerSnapshot(textbox).draft).toBe("alpha \ngamma");
     expect(textbox.querySelectorAll("p")).toHaveLength(2);
   });
+
+  it("strips Windows CF_HTML StartFragment wrapper newlines so internal Ctrl+C/Ctrl+V produces no phantom blank line", () => {
+    render(<ChatComposer {...makeBaseProps({ draftScopeKey: "win-cf-html" })} />);
+    const textbox = screen.getByRole("textbox");
+
+    const winCfHtml =
+      '<html>\r\n<body>\r\n<!--StartFragment--><p data-pm-slice="0 0 []"><span data-crewden-mention="u_zen" data-crewden-mention-label="@禅" data-crewden-mention-type="user">@禅</span> Win蓝字剪贴板</p><!--EndFragment-->\r\n</body>\r\n</html>';
+
+    act(() => {
+      fireEvent.paste(textbox, {
+        clipboardData: {
+          files: [],
+          items: [],
+          types: ["text/html", "text/plain"],
+          getData: (type: string) => {
+            if (type === "text/html") return winCfHtml;
+            if (type === "text/plain") return "@禅 Win蓝字剪贴板";
+            return "";
+          },
+        },
+      });
+    });
+
+    const snap = readComposerSnapshot(textbox);
+    expect(snap.draft).toBe("@禅 Win蓝字剪贴板");
+    expect(snap.draftMentions).toEqual([
+      { target_id: "u_zen", label: "@禅", type: "user", start: 0, end: 2 },
+    ]);
+    expect(textbox.querySelectorAll("p")).toHaveLength(1);
+  });
 });

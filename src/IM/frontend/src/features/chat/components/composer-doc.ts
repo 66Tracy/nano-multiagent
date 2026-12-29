@@ -544,9 +544,26 @@ export function parseCrewdenClipboardHtml(html: string): JSONContent[] | null {
   }
   if (typeof DOMParser === "undefined") return null;
 
-  const doc = new DOMParser().parseFromString(html, "text/html");
+  // Strip Windows CF_HTML outer wrapper (`<html>\r\n<body>\r\n<!--StartFragment-->...<!--EndFragment-->`)
+  // so wrapper newlines never turn into phantom leading/trailing blank paragraphs.
+  const startMarker = "<!--StartFragment-->";
+  const endMarker = "<!--EndFragment-->";
+  const startIdx = html.indexOf(startMarker);
+  const endIdx = startIdx >= 0 ? html.indexOf(endMarker, startIdx + startMarker.length) : -1;
+  const fragmentHtml =
+    startIdx >= 0 && endIdx >= 0
+      ? html.slice(startIdx + startMarker.length, endIdx)
+      : html;
+
+  const doc = new DOMParser().parseFromString(fragmentHtml, "text/html");
   const paragraphs: JSONContent[][] = [[]];
   let sawBlock = false;
+  const hasTopLevelBlock = Array.from(doc.body.childNodes).some(
+    (n) =>
+      n.nodeType === Node.ELEMENT_NODE &&
+      ((n as Element).tagName.toLowerCase() === "p" ||
+        (n as Element).tagName.toLowerCase() === "div"),
+  );
 
   const pushText = (text: string) => {
     if (!text) return;
@@ -625,6 +642,14 @@ export function parseCrewdenClipboardHtml(html: string): JSONContent[] | null {
   };
 
   for (const child of Array.from(doc.body.childNodes)) {
+    // Ignore formatting-only whitespace text nodes (e.g. `\r\n`) between top-level `<p>` blocks.
+    if (
+      hasTopLevelBlock &&
+      child.nodeType === Node.TEXT_NODE &&
+      /^[\r\n\t ]*$/.test(child.textContent ?? "")
+    ) {
+      continue;
+    }
     walk(child);
   }
 
