@@ -218,3 +218,14 @@ it('preserves optimistic conflict handling for drift beyond a reissued personal 
     expect(f.store.bindingFor('a', 'global:a')?.sessionId).toBe('old');
   } finally { await f.close(); }
 });
+
+it('does not retire a SingleThread root with unsettled local delivery work', async () => {
+  const f = await fixture('single_thread', false, 'dsh');
+  try {
+    f.store.receive('old', {agent_id:'a',conversation_id:'chat',relay_task_id:'r',idempotency_key:'r',
+      metadata:{conversation_type:'direct'},message:{id:'r',content:'request',sender_type:'user',sender_user_id:'owner',attachments:[]}});
+    await expect(f.service.operations.handle('apply', f.intent)).resolves.toMatchObject({status:'rejected',error_code:'agent_busy'});
+    expect(f.store.bindingFor('a','chat')?.sessionId).toBe('old');
+    expect(f.service.isRecovering('a')).toBe(false);
+  } finally { await f.close(); }
+});

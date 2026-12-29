@@ -248,12 +248,16 @@ export class NodeStore {
     else if (generation !== null) this.db.prepare('UPDATE session_recovery SET generation=NULL WHERE session_id=? AND generation=?').run(sessionId,generation);
   }
 
-  /** Find root bindings with unverified native history or local delivery obligations. */
+  /** Engine rotations retire the binding as well as the row. A /new reset
+   * retains the original delivery address in binding JSON for its old turn.
+   */
   recoveryCandidates(agentIds: string[]): RecoveryCandidate[] {
     return (this.db.prepare(`
       SELECT s.binding,r.generation,r.session_id AS marked FROM sessions s LEFT JOIN session_recovery r USING(session_id)
       WHERE s.agent_id IN (SELECT value FROM json_each(?))
-      AND (r.session_id IS NULL OR r.generation IS NOT NULL OR ${this.localRecoveryWork('s.session_id')})
+      AND (((r.session_id IS NULL OR r.generation IS NOT NULL)
+            AND json_extract(s.binding,'$.conversationId') NOT LIKE 'history:%')
+        OR ${this.localRecoveryWork('s.session_id')})
       ORDER BY s.rowid
     `).all(JSON.stringify(agentIds)) as {binding:string;generation:string|null;marked:string|null}[])
       .map(row => ({binding: JSON.parse(row.binding) as SessionBinding,generation: row.marked === null ? undefined : row.generation}));

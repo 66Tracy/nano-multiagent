@@ -422,6 +422,9 @@ export function createAgentConfiguration(options: AgentConfigurationOptions) {
         }
         if (previous && switching) {
           const plan = store.freezeRuntimeSwitch(previous, candidateRuntime, intent.operation_id, priorSwitch);
+          if (previous.mode === 'single_thread' && plan.bindings.some(({oldSessionId}) => store.hasRecoveryWork(oldSessionId))) {
+            return {ready: false, error_code: 'agent_busy', message: 'Wait for pending messages and delivery receipts before switching engines.'};
+          }
           plan.toRevision = next.revision;
           store.checkRuntimeSwitch(plan, next, intent.operation_id);
           return { ...prepared, switch: plan };

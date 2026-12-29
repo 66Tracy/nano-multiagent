@@ -162,3 +162,39 @@ it.each([
     expect(store.pendingInputs(session.sessionId)).toHaveLength(1);
   } finally { release(); await product.stop(); store.close(); }
 });
+
+it('recovers only current roots after switching back and settles old receipts without reopening the old engine', async () => {
+  const store = new NodeStore(':memory:', 'owner');
+  const calls: string[] = [], receipts: string[] = [];
+  const product = createSingleThread({store, agents:[agent], recoveryGeneration:()=> 'new-boot',
+    runtime:{async request(method, params) {
+      expect(method).toBe('session.recovery.probe');
+      const id = String(params.sessionId);
+      calls.push(id);
+      if (store.bindingForSession(id)?.conversationId.startsWith('history:')) throw Error('Session has no trusted product binding');
+      return {live:false, unseen:false};
+    }},
+    relay:{async request(type,payload) {
+      expect(type).toBe('node.delivery_receipt');
+      receipts.push(String(payload.relay_task_id)+':'+payload.delivery_status);
+      return {type:'ack',payload:{}};
+    }},
+  });
+  try {
+    for (const id of ['delivery','group']) {
+      store.bind(binding(id));
+      store.markSessionWritable(id,'first-boot');
+    }
+    const event = store.receive('delivery',input('pending-ack'));
+    store.inputEvidence(event,{accepted:true,turn:1,terminal:{kind:'completed'}},true);
+    store.updateDelivery(store.prepareDelivery('delivery',1).operationId,'confirmed','already-sent','text');
+    store.rotateAgentSessions('a','2');
+    const latest = store.rotateAgentSessions('a','3').map(r=>r.newBinding.sessionId);
+    await product.recover();
+    expect(calls.sort()).toEqual(latest.sort());
+    expect(receipts).toEqual(['pending-ack:completed']);
+    await product.recover();
+    expect(receipts).toHaveLength(1);
+    expect(store.recoveryCandidates(['a'])).toEqual([]);
+  } finally { await product.stop();store.close(); }
+});
