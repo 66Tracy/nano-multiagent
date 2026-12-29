@@ -38,16 +38,16 @@ export function formatAgentConfigError(input: {
     case "agent_deletion_cleanup_incomplete":
       return {
         summary: zh
-          ? "该助手的删除尚未完成，当前无法修改设置。请前往「删除状态」重试完成清理。"
-          : "This assistant's deletion has not finished. Retry cleanup from deletion status before making changes.",
+          ? "该助手已删除，但本地清理未完成，已无法继续使用。请前往删除状态彻底清理。"
+          : "This assistant has been deleted, but local cleanup did not finish and it can no longer be used. Go to deletion status to finish removing it.",
         diagnostic,
         recoveryAction: "view_deletion",
       };
     case "agent_deletion_requested":
       return {
         summary: zh
-          ? "该助手存在未结束的删除操作，当前无法保存设置。请前往「删除状态」查看。"
-          : "This assistant has an unfinished deletion and cannot save changes. Check deletion status.",
+          ? "该助手正在删除中，无法修改设置。请前往删除状态查看进度。"
+          : "This assistant is being deleted and cannot be edited. Go to deletion status to check progress.",
         diagnostic,
         recoveryAction: "view_deletion",
       };

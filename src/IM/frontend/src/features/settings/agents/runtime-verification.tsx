@@ -32,8 +32,8 @@ export function runtimeLabel(candidate: Candidate, entries: readonly WorkerRunti
 export function knownRuntimeRecoveryReason(code?: string | null): string | null {
   switch (code) {
     case "node_updating": return text("所属电脑正在更新，请等更新完成后重试。", "The computer is updating. Retry when the update finishes.");
-    case "agent_deletion_cleanup_incomplete": return text("该助手的删除尚未完成，当前无法修改设置。请前往「删除状态」重试完成清理。", "This assistant's deletion has not finished. Retry cleanup from deletion status.");
-    case "agent_deletion_requested": return text("该助手存在未结束的删除操作，当前无法保存设置。请前往「删除状态」查看。", "This assistant has an unfinished deletion and cannot save changes. Check deletion status.");
+    case "agent_deletion_cleanup_incomplete": return text("该助手已删除，但本地清理未完成，已无法继续使用。请前往删除状态彻底清理。", "This assistant has been deleted, but local cleanup did not finish and it can no longer be used. Go to deletion status to finish removing it.");
+    case "agent_deletion_requested": return text("该助手正在删除中，无法修改设置。请前往删除状态查看进度。", "This assistant is being deleted and cannot be edited. Go to deletion status to check progress.");
     case "config_operation_pending": return text("正在应用配置，请等配置生效后重试。", "Configuration is being applied. Retry when it finishes.");
     case "agent_disabled": return text("助手未启用，请先启用助手再重试。", "Enable the assistant before retrying.");
     case "agent_node_offline": return text("所属电脑已离线，请等电脑上线后重试。", "The computer is offline. Retry when it reconnects.");

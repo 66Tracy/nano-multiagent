@@ -109,8 +109,8 @@ function formatDeletionFailureDetail(
       ? {}
       : {
           summary: l(
-            "部分本地数据已清理，无法恢复。请关闭可能占用文件的程序后，点击「重试完成清理」。",
-            "Part of the local data was already cleared and cannot be restored. Close any app using those files, then click Retry cleanup.",
+            "部分本地数据已清理，无法恢复。请关闭可能占用文件的程序后，点击「重试完成清理」彻底移除。",
+            "Part of the local data was already cleared and cannot be restored. Close any app using those files, then click Retry cleanup to finish removing it.",
           ),
         };
   }
@@ -123,7 +123,7 @@ function formatDeletionFailureDetail(
     return {
       summary: isPrePurgeFailure
         ? "电脑上的相关文件正被其他程序占用，请关闭后再试。"
-        : "部分本地数据已清理，无法恢复。电脑上的相关文件正被其他程序占用，请关闭后点击「重试完成清理」。",
+        : "部分本地数据已清理，无法恢复。电脑上的相关文件正被其他程序占用，请关闭后点击「重试完成清理」彻底移除。",
       diagnostic: trimmed,
     };
   }
@@ -140,7 +140,7 @@ function formatDeletionFailureDetail(
     };
   }
   return {
-    summary: "部分本地数据已清理，无法恢复。请关闭可能占用文件的程序后，点击「重试完成清理」。",
+    summary: "部分本地数据已清理，无法恢复。请关闭可能占用文件的程序后，点击「重试完成清理」彻底移除。",
     diagnostic: trimmed,
   };
 }
@@ -168,7 +168,7 @@ export function AgentDeletionStatus({ deletion, online }: { deletion: AgentDelet
       : isFailed
         ? (isPrePurgeFailure
           ? l("未能删除助手，当前仍可正常使用", "Could not delete assistant; it remains usable")
-          : l("删除未完成，助手当前无法使用", "Deletion incomplete; assistant is unavailable"))
+          : l("删除未完成，助手已无法使用", "Deletion incomplete; assistant is unavailable"))
         : operation.state === "deleted"
           ? l("已删除", "Deleted")
           : l("正在永久删除…", "Deleting permanently…");

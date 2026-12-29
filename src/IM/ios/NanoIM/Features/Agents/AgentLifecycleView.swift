@@ -955,7 +955,7 @@ private struct AgentDeletionControl: View {
             if operation.isPrePurgeFailure {
                 L("未能删除助手，当前仍可正常使用", "Could not delete assistant; it remains usable")
             } else {
-                L("删除未完成，助手当前无法使用", "Deletion incomplete; assistant is unavailable")
+                L("删除未完成，助手已无法使用", "Deletion incomplete; assistant is unavailable")
             }
         case "deleted": L("已删除", "Deleted")
         default: L("正在永久删除…", "Deleting permanently…")
@@ -967,7 +967,7 @@ private struct AgentDeletionControl: View {
         if trimmed.isEmpty {
             return operation.isPrePurgeFailure
                 ? (nil, nil)
-                : (L("部分本地数据已清理，无法恢复。请关闭可能占用文件的程序后，点击「重试完成清理」。", "Part of the local data was already cleared and cannot be restored. Close any app using those files, then tap Retry cleanup."), nil)
+                : (L("部分本地数据已清理，无法恢复。请关闭可能占用文件的程序后，点击「重试完成清理」彻底移除。", "Part of the local data was already cleared and cannot be restored. Close any app using those files, then tap Retry cleanup to finish removing it."), nil)
         }
         let lower = trimmed.lowercased()
         let hasCJK = trimmed.unicodeScalars.contains { (0x4E00...0x9FFF).contains($0.value) }
@@ -986,7 +986,7 @@ private struct AgentDeletionControl: View {
             return (
                 operation.isPrePurgeFailure
                     ? L("电脑上的相关文件正被其他程序占用，请关闭后再试。", "Files on the computer are in use by another app. Close it and try again.")
-                    : L("部分本地数据已清理，无法恢复。电脑上的相关文件正被其他程序占用，请关闭后点击「重试完成清理」。", "Part of the local data was already cleared and cannot be restored. Close any app using those files, then tap Retry cleanup."),
+                    : L("部分本地数据已清理，无法恢复。电脑上的相关文件正被其他程序占用，请关闭后点击「重试完成清理」彻底移除。", "Part of the local data was already cleared and cannot be restored. Close any app using those files, then tap Retry cleanup to finish removing it."),
                 trimmed
             )
         }
@@ -996,7 +996,7 @@ private struct AgentDeletionControl: View {
         if operation.isPrePurgeFailure {
             return (L("电脑上该助手的数据目录与记录不一致或正在变动，为防误删其他文件已取消本次删除，原有文件不受影响。", "The assistant's data directory does not match its records or is changing. Deletion was cancelled to keep other files safe."), trimmed)
         }
-        return (L("部分本地数据已清理，无法恢复。请关闭可能占用文件的程序后，点击「重试完成清理」。", "Part of the local data was already cleared and cannot be restored. Close any app using those files, then tap Retry cleanup."), trimmed)
+        return (L("部分本地数据已清理，无法恢复。请关闭可能占用文件的程序后，点击「重试完成清理」彻底移除。", "Part of the local data was already cleared and cannot be restored. Close any app using those files, then tap Retry cleanup to finish removing it."), trimmed)
     }
 
     private func apply(_ value: AgentDeletionSnapshot) {

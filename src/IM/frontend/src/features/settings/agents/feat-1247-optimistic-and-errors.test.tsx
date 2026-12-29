@@ -361,7 +361,7 @@ describe("feat-1247 optimistic switches, structured errors, toast priority, and 
       detail: "Error: Agent deletion requested",
       zh: true,
     });
-    expect(legacyFence.summary).toContain("未结束的删除操作");
+    expect(legacyFence.summary).toContain("正在删除中");
     expect(legacyFence.recoveryAction).toBe("view_deletion");
   });
 });
