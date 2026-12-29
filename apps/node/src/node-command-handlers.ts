@@ -28,7 +28,7 @@ import {
   type ProactiveCoordinator,
 } from '@nano/personal-assistant';
 import { ensureDesktopDriverRunning, isSupportedDesktopPlatform } from '@nano/cli-runtime';
-import { type AgentConfiguration } from '@nano/product-contracts';
+import { isAbsoluteWorkspacePath, workspacePathPlatformForRuntime, type AgentConfiguration } from '@nano/product-contracts';
 import { handleNodeAgentRoleRequest } from './agent-role.js';
 import { type WorkerCatalog } from './worker-catalog-service.js';
 
@@ -214,9 +214,18 @@ export function createNodeCommands(services: CommandServices) {
     },
     'agent.prompt.preview.request': (input, context, reply) => capabilityRequests.preview(input, context, reply),
     'node.prompt.preview.request': (input, context, reply) => capabilityRequests.preview(input, context, reply),
-    'node.approval.resolve': (input) => ({
-      inherited_approval_rules: configuration.inheritedApproval(resolve(input.workspace_root)).rules,
-    }),
+    'node.approval.resolve': (input) => {
+      const workspaceRoot = input.workspace_root.trim();
+      if (!isAbsoluteWorkspacePath(workspaceRoot, workspacePathPlatformForRuntime(process.platform))) {
+        return {
+          error_code: 'workspace_path_invalid',
+          message: `Workspace path must be an absolute path on this node: ${input.workspace_root}`,
+        };
+      }
+      return {
+        inherited_approval_rules: configuration.inheritedApproval(resolve(workspaceRoot)).rules,
+      };
+    },
     'node.plugins.request': async (input) => {
       try {
         if (!config.agents.some((agent) => agent.agent_id === input.agent_id))

@@ -446,10 +446,10 @@ export async function exportDockerMigrationArchive(
       await copyMediaDirectory(join(sourceDataDir, mediaDir), join(seedDataDir, mediaDir));
     }
 
-    let fileName = `crewden-im-migration-${formatArchiveTimestamp()}.tar.gz`;
+    let fileName = `crewden-im-migration-${formatArchiveTimestamp()}-${randomBytes(4).toString("hex")}.tar.gz`;
     let archivePath = join(resolvedOutputDir, fileName);
-    if (existsSync(archivePath)) {
-      fileName = `crewden-im-migration-${formatArchiveTimestamp()}-${randomBytes(2).toString("hex")}.tar.gz`;
+    for (let attempt = 0; attempt < 8 && existsSync(archivePath); attempt += 1) {
+      fileName = `crewden-im-migration-${formatArchiveTimestamp()}-${randomBytes(4).toString("hex")}.tar.gz`;
       archivePath = join(resolvedOutputDir, fileName);
     }
 

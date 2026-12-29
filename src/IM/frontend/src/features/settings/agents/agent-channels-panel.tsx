@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useId, useRef, useState, type ReactElement } from "react";
 
+import { useDesktopUnsavedForm } from "../../../desktop/use-desktop-unsaved-form";
 import { useIsMobile } from "../../../hooks/use-is-mobile";
 import { useTranslation } from "../../../i18n";
 import {
@@ -466,6 +467,23 @@ function ChannelDialog({
   const configFields = provider?.fields.filter((field) => field.source === "config") ?? [];
   const secretFields = provider?.fields.filter((field) => field.source === "credentials") ?? [];
   const secretRequired = editing === null || form?.credentialMode === "replace";
+  const dialogFormDirty = (() => {
+    if (isWeChatSetup) {
+      return (
+        wechatPin.trim().length > 0 ||
+        wechatPinSubmitting ||
+        wechatState === "scanned" ||
+        wechatState === "need_verify_code"
+      );
+    }
+    if (step !== "credentials" || !provider || !form) return false;
+    const baseline = initialProviderForm(provider, editing);
+    if (form.credentialMode !== baseline.credentialMode) return true;
+    return provider.fields.some(
+      (field) => (form.values[field.name] ?? "") !== (baseline.values[field.name] ?? ""),
+    );
+  })();
+  useDesktopUnsavedForm(dialogFormDirty || pending);
 
   function updateSession(patch: Partial<WeChatSession>) {
     setWechatSession(current => {

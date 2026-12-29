@@ -135,6 +135,7 @@ ALLOWED = {
         "@nano/product-contracts/node-update",
         "@nano/product-contracts/default-emojis",
         "@nano/product-contracts/trajectory-wire",
+        "@nano/product-contracts/workspace-path",
     },
     "apps/desktop": {
         "@nano/product-contracts",
@@ -174,6 +175,7 @@ ALLOWED = {
         "@nano/product-contracts",
         "@nano/product-contracts/capabilities",
         "@nano/product-contracts/work-payload-bounds",
+        "@nano/product-contracts/workspace-path",
     },
     "apps/node": {
         "@nano/product-contracts/im-chat-http",
@@ -201,6 +203,7 @@ ALLOWED = {
         "@nano/product-contracts/runtime-rpc",
         "@nano/product-contracts",
         "@nano/product-contracts/capabilities",
+        "@nano/product-contracts/workspace-path",
         "@nano/personal-assistant",
         "@nano/channels",
         "@nano/cli-runtime",

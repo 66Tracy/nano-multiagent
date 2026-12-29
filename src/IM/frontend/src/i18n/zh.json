@@ -1170,7 +1170,7 @@
         "pathPlaceholder": "/Users/me/projects/research-agent",
         "pathHelp": "填写文件夹在所选节点上的完整路径。要处理已有项目，请填项目所在的文件夹。",
         "pathRequired": "请输入目标节点上的绝对路径。",
-        "pathAbsolute": "Workspace Root 必须是绝对路径或以 ~/ 开头。",
+        "pathAbsolute": "请输入目标节点上的完整绝对路径（Windows 如 C:\\reports 或 \\\\server\\share\\dir，macOS/Linux 如 /path/to/dir）。",
         "parentMissing": "{{node}} 上的父目录不存在。",
         "parentUnusable": "{{node}} 上的父目录不可用。",
         "targetNotDirectory": "目标已存在，但不是目录。",
