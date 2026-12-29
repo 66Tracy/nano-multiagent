@@ -1,0 +1,95 @@
+"""Regression checks for scenario isolation, timing and result accounting."""
+
+import json
+import sqlite3
+from unittest.mock import Mock
+
+import play
+import report
+import run
+
+
+def test_frozen_cases_and_isolation(tmp_path):
+    assert [c["id"] for c in run.CASES] == list(range(1, 13))
+    assert {c["id"] for c in run.CASES if c.get("follow")} == {6, 7, 8, 11}
+    tasks = list(run.batch(",".join(f"dsh-native-{i}" for i in range(1, 13))))
+    run.configure(
+        run.HERE.parents[1], tmp_path, tasks, "http://127.0.0.1:19999", "dummy"
+    )
+    for aid, _, _, case in tasks:
+        folder = tmp_path / "work" / aid
+        assert sorted(p.name for p in folder.iterdir()) == sorted(case.get("files", []))
+        assert all(case["check"] not in p.read_text("utf8") for p in folder.iterdir())
+
+
+def test_follow_after_work_in_matching_thread(tmp_path):
+    client = Mock()
+    client.user_id = "me"
+    client._request_json.return_value = {"id": "next"}
+    case = run.CASES[7]
+    info = {"chat": "dm"}
+    rows = [
+        dict(
+            sender_type="agent",
+            delivery_status="completed",
+            thread_root_id="topic",
+            content="我来整理",
+        )
+    ]
+    events = [dict(type="tool/call", name="inbox", time=15)]
+    play.follow(client, info, rows, events, tmp_path, "a", case)
+    client._request_json.assert_not_called()
+    events.append(dict(type="tool/call", name="delegate_worker", time=20))
+    play.follow(client, info, rows, events, tmp_path, "a", case)
+    payload = client._request_json.call_args.kwargs["json"]
+    assert payload["thread_root_message_id"] == "topic"
+    assert payload["content"] == case["follow"]
+    assert info["trigger"] == 20
+
+
+def test_receipts_and_model_mismatch(tmp_path, monkeypatch):
+    (tmp_path / "data").mkdir()
+    (tmp_path / "work" / "a").mkdir(parents=True)
+    (tmp_path / "chats.json").write_text(
+        json.dumps({"a": dict(case=2, chat="dm", mid="m")})
+    )
+    db = sqlite3.connect(tmp_path / "data/im_service.sqlite3")
+    db.execute(
+        "create table messages(id,conversation_id,created_at,sender_type,delivery_status,content,thread_root_id)"
+    )
+    for i, sender, status in [
+        (0, "user", "completed"),
+        (1, "system", "completed"),
+        (2, "agent", "failed"),
+        (4, "agent", "completed"),
+    ]:
+        db.execute(
+            "insert into messages values(?,?,?,?,?,?,?)",
+            (
+                "m" if i == 0 else str(i),
+                "dm",
+                f"1970-01-01T00:00:0{i}Z",
+                sender,
+                status,
+                "ok",
+                None,
+            ),
+        )
+    db.commit()
+    db.close()
+    cfg = dict(model="gpt-6.2-sol", reasoningEffort="high")
+    events = [
+        dict(session="s", type="session", config=cfg),
+        dict(session="s", type="tool/call", name="read", time=3000),
+        dict(
+            session="nano-codex-review",
+            type="request/header",
+            config=dict(model="other"),
+        ),
+    ]
+    monkeypatch.setattr(report, "traces", lambda root: {"a": events})
+    result = next(report.report(tmp_path))
+    assert result["first_seconds"] == 4 and result["before"] is False
+    assert result["model_verified"]
+    cfg["reasoningEffort"] = "low"
+    assert not next(report.report(tmp_path))["model_verified"]
