@@ -31,7 +31,7 @@
 - 重要目标和关键设计覆盖：已治本解除 `.im-settings-action`、`.desktop-proxy-inline-btn` 与 `.im-feature-checkbox` 对外层祖先作用域的隐式依赖，修复桌面侧栏「创建个人助手」按钮样式与键盘焦点环，并在前端测试与 CI 建立了全仓 CSS 作用域契约静态防回归门禁。
 - 开放问题 / pending / inconclusive：无
 - 最终 delta 校对（适用时）：no spec delta
-- 版本变化后保留 / 补验的判断与依据：首轮受审版本 `6d2397a2f` 的按钮代码与 Chromium 截图结论保留有效；增量提交 `ed4d1cd00..ccb53c309` 已通过独立审查者 `dfde55c1-1bc8-4c1c-bac2-4b27c5ab7d52` 完整 patch + closure 复审并获 `Approved`；此后仅更新 `{fix,review}.md`。
+- 版本变化后保留 / 补验的判断与依据：首轮受审版本 `6d2397a2f` 的按钮代码与 Chromium 截图结论保留有效；增量提交 `ed4d1cd00..ccb53c309` 已通过独立审查者 `dfde55c1-1bc8-4c1c-bac2-4b27c5ab7d52` 完整 patch + closure 复审并获 `Approved`；随后为满足新增测试文件 400 行上限将分析器纯函数等价拆至 `src/IM/frontend/src/test/css-scope-audit.ts` 并通过 `vitest`、`tsc -b`、`check_source_size.py` 与 `test_test_naming_and_size_contract.py` 校验，原审查结论保留有效。
 - 关键旅程录屏（适用时）：不适用：本次仅修复静态控件 CSS 作用域与焦点环缺陷并增加静态防回归测试，不涉及多步流程或跨页面状态流转，核心桌面侧栏按钮已以真实 Chromium 前后截图与计算样式 JSON 对照验收。
 - 测试资源回收结果 / 例外保留项、owner 与回收触发（适用时）：截图采集脚本退出时已自动关闭隔离 Vite 进程与 Chromium，无残留后台进程或临时文件；开发 worktree 按规则在 PR 合入前保留供审查。
 - 交付范围与剩余事项：推送更新至 PR #1043（`unit/bugfix-1249-pa-create-btn-css-scope` → `develop`），更新 PR 描述并等待远端 CI 全部通过后交维护者合入。

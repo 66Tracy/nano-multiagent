@@ -69,8 +69,8 @@
     - 将全仓审计检出的存量同类问题 `.desktop-proxy-inline-btn`（含 `.danger`、`:hover:not(:disabled)`、`:focus-visible`）提升为顶层自洽类，并保留 `.model-services button.desktop-proxy-inline-btn*` 覆盖 `.model-services button`，修复其在 `DesktopNetworkProxyDialog`（`.dnp-editor`）、`ModelProxyDialog`（`.onboarding-proxy`）与卡片模式下的脱壳失样式问题。
   - `src/IM/frontend/src/features/settings/agents/agents-rail-desktop.test.tsx`：
     - 新增样式与组件回归测试，注入真实 `agent-settings.css` 验证无 `.im-agent-settings` 祖先时桌面侧栏「创建个人助手」按钮的计算样式与关键 CSS 规则不变量。
-  - `src/IM/frontend/src/styles/css-scope-contract.test.ts`：
-    - 新增全仓前端 CSS 作用域契约静态防回归门禁（随 `npm test` 与 GitHub CI `Frontend checks` 自动运行），覆盖 `split-scope-control`（禁止半作用域控件类）与 `orphaned-scoped-control`（禁止脱壳使用纯祖先作用域控件类）两条不变量，并附反向挑战测试与 `.desktop-proxy-inline-btn` jsdom 计算样式验证。
+  - `src/IM/frontend/src/test/css-scope-audit.ts` 与 `src/IM/frontend/src/styles/css-scope-contract.test.ts`：
+    - 新增全仓前端 CSS 作用域契约静态防回归门禁（随 `npm test` 与 GitHub CI `Frontend checks` 自动运行；静态分析器置于 `src/test/css-scope-audit.ts`，测试文件保持在 400 行软上限以内），覆盖 `split-scope-control`（禁止半作用域控件类）与 `orphaned-scoped-control`（禁止脱壳使用纯祖先作用域控件类）两条不变量，并附反向挑战测试与 `.desktop-proxy-inline-btn` jsdom 计算样式验证。
 
 ## 验证
 
