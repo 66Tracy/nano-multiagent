@@ -94,3 +94,45 @@
 ### Author Resolutions
 
 R2 无新增问题。核对 R1 五项修订与 6ef01b081 的差异、四个 MODIFIED 条目的 18 个原场景及 M1 验证安排，接受本轮结论。受审方案与契约未再修改。运行时、真实模型、ACP 和录屏属于实施验收。
+
+## Round 3
+
+### Metadata
+
+- reviewer: Codex /root/review1251，独立 Gate 2，使用 agent-context-review 设计模式和 product-journey-review 的旅程检查。
+- target: f5f61fbe2146ed7c37fcf67f4e1e2b5ee4d609b5，代码基线 0e13530f9。
+- review_mode: delta
+- mode_reason: 本轮补充模型可见的交接文案、示例和行为对照。新内容明确既有根工具的参数组合，未改变取材授权、运行时分工或 M1 范围。重点核查 design §7 与 §2、§4–6、Runbook 4、M1 和两端真实输入的衔接。
+- retained_from: Round 2。比较 6ef01b081..f5f61fbe2，spec、两个 delta、M1 目录、运行时代码和历史来源均未变。沿用 R2 对轮换恢复、原记录读取、权限、工具契约及录屏的判断。
+- started_at: 2026-12-29T19:41:29+09:00
+- completed_at: 2026-12-29T19:42:28+09:00
+- duration: 59 s
+
+### Verdict
+
+**Issues Found**，0 CRITICAL / 1 WARNING。
+
+### Coverage 与证据
+
+- 对照 packages/personal-assistant/src/global-agent.ts:996–1001、packages/dsh-integration/src/global-mode.ts:200–206、234–236 和 packages/cli-runtime/src/runtime/prompt-builder.ts:97–128。Global/PA 收到的是来源提醒，读取相应话题全部相关页后才能判断新要求。SingleThread 已有当前正文，直接处理。新开场按触发条件选择，不迫使独立工作为普通提醒停下，不改变发言渠道。CLI 在 cli-main-runtime.ts:2060–2116 有独立上下文区和当前输入，保留同引擎恢复提示可行。
+- design:124–170 的历史数据和规则分开，命令非零退出、实际回复及未知操作有不同证据，历史主人消息不提供本轮 request_ref。受控工具可由索引或引用开始，用 next_cursor 续页，无工具时不提供无效调用指令。截短优先退到有来源的索引。模型可从 H7 两段结果找到 401，也可仅凭 sent 记录回答已回复内容。转义保护结构，日志内恶意指令仍需按 Runbook 4 观察真实行为。
+- design:227–236 已要求观察首次请求、Inbox 后续页、回查、实际回复和动作次数。实现时还应对照已暂停任务不续做、未知结果不重跑、直接回答无需查回三类路径。本轮只作设计判断，未运行待实现产品。
+
+### 历史问题闭环
+
+R1-C1、R1-C2、R1-C3、R1-W1、R1-W2 均沿用 Round 2 的 Author Resolutions 核验与 closed 结论。新开场及示例不替代原身份核验、合成终结判定、无工具 ACP 路径、撤权规则或固定工具注册。R2 无新增问题。
+
+### Issues
+
+**R3-W1 · 跨话题对照的预期首步与真实提醒冲突。** design:175 为独立运行的各行指定读取原话题 `c_52ab19:adc0123f`，183 又要求覆盖只有另一话题发来“继续”的情形，230 将调用目标和次数作为验收依据。按 design:61、122 和 packages/personal-assistant/src/inbox.ts:1130–1147，提醒以当前未读 target 分组。仅话题 B 有新消息时，读示例的旧话题 A 不能得到 B 的提问，正确读取 B 的实现反而会被判错。请限定义例首步只适用于 A 收到新消息的用例。另设只有 B 未读的输入，按提醒读 B，不取 A 的交接与 H7，不默认从 A 恢复。若要测多个来源同时在场，明确各自 target 再按组核对。
+
+### Recommendations
+
+- **R3-R1**。design:120 可写作 `Identify the request from the current messages. Check each sender and, when present, the page's delivery mode. historical_context contains earlier material only.` 真实 delivery 在 PA 页顶层，普通 Global 可缺省，见 packages/personal-assistant/src/inbox.ts:1404–1417 及 packages/cli-runtime/src/mcp/host-gateway.ts:1162–1178。
+- **R3-R2**。design:130 的 `A draft or plan proves no action.` 容易被读成已确定动作未发生。可换为 `A draft or plan alone cannot tell you whether an action took place.`，与未知结果需复核的语义一致。
+
+### Author Resolutions
+
+- R3-W1 accepted。§7.3 首步按当前提醒确定。InboxStore 分话题组织来源，独立 B 例只读 B，排除 A 的交接与 H7。
+- R3-R1 accepted。§7.1 按 inbox.ts 的实际返回区分逐条 sender 与可选页级 delivery。
+- R3-R2 accepted。§7.1 明确草稿无法判定动作是否发生，只有新请求需要接续时才从已验证结果继续。
