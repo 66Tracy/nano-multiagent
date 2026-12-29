@@ -33,7 +33,7 @@ import {gatewayRequest} from './node-rpc-request.js';
 import {ensureNodeDesktopControl, refreshNodeWorkers} from './node-control-helpers.js';
 import {registerNodeRuntimeControlRoutes} from './control-acp-worker-routes.js';
 import type {NodeCommand, NodeInput, NodeCapabilities} from '@nano/product-contracts/node-rpc';
-import {inspectionTimeouts} from '@nano/product-contracts';
+import {inspectionTimeouts, isAbsoluteWorkspacePath} from '@nano/product-contracts';
 import {isRecord} from './node-rpc-values.js';
 import {catalogReads, type CatalogRead, type CatalogScope} from './catalog-reads.js';
 function requireProfile(ctx: ImContext, agent: string, owner: string): AgentProfileRecord {
@@ -230,7 +230,9 @@ export function registerControlRoutes(app: FastifyInstance, ctx: ImContext) {
     requireNode(ctx, id, u.owner_id);
     const workspace = optionalText(query(req, controlHttp.nodeApproval.route).workspace_root);
     if (!workspace) fail(422, "workspace_root is required");
+    if (!isAbsoluteWorkspacePath(workspace, 'any')) fail(422, { code: 'workspace_path_invalid', message: 'Workspace path must be an absolute path on the target node.' });
     const result = await rpc(id, "node.approval.resolve", {workspace_root: workspace});
+    if (result.error_code) fail(422, { code: result.error_code, message: result.message ?? result.error_code });
     return {inherited_approval_rules: result.inherited_approval_rules ?? null};
   }});
   app.route({...jsonRouteOptions(controlHttp.nodeCatalog), handler: async (req) => {
@@ -248,24 +250,20 @@ export function registerControlRoutes(app: FastifyInstance, ctx: ImContext) {
       id = controlRouteId(req, 'node_id');
     requireNode(ctx, id, u.owner_id);
     const b = body(req);
+    const workspaceRoot = optionalText(b.workspace_root);
+    if (workspaceRoot && !isAbsoluteWorkspacePath(workspaceRoot, 'any')) fail(422, { code: 'workspace_path_invalid', message: 'Workspace path must be an absolute path on the target node.' });
     const r = await rpc(id, "node.prompt.preview.request", {
       ...previewInput(b),
       work_mode: b.work_mode ?? "global",
       workspace_mode: b.workspace_mode ?? "default",
       agent_id_hint: b.agent_id_hint ?? null,
-      workspace_root: b.workspace_root ?? null,
+      workspace_root: workspaceRoot,
     });
-    if (r.error) {
-      const code = r.error.code;
+    if (r.error || r.error_code) {
+      const code = r.error?.code ?? r.error_code!;
       fail(
-        [
-          "workspace_confirmation_required",
-          "workspace_already_assigned",
-          "agent_id_already_exists",
-        ].includes(code)
-          ? 409
-          : 422,
-        { code, message: r.error.detail },
+        ["workspace_confirmation_required", "workspace_already_assigned", "agent_id_already_exists"].includes(code) ? 409 : 422,
+        { code, message: r.error?.detail ?? r.message ?? code },
       );
     }
     return previewResponse(r.preview);
