@@ -170,6 +170,8 @@ export function apply(ctx) {
 
     // 2. DSH first-level worker: end-to-end ownership + internal helpers/independent review + user checkpoint safeguard + zero request_ref on computer_use
     expect(rootOut.computerProps).not.toContain('request_ref');
+    expect(dshWorkerOut.system).toContain('leave requested files in that workspace');
+    expect(dshWorkerOut.system).toContain('only through provided conversation tools');
     expect(dshWorkerOut.system).toContain('You own the complete delegated matter end-to-end');
     expect(dshWorkerOut.system).toContain('independent reviews or parallel checks');
     expect(dshWorkerOut.system).toContain('pause and ask your parent to confirm with the user rather than assuming or skipping ahead');

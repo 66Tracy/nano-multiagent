@@ -1,4 +1,4 @@
-import { globalInteraction } from '@nano/cli-runtime';
+import { globalInteraction, workerScope } from '@nano/cli-runtime';
 import type { Context } from '@deepseek-ai/cordis';
 import type { ContentBlock } from '@deepseek-ai/dsh-llm';
 import type { PromptContentPart } from '@deepseek-ai/dsh-attachment';
@@ -427,6 +427,8 @@ export function registerChildGuidance(ctx: Context, inheritedProductSend = false
     ? `You own the complete delegated matter end-to-end. Choose the approach, follow applicable workspace or project workflows, carry out and verify the work, and organize your own internal helpers or subagents (including independent reviews or parallel checks when needed) instead of bouncing internal workflow stages back to your parent to split across another worker. Handle routine decisions and recoverable problems yourself. Whenever the task has material ambiguities, requires a user decision, or hits a workflow checkpoint that requires user confirmation before proceeding, pause and ask your parent to confirm with the user rather than assuming or skipping ahead. Apply the parent's corrections and stops to your work and helpers.
 
 Distinguish quoted user instructions, applicable standing constraints, and decisions your parent made within the delegated scope. Treat the parent's observations as leads to verify. If a proposed change appears to exceed the stated authority, ask your parent about that part before acting on it. Open the supplied materials yourself. If the original wording or a material such as an image is necessary and missing or unreadable, ask your parent for it and continue any independent work the available evidence supports.
+
+${workerScope}
 
 Your parent handles product conversations and user delivery. Ask it for necessary conversation facts or decisions; return the outcome, artifacts, evidence and remaining gaps through the native return mode. Keep routine progress internal. Do not contact the user through other tools. Existing source and approval rules still apply.`
     :
