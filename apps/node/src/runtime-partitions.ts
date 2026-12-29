@@ -60,6 +60,7 @@ export class RuntimePartitions {
   private readonly approvals = new Map<string, {partition: RuntimePartition; agentId: string; sessionId: string}>();
   private readonly handlers = new Map<string, (params: unknown) => unknown | Promise<unknown>>();
   private readonly listeners = new Set<NotificationListener>();
+  private readonly returning = new Map<string, {partition: RuntimePartition; subscriptions: Array<() => void>}>();
   private readonly starting = new Map<string, Promise<void>>();
   private readonly awaitingModelSnapshot = new Set<RuntimePartition>();
   private started = false;
@@ -187,7 +188,7 @@ export class RuntimePartitions {
     return {
       capture: () => this.scoped(partition, generation ?? partition.generation),
       request: (method, input) => this.scopedRequest(partition, current, method, input),
-      onNotification: listener => partition.runtime.onNotification((...notice) => {
+      onNotification: listener => this.listen(partition, (...notice) => {
         const [, value] = notice;
         try { if(this.validateOrigin(partition, value, true)) this.execution(object(value), () => listener(...notice)); } catch (error) { this.options.onError(error); }
       }),
@@ -376,7 +377,7 @@ export class RuntimePartitions {
     if (partition.runtime.available) partition.state = 'available';
     this.partitions.set(key, partition);
     for (const [method, handler] of this.handlers) this.attachHandler(partition, method, handler);
-    partition.runtime.onNotification((...notice) => {
+    this.listen(partition, (...notice) => {
       const [method, value] = notice;
       try {
         if(!this.validateOrigin(partition, value, true)) return;
@@ -443,6 +444,20 @@ export class RuntimePartitions {
     }
     if (!targets.length || targets.some(target => target !== targets[0])) throw new Error('Missing or conflicting runtime identity');
     return targets[0]!;
+  }
+  private listen(partition: RuntimePartition, listener: NotificationListener) {
+    return partition.runtime.onNotification((...notice) => {
+      // DSH emits its subscription inside configuration.apply, before the
+      // new route owns this agent. Replay through normal origin checks on commit.
+      if (notice[0] === 'heartbeat.subscription') {
+        const pending = this.returning.get(notice[1].agentId);
+        if (pending?.partition === partition) {
+          pending.subscriptions.push(() => listener(...notice));
+          return;
+        }
+      }
+      listener(...notice);
+    });
   }
   private validateOrigin(partition: RuntimePartition, params: unknown, notification = false): boolean {
     const data = object(params);
@@ -635,11 +650,24 @@ export class RuntimePartitions {
       method === 'session.submit' && partition.key !== 'cli-main' && this.options.beforeDshSubmit && typeof value.sessionId === 'string'
         ? this.options.beforeDshSubmit(value.sessionId, value)
         : params;
-    const result = await this.invoke(partition, method, effectiveParams, decode, readOnly);
-    if (method === 'configuration.apply' && object(result).effective === true) {
-      const {operationId: _operationId, fingerprint: _fingerprint, ...applied} = value;
-      this.assign(applied as unknown as AgentConfiguration);
+    if (method === 'configuration.apply') {
+      const agentId = String(value.agentId);
+      const moving = this.agents.get(agentId)?.key === 'cli-main' && partition.key !== 'cli-main';
+      const subscriptions: Array<() => void> = [];
+      if (moving) this.returning.set(agentId, {partition, subscriptions});
+      try {
+        const result = await this.invoke(partition, method, effectiveParams, decode, readOnly);
+        if (object(result).effective === true) {
+          const {operationId: _operationId, fingerprint: _fingerprint, ...applied} = value;
+          this.assign(applied as unknown as AgentConfiguration);
+          for (const notify of subscriptions) notify();
+        }
+        return result;
+      } finally {
+        if (moving) this.returning.delete(agentId);
+      }
     }
+    const result = await this.invoke(partition, method, effectiveParams, decode, readOnly);
     if (method === 'session.fork') { const id = object(result).sessionId; if (typeof id === 'string') { this.sessions.set(id, partition); const owner = this.agentId(value); if (owner) this.sessionAgents.set(id, owner); } }
     return result;
   }
