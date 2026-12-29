@@ -51,3 +51,46 @@
 - R1-C3 accepted。ACP initialize 不证明会调用 MCP。§4 与 Runbook 1 补正常请求中由宿主按引用或失败线索受限查询，覆盖只有执行事件保留的原文，delta 同步，保留原范围。
 - R1-W1 accepted。按 personal-agent 的来源控制及 chat-scope 的 delivered 边界，在 §6、delta 和 Runbook 3 分开交付前撤销、历史保留和后续核验。
 - R1-W2 accepted。修改 agent-capabilities 的两条固定工具契约，§4、M1 和 Runbook 1 纳入目录、运行时、白名单及随包手册核对。
+
+## Round 2
+
+### Metadata
+
+- reviewer: Codex /root/review1251，同一独立 reviewer，组合 agent-context-review 设计模式和 product-journey-review 旅程检查。
+- target: 6ef01b081243f4c1df7fc74ace75f7e681aee5a5，代码基线 0e13530f9。
+- review_mode: full
+- mode_reason: 新增外部引擎追问的交付分支、驱动终结来源及根工具契约，复核共享接口和六场景。与 Round 1 逐文件比对，代码、spec、global-agent delta 和 M1 目录未改，沿用同基线代码定位。
+- started_at: 2026-12-29T19:34:42+09:00
+- completed_at: 2026-12-29T19:35:35+09:00
+- duration: 53 s
+
+### Verdict
+
+**Approved**，0 CRITICAL / 0 WARNING。
+
+### Coverage 与证据
+
+- 约束与决定。用户将具体方案交予作者，保留不为交接调用模型、按聊天隔离和当前授权的约束。design:45–63、69–80、99–107 从前任链选取可验证事实，保留完整短问答和当次输入，超预算时区分原委托、真人修正、最近失败与未确认动作。无历史不妨碍独立任务，失权不再查回。复核长 CI 委托、短对话、早期错误、发送与切回、同词不同来源及缺失六场景。
+- 组装与职责。Round 1 的真实切换路径、Store 事务、DSH 公开观察及新根权限查询仍适用。保留一处 PA 选材与授权，由 Node 按旧根分区读取，驱动只报告可观察的终结依据。CLI 的补充历史复用同一查询，未引入额外执行循环。单聊在发送前附加，Global/PA 在正常读取后附加，无需绕开 Inbox。与复制旧历史或跨引擎开放原生 history 相比，前任关联支持权限复核，数据归属和模型消费边界清楚。
+- 契约。逐条提取 canonical 与 MODIFIED 的 Scenario 标题，agent-capabilities 三条分别保留 2、7、5 个，global-agent 保留 4 个，顺序一致。新增条款仍允许不同预算、选择算法及存储实现，明确根工具与外部引擎消费差异。IM 现行预告继续适用。无一次性部署迁移。
+- M1 与验收。单组职责覆盖新增驱动字段、目录、随包帮助与运行时，未引入并行冲突。design:113–115、146–159 要求隔离 Web 真实聊天、实际模型输入和回查后的行动、跨引擎操作结果与录屏，故障注入单列。现有界面无待决交互，无需原型。本轮未实测产品，真实账号、ACP 行为及请求证据留在实施验收。
+
+### 历史问题闭环
+
+- **R1-C1 · closed**。Author Resolution 采用原配置身份对。design:54–55、152 明确在 persist 前冻结旧 AgentConfiguration.personal 的 bindingId 和 epoch，ownerId 来自 SessionBinding，重放及逐跳比较完整身份，缺失时不补造。与 packages/product-contracts/src/index.ts:29–30、56–63 和 apps/node/src/runtime-partitions.ts:592–595 一致。验收包含单字段不符。
+- **R1-C2 · closed**。Author Resolution 区分真实与合成终结。design:74、152 覆盖 packages/cli-runtime/src/drivers/work-details.ts:116–130 的批量收尾、product-contracts/src/index.ts:148–151 引用的 WorkToolFields 及 cli-main-runtime.ts:2750–2782 落账。合成结束与旧库缺少证明均不能推导执行结果，真实退出码和独立送达回执各有判断标准，断连与非零退出分开验证。
+- **R1-C3 · closed**。Author Resolution 增加按引用或失败线索查回。design:92–95、150 的 SingleThread 路径可从真人追问定位只存在于执行日志的失败。Global/PA 的 packages/cli-runtime/src/mcp/host-gateway.ts:824–867 分开组装 mcpContent 与 traceContent，913–924、1160–1186 只从当前消息收集授权。仅向模型附加独立历史可保持 packages/personal-assistant/src/inbox.ts:1707–1720 的原摘要匹配。必验项已分开工具直调、无回查调用的 ACP 续页和 Inbox 交付，握手不计完成。
+- **R1-W1 · closed**。Author Resolution 区分交付前拦截、已送达保留和后续取用重验。design:106、152 与 delta:117 一致，符合 personal-agent 来源控制、chat-scope.ts:261–267 及 cli-main-runtime.ts:1391–1403 的已送达边界。
+- **R1-W2 · closed**。Author Resolution 同步固定基础项与白名单例外。design:88–90、150、159 和 agent-capabilities delta 的前两条明确无前任、空白名单、停用换窗和子身份场景，覆盖共享 fixedTools、两端目录与实际调用，以及 web-im-and-agents.md、skills-tools-memory.md 的既有说明。
+
+### Issues
+
+无。
+
+### Recommendations
+
+无额外建议。
+
+### Author Resolutions
+
+R2 无新增问题。核对 R1 五项修订与 6ef01b081 的差异、四个 MODIFIED 条目的 18 个原场景及 M1 验证安排，接受本轮结论。受审方案与契约未再修改。运行时、真实模型、ACP 和录屏属于实施验收。
