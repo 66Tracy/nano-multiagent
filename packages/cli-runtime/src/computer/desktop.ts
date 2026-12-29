@@ -29,6 +29,7 @@ import {
   checkWindowsDesktopRole,
   desktopStatus,
   ensureDesktopDriverRunning,
+  getLastVerifiedCuaDriver,
   isSupportedDesktopPlatform,
   resolveCuaDriverApp,
   verifyDesktopApp,
@@ -77,7 +78,7 @@ export class DesktopBackend implements ComputerBackend {
         if (!status.available) {
           throw new Error(status.message ?? 'Desktop control component is unavailable on this computer.');
         }
-        const resolved = resolveCuaDriverApp();
+        const resolved = getLastVerifiedCuaDriver(status.install_source) ?? resolveCuaDriverApp();
         if (!resolved.binaryPath) {
           throw new Error('Desktop control component is unavailable on this computer.');
         }
