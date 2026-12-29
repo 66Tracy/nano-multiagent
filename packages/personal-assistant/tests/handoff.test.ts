@@ -35,6 +35,12 @@ describe('portable handoff', () => {
     const [group] = JSON.parse(full.slice(full.lastIndexOf('\n[')));
     expect(group.items).toEqual(items);
     expect(group.omitted).toBe(false);
+    for (const mode of ['direct', 'inbox', 'attached'] as const) {
+      const data = [{ target: 'a', items }];
+      const complete = renderHandoff(data, { budget: 8192, mode, tool: true });
+      const budget = Buffer.byteLength(mode === 'attached' ? JSON.stringify(complete) : complete);
+      expect(renderHandoff(data, { budget, mode, tool: true })).toBe(complete);
+    }
     const long = renderHandoff(
       [
         { target: 'a', items: [{ ...items[0]!, text: '長'.repeat(8000) }] },
