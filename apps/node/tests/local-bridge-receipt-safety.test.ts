@@ -347,49 +347,28 @@ describe('LocalNodeBridge receipt-lost safety (R3-01)', () => {
 
     try {
       const teamConfig = await NodeConfiguration.read(configPath);
-      // solo-bridge: unapplied receipt_lost -> 503, does not fall back to persistNodeSettings
-      await expect(
-        applyTeamWorkerRuntimesViaBridge(teamConfig, 'owner-1', ['dsh', 'codex', 'claude']),
-      ).rejects.toMatchObject({ status: 503, errorCode: 'runtime_settings_bridge_receipt_lost' });
+      await expect(applyTeamWorkerRuntimesViaBridge(teamConfig, 'owner-1', ['dsh', 'codex', 'claude']))
+        .rejects.toMatchObject({ status: 503, errorCode: 'runtime_settings_bridge_receipt_lost' });
       expect((await NodeConfiguration.read(configPath)).enabledWorkerRuntimes()).toEqual(['dsh', 'codex']);
 
-      // solo-bridge: applied receipt_lost -> converges cleanly
       applyRuntime = true;
-      await expect(
-        applyTeamWorkerRuntimesViaBridge(teamConfig, 'owner-1', ['dsh', 'codex', 'claude']),
-      ).resolves.toBeUndefined();
+      await expect(applyTeamWorkerRuntimesViaBridge(teamConfig, 'owner-1', ['dsh', 'codex', 'claude'])).resolves.toBeUndefined();
       expect((await NodeConfiguration.read(configPath)).enabledWorkerRuntimes()).toEqual(['dsh', 'codex', 'claude']);
 
-      // ACP upsert receipt_lost -> 503 without touching disk
-      await expect(
-        upsertLocalNodeAcpWorker({
-          origin: 'http://127.0.0.1:8011',
-          ownerId: 'owner-1',
-          runtimeId: 'acp:new',
-          configPath,
-          input: { display_name: 'New ACP', command: 'demo-acp', args: [] },
-        }),
-      ).rejects.toMatchObject({ status: 503, errorCode: 'acp_worker_bridge_receipt_lost' });
+      await expect(upsertLocalNodeAcpWorker({
+        origin: 'http://127.0.0.1:8011', ownerId: 'owner-1', runtimeId: 'acp:new', configPath,
+        input: { display_name: 'New ACP', command: 'demo-acp', args: [] },
+      })).rejects.toMatchObject({ status: 503, errorCode: 'acp_worker_bridge_receipt_lost' });
       expect((await NodeConfiguration.read(configPath)).configuredAcpWorkers().map(w => w.id)).toEqual(['acp:demo']);
 
-      // ACP delete unapplied receipt_lost -> 503, does NOT fall back to disk delete
-      await expect(
-        deleteLocalNodeAcpWorker({
-          origin: 'http://127.0.0.1:8011',
-          ownerId: 'owner-1',
-          runtimeId: 'acp:demo',
-          configPath,
-        }),
-      ).rejects.toMatchObject({ status: 503, errorCode: 'acp_worker_bridge_receipt_lost' });
+      await expect(deleteLocalNodeAcpWorker({
+        origin: 'http://127.0.0.1:8011', ownerId: 'owner-1', runtimeId: 'acp:demo', configPath,
+      })).rejects.toMatchObject({ status: 503, errorCode: 'acp_worker_bridge_receipt_lost' });
       expect((await NodeConfiguration.read(configPath)).configuredAcpWorkers().map(w => w.id)).toEqual(['acp:demo']);
 
-      // ACP delete applied receipt_lost -> converges via readback with delegated_to_daemon: true
       applyDelete = true;
       const delConverged = await deleteLocalNodeAcpWorker({
-        origin: 'http://127.0.0.1:8011',
-        ownerId: 'owner-1',
-        runtimeId: 'acp:demo',
-        configPath,
+        origin: 'http://127.0.0.1:8011', ownerId: 'owner-1', runtimeId: 'acp:demo', configPath,
       });
       expect(delConverged.delegated_to_daemon).toBe(true);
       expect((await NodeConfiguration.read(configPath)).configuredAcpWorkers()).toEqual([]);
@@ -397,14 +376,8 @@ describe('LocalNodeBridge receipt-lost safety (R3-01)', () => {
       await closeBridge();
     }
 
-    // solo-bridge genuine unreachable -> falls back to persistNodeSettings
     const teamConfigOffline = await NodeConfiguration.read(configPath);
     await applyTeamWorkerRuntimesViaBridge(teamConfigOffline, 'owner-1', ['dsh', 'codex', 'claude', 'antigravity']);
-    expect((await NodeConfiguration.read(configPath)).enabledWorkerRuntimes()).toEqual([
-      'dsh',
-      'codex',
-      'claude',
-      'antigravity',
-    ]);
+    expect((await NodeConfiguration.read(configPath)).enabledWorkerRuntimes()).toEqual(['dsh', 'codex', 'claude', 'antigravity']);
   });
 });

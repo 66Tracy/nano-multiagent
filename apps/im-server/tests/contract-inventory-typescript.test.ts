@@ -63,7 +63,7 @@ it('finds both ends of actual HTML/iOS bridges, socket registration, local IPC a
     'src/IM/frontend/src/ios-interactive/bridge.ts', 'src/IM/frontend/src/ios-interactive/main.tsx',
     'src/IM/frontend/src/features/chat/interactive/open-intelligent-ui/components/html-view.tsx',
     'packages/dsh-integration/src/trajectory.ts', 'apps/node/src/trajectory.ts', 'apps/im-server/src/gateway.ts',
-    'apps/node/src/local-bridge.ts', 'apps/node/src/local-admin.ts',
+    'apps/node/src/local-bridge.ts', 'apps/node/src/local-admin-bridge.ts',
   ];
   const all = discoverTypeScript(root, files);
   const contains = (file: string, role: string, boundary: string, operation: string) =>
