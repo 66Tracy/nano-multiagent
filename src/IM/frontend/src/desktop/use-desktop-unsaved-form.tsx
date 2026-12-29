@@ -1,7 +1,6 @@
 import { desktopNavigation, desktopShellReady, desktopWindowEvents } from "@nano/product-contracts/window-bridge";
 import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import { Outlet, useLocation, useNavigate } from "react-router-dom";
-import { desktopWindowEvents } from "@nano/product-contracts/window-bridge";
 import { reportDesktopAttention } from "./desktop-api";
 import {
   getDesktopBootContext,
