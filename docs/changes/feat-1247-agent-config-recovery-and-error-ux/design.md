@@ -8,167 +8,206 @@
 
 ### 涉及范围
 
+- **共享契约与公共工具（`packages/product-contracts/`）**：
+  - `src/agent-deletion.ts`、`src/im-settings-http.ts`、`src/im-gateway-inputs.ts`、`src/im-chat-frames.ts`、`src/runtime-control-rpc.ts`：删除状态视图（`has_pending_config`、`purged`、`failure_stage`）、非阻断失败清除端点（`DELETE /deletion`）、上报字段、孤儿半删上报帧（`agent.deletion.orphan_incomplete`）、注册 ACK（`known_deletion_agent_ids`）与运行时回滚 RPC（`agent.deletion.rollback`）；同步生成客户端契约产物（含 `GeneratedContracts.swift`）。
+  - 跨 OS 路径归一化工具（基于驱动器/UNC 形态而不依赖宿主 `process.platform`，同时支持 Linux IM 比对 Windows 节点路径）。
 - **DSH 删除集成（`packages/dsh-integration/`）**：
-  - `src/agent-deletion.ts`：负责普通 Agent 的历史会话校验（`history()`）、清理计划（`plan()`）、不可逆清理（`purge()`）及持久化围栏表 `storages/nano_agent_deletion/owners`。
-  - `src/index.ts`：暴露 runtime RPC `agent.deletion.history` / `agent.deletion.plan` / `agent.deletion.purge`。
+  - `src/agent-deletion.ts`：`SessionDeletion` 的 `history()`、`plan()`、`purge()`、`owners` 持久化表（新增 `purged` 标记）、`rollback()` 及面向休眠分区的无子进程孤儿对账辅助 `reconcileDormantDeletionOwners()`。
+  - `src/index.ts`：暴露 runtime RPC `agent.deletion.rollback` 并导出休眠对账辅助。
+  - `src/fs-retry.ts`：扩展 Windows `renameWithRetry` 重试窗口，降低杀毒/索引器干扰下的 `purge` 偶发 `EPERM`。
 - **Node 节点运行与配置/删除控制面（`apps/node/`）**：
-  - `src/agent-deletion.ts`：持久化删除账本 `AgentDeletionLedger`（`${configPath}.deletions.sqlite3`）与状态机 `NodeAgentDeletions`。
-  - `src/agent-lifecycle-host.ts`：组装 `NodeAgentDeletions` 的 `assertStopped` / `plan` / `purge` / `finalize` / `report` 回调。
-  - `src/agent-configuration-service.ts`：节点配置校验与 `resolve()` 中的删除围栏拦截（当前第 251 行抛无 `error_code` 的普通 `Error('Agent deletion requested')`）。
-  - `src/relay-session.ts`、`src/runtime-hosts.ts`、`src/runtime-partitions.ts`：节点注册 ACK 同步 `agent_deletions`、启动围栏过滤与运行路由拦截。
-  - `src/configuration.ts` & `src/platform-io.ts`：`removeAgent()`、`removeDirectorySafely()` 与 Windows `renameWithRetry()`。
-- **共享契约（`packages/product-contracts/`）**：
-  - `src/agent-deletion.ts`、`src/im-settings-http.ts`、`src/im-gateway-inputs.ts`、`src/im-chat-frames.ts`、`src/runtime-control-rpc.ts`：删除状态视图、上报字段、注册 ACK 字段与运行时回滚 RPC 声明（同步生成客户端契约产物）。
+  - `src/agent-deletion.ts`：`AgentDeletionLedger`（新增 `entries()`、`remove()`）与 `NodeAgentDeletions` 两阶段状态机（未动数据失败回滚 vs 已动数据锁定）。
+  - `src/agent-lifecycle-host.ts`：将 `localWorkHub.revokeAgent` 从 `plan()` 移至 `purge()` 入口；补齐 `rollback` 回调、`finalize()` 前幂等关闭 Agent 私有目录句柄（`hostScheduler`、`cliMainRuntime` `detachHome`、`handoffStore`、`HostEventLedger`）及上报 `purged` / `failure_stage`。
+  - `src/relay-session.ts`、`src/runtime-hosts.ts`、`src/runtime-partitions.ts`：在收到 `node.register` ACK 后、`runtime.start()` 之前执行孤儿围栏对账（并兼容已热运行分区的免重启解锁及 `dormant` 懒分区不误拉起 DSH）；补齐目录创建。
+  - `src/agent-configuration-service.ts`：第 251 行删除围栏拒单改为带 `error_code`（`agent_deletion_cleanup_incomplete` / `agent_deletion_requested`）的结构化错误。
+  - `src/configuration.ts` & `src/platform-io.ts`：`removeAgent()`、`removeDirectorySafely()`、目录补齐辅助与扩展 Windows `renameWithRetry()`（8 次退避，总计约 6.4s）。
 - **IM 中心服务（`apps/im-server/`）**：
-  - `src/schema.sql` & `src/agent-deletion.ts`：`agent_deletions` 表、删除预检 `eligibility()`、`POST /deletion`、`POST /deletion/retry`、`reportAgentDeletion()`，以及跨模块删除阻断查询（`control.ts`、`agent-lifecycle.ts`、`work.ts`、`trajectory.ts`、`channels.ts`、`event-sources.ts`、`personal-agent-management.ts`、`event-source-proposals.ts`）。
-  - `src/control.ts`：`diffPendingConfigKeys()`、`safeRejections` 白名单与 `gateway_applied` 创建恢复校验（当前第 703–706、922–939 行）。
-  - `src/gateway-registration.ts` & `src/gateway.ts`：注册 ACK 下发 `agent_deletions` / 已知删除集合及接收节点删除上报/孤儿同步。
+  - `src/schema.sql` & `src/db.ts`：`agent_deletions` 新增 `purged`、`failure_stage`、`auto_stopped` 三列及存量库幂等迁移（历史 `deleting`/`deleted`/`failed` 保守置 `purged=1`）。
+  - `src/agent-deletion.ts`：统一阻断判断辅助 `hasBlockingAgentDeletion()`、`BLOCKING_AGENT_DELETION_SQL`、两阶段 `reportAgentDeletion()`、未动数据失败自动恢复 `agent_lifecycle`、`DELETE /deletion` 清除非阻断失败、`POST /deletion/retry` 区分非阻断重验与半删直发清理、待确认安全范围直删预检与 `ConfigOperations.serialized` 串行接入。
+  - IM 全仓 `agent_deletions` 阻断查询替换：`src/control.ts`、`src/agent-lifecycle.ts`、`src/work.ts`、`src/trajectory.ts`、`src/channels.ts`、`src/event-sources.ts`、`src/personal-agent-management.ts`、`src/event-source-proposals.ts`、`src/identity.ts`、`src/gateway-registration.ts`、`src/personal-node-management.ts`、`src/identity-routes.ts`、`src/work-records.ts`、`src/personal-agent-creation.ts`。
+  - `src/control.ts` & `src/control-routes.ts`：`gateway_applied` 迁移路径防倒灌安全收敛、`workspace_is_default == null` 兼容、`safeRejections` 新增删除错误码、`diffPendingConfigKeys()` 主动作 `'main_runtime'` 与抑制附带 `plugin_management`、以及 `pending_operation` 冷缓存能力基线回退。
+  - `src/gateway-registration.ts` & `src/gateway.ts`：注册 ACK 下发 `known_deletion_agent_ids` 与接收 `agent.deletion.orphan_incomplete`。
 - **Web / Desktop 共享前端（`src/IM/frontend/src/features/settings/agents/`）**：
-  - `agent-capability-queue-store.ts`、`agent-behavior-fields.tsx`、`use-agent-settings-state.ts`、`agent-detail-page.tsx`：Feature 开关 Optimistic UI、可反拨队列、错误映射与展开式诊断。
-  - `agent-config-toast-store.ts`、`agent-config-toast-host.tsx`、`runtime-verification.tsx`、`agent-deletion.tsx`：配置结果 Toast 自回显抑制与主动作排序、删除确认与状态横幅。
-- **原生 iOS 客户端（`src/IM/ios/NanoIM/Features/Agents/`）**：
-  - `AgentCapabilityQueueStore.swift`、`AgentConfigView.swift`、`AgentLifecycleView.swift`、`RuntimeVerification.swift`、`AgentModels.swift`：同步开关即时反拨队列、结构化错误人话文案、删除确认与失败态收口。
+  - `agent-config-errors.ts`（新增共享映射）：结构化配置错误人话映射、诊断折叠数据模型与删除跳转提示。
+  - `agent-capability-queue-store.ts`、`agent-behavior-fields.tsx`、`use-agent-settings-state.ts`、`agent-detail-page.tsx`：Feature 开关（含自动化页 `cron-enabled-toggle`）Optimistic UI、同 `targetKey` 同步中反拨防回跳与晚到失败静默清理、冷缓存基线解锁、底栏主动作报错与诊断折叠。
+  - `agent-config-toast-store.ts`、`agent-config-toast-host.tsx`、`runtime-verification.tsx`、`agent-deletion.tsx`：Toast 全设置页自回显抑制与主动作排序、删除预检/待确认直删提示、非阻断失败横幅（重试 + 关闭）与半删仅重试横幅。
+- **原生 iOS 客户端（`src/IM/ios/NanoIM/`）**：
+  - `Features/Agents/AgentCapabilityQueueStore.swift`、`AgentConfigView.swift`、`AgentLifecycleView.swift`、`RuntimeVerification.swift`、`AgentModels.swift`：同步等待态开关（含定时/工具/技能）可反拨与防回跳、结构化错误人话映射与 `DisclosureGroup` 诊断折叠、待确认直删与两阶段删除横幅/关闭操作。
+  - `App/NanoIMApp.swift`：同步 `.crewdenAgentConfigUpdated` 后台通知横幅（`formatConfigChangedSummary` 主动作优先、读取 `error_code` 并经人话映射呈现、不裸露英文 `eventMessage`）。
 
 ### 既有约束
 
 - **架构边界（`AGENTS.md` / `SPEC.md`）**：
   - `apps/node` 仅经 `@nano/dsh-integration` 已声明公开 exports 与 stdio runtime RPC 通信；PA / Channels / IM 不 import DSH。
   - 删除契约与 `agent_deletions` 不可在未确认停止或无 witness 时删除专用工作区；默认不勾选专用工作区。
-  - 不为单次历史数据清理编写破坏性自动迁移脚本；旧版残留的孤儿状态必须通过幂等、可审计的运行时对账处理。
-  - 所有共享契约变更须运行契约生成脚本（`pnpm generate:contracts` / `test_client_contract_parity.py`）并满足五端对称门禁。
+  - 零 LLM API 节点在无 DSH 活跃 Agent 时保持 `dormant` 懒分区态；孤儿对账不得为无 DSH 活跃 Agent 的节点无故拉起 DSH 子进程。
+  - 共享契约变更须重新生成客户端契约并通过 `test_client_contract_parity.py` 与 `check_platform_parity.py`。
 - **安全与体验底线（`spec.md`）**：
-  - 未动数据前失败必须自动回滚围栏且免重启恢复；已进入破坏性清理后失败（`purged === true`）禁止提供恢复使用，仅引导重试完成清理。
-  - `runtimeRecoveryReason(code)` 摘要文案不直接把未经映射的原始私有异常拼入主标题，原始技术细节统一折叠于可展开诊断区域。
+  - 未动数据前失败必须自动回滚围栏并恢复原运行态（免重启恢复聊天与保存）；已进入破坏性清理后失败（`purged === true`）禁止恢复使用，仅引导重试完成清理。
+  - `runtimeRecoveryReason(code)` 摘要文案不将未映射的原始私有异常直接拼入主标题，原始技术细节统一折叠于可展开诊断区域。
 
 ### 可复用能力
 
 - **继续使用并扩展**：
-  - `apps/node/src/platform-io.ts` 的 `renameWithRetry`：已有 Windows `EPERM`/`EBUSY`/`EACCES` 退避重试，扩展其重试窗口并补充删除前句柄释放。
-  - `src/IM/frontend/src/features/settings/agents/agent-capability-queue-store.ts` 与 iOS `AgentCapabilityQueueStore.swift`：已有每 Agent FIFO 乐观投影与单调 `profile_version` 保护，在此基础上补齐每项唯一 ID、允许 `waiting_idle`/`verifying` 态下继续入队反拨（last-write-wins）与结构化错误映射。
-  - `apps/im-server/src/control.ts` 的 `safeRejections` 与 `readLiveConfig`：已具备安全错误码白名单和实时配置读取能力，直接复用做结构化错误码放行与 `gateway_applied` 路径漂移核实。
-  - `apps/node/src/agent-deletion.ts` 的 `AgentDeletionLedger` 与 `packages/dsh-integration/src/agent-deletion.ts` 的 `SessionDeletion`：在现有账本与围栏上补齐受保护的未清理态 `rollback/remove`，不引入第二套删除状态存储。
+  - `packages/cli-runtime/src/knowledge/role-document.ts` 与 `packages/dsh-integration/src/knowledge/role-document.ts` 的 `sameCanonicalPath` 思路：抽取跨 OS 路径归一化与祖先 `realpath` 回溯辅助，避免三处各自实现规则漂移。
+  - `apps/node/src/platform-io.ts` 与 `packages/dsh-integration/src/fs-retry.ts` 的 `renameWithRetry`：统一扩展 Windows `EPERM`/`EBUSY`/`EACCES` 退避重试预算。
+  - `agent-capability-queue-store.ts` 与 `AgentCapabilityQueueStore.swift`：在既有 FIFO 乐观投影与单调 `profile_version` 保护上增加 `itemId`、允许等待态反拨与迟到旧项精准结算。
+  - `apps/im-server/src/control.ts` 的 `ConfigOperations.serialized`、`safeRejections`、`readLiveConfig`、`convergeAgentProfileFromNode`：直接复用做待确认直删串行锁、错误码放行与实时配置收敛。
+  - `apps/im-server/src/db.ts` 的 `migrate()` 与 `addColumn()`：复用做 `agent_deletions` 存量库幂等升级。
 - **不使用 / 不新建**：
-  - 不新建独立“状态修复向导页”或额外诊断页面；全部就地集成在既有助手设置页、能力卡片与删除横幅中。
-  - 不修改随包内置 Skill（经核对 `packages/personal-assistant/assets/skills/nanoassistant-docs/references/web-im-and-agents.md` 与 `nano-agent-management/SKILL.md`，本次不改变任何工具 schema 或模型决策提示）。
+  - 不新建独立“状态修复向导页”；全部就地集成在既有助手设置页、能力卡片与删除横幅中。
+  - 不修改随包内置 Skill（经核对 `packages/personal-assistant/assets/skills/nanoassistant-docs/references/web-im-and-agents.md` 与 `nano-agent-management/SKILL.md`，本次无工具 schema 或模型决策提示变更，无需 `agent-context-review`）。
 
 ### 相关历史
 
-- `feat-1216-agent-deletion-ux-and-pa-deletion`：引入运行中一键停止并删除流程、`AgentDeletionStatus` 横幅与 `AgentDeletionDialog`，但保留了 `POST /deletion` 对 `agent_config_operations` 的无条件 `409` 拦截，且未区分未动数据失败与半删失败。
-- `feat-1135`：引入能力开关即时提交队列、`waiting_idle` 后台收敛与右上角结果 Toast，但保留了 `waiting_idle`/`verifying` 态单开关 `disabled` 锁定、冷缓存整片锁死以及 Toast 仅抑制 `abilities`/`automation` 页且优先取 `feature:` 主语的缺陷。
-- `bugfix-1217`：已处理部分配置等待与删除交互细节，但未触及 DSH `cwd` 精确字符串比对、节点围栏回滚及 `gateway_applied` 迁移路径收敛。
+- `feat-1216-agent-deletion-ux-and-pa-deletion`：建立一键停止并删除流程与横幅，但保留了 `POST /deletion` 对未决配置的无条件 `409`、未区分 `purged` 两阶段，且将 `Boolean(view.operation)` 视作全页锁。
+- `feat-1135`：建立能力开关即时提交队列与后台 Toast，但保留了 `waiting_idle`/`verifying` 态单开关 `disabled`、冷缓存整片锁死、Toast 仅抑制 `abilities`/`automation` 且优先取 `feature:` 标题、iOS `NanoIMApp.swift` 直接暴露英文 `eventMessage` 等缺口。
+- `bugfix-1217`：完善部分设置等待提示，未触及 DSH `cwd` 字符串比对、围栏回滚与 `gateway_applied` 迁移路径收敛。
 
 ## 架构总览
 
 ```mermaid
 flowchart LR
   subgraph Client["Web / Desktop / iOS"]
-    UI["Settings & Abilities UI\n(Optimistic Queue + Error Formatter)"]
-    DEL_UI["Deletion Dialog & Banner\n(Pre-check + Stage-aware Retry)"]
-    TOAST["Background Toast\n(Main-Action Priority + Self-Echo Suppress)"]
+    UI["Settings & Abilities & Automation UI\n(Optimistic Queue + Error Formatter +\nCollapsible Diagnostics)"]
+    DEL_UI["Deletion Dialog & Banner\n(Blocking vs Non-blocking +\nDismiss / Retry)"]
+    TOAST["Web Toast & iOS NanoIMApp Banner\n(Main-Action Priority + Self-Echo Suppress)"]
   end
 
   subgraph IM["apps/im-server"]
-    CTRL["control.ts\n(Path-normalized Recovery +\nStructured safeRejections +\nMain-Action changedKeys)"]
-    IM_DEL["agent-deletion.ts\n(Safe-Scope Pre-check +\npurged Two-Stage Fence)"]
-    REG["gateway-registration.ts\n(Known Deletions Sync)"]
+    CTRL["control.ts & control-routes.ts\n(Non-clobber Migration Converge +\nStructured safeRejections +\nCold-Cache Baseline)"]
+    IM_DEL["agent-deletion.ts + db.ts\n(serialized Safe-Scope Delete +\npurged/stage/auto_stopped +\nShared Blocking Helper)"]
+    REG["gateway-registration.ts & gateway.ts\n(known_deletion_agent_ids +\norphan_incomplete)"]
   end
 
   subgraph Node["apps/node + dsh-integration"]
     CFG["agent-configuration-service.ts\n(Structured error_code)"]
-    NDEL["NodeAgentDeletions + Ledger\n(Pre-purge Rollback /\nOrphan Reconcile / Win EPERM)"]
-    DSH["SessionDeletion\n(realpath cwd Match +\nSafe Pre-purge Rollback)"]
+    NDEL["NodeAgentDeletions + Ledger\n(Pre-start Orphan Reconcile +\nPre-purge Rollback + Win EPERM)"]
+    DSH["SessionDeletion\n(realpath cwd Match +\nPersistent purged Flag + Rollback)"]
   end
 
   UI -->|"PATCH /config"| CTRL
-  DEL_UI -->|"GET/POST /deletion"| IM_DEL
+  DEL_UI -->|"GET/POST/DELETE /deletion"| IM_DEL
   CTRL -->|"agent.config.apply"| CFG
   CTRL -->|"agent.config.updated"| TOAST
   IM_DEL -->|"agent.deletion.apply"| NDEL
-  REG -->|"known_deletion_agent_ids"| NDEL
+  REG <-->|"known_deletion_agent_ids / orphan_incomplete"| NDEL
   NDEL -->|"plan / purge / rollback"| DSH
 ```
 
 **Before vs After**：
-- **Before**：DSH 与 IM 分别对路径做原始字符串精确比对；删除任意阶段失败均永久锁死节点账本、DSH 围栏与 IM `agent_deletions`；节点配置拒单抛裸英文 `Error`；切引擎自动删 `plugin_management` 被 Toast 抢占标题；能力开关在等待态与冷缓存态锁死。
-- **After**：路径比对统一走 `realpath` + 跨平台归一化；删除严格按 `purged`（是否已进入破坏性清理）划分两阶段——未动数据失败自动回滚节点/DSH/IM 阻断且免重启恢复，已动数据失败锁定为清理中断态只允许重试完成清理；节点启动/重连按 IM 已知删除集合自动对账孤儿围栏；配置失败全链路透传结构化 `error_code` + 人话文案 + 折叠诊断；Feature 开关支持等待态随时反拨与 last-write-wins 收敛。
+- **Before**：DSH 与 IM 用裸字符串比对工作区路径；删除任一阶段失败均锁死节点账本、DSH 围栏、IM `agent_deletions` 与 `agent_lifecycle`；节点拒单抛裸英文 `Error`；切引擎附带移除 `plugin_management` 抢占 Web/iOS 通知主语；等待态与冷缓存锁死能力开关。
+- **After**：路径比对统一跨 OS 归一化 + 祖先 `realpath` 回溯；删除按 `purged` 两阶段收口——未动数据失败自动回滚节点/DSH 围栏并按 `auto_stopped` 恢复 `agent_lifecycle`，IM 记为非阻断失败行并解锁全页、支持重试或关闭；已动数据失败锁定半删态仅允许重试清理（绕过 `stopping` 直发清理）；节点在 `runtime.start()` 前按 `known_deletion_agent_ids` 对账孤儿围栏且不误唤 `dormant` DSH；配置迁移恢复以实时节点为准绝不倒灌旧快照；待确认直删纳入 `ConfigOperations.serialized` 并强制预览核验；全端实现开关同步中随时反拨（last-write-wins）与主动作人话报错 + 折叠诊断。
 
 ## 关键决策
 
-### 1. 路径等价判定统一使用 `realpath` 归一化（Windows 大小写不敏感 + 分隔符归一）
-
-**结论**：在 DSH `SessionDeletion`（`history` / `plan` / `purge`）和 IM `control.ts`（`gateway_applied` 创建恢复）中，均不再使用裸 `===` 比较工作区路径；DSH 侧通过 `sameWorkspacePath(a, b)` 解析 `realpath`（目录不存在时回溯最近存在的祖先再拼接剩余段）并做跨平台归一化后比对；IM 侧在 `create` 恢复遇到路径差异时，结合归一化路径与在线节点 `readLiveConfig()` 实查确认目标 Agent 已归属同 `owner_id` / `node_id` / `display_name` 且实时路径一致，确认后直接安全落账并清除 `registration_seed` / `pending_create_operation_id`。
-
-- **理由**：实测 `aliyun-ds-1214` 与 `doubao1` 均由连接目录迁移（及符号链接）引发字符串漂移，而底层物理目录或实时节点归属完全一致。
-- **拒绝备选**：在目录迁移时手工写一次性全表字符串替换脚本——无法覆盖用户手工建立的符号链接、Windows 盘符大小写差异或跨历史版本升级。
-- **风险与约束**：`sameWorkspacePath` 仅用于已通过 `agentId` + `revision` 身份核对的同归属会话比对，不放宽跨 Agent 归属检查；IM 侧核实要求 `owner_id`、`node_id` 严格匹配，防止误认领他人或异机 Agent。
-
-### 2. 删除失败采用 `purged` 两阶段状态模型，未动数据自动回滚、半删禁止恢复
-
-**结论**：在 `agent_deletions` 表与删除上报协议中引入 `purged: boolean`（数据库列 `purged INTEGER NOT NULL DEFAULT 0`，存量 `state IN ('deleting','deleted')` 及旧 `failed` 行保守迁移为 `purged=1` 以防把历史半删误判为完好），严格区分两阶段：
-- **未动数据前失败（`purged = false`：`assertStopped` 或 `plan` 抛错）**：
-  - 将 `localWorkHub.revokeAgent(agentId, 'deleted')` 从 `plan()` 移至 `purge()` 入口（规划阶段不吊销工作流访问）。
-  - `NodeAgentDeletions.run()` 捕获错误且 `!receipt.runtimePurged && !inbox.isDeletedAgent(agentId)` 时，依次执行 DSH `agent.deletion.rollback(agentId, revision)`（仅未 purge 时移除 `owners` 表项）、`deletionLedger.remove(agentId)`，并向 IM 上报 `state: 'failed', purged: false, error_detail`。
-  - IM 将 `agent_deletions` 记为 `state='failed', purged=0`：**该状态不阻断配置保存、启停、聊天、工作记录或通道操作**；一旦用户后续执行配置保存、启停或显式关闭横幅，IM 清理该非阻断失败行；用户点「重试删除」则重新校验 `eligibility` 并下发。
-- **已进入破坏性清理后失败（`purged = true`：`purge` 开始后或 `inbox_deleted_agents` 已写入后失败）**：
-  - 节点保留 `AgentDeletionLedger`（含 `runtimePurged: true`）与 DSH 围栏，上报 `state: 'failed', purged: true, error_detail`。
-  - IM 与节点保持全链路阻断，前端横幅明确提示“删除清理中途受阻，助手已不可用”，**只提供「重试完成清理」按钮，不提供任何恢复使用入口**。
-  - 在 `finalize()` 调用 `configuration.removeAgent()` 之前，幂等关闭节点侧仍可能持有的 Agent 私有目录句柄（`hostScheduler.purgeAgent`、`cliMainRuntime` `detachHome`、`handoffStore` 等），并将 Windows `renameWithRetry` 重试上限提高至 8 次（累计约 6.4s 退避），根治 `EPERM` 句柄残留。
-
-- **理由**：直接呼应 `#10` 实测结论——只清 ledger 不清 `inbox_deleted_agents` / DSH purge 会制造 410 与 `main_session_conflict` 僵尸态；而 `plan` 失败时一字节未删，理应自动回滚不使助手变砖。
-- **拒绝备选**：提供通用的“强制解除围栏”按钮给所有失败删除——会对半删态制造数据不一致灾难。
-
-### 3. 节点注册 ACK 同步 `known_deletion_agent_ids`，自动对账旧版残留孤儿围栏
-
-**结论**：IM 在 `node.register` ACK 中除现有 `agent_deletions`（需续跑的 `waiting_node`/`deleting` 意图）外，新增 `known_deletion_agent_ids: string[]`（该节点当前所有阻断态 `agent_deletions` 的 `agent_id`，即 `state != 'failed' OR purged = 1`）。节点启动/重连收到 ACK 后，扫描本地 `AgentDeletionLedger` 中未完成（`!complete`）记录及 DSH `owners` 残留：
-- 若某 `agentId` 不在 `known_deletion_agent_ids` 中（孤儿围栏）：
-  - 若 `!receipt.runtimePurged && !inbox.isDeletedAgent(agentId)`（未动数据）：**自动静默回滚**（移除 ledger + DSH `agent.deletion.rollback`），若该 Agent 在本地配置中存在则无需重启直接恢复运行态准入。
-  - 若 `receipt.runtimePurged || inbox.isDeletedAgent(agentId)`（半删残留）：**绝不恢复**，向 IM 上报 `agent.deletion.orphan_incomplete`（含 `agent_id`、`operation_id`、`revision`、`error_detail`），IM 为该已存在 profile 补建/更新一条 `state='failed', purged=1` 的 `agent_deletions` 记录，使设置页立刻出现「删除清理中断 · 重试完成清理」横幅，引导用户一键收尾。
-
-- **理由**：无需手工清库即可优雅接管旧版客户端已产生的两类孤儿现场（包含 `doubao1` 实测场景）。
-- **拒绝备选**：启动时无条件删除所有未完成本地 ledger——会误把半删助手放回运行态。
-
-### 4. 配置待确认安全范围直删：预检显式评估，确认安全即原子让位
+### 1. 跨 OS 路径归一化与防倒灌的 `gateway_applied` 迁移收敛
 
 **结论**：
-- `GET /im/v1/agents/:agent_id/deletion` 的 `eligibility(profile)` 新增对 `agent_config_operations`（`status IN ('pending','gateway_applied','compensating')`）的检查：
-  - 若存在未决配置操作且属于未完成创建种子（`profile.registration_seed === 1`）或无法完成 `agent.deletion.preview` 安全范围核验 → 返回 `eligible: false, reason: 'agent_configuration_pending_unsafe'`（前端前置展示人话提示，说明助手与文件未被删除，不进入确认框）。
-  - 若已存在正常落库 profile 且节点在线、预览正常确认对象与工作区范围 → 返回 `eligible: true, has_pending_config: true`，删除弹窗额外提示“确认后将一并取消尚未确认的设置更改”，保留默认不勾选的专用工作区复选框。
-- `POST /im/v1/agents/:agent_id/deletion` 在同一事务中，对满足安全条件的历史未决配置操作将其标为 `status='rejected', error_code='agent_deletion_requested'` 后再写入 `agent_deletions`，不再无条件抛出 `409 agent_configuration_pending`。
+- 抽取共享纯函数 `normalizeWorkspacePathForMatch(rawPath)`（位于 `packages/product-contracts` 公共模块）：依据路径文本自身形态识别 Windows 盘符/UNC（`^[A-Za-z]:[\\/]` 或 `^\\\\`），不依赖宿主 `process.platform`，统一转换分隔符、去除多余尾斜杠并对 Windows 路径大小写折叠。
+- 在 DSH `SessionDeletion`（`history` / `plan` / `purge`）中实现 `sameWorkspacePath(left, right)`：先对两端执行 `canonicalizePathWithAncestorFallback()`（目标存在时 `realpath`，断链或缺失时向上找最近存在祖先 `realpath` 再拼接剩余段），再经 `normalizeWorkspacePathForMatch` 比对。
+- 在 IM `apps/im-server/src/control.ts` 的 `commit()` 中，处理 `op.operation_kind === 'create' && existing`：
+  1. 兼容 `existing.workspace_is_default == null || c.workspace_is_default == null || existing.workspace_is_default === Number(c.workspace_is_default)`，消除 `node.register` 未报 `workspace_is_default` 导致的假死锁。
+  2. 先校验 `existing.owner_id === op.owner_id && existing.node_id === op.node_id && existing.display_name === c.display_name`。
+  3. 若归一化路径 `normalizeWorkspacePathForMatch(existing.workspace_root) !== normalizeWorkspacePathForMatch(c.workspace_root)` 且 `op.status === 'gateway_applied'`，调用 `this.dependencies.readLiveConfig(op.node_id, op.agent_id)`（归属权由 IM `existing` 与认证连接保证，不依赖 live payload 含 `owner_id`/`node_id`），验证节点实时返回 `live` 且 `normalizeWorkspacePathForMatch(live.workspace_root) === normalizeWorkspacePathForMatch(existing.workspace_root)`。
+  4. **防倒灌规则**：一旦确认为已存在并完成目录迁移的 Agent（无论 `existing.registration_seed` 为 0 或 1），在事务内仅执行 `markCommitted()` 与 `UPDATE agent_profiles SET registration_seed=0, pending_create_operation_id=NULL WHERE agent_id=?`，**绝不回写旧创建回执 `c` 中的过时路径、模型或技能配置**，随后返回最新 `profileResponse(existing)`。
 
-- **理由**：用户决定删除助手时不应被迫先修复配置，同时守住「无法确认安全范围前绝不盲删」的底线。
+- **理由**：实测 `aliyun-ds-1214` 的 `existing` 已经是迁移后的新路径与现行配置，若放行 `commit()` 下方通用 `UPDATE` 会把 12 月 17 日旧回执倒灌覆盖当前助手；且 IM 跑在 Linux 而节点可跑在 Windows，路径归一化必须脱离宿主 OS。
+- **拒绝备选**：在 IM 侧仅放宽 `matches` 后复用现有 `UPDATE agent_profiles`——会覆盖已迁移路径和后续用户配置。
 
-### 5. 全链路结构化错误码 + 主动作报错归因 + Feature 开关可反拨 Optimistic UI
+### 2. 删除两阶段状态模型（`purged` / `failure_stage` / `auto_stopped`）与未动数据自动解锁闭环
 
 **结论**：
-- **结构化错误码**：
-  - 节点 `agent-configuration-service.ts:251` 检查 `deletionLedger.read(candidate.agent_id)` / `inbox.isDeletedAgent(candidate.agent_id)` 时，抛出带 `error_code: 'agent_deletion_cleanup_incomplete'`（已动数据半删）或 `'agent_deletion_requested'`（删除进行中）的结构化错误；工作区/能力依赖校验统一保留 `error_code`。
-  - IM `control.ts` 的 `safeRejections` 新增 `'agent_deletion_requested'`、`'agent_deletion_cleanup_incomplete'`，并在 `diffPendingConfigKeys` 中显式产出 `'main_runtime'`；当 `main_runtime` 切向外部引擎时，过滤掉附带移除的 `'feature:plugin_management'`，防止系统联动项污染 `changed_keys`。
-- **主动作报错与 Toast 抑制（Web/Desktop + iOS）**：
-  - Web 与 iOS 统一抽离配置错误人话映射（覆盖 `agent_deletion_requested`、`agent_deletion_cleanup_incomplete`、`agent_configuration_pending_unsafe`、`capability_in_use`、`invalid_capability_dependencies`、`capability_unavailable`、`unsupported_for_main_runtime`、`cli_runtime_unready`、`workspace_*` 等），附可展开「查看诊断信息」披露 `code + detail`；涉及删除阻断时提供直达删除横幅/重试清理的跳转操作。
-  - `agent-config-toast-host.tsx` 按 `main_runtime > model > feature > tool > skill > profile` 优先级选取标题，且 `agent-config-toast-store.ts` 在用户停留于该 Agent 任意设置子页（`active?.agentId === item.agentId`）时抑制重复右上角失败浮层。
-- **Feature 开关 Optimistic UI（Web/Desktop + iOS）**：
-  - `agent-behavior-fields.tsx` 移除 `isItemWaiting` 对开关的 `disabled` 锁定；`use-agent-settings-state.ts` 在节点在线且已有已确认配置/能力快照时不再因存在 `pendingOperation` 或后台刷新而整片锁死能力开关（仅在明确离线、无权限或阻断性删除进行中时置灰）。
-  - `agent-capability-queue-store.ts` 与 iOS `AgentCapabilityQueueStore.swift` 为每条入队项分配唯一 `itemId`：允许在同 `targetKey` 存在 `applying` / `waiting_idle` / `verifying` 时继续 `enqueue` 反向切换（合并为一条最新目标的 `queued` 项，不覆盖正在跟踪的在途项）；`projectOptimisticCapabilityConfig` 按顺序重放所有非错误项，因此视觉状态始终等于用户**最后一次点击**；当旧在途项晚到返回成功或 `reconcileFromServer` 收敛时，仅移除对应 `itemId`，绝不覆盖更新的 `queued` 项，随后立即触发下一次 `drain` 将最新选择提交至服务端。
+- **Schema 与迁移**：`apps/im-server/src/schema.sql` 与 `apps/im-server/src/db.ts`（版本迁移 `agent-deletion-two-stage-v1`）为 `agent_deletions` 增加：
+  - `purged INTEGER NOT NULL DEFAULT 0`
+  - `failure_stage TEXT`（`'stop' | 'plan' | 'cleanup'`）
+  - `auto_stopped INTEGER NOT NULL DEFAULT 0`
+  - 存量升级对所有 `state IN ('deleting','deleted','failed')` 保守回填 `purged=1`（旧 `failed` 行 `failure_stage='cleanup'`），防止把历史半删误放回可用态。
+- **IM 共享阻断查询**：在 `apps/im-server/src/agent-deletion.ts` 导出 `hasBlockingAgentDeletion(db, agentId)` 与 `BLOCKING_AGENT_DELETION_PREDICATE`（`(state != 'failed' OR purged = 1)`），统一替换全仓 18+ 处 `agent_deletions` 阻断查询（含 `control.ts`、`agent-lifecycle.ts`、`work.ts`、`trajectory.ts`、`channels.ts`、`event-sources.ts`、`personal-agent-management.ts`、`event-source-proposals.ts`、`identity.ts`、`gateway-registration.ts`、`personal-node-management.ts`、`identity-routes.ts`、`work-records.ts`、`personal-agent-creation.ts`）；已明确查 `state='deleted'` 的归档只读逻辑保持不变。
+- **未动数据前失败（`purged = false`：`stop` 或 `plan` 阶段失败）**：
+  - 将 `localWorkHub.revokeAgent(agentId, 'deleted')` 从 `apps/node/src/agent-lifecycle-host.ts` 的 `plan()` 移至 `purge()` 与 `finalize()` 入口。
+  - DSH `SessionDeletion.owners` 表持久化 `{ revision, sessionIds, purged: boolean }`：`begin()`/`plan()` 落盘 `purged: false`；`purge()` 在移动首个文件前先落盘 `purged: true`。`rollback(agentId, revision?)` 仅在 `saved.purged === false` 时删除 `owners` 条目；对于旧版缺失 `purged` 字段的条目默认拒绝盲删（除非节点以 `!receipt.runtimePurged && !inbox.isDeletedAgent(agentId)` 显式证明未清理）。
+  - `NodeAgentDeletions.run()` 在 `assertStopped` / `plan` 失败且 `!receipt.runtimePurged && !inbox.isDeletedAgent(agentId)` 时：调用 `d.rollback(intent)`（清理 DSH `owners`）+ `deletionLedger.remove(agentId)`，并上报 `agent.deletion.report({ state: 'failed', purged: false, failure_stage: 'plan', error_detail })`。
+  - IM 收到 `failStoppingDeletion`（`failure_stage='stop', purged=0`）或 `reportAgentDeletion`（`state='failed', purged=false, failure_stage='plan'`）时：
+    - 更新 `agent_deletions` 为 `state='failed', purged=0, failure_stage, error_detail`；
+    - **生命周期恢复**：若 `auto_stopped === 1`（原运行中助手由一键删除自动触发停用），在同一事务中将 `agent_lifecycle` 推进 `revision = revision + 1, desired = 'enabled', observed = 'starting', error_code = NULL, error_detail = NULL`，并立即调用 `lifecycles.deliver()` + `lifecycles.publish()`，使节点免重启恢复运行与聊天（包括从 `stop_unconfirmed` 解脱）；若 `auto_stopped === 0`（删除前本就手动停用），保持 `desired='disabled'` 但清除 `stop_unconfirmed` 错误态以便用户可随时手动启用或编辑。
+  - **非阻断失败行清除与重试**：
+    - 新增 `DELETE /im/v1/agents/:agent_id/deletion`（`settingsHttp.dismissDeletion`）：仅允许清除 `state='failed' AND purged=0` 的非阻断记录，否则返回 `409 agent_deletion_cleanup_incomplete`；
+    - 用户对该助手成功执行 `PATCH /config` 或 `PUT /lifecycle` 时，自动删除已存在的 `state='failed' AND purged=0` 记录；
+    - 用户对 `state='failed' AND purged=0` 点击「重试删除」（`POST /deletion/retry`）时：按当前最新 `eligibility()`、`agent_lifecycle` 与 `profile_version` 重新验证（若含 `workspace_json` 须重跑 `agent.deletion.preview` 校验 witness；若 witness 变化则清除旧失败行并返回 `409 workspace_confirmation_changed` 引导重新确认），通过后更新 `revision`、`profile_version`、`auto_stopped` 并重新下发 `stopping` 或 `waiting_node`。
+    - 客户端（Web 与 iOS）的 `deleting` 编辑锁收窄为 `isBlockingDeletion(operation)`（`operation != null && (operation.state !== 'failed' || operation.purged !== false)`）。
+- **已进入破坏性清理后失败（`purged = true`：`purge` / `finalize` 失败）**：
+  - 节点保留 `AgentDeletionLedger`（`runtimePurged: true`）与 DSH 围栏，上报 `state='failed', purged=true, failure_stage='cleanup'`。
+  - IM 保留阻断态，`POST /deletion/retry` 针对 `saved.purged === 1` 直接跳过 `stopping` 与 `agent_lifecycle.revision` 校验（节点侧 `receipt.runtimePurged === true` 本就跳过 `assertStopped`），置 `state='waiting_node'` 并沿用原 `(operation_id, revision, workspace_json)` 下发 `agent.deletion.apply`，避免 `revision` 错位卡死或 `Agent deletion scope changed`。
+  - `finalize()` 调用 `configuration.removeAgent()` 前幂等关闭 Agent 私有目录句柄（`hostScheduler.purgeAgent`、`cliMainRuntime?.request('agent.deletion.purge', { ..., detachHome: true })`、`handoffStore.purgeAgent`、`hostCredentialVault.purgeAgent`、`hostDynamicMcp.closeAgent`），并同步延长 `apps/node/src/platform-io.ts` 与 `packages/dsh-integration/src/fs-retry.ts` 的 Windows `EPERM`/`EBUSY`/`EACCES` 退避重试（8 次退避，总计约 6.4s）。
+
+### 3. 启动前孤儿围栏对账与零唤醒 `dormant` 保护
+
+**结论**：
+- IM 在 `node.register` ACK（`gateway-registration.ts`）中新增 `known_deletion_agent_ids: string[]`（该节点当前所有满足 `BLOCKING_AGENT_DELETION_PREDICATE` 的 `agent_id`）。
+- 节点在 `apps/node/src/relay-session.ts` 解析 `nodeRegistrationAck` 后、**调用 `runtime.start()` 之前**执行 `reconcileOrphanDeletionFences(knownDeletionIds)`：
+  1. 扫描本地 `deletionLedger.entries()` 中所有 `!receipt.complete` 且 `agentId ∉ knownDeletionIds` 的孤儿记录：
+     - **未动数据（`!receipt.runtimePurged && !inbox.isDeletedAgent(agentId)`）**：立即调用 `deletionLedger.remove(agentId)`，并调用 `configuration.ensureAgentDirectories(agentId)` 补齐此前因旧 ledger 被 `NodeConfiguration.read` 跳过创建的目录；同时若 `ordinary` 分区已热运行则调 RPC `agent.deletion.rollback(agentId)` 并由随后的 `agentLifecycle.synchronize` 恢复 `agent.enable`，若 `ordinary` 处于 `dormant` 或尚未启动则直接调用 `@nano/dsh-integration` 导出的文件级辅助 `reconcileDormantDeletionOwners(dshHome, knownDeletionIds, canRollback)` 清理对应未 purge 的 `owners` 记录，**绝不为此拉起多余 DSH 子进程**。
+     - **已动数据（`receipt.runtimePurged || inbox.isDeletedAgent(agentId)`）**：保留围栏，不恢复运行，向 IM 发送 `agent.deletion.orphan_incomplete`（携带 `node_id`、`agent_id`、`operation_id`、`revision`、可选 `workspace` 与 `error_detail`）。IM 校验 `(agent_id, node_id, owner_id)` 归属且无阻断行后，落库一条 `state='failed', purged=1, failure_stage='cleanup', auto_stopped=0`（含原 `workspace_json`）的 `agent_deletions` 记录，前端随即展示「删除清理中断 · 重试完成清理」，点击后沿 `purged=1` 路径一次性完成 `finalize()`。
+  2. 额外兜底：对本地无 ledger 记录但 DSH `owners` 残留了 `purged === false` 且不在 `knownDeletionIds` 中的孤儿，也由 `reconcileDormantDeletionOwners` / 热分区 `agent.deletion.rollback` 一并清理。
+
+### 4. 待确认期间安全范围直删（串行锁 + 强制预览 + 防止已生效配置静默丢账）
+
+**结论**：
+- `GET /im/v1/agents/:agent_id/deletion`：
+  - 当检测到存在活跃 `agent_config_operations`（`pending`/`gateway_applied`/`compensating`）时：
+    - 若节点在线，先尝试一次有界 `configurationOperations(ctx).recover(agent_id, owner_id)`（复用决策 1 收敛可自愈的 `gateway_applied` 迁移记录，超时或仍 `pending` 则继续评估）。
+    - 若仍有活跃操作且属于 `profile.registration_seed === 1` 或 `op.operation_kind IN ('create', 'restore')` → 返回 `eligible: false, reason: 'agent_configuration_pending_unsafe'`。
+    - 否则调用 `agent.deletion.preview`；若预览失败 → 返回 `eligible: false, reason: 'agent_configuration_pending_unsafe'`；若预览成功 → 返回 `eligible: true, has_pending_config: true` 及安全 `workspace` 信息。
+- `POST /im/v1/agents/:agent_id/deletion`：
+  - 当存在活跃未决配置操作时，整个判定、预览、让位与创建删除记录步骤包裹在 `configurationOperations(ctx).serialized(profile.agent_id, async () => ...)` 中，消除与 `recoverSettings()` / `PATCH /config` 的竞态：
+    1. 先尝试有界 `recover()`；若仍存在 `registration_seed === 1` 或 `create`/`restore` 未决操作 → 拒绝 `409 agent_configuration_pending_unsafe`。
+    2. 无论是否勾选删除专用工作区，均强制执行一次 `agent.deletion.preview` 校验节点可达与范围有效（若勾选工作区则额外核对 `witness`）；失败则拒绝 `409 agent_configuration_pending_unsafe`。
+    3. 仅当通过上述校验后，在事务内将未决 `apply`/`compensation` 配置操作标记为 `status='rejected', error_code='agent_deletion_requested'`，同时插入 `agent_deletions`（含 `auto_stopped`）。
+    4. 若该删除随后在未动数据前失败（`purged=false`），IM 触发一次最佳努力 `readLiveConfig` + `convergeAgentProfileFromNode` 与节点权威配置对齐，避免节点已落盘而 IM 误标 `rejected` 引发双端分叉。
+
+### 5. 结构化错误码、主动作归因、全端 Optimistic UI 与交互细节
+
+**结论**：
+- **结构化错误码与主动作 `changed_keys`**：
+  - 节点 `agent-configuration-service.ts:251` 检测到删除围栏时，按 `receipt.runtimePurged || inbox.isDeletedAgent(agentId)` 抛出带 `error_code: 'agent_deletion_cleanup_incomplete'` 或 `'agent_deletion_requested'` 的结构化错误；同步确保 `configuration.ts` 中工作区与能力依赖拒绝均携带稳定 `error_code`。
+  - IM `control.ts` 的 `safeRejections` 新增 `'agent_deletion_requested'`、`'agent_deletion_cleanup_incomplete'`；`diffPendingConfigKeys()` 新增 `'main_runtime'`（当 `main_runtime` 变更时置首位），并在 `main_runtime` 从 `dsh` 切换至外部引擎时排除附带移除的 `'feature:plugin_management'`。
+- **Web/Desktop 与 iOS 报错呈现与交互规范**：
+  1. **共享错误映射**：Web 新增 `agent-config-errors.ts`、iOS 扩展 `RuntimeVerification.swift` / `AgentConfigErrors`，将结构化 `error_code` 映射为中英文人话原因与建议动作；未知 code 展示中性人话摘要（保留 `runtimeRecoveryReason("private detail")` 不直出私有细节的测试契约）并附可展开诊断信息。
+  2. **折叠诊断信息**：Web 底栏报错区与能力卡片失败槽在人话摘要旁/下提供默认收起的「查看诊断信息」折叠切换按钮（`<details>` 或受控按钮），展开以只读等宽块展示 `error_code` 与服务端 `detail`；iOS 使用原生 `DisclosureGroup(L("查看诊断信息", "Diagnostic details"))`。
+  3. **删除阻断跳转恢复**：当报错码为 `agent_deletion_requested` 或 `agent_deletion_cleanup_incomplete` 时，报错旁展示「查看删除状态」按钮；点击后 Web 滚动并聚焦顶部 `AgentDeletionStatus` 横幅同时刷新 `deletion` 查询，iOS 滚至设置页顶部删除状态卡并触发刷新。
+  4. **非阻断删除失败横幅与底部删除卡共存**：当 `operation.state === 'failed' && operation.purged === false` 时，顶部横幅展示失败原因 +「重试删除」+「关闭提示」（调用 `DELETE /deletion`），底部 `AgentDeletionCard` 保持可见但复用「重试删除」主按钮且不重复堆叠整段状态说明；当 `purged === true` 时，横幅明确写明“删除清理中途受阻，助手已不可用”，**仅提供「重试完成清理」按钮，不提供关闭或恢复按钮**，底部删除卡隐藏重复删除入口。
+  5. **后台通知抑制与主动作标题（Web + iOS `NanoIMApp.swift`）**：
+     - Web `agent-config-toast-store.ts` 改为只要 `active?.agentId === item.agentId`（用户停留于该 Agent 任意设置子页）即抑制重复右上角失败浮层；
+     - Web `agent-config-toast-host.tsx` 与 iOS `src/IM/ios/NanoIM/App/NanoIMApp.swift`（`formatConfigChangedSummary` 与 `.crewdenAgentConfigUpdated` 监听器）均按 `main_runtime > model > feature > tool > skill > profile` 选标题，并读取 `error_code` 经人话错误映射渲染 `detail`（绝不直接渲染裸英文 `eventMessage`）。
+- **Feature 开关全链路 Optimistic UI（含冷缓存与自动化/工具/技能开关）**：
+  1. **解除等待态与冷缓存锁死**：
+     - Web `agent-behavior-fields.tsx` 移除 `isItemWaiting` 对开关的 `disabled` 锁定；自动化页 `cron-enabled-toggle`（`agent-detail-page.tsx:2534`）与 iOS `AgentConfigView.swift` 的 Feature/定时/工具/技能开关同步解除等待态锁定。
+     - 冷缓存 + `pendingOperation` 基线：在 `apps/im-server/src/control-routes.ts` 中，当节点在线且存在 `pendingOperation` 但内存 `catalogs` 未命中时，回退返回该节点/Agent 最近一次持久化能力快照（`agent_settings_snapshots` / 节点缓存目录）并在后台触发异步探测刷新；Web `use-agent-settings-state.ts` 在节点在线且已持有有效能力基线（实时或已回退快照）时不再因 `pendingOperation` 或后台刷新置灰能力开关（仅在节点明确离线、无权限、阻断性删除进行中或尚无任何能力基线时禁用）。
+  2. **同 `targetKey` 同步中反拨（Last-Write-Wins）与晚到回执处理（Web + iOS）**：
+     - 为每条队列项分配唯一 `itemId`；当同 `targetKey` 已有 `applying` / `waiting_idle` / `verifying` 项时，`enqueue` 允许追加或合并一条最新的 `queued` 项（保留在途项跟踪其真实结算，但视觉投影 `projectOptimisticCapabilityConfig` 按顺序重放所有非错误项，确保开关立刻显示用户最后一次点击）。
+     - **晚到成功回执**：仅按 `itemId` 移除已结算旧项，保留更新的 `queued` 项不回跳，并立即 `drain` 提交最后选择。
+     - **晚到失败回执**：若同 `targetKey` 存在更新的 `queued` 项，静默丢弃旧在途项的错误（不向用户闪烁过时红字）并直接 `drain` 最新 `queued` 项（若最新选择与服务端已确认态一致则 `noCapabilityDiff` 直接无错收口）。
+     - **UI 状态槽聚合**：同 `targetKey` 同时存在在途旧项与更新 `queued` 项时，`derivedFeatureStates[key]` 以最新 `queued` 项的 `desiredEnabled` 与 `phase: "applying"`（轻量标「同步中」）为准，不展示已被覆盖旧项的 `error` 或过时提示。
 
 ## 接口与数据流
 
 ### 契约与 Schema 变更
 
-1. **IM SQLite (`apps/im-server/src/schema.sql`)**：
-   - `agent_deletions` 新增 `purged INTEGER NOT NULL DEFAULT 0`（含启动幂等 `ALTER TABLE` 迁移，历史 `state IN ('deleting','deleted','failed')` 行设 `purged = 1`）。
-2. **共享契约 (`packages/product-contracts/`)**：
-   - `AgentDeletionView`（`src/agent-deletion.ts` / `src/im-settings-http.ts`）：
-     - 顶层新增可选 `has_pending_config?: boolean`；
-     - `operation` 新增可选 `purged?: boolean`，`failure_stage` 扩展为 `'stop' | 'plan' | 'cleanup'`。
+1. **IM SQLite（`apps/im-server/src/schema.sql` & `apps/im-server/src/db.ts`）**：
+   - `agent_deletions` 新增 `purged INTEGER NOT NULL DEFAULT 0`、`failure_stage TEXT`、`auto_stopped INTEGER NOT NULL DEFAULT 0`；版本迁移 `agent-deletion-two-stage-v1` 为存量 `state IN ('deleting','deleted','failed')` 行回填 `purged = 1` 及旧 `failed` 行 `failure_stage = 'cleanup'`。
+2. **共享契约（`packages/product-contracts/`）**：
+   - `AgentDeletionView`（`src/agent-deletion.ts` / `src/im-settings-http.ts`）：新增可选 `has_pending_config?: boolean`；`operation` 新增可选 `purged?: boolean`，`failure_stage` 扩展为 `'stop' | 'plan' | 'cleanup'`。
+   - `settingsHttp.dismissDeletion`（`src/im-settings-http.ts`）：`DELETE /im/v1/agents/:agent_id/deletion`，响应 `AgentDeletionView`。
    - `agent.deletion.report`（`src/im-gateway-inputs.ts`）：新增可选 `purged?: boolean`、`failure_stage?: 'stop' | 'plan' | 'cleanup'`。
-   - 新增网关上行 `agent.deletion.orphan_incomplete`（`src/im-gateway-inputs.ts` & `src/im-chat-frames.ts`）：`{ node_id, agent_id, operation_id, revision, error_detail? }`。
+   - `agent.deletion.orphan_incomplete`（`src/im-gateway-inputs.ts` & `src/im-chat-frames.ts`）：`{ node_id, agent_id, operation_id, revision, workspace?, error_detail? }`。
    - `node.register` ACK（`src/im-chat-frames.ts`）：新增可选 `known_deletion_agent_ids?: string[]`。
-   - Runtime RPC（`src/runtime-control-rpc.ts`）：新增 `agent.deletion.rollback`（输入 `{ agentId, revision? }`，输出 `{ rolledBack: boolean }`）。
-3. **跨端错误码集合（Node → IM → Web / iOS）**：
+   - Runtime RPC（`src/runtime-control-rpc.ts`）：新增 `agent.deletion.rollback`（输入 `{ agentId, revision?, forceUnpurged? }`，输出 `{ rolledBack: boolean }`）。
+3. **跨端错误码与变更键**：
    - 新增稳定 `error_code`：`agent_deletion_requested`、`agent_deletion_cleanup_incomplete`、`agent_configuration_pending_unsafe`。
    - `changed_keys` 新增 `'main_runtime'`。
 
-### 核心时序：两阶段删除与围栏回滚
+### 核心时序：两阶段删除、生命周期恢复与孤儿对账
 
 ```mermaid
 sequenceDiagram
@@ -177,23 +216,33 @@ sequenceDiagram
   participant Node as apps/node
   participant DSH as dsh-integration
 
+  Note over Node,IM: 启动/重连对账（先于 runtime.start()）
+  IM-->>Node: node.register ACK (agent_deletions + known_deletion_agent_ids)
+  Node->>Node: 扫描未完成 deletionLedger 与休眠 DSH owners
+  alt 孤儿且未动数据 (!runtimePurged && !inbox tombstone)
+    Node->>Node: 清除 ledger & owners，补齐目录（不唤起 dormant DSH）
+  else 孤儿且已动数据 (半删残留)
+    Node->>IM: agent.deletion.orphan_incomplete (含 revision & workspace)
+    IM->>IM: 落库 failed(purged=1, stage=cleanup)，前端展示「重试完成清理」
+  end
+
+  Note over User,DSH: 发起永久删除（含待确认配置安全直删）
   User->>IM: POST /agents/:id/deletion
-  IM->>IM: 校验安全范围；若存在可安全让位 pending 配置则标记 rejected
-  IM->>Node: agent.deletion.apply (op_id, revision)
+  IM->>IM: ConfigOperations.serialized + 强制 preview + 安全让位 pending 配置
+  IM->>Node: agent.deletion.apply (op_id, revision, workspace?)
   Node->>DSH: agent.deletion.plan (realpath cwd 归一化校验)
   alt plan 阶段失败（尚未动数据）
-    Node->>DSH: agent.deletion.rollback (清除 owners 围栏)
+    Node->>DSH: agent.deletion.rollback (仅 purged=false 清除 owners)
     Node->>Node: deletionLedger.remove(agentId)
     Node->>IM: agent.deletion.report (failed, purged=false, stage=plan)
-    IM->>IM: 记为非阻断 failed(purged=0)，聊天与配置照常可用
-    IM-->>User: 展示失败原因 + 「重试删除」
+    IM->>IM: 记非阻断 failed(purged=0)；若 auto_stopped=1 则恢复 enabled 并下发
+    IM-->>User: 解锁资料与聊天；横幅提示原因 + 「重试删除」/「关闭提示」
   else plan 成功，进入 purge / finalize
-    Node->>Node: localWorkHub.revokeAgent + 落盘 runtimePurged=true
-    Node->>DSH: agent.deletion.purge
-    Node->>Node: finalize (关闭句柄 + Windows renameWithRetry)
-    alt purge/finalize 失败（如 EPERM）
+    Node->>DSH: agent.deletion.purge (先落盘 owners.purged=true)
+    Node->>Node: finalize (关句柄 + Windows 8 次 renameWithRetry)
+    alt purge/finalize 失败（如 Windows EPERM）
       Node->>IM: agent.deletion.report (failed, purged=true, stage=cleanup)
-      IM-->>User: 展示「清理受阻，助手不可用」+ 仅提供「重试完成清理」
+      IM-->>User: 阻断态「清理受阻，助手不可用」+ 仅「重试完成清理」（重试直发清理跳过 stopping）
     else 全部成功
       Node->>IM: agent.deletion.report (deleted, purged=true)
       IM-->>User: 已永久删除
@@ -215,74 +264,82 @@ sequenceDiagram
   IM-->>Store: 503 waiting_idle (op-1)
   Store-->>User: 保持开启 + 轻标「同步中/等待空闲」（开关不置灰）
   User->>Store: 不等返回，立刻再次点击关闭 (item#2: enabled=false, queued)
-  Store-->>User: 立刻切换为关闭态（重放 item#1 -> item#2）
-  IM-->>Store: WS committed op-1 (v2, computer_use=true 晚到)
-  Store->>Store: 移除已结算的 item#1；serverBase 推进到 v2；保留 item#2 (queued)
-  Store-->>User: 视觉仍保持关闭态（不跳回开）
-  Store->>IM: 自动 drain 发送 PATCH /config (v2 -> computer_use=false)
-  IM-->>Store: 200 OK (v3, computer_use=false)
-  Store->>Store: 移除 item#2，收口完成
+  Store-->>User: 立刻切换为关闭态（重放 item#1 -> item#2，槽位标「同步中」）
+  alt item#1 晚到成功 (v2, computer_use=true)
+    Store->>Store: 按 itemId 移除 item#1；推进 serverBase=v2；保留 item#2
+    Store-->>User: 视觉保持关闭态（不回跳）
+    Store->>IM: drain 发送 PATCH /config (v2 -> computer_use=false)
+    IM-->>Store: 200 OK (v3, computer_use=false)
+  else item#1 晚到失败
+    Store->>Store: 发现更新 item#2 存在 -> 静默丢弃 item#1 报错，不闪红字
+    Store->>Store: drain item#2 (与 v1 一致 -> noCapabilityDiff 无错收口)
+  end
 ```
 
 ## 五端对齐矩阵
 
 | 平台 | 处置方式 | 说明与验证投影 |
 |---|---|---|
-| `Web` | `native-sync` | 改造 `src/IM/frontend/src/features/settings/agents/` 下能力队列反拨、结构化错误归因与诊断折叠、Toast 主动作优先与自回显抑制、删除预检/两阶段失败横幅与待确认直删提示；覆盖 Vitest 组件/状态单测与真实浏览器交互验证（投影至 M3）。 |
-| `Desktop (macOS)` | `shared` | 主窗口复刻 Web 前端资源，自动继承全部设置页、删除与 Optimistic UI 交互；Node 侧由 `Node (macOS / Windows / Linux)` 覆盖。 |
-| `Desktop (Windows)` | `shared` | 主窗口复刻 Web 前端资源；Windows 路径大小写/符号链接归一化与 `EPERM` 句柄释放重试由 `Node (macOS / Windows / Linux)` 覆盖。 |
-| `iOS` | `native-sync` | 同步改造 `src/IM/ios/NanoIM/Features/Agents/`（`AgentCapabilityQueueStore.swift`、`AgentConfigView.swift`、`AgentLifecycleView.swift`、`RuntimeVerification.swift`、`AgentModels.swift`），实现等待态开关可反拨与防回跳、结构化错误人话映射与诊断展开、待确认直删文案与两阶段删除失败收口，并补充 Swift 单元测试与生成契约同步（投影至 M3）。 |
-| `Node (macOS / Windows / Linux)` | `native-sync` | 改造 `packages/dsh-integration/src/agent-deletion.ts` & `index.ts`、`apps/node/src/agent-deletion.ts`、`agent-lifecycle-host.ts`、`agent-configuration-service.ts`、`relay-session.ts`、`configuration.ts`、`platform-io.ts`，覆盖跨平台路径等价归一化、未动数据自动回滚、孤儿围栏自动对账、Windows `EPERM` 重试与结构化配置错误码（投影至 M1、M2）。 |
+| `Web` | `native-sync` | 改造 `src/IM/frontend/src/features/settings/agents/` 下能力队列反拨、自动化开关、冷缓存基线、结构化错误归因与诊断折叠、Toast 主动作优先与全设置页自回显抑制、删除预检/待确认直删/非阻断与半删两阶段横幅；覆盖 Vitest 组件/状态单测及隔离真实栈浏览器端到端验证与录屏（投影至 M3）。 |
+| `Desktop (macOS)` | `shared` | 主窗口复用 Web 前端资源，自动继承全部设置页、删除与 Optimistic UI 交互；Node 侧由 `Node (macOS / Windows / Linux)` 覆盖。 |
+| `Desktop (Windows)` | `shared` | 主窗口复用 Web 前端资源；Windows 路径大小写/符号链接归一化与 `EPERM` 句柄释放重试由 `Node (macOS / Windows / Linux)` 覆盖。 |
+| `iOS` | `native-sync` | 同步改造 `src/IM/ios/NanoIM/Features/Agents/`（`AgentCapabilityQueueStore.swift`、`AgentConfigView.swift`、`AgentLifecycleView.swift`、`RuntimeVerification.swift`、`AgentModels.swift`）及 `src/IM/ios/NanoIM/App/NanoIMApp.swift`（后台结算横幅主动作标题与结构化人话报错），覆盖等待态开关可反拨与防回跳、`DisclosureGroup` 诊断折叠、待确认直删与两阶段删除横幅/关闭操作，并同步生成 `GeneratedContracts.swift` 与 Swift 单元测试（投影至 M3）。 |
+| `Node (macOS / Windows / Linux)` | `native-sync` | 改造 `packages/dsh-integration/src/agent-deletion.ts` & `index.ts` & `fs-retry.ts`、`apps/node/src/agent-deletion.ts` & `agent-lifecycle-host.ts` & `agent-configuration-service.ts` & `relay-session.ts` & `configuration.ts` & `platform-io.ts`，覆盖跨平台路径归一化、未动数据自动回滚、启动前孤儿对账（不唤醒 `dormant` DSH）、Windows `EPERM` 句柄释放与重试及结构化配置错误码（投影至 M1、M2）。 |
 
 ## 本次审查安排
 
 | 审查编组 | 必须回答的问题 / 对应目标 | 能力与使用阶段 | 证据方法、范围与共享定位 |
 |---|---|---|---|
-| 组 1：代码、契约与跨端一致性审查 | M1–M3 实现是否完整兑现 `spec.md` 与 `design.md`、无围栏泄漏/误删风险、五端契约对称且无遗漏边界；同步核对最终 delta-spec | `change-code-review`（最终收口阶段） | 核对全量 diff、后端/Node/DSH/Web/iOS 自动化测试执行结果、`scripts/docs-check`、`scripts/check_platform_parity.py`、`test_client_contract_parity.py` 与 `test_runtime_dependency_contract.py` |
-| 组 2：前端与跨组件用户旅程体验审查 | 真实 Web 界面下：待确认态收敛与直删、删除失败两阶段横幅、Feature 开关同步中反拨防回跳、切 CodeAgent 失败底栏人话归因与无错位插件弹窗是否真实可懂可用 | `frontend-experience-review` + `product-journey-review`（最终收口阶段） | 在隔离 worktree 环境下起真实前端/IM 栈或 Playwright 浏览器端到端跑通核心旅程，核对真实界面文案、展开诊断与交互态（同时保留测试与截图证据） |
+| 组 1：代码、契约与跨端一致性审查 | M1–M3 实现是否完整兑现 `spec.md` 与 `design.md`、无围栏泄漏/误删/旧快照倒灌风险、五端契约对称且无遗漏边界；同步校对最终 delta-spec | `change-code-review`（最终收口阶段） | 核对全量 diff、后端/Node/DSH/Web/iOS 自动化测试结果、`scripts/docs-check`、`scripts/check_platform_parity.py`、`test_client_contract_parity.py` 与 `test_runtime_dependency_contract.py` |
+| 组 2：真实产品跨组件旅程与前端体验审查 | 真实隔离栈（IM + Node + DSH + Web 浏览器）下：等价路径工作区真删、待确认收敛与安全直删、未动数据删除失败免重启恢复、Feature 开关同步中反拨防回跳、切 CodeAgent 失败底栏人话归因/展开诊断与无错位插件弹窗是否真实可懂可用 | `product-journey-review` + `frontend-experience-review`（最终收口阶段） | **必选隔离真实栈**（`./scripts/e2e-up.sh` 起真实 IM + Node + DSH，不降级为孤立 Vite/mock 桩），通过真实 Web 浏览器（Playwright）走通核心跨组件旅程并核查界面文案、折叠诊断与交互；Windows `EPERM` 等本机难自然触发的异常分支以自动化故障注入单测补充 |
 
-**关键旅程录屏**: 本次在隔离前端验证中采集核心交互截图/过程证据用于前端体验审查，不强制额外交付 MP4 录屏——依据：改动聚焦于受控异常态（`waiting_idle` 并发反拨、删除围栏失败、`409` 拦截与引擎切换拒单）的表单反馈与状态收敛，确定性浏览器端到端测试与状态截图比长时录屏更能精确复现异步竞态与错位 Toast 消除。
+**关键旅程录屏**: 交付 1–2 段精简 MP4 动态录屏（隔离真实栈 Playwright 录制，保存至 `~/.cache/nano-evidence/journeys/feat-1247/`，桌面视口 1440×900）：
+1. 旅程 A：Feature 开关在忙碌/同步中立刻反拨不回跳 + 切 CodeAgent 失败底栏人话归因、展开诊断信息且无右上角错位插件弹窗；
+2. 旅程 B：待确认配置直删确认提示 + 删除失败两阶段横幅（非阻断失败可关闭/恢复编辑 vs 半删仅重试清理）。
 
 ## 契约层增量 (delta-spec)
 
 - `docs/specs/im/agents-nodes.md`:
-  - **MODIFIED** `Agent 配置中心可读可改，版本乐观锁，新运行配置由既有聊天下一轮新回复采用`：补充 `gateway_applied` 创建操作在目录迁移路径漂移时经实时核实自动收敛；补充独立能力开关在 `waiting_idle` / `verifying` 期间允许随时反拨并按最后一次选择生效、晚到旧回执不得回跳；补充配置拒单透传结构化错误码与主动作 `changed_keys`（切换外部引擎不将附带移除的 `plugin_management` 作为失败主语）。
-  - **ADDED** `Agent 永久删除采用两阶段安全围栏与安全范围免修直删`：明确未决配置在确认对象与工作区安全范围后可直接删除（无法确认时前置阻断不吐 409）；未动数据前失败自动回滚围栏且免重启恢复；已进入破坏性清理失败禁止恢复仅引导重试完成清理；节点重连自动对账旧版残留孤儿围栏。
+  - **MODIFIED** `Agent 配置中心可读可改，版本乐观锁，新运行配置由既有聊天下一轮新回复采用`：补充 `gateway_applied` 创建操作在连接目录迁移路径变化后经实时节点核实安全收敛且不倒灌旧快照；补充独立能力开关（含自动化开关）在 `waiting_idle`/`verifying` 期间允许随时反拨并按最后一次选择生效、晚到旧成功/失败回执不回跳也不残留过期红字；补充配置拒单透传结构化错误码与主动作 `changed_keys`（切换外部引擎不将附带移除的 `plugin_management` 作为失败主语）。
+  - **MODIFIED** `已保存配置的首次展示不等待节点能力检查`：明确节点在线且存在 `pending_operation` 时冷缓存可回退已持久化能力基线而不整片锁死能力开关，后台刷新完成后平滑收敛。
+  - **MODIFIED** `创建和变更主引擎前由所属电脑验证真实回复`：明确切引擎保存被拒时底栏按主动作人话说明真因与下一步（附可展开诊断信息），停留当前配置页时不重复弹右上角浮层。
+  - **MODIFIED** `所有者可以永久删除本人拥有的普通、Global 或个人助手 Agent`：更新 Scenario `停止中、等待、失败和统一重试`，区分为未动数据失败（自动回滚围栏并按原运行态恢复 `agent_lifecycle`、解锁编辑与聊天、提供重试与关闭提示）与已进入破坏性清理失败（保持阻断、禁止恢复、仅提供重试完成清理）；新增待确认配置期间确认安全范围可免修直删、范围不明前置阻断不吐 409 的 Scenario。
 - `docs/specs/gateway/service-lifecycle.md`:
-  - **ADDED** `节点删除身份校验容忍等价工作区路径并支持未清理回滚与孤儿围栏自愈`：明确 DSH 历史会话校验对 `cwd` 做 `realpath` 与跨平台大小写/分隔符归一化；未动数据失败自动回滚节点 ledger 与 DSH `owners` 围栏；重连基于 `known_deletion_agent_ids` 清理未动数据孤儿围栏或上报半删中断态；Windows 删除目录前释放 Agent 句柄并执行退避重试。
+  - **MODIFIED** `Agent 永久删除只清理目标独占数据，并以持久结果确认`：更新 Scenario `中断后的重试`，补充 DSH 历史会话校验对 `cwd` 做 `realpath` + 跨 OS 大小写/分隔符归一化、DSH `owners` 持久化 `purged` 标记仅未清理时允许回滚、启动前按 `known_deletion_agent_ids` 对账旧版孤儿围栏（未动数据自动恢复且不唤起 `dormant` DSH，半删上报 `orphan_incomplete` 引导完成清理）、以及 Windows 清理目录前释放句柄与退避重试。
 - `docs/specs/im/ios-client.md`:
-  - **MODIFIED** 原生 Agent 设置与删除体验条款：同步等待态 Feature 开关可反拨与防回跳、结构化错误人话提示与诊断展开、以及待确认直删与两阶段删除失败提示。
+  - **MODIFIED** `原生客户端提供 Agent 停用与重新启用控制`：同步删除两阶段失败收口（未动数据失败恢复启用/解锁与关闭提示、半删仅重试清理）及待确认直删确认说明。
+  - **MODIFIED** `iOS 原生客户端同步呈现 Agent 运行异常态、结构化失败提示与重试`：同步等待态 Feature/自动化开关可反拨与防回跳、底栏与能力卡片结构化人话错误映射及 `DisclosureGroup` 诊断展开，以及 `NanoIMApp` 后台结算横幅按主动作优先并隐藏裸英文错误。
 
 ## 风险与回退
 
-- **风险 1（历史半删行误判为未动数据）**：若线上 `agent_deletions` 存在旧版 `state='failed'` 记录且当时已经历 `purge`，若迁移误置 `purged=0` 会把半删助手放回可聊天状态。
-  - **缓解**：数据库迁移对所有已有 `state IN ('deleting','deleted','failed')` 行保守置 `purged=1`；只有新协议明确上报 `purged: false`（`plan`/`stop` 阶段未动数据）才记 `purged=0`。
-- **风险 2（`realpath` 异常或断链符号链接）**：历史迁移后的符号链接若已失效（`ENOENT`），直接调用 `realpath` 会抛错。
-  - **缓解**：实现 `canonicalizePathForMatch()`，目标不存在时逐级向上寻找最近存在祖先并 `realpath`，再拼回剩余规范化相对段，兼容断链与尚未重建目录。
-- **风险 3（开关反拨队列竞态）**：旧 `PATCH` 返回 `200` 与新入队项并发修改 `itemsByAgent` 可能导致状态闪烁或重复发包。
-  - **缓解**：每条队列项持唯一 `itemId`，`drain` 与 `reconcileFromServer` 按 `itemId` 精准移除已完成项，并在存在同 `targetKey` 更新 `queued` 项时不清空乐观投影，单测覆盖晚到成功回执、晚到失败回执、快速三连点击与跨页返回。
-- **回退方案**：所有变更均向后兼容（`purged`、新错误码、新 ACK 字段均为可选字段或带默认值）；若需回退直接 revert 本 PR 即可，不破坏存量数据库可读性。
+- **风险 1（历史半删行误判为未动数据）**：存量库旧 `state='failed'` 行若实际已过 `purge`，迁移置 `purged=0` 会误放回可用态。
+  - **缓解**：`db.ts` 迁移对历史 `state IN ('deleting','deleted','failed')` 保守置 `purged=1`；DSH `owners` 对缺失 `purged` 字段的旧记录保守拒绝盲回滚，仅当节点显式证明未 `runtimePurged` 且无 inbox 墓碑时才允许清理。
+- **风险 2（断链符号链接与跨 OS 路径比对）**：Windows 路径在 Linux IM 校验或断链符号链接调用 `realpath` 抛 `ENOENT`。
+  - **缓解**：路径归一化依据驱动器/UNC 语法不依赖宿主平台；`canonicalizePathWithAncestorFallback` 逐级回溯最近存在祖先再拼接剩余段。
+- **风险 3（开关反拨队列竞态）**：并发反拨与晚到成功/失败回执交叉结算可能闪烁或残余红字。
+  - **缓解**：每项持唯一 `itemId`，同 `targetKey` 更新 `queued` 项存在时静默忽略旧在途项失败并保持投影为最后一次点击；Web 与 iOS 均补齐对应竞态单测。
+- **回退方案**：新增数据库列、契约字段与 ACK 字段均向后兼容可选/带默认值；需要时可直接 revert 本 PR，不破坏既有数据库与旧客户端兼容。
 
 ## 一次性部署迁移
 
-无。原因：本次新增的 `agent_deletions.purged` 列随 IM 启动自动幂等迁移；旧版节点遗留的孤儿围栏与连接目录迁移导致的 `gateway_applied` 死锁均通过运行时自动对账与安全收敛自愈，不需要运维手工修改生产数据库或执行额外迁移脚本。
+无。原因：`agent_deletions` 新增列由 `apps/im-server/src/db.ts` 在 IM 启动时自动幂等迁移；旧版遗留孤儿围栏与连接目录迁移导致的 `gateway_applied` 死锁均在运行时自动对账与安全收敛，不需运维执行手工修库脚本。
 
 ## Runbook for Reviewer
 
 | 服务 | 停止命令 | 启动命令 | 健康检查 |
 |---|---|---|---|
-| 无常驻服务（测试与浏览器验证在隔离单测/Vitest/Playwright 进程内完成，如需完整隔离栈使用 `./scripts/e2e-down.sh` / `./scripts/e2e-up.sh`） | `./scripts/e2e-down.sh` | `./scripts/e2e-up.sh` | `curl -sf http://127.0.0.1:<e2e_port>/im/v1/health` |
+| 隔离 E2E 完整栈（真实 IM + Node + DSH + Web 前端） | `./scripts/e2e-down.sh` | `./scripts/e2e-up.sh` | `curl -sf http://127.0.0.1:<e2e_port>/im/v1/health`（端口从 `.e2e-state.json` 读取） |
 
 **Review 驱动方式**：
-1. 自动化测试与契约门禁：运行 Node/DSH/IM Vitest（含两阶段删除、realpath 路径等价、孤儿对账、`gateway_applied` 迁移恢复、结构化错误码与免修直删）、前端 Vitest（含开关同步中反拨防回跳、主动作报错归因、Toast 抑制、删除两阶段横幅）、Swift 测试与契约一致性脚本（`test_client_contract_parity.py`、`scripts/docs-check`、`scripts/check_platform_parity.py`）。
-2. 真实浏览器前端体验验证：启动前端 Vite 开发服务或 Playwright 隔离页面走查助手设置页能力开关反拨、切引擎报错折叠诊断及删除两阶段状态交互，确认视觉排版与中文/英文文案清晰无误。
+1. **必选隔离真实栈端到端旅程（组 2）**：在当前 worktree 运行 `./scripts/e2e-up.sh` 起真实 IM + Node + DSH + Web 服务，经 Playwright 真实浏览器走通核心场景并录制关键旅程 MP4 存至 `~/.cache/nano-evidence/journeys/feat-1247/`；所有依赖现场的审查收口后再运行 `./scripts/e2e-down.sh` 回收。
+2. **自动化全套单测与契约门禁（组 1 + 故障注入分支）**：运行 `packages/dsh-integration`、`apps/node`、`apps/im-server`、`src/IM/frontend` Vitest（覆盖 Windows `EPERM` 模拟、断链符号链接、孤儿半删/未删对账、`gateway_applied` 迁移防倒灌、待确认直删串行竞态、开关同步中反拨晚到成功/失败）、iOS Swift 单测以及 `test_client_contract_parity.py`、`test_runtime_dependency_contract.py`、`scripts/docs-check`、`scripts/check_platform_parity.py`。
 
-**验收前置**：无外部收费凭据或第三方账号依赖；本机已安装 Node 24、pnpm、Python 3 与 Xcode/Swift 工具链（iOS 单测在本机 macOS 直接执行）。
+**验收前置**：无外部收费凭据或第三方账号依赖；本机已安装 Node 24、pnpm、Python 3、Playwright Chromium 与 Xcode/Swift 工具链。
 
 ## Milestones
 
 | ID | 标题 | 依赖 | 并行组 | 范围 | 退出标准 |
 |---|---|---|---|---|---|
-| `M1-deletion-fence-and-error-codes` | 删除路径等价、两阶段围栏恢复与结构化错误码 | 无 | A | `packages/product-contracts/src/`、`packages/dsh-integration/src/agent-deletion.ts` & `index.ts`、`apps/node/src/agent-deletion.ts` & `agent-lifecycle-host.ts` & `agent-configuration-service.ts` & `relay-session.ts` & `configuration.ts` & `platform-io.ts`、`apps/im-server/src/schema.sql` & `agent-deletion.ts` & `gateway-registration.ts` & `gateway.ts` 及跨模块删除查询 | **[reviewer]** 符号链接/大小写/分隔符等价工作区删除成功；未动数据失败自动回滚围栏且免重启恢复聊天与保存；已动数据失败锁定为清理中断仅可重试；孤儿围栏按数据完整性自动恢复或上报清理中断；删除围栏拦截返回结构化 `error_code`。<br>**[worker]** 契约生成产物同步无漂移；新增并跑通 DSH `cwd` 归一化、两阶段回滚/锁定、孤儿对账、Windows `EPERM` 重试与结构化错误码单测。 |
-| `M2-pending-config-convergence-and-delete` | 配置待确认目录迁移自动收敛与安全范围免修直删 | `M1-deletion-fence-and-error-codes` | B | `apps/im-server/src/control.ts`、`apps/im-server/src/agent-deletion.ts`、`apps/im-server/tests/` | **[reviewer]** 旧创建 `gateway_applied` 在目录迁移路径变化后自动安全收敛恢复可编辑；存在未确认配置且安全范围可确认时可直接删除不报 409；安全范围不明时预检前置阻断并给出明确原因；切外部引擎的 `changed_keys` 以 `main_runtime` 为主且不混入附带移除的 `plugin_management`。<br>**[worker]** 新增并跑通目录迁移 `gateway_applied` 收敛、安全直删、不安全前置拦截、`changed_keys` 主动作排序及 IM 回归测试。 |
-| `M3-optimistic-ui-and-multi-client-ux` | 全端 Feature 开关 Optimistic UI、主动作报错归因与 iOS 同步 | `M2-pending-config-convergence-and-delete` | C | `src/IM/frontend/src/features/settings/agents/`（队列、开关、状态 hook、详情页、报错映射、Toast、删除横幅/弹窗）及 `src/IM/ios/NanoIM/Features/Agents/` 与对应 Web/iOS 测试 | **[reviewer]** Web/Desktop 与 iOS 均实现：Feature 开关在 `waiting_idle`/`verifying` 态随时反拨按最后选择生效且晚到旧回执不回跳、慢响应标「同步中」不弹回、冷缓存/待确认不整片锁死、失败原位人话报错+恢复入口；切 CodeAgent 失败底栏按主动作说人话并可展开诊断，停留在当前页无重复/错位插件 Toast；待确认直删与两阶段删除失败提示清晰一致。<br>**[worker]** 跑通 Web 前端 Vitest 全量相关用例、真实浏览器走查、iOS Swift 编译/单测与 `check_platform_parity.py` / `test_client_contract_parity.py` / `docs-check`。 |
+| `M1-deletion-fence-and-error-codes` | 删除路径等价、两阶段围栏恢复与结构化错误码 | 无 | A | `packages/product-contracts/src/`（及生成契约）、`packages/dsh-integration/src/agent-deletion.ts` & `index.ts` & `fs-retry.ts`、`apps/node/src/agent-deletion.ts` & `agent-lifecycle-host.ts` & `agent-configuration-service.ts` & `relay-session.ts` & `configuration.ts` & `platform-io.ts`、`apps/im-server/src/schema.sql` & `db.ts` & `agent-deletion.ts` & `gateway-registration.ts` & `gateway.ts` 及全仓 18+ 处 `agent_deletions` 阻断查询 | **[reviewer]** 符号链接/大小写/分隔符等价工作区删除成功；未动数据失败自动回滚节点/DSH 围栏并按 `auto_stopped` 恢复 `agent_lifecycle` 且免重启恢复聊天与保存，支持重试与显式关闭；已动数据失败锁定为清理中断仅可重试（跳过 `stopping` 直发清理）；启动前孤儿围栏对账不唤起 `dormant` DSH，未动数据自动恢复、半删上报 `orphan_incomplete` 含 `workspace`；删除围栏配置拒单返回结构化 `error_code`。<br>**[worker]** 契约生成产物无漂移；新增并跑通跨 OS 路径归一化、DSH `purged` 防误回滚、启动前孤儿对账、`auto_stopped` 生命周期恢复、Windows `EPERM` 句柄释放重试与结构化错误码单测。 |
+| `M2-pending-config-convergence-and-delete` | 配置待确认目录迁移自动收敛与安全范围免修直删 | `M1-deletion-fence-and-error-codes` | B | `apps/im-server/src/control.ts`、`apps/im-server/src/control-routes.ts`、`apps/im-server/src/agent-deletion.ts`、`apps/im-server/tests/` | **[reviewer]** 旧创建 `gateway_applied` 在目录迁移路径变化及 `workspace_is_default == null` 下自动收敛且绝不倒灌旧快照覆盖现有助手；待确认直删纳入 `ConfigOperations.serialized` 串行且强制预览核验，确认安全可直接删除不吐 409，范围不明前置阻断；`pending_operation` 冷缓存返回可用能力基线；切外部引擎的 `changed_keys` 以 `main_runtime` 为首且不含附带移除的 `plugin_management`。<br>**[worker]** 新增并跑通目录迁移防倒灌收敛、串行安全直删、不安全前置拦截、冷缓存能力回退、`changed_keys` 主动作排序及 IM 回归测试。 |
+| `M3-optimistic-ui-and-multi-client-ux` | 全端 Feature 开关 Optimistic UI、主动作报错归因与 iOS 同步 | `M2-pending-config-convergence-and-delete` | C | `src/IM/frontend/src/features/settings/agents/`（新增 `agent-config-errors.ts`、队列、行为/自动化开关、状态 hook、详情页、报错诊断折叠、Toast、删除横幅/弹窗）及 `src/IM/ios/NanoIM/Features/Agents/`、`src/IM/ios/NanoIM/App/NanoIMApp.swift` 与对应 Web/iOS 测试 | **[reviewer]** Web/Desktop 与 iOS 均实现：Feature 与自动化开关在 `waiting_idle`/`verifying` 态随时反拨按最后选择生效且晚到成功/失败回执均不回跳不残红、慢响应标「同步中」不弹回、冷缓存/待确认不整片锁死、失败原位人话报错+折叠诊断+删除跳转；切 CodeAgent 失败底栏按主动作说人话+折叠诊断，停留设置页无重复 Toast，离开后 Web Toast 与 iOS `NanoIMApp` 横幅均以主动作人话呈现；非阻断删除失败不锁页且可重试/关闭，半删仅重试清理。<br>**[worker]** 跑通 Web 前端 Vitest、iOS Swift 编译与单测、隔离真实栈 `./scripts/e2e-up.sh` 端到端验证与关键旅程 MP4 录屏、`check_platform_parity.py`、`test_client_contract_parity.py` 与 `docs-check`。 |
