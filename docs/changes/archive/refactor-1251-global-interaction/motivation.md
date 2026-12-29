@@ -18,7 +18,7 @@ Agent 解读：将身份、对用户的沟通责任、工作组织方式、引�
 
 ## 现状痛点
 
-基线 fe55f589a。[Global 规格](../../specs/gateway/global-agent.md) 已规定接单、过程更新和交付。DSH 的 global-mode.ts 同时要求长任务先告知和允许直交先跳过告知。cli-runtime 的 prompt-builder.ts 单独写了精简工作规则，未覆盖同等接单、汇报和阻塞责任。两套话题执行者指导也不同。此为规则差异，尚无真实模型漏回比例。
+基线 fe55f589a。[Global 规格](../../../specs/gateway/global-agent.md) 已规定接单、过程更新和交付。DSH 的 global-mode.ts 同时要求长任务先告知和允许直交先跳过告知。cli-runtime 的 prompt-builder.ts 单独写了精简工作规则，未覆盖同等接单、汇报和阻塞责任。两套话题执行者指导也不同。此为规则差异，尚无真实模型漏回比例。
 
 ## 目标状态
 
