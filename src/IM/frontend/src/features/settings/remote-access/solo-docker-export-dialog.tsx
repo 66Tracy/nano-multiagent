@@ -1,5 +1,5 @@
 import { ManualCopy, useClipboardWrite } from "../../../hooks/use-clipboard-write";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
   exportDesktopSoloDockerArchive,
@@ -60,19 +60,52 @@ export function SoloDockerExportDialog({
   );
   const { copyText, copiedKey, failed, reset } = useClipboardWrite();
   const [revealError, setRevealError] = useState<string | null>(null);
+  const wasOpenRef = useRef(false);
+  const isOpenRef = useRef(open);
+  const usernameTouchedRef = useRef(false);
+  const publicUrlTouchedRef = useRef(false);
+  const exportRunIdRef = useRef(0);
+
+  isOpenRef.current = open;
 
   useEffect(() => {
-    if (!open) return;
-    setAdminUsername(prefilledUsername);
-    setAdminPassword("");
-    setShowPassword(false);
-    setPublicUrl(prefilledPublicUrl);
-    setExporting(false);
-    setError(null);
-    setResult(null);
-    reset();
-    setRevealError(null);
+    return () => {
+      isOpenRef.current = false;
+      exportRunIdRef.current += 1;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (open && !wasOpenRef.current) {
+      wasOpenRef.current = true;
+      exportRunIdRef.current += 1;
+      usernameTouchedRef.current = false;
+      publicUrlTouchedRef.current = false;
+      setAdminUsername(prefilledUsername);
+      setAdminPassword("");
+      setShowPassword(false);
+      setPublicUrl(prefilledPublicUrl);
+      setExporting(false);
+      setError(null);
+      setResult(null);
+      reset();
+      setRevealError(null);
+    } else if (!open && wasOpenRef.current) {
+      wasOpenRef.current = false;
+      exportRunIdRef.current += 1;
+      setExporting(false);
+    }
   }, [open, prefilledUsername, prefilledPublicUrl, reset]);
+
+  useEffect(() => {
+    if (!open || exporting || result) return;
+    if (!usernameTouchedRef.current && prefilledUsername) {
+      setAdminUsername((prev) => (prev === "" ? prefilledUsername : prev));
+    }
+    if (!publicUrlTouchedRef.current && prefilledPublicUrl) {
+      setPublicUrl((prev) => (prev === "" ? prefilledPublicUrl : prev));
+    }
+  }, [open, prefilledUsername, prefilledPublicUrl, exporting, result]);
 
   useEffect(() => {
     if (!open) return;
@@ -125,6 +158,7 @@ export function SoloDockerExportDialog({
       return;
     }
 
+    const runId = ++exportRunIdRef.current;
     setExporting(true);
     setError(null);
     try {
@@ -133,15 +167,19 @@ export function SoloDockerExportDialog({
         admin_password: adminPassword,
         public_url: trimmedUrl,
       });
+      if (exportRunIdRef.current !== runId || !isOpenRef.current) return;
       setResult(exported);
     } catch (err) {
+      if (exportRunIdRef.current !== runId || !isOpenRef.current) return;
       setError(
         err instanceof Error
           ? err.message
           : text("导出 Docker 迁移包失败", "Failed to export Docker migration package"),
       );
     } finally {
-      setExporting(false);
+      if (exportRunIdRef.current === runId && isOpenRef.current) {
+        setExporting(false);
+      }
     }
   }
 
@@ -151,6 +189,7 @@ export function SoloDockerExportDialog({
     try {
       await revealDesktopSoloDockerArchive(result.file_name);
     } catch (err) {
+      if (!isOpenRef.current) return;
       setRevealError(
         err instanceof Error
           ? err.message
@@ -215,6 +254,7 @@ export function SoloDockerExportDialog({
                 autoComplete="username"
                 disabled={exporting}
                 onChange={(e) => {
+                  usernameTouchedRef.current = true;
                   setAdminUsername(e.target.value);
                   setError(null);
                 }}
@@ -267,6 +307,7 @@ export function SoloDockerExportDialog({
                 )}
                 disabled={exporting}
                 onChange={(e) => {
+                  publicUrlTouchedRef.current = true;
                   setPublicUrl(e.target.value);
                   setError(null);
                 }}
@@ -278,6 +319,7 @@ export function SoloDockerExportDialog({
                   data-testid="docker-export-localhost-chip"
                   disabled={exporting}
                   onClick={() => {
+                    publicUrlTouchedRef.current = true;
                     setPublicUrl("http://localhost:8011");
                     setError(null);
                   }}
