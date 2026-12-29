@@ -265,6 +265,8 @@ describe('LocalCliWorkers warm retention, drift rebuild, graceful idle exit, and
     );
     const bgId = String(bg.worker_id);
     const firstBgIdx = drivers.length - 1;
+    expect(drivers[firstBgIdx]!.options.instructions).toContain('leave requested files in that workspace');
+    expect(drivers[firstBgIdx]!.options.instructions).toContain('only through provided conversation tools');
     expect(drivers[firstBgIdx]!.options.instructions).not.toContain('Before starting or delegating substantial work');
     await drivers[firstBgIdx]!.options.onEnd('t-bg-1', 'completed', 'bg done 1', 5);
     await Promise.resolve();

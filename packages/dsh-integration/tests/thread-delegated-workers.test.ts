@@ -270,6 +270,7 @@ export function apply(ctx) {
       expect(afterTurn1.workerSystemTurn1).toContain('bound owner 1:1 DM thread');
       expect(afterTurn1.workerSystemTurn1).not.toContain('Only the bound root PA queries product conversations, delivers public replies');
       expect(afterTurn1.workerSystemTurn1).toContain('Single visible identity:');
+      expect(afterTurn1.workerSystemTurn1).toContain('leave requested files in that workspace');
       expect(afterTurn1.workerSystemTurn1).toContain('use wait_agent to receive completion or new input');
       expect(afterTurn1.workerSystemTurn1).toContain('only the user can advance');
       expect(afterTurn1.workerSystemTurn1).toContain('Before starting or delegating substantial work');

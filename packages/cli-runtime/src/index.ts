@@ -10,7 +10,7 @@ export * from './drivers/error-classification.js';
 export * from './drivers/worker-permissions.js';
 export * from './drivers/work-details.js';
 export * from './drivers/cli-skills.js';
-export { globalInteraction, threadInteraction } from './runtime/global-interaction.js';
+export { globalInteraction, threadInteraction, workerScope } from './runtime/global-interaction.js';
 export * from './drivers/policy.js';
 export * from './drivers/report-bridge.js';
 export * from './drivers/acp-driver.js';
