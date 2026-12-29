@@ -96,6 +96,31 @@ function makeWorkers(
 }
 
 describe('LocalCliWorkers warm retention, drift rebuild, graceful idle exit, and shared pool cap', () => {
+  it.each([true, false])('orders follow-ups arriving during binding and rechecks ownership (accepted=%s)', async accepted => {
+    const { drivers } = setupMocks();
+    const deliveries: Promise<{ delivered: boolean }>[] = [];
+    const { workers } = makeWorkers({
+      onProductCall: async (method, args) => {
+        if (method !== 'thread_delegation.bind') return { ok: true };
+        // The host can route messages as soon as its transaction commits, before the RPC returns.
+        for (const bindingCreatedAt of [9, 10]) {
+          deliveries.push(workers.deliverThread({
+            workerId: String(args.worker_id), threadTarget: 'canon:c_1:m_1', bindingCreatedAt, text: 'changed',
+          }));
+        }
+        return { ok: accepted, thread_target: args.thread_target, canonical_thread_target: 'canon:c_1:m_1', binding_created_at: 10 };
+      },
+    });
+    const start = workers.delegate(
+      { action: 'start', runtime: 'codex', prompt: 'original', thread_target: 'c_1:m_1' },
+      'call-1', new AbortController().signal,
+    );
+    if (accepted) await start;
+    else await expect(start).rejects.toThrow('refused');
+    expect((await Promise.all(deliveries)).map(d => d.delivered)).toEqual([false, accepted]);
+    expect(drivers.flatMap(driver => driver.sendCalls)).toEqual(accepted ? ['original', 'changed'] : []);
+  });
+
   it('reuses warm thread worker across turns, rebuilds on idle ACP/computer/model drift, and handles spontaneous idle exit', async () => {
     const { drivers, bridgeCloseSpies } = setupMocks();
     const acpRef: { current: ResolvedAcpWorkerLaunchConfig } = {

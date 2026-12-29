@@ -107,6 +107,7 @@ export interface LocalCliWorkersOptions {
  */
 export class LocalCliWorkers {
   private readonly workers = new Map<string, ManagedWorkerHandle>();
+  private readonly threadStarts = new Map<string, Promise<boolean>>();
   private readonly threadConsumption = new ThreadConsumptionTracker();
   private readonly warmPool: WorkerWarmPool;
   private readonly workRecorder: CliWorkerWorkRecorder;
@@ -391,6 +392,19 @@ export class LocalCliWorkers {
     return { worker_id: workerId, state: worker.state, ...(target ? { accepted: true, thread_target: target } : {}) };
   }
 
+  // The host can route follow-ups before bind returns. Publish the barrier before the RPC,
+  // and keep it until the driver accepts the original assignment, including on rebind.
+  private async startThread<T>(workerId: string, start: () => Promise<T>): Promise<T> {
+    if (this.threadStarts.has(workerId)) throw new Error('Worker is already starting a thread.');
+    const pending = Promise.resolve().then(start);
+    this.threadStarts.set(workerId, pending.then(() => true, () => false));
+    try {
+      return await pending;
+    } finally {
+      this.threadStarts.delete(workerId);
+    }
+  }
+
   /** Handle `delegate_worker` MCP calls for the current root session. */
   async delegate(args: Record<string, unknown>, callId: string, signal: AbortSignal): Promise<Record<string, unknown>> {
     const action = String(args.action ?? (args.worker_id ? 'send' : 'start'));
@@ -415,7 +429,8 @@ export class LocalCliWorkers {
         if (typeof prompt !== 'string' || !prompt.trim()) throw new Error('prompt is required to send to worker');
         const currentTurn = this.options.getActiveTurn?.();
         if (currentTurn) worker.dispatchTurn = currentTurn;
-        return await this.send(worker, prompt, threadTarget, callId, signal);
+        const send = () => this.send(worker, prompt, threadTarget, callId, signal);
+        return await (threadTarget ? this.startThread(workerId, send) : send());
       } finally {
         worker.switching = false;
         this.maybeEvictWorker(worker);
@@ -483,8 +498,14 @@ export class LocalCliWorkers {
     this.emitWorkerChange(handle, callId);
 
     try {
-      if (threadTarget) await this.bind(handle, threadTarget, callId, signal);
-      await this.launch(handle, prompt);
+      if (threadTarget) {
+        await this.startThread(workerId, async () => {
+          await this.bind(handle, threadTarget, callId, signal);
+          await this.launch(handle, prompt);
+        });
+      } else {
+        await this.launch(handle, prompt);
+      }
     } catch (error) {
       handle.state = 'failed';
       this.persistWorker(handle);
@@ -670,7 +691,8 @@ export class LocalCliWorkers {
     handle.state = 'running';
     this.persistWorker(handle);
     this.emitWorkerChange(handle, handle.activeCallId);
-    void driver.send(prompt).catch(error => this.finish(handle, 'failed', String(error)));
+    if (handle.thread) await driver.send(prompt);
+    else void driver.send(prompt).catch(error => this.finish(handle, 'failed', String(error)));
   }
 
   /** Gently invalidate warm or running custom ACP workers whose launch configuration changed. */
@@ -701,8 +723,10 @@ export class LocalCliWorkers {
     text: string;
     images?: ThreadDeliveryImage[];
   }): Promise<{ delivered: boolean; state: ManagedWorkerHandle['state'] | 'missing' }> {
+    const pending = this.threadStarts.get(params.workerId);
+    const ready = !pending || await pending;
     const worker = this.workers.get(params.workerId);
-    if (!worker || !worker.thread || worker.thread.canonical !== params.threadTarget ||
+    if (!ready || !worker || !worker.thread || worker.thread.canonical !== params.threadTarget ||
         (params.bindingCreatedAt !== undefined && worker.thread.bindingCreatedAt !== params.bindingCreatedAt)) {
       const state = worker?.state ?? this.persistence.lookupColdState(params.workerId);
       return { delivered: false, state };
