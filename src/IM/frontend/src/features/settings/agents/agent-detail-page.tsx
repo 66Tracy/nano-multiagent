@@ -2668,19 +2668,19 @@ function AgentDetailPageContent({agentId, personal=false}: EditorProps & {agentI
             : <div className="min-w-0">
                 <p className={footerStatusClass} data-testid={versionConflict || errorMessage ? "agent-save-error" : undefined}>{footerStatusText}</p>
                 {errorMessage && (errorRecoveryAction === "view_deletion" || errorDiagnostic) && (
-                  <div className="mt-1 flex flex-wrap items-center gap-2 text-xs">
-                    {errorRecoveryAction === "view_deletion" && (
-                      <button
-                        type="button"
-                        className="im-feature-slot-btn"
-                        data-testid="agent-save-view-deletion"
-                        onClick={scrollToDeletionStatus}
-                      >
-                        {zh ? "查看删除状态" : "View deletion status"}
-                      </button>
-                    )}
-                    {errorDiagnostic && (
-                      <div data-testid="agent-save-diagnostic">
+                  <div className="mt-1 space-y-1 text-xs">
+                    <div className="flex flex-wrap items-center gap-3">
+                      {errorRecoveryAction === "view_deletion" && (
+                        <button
+                          type="button"
+                          className="im-feature-slot-btn"
+                          data-testid="agent-save-view-deletion"
+                          onClick={scrollToDeletionStatus}
+                        >
+                          {zh ? "查看删除状态" : "View deletion status"}
+                        </button>
+                      )}
+                      {errorDiagnostic && (
                         <button
                           type="button"
                           className="cursor-pointer text-slate-500 underline"
@@ -2689,11 +2689,13 @@ function AgentDetailPageContent({agentId, personal=false}: EditorProps & {agentI
                         >
                           {zh ? "查看诊断信息" : "Diagnostic details"}
                         </button>
-                        {errorDiagnosticOpen && (
-                          <pre className="mt-1 whitespace-pre-wrap rounded bg-slate-100 p-2 font-mono text-[11px] text-slate-700">
-                            {errorDiagnostic}
-                          </pre>
-                        )}
+                      )}
+                    </div>
+                    {errorDiagnostic && errorDiagnosticOpen && (
+                      <div data-testid="agent-save-diagnostic">
+                        <pre className="whitespace-pre-wrap rounded bg-slate-100 p-2 font-mono text-[11px] text-slate-700">
+                          {errorDiagnostic}
+                        </pre>
                       </div>
                     )}
                   </div>
