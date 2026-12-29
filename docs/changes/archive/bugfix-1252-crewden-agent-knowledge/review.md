@@ -2,6 +2,8 @@
 
 ## 范围与版本
 
+- validated_at: `71de333b4228f3ba7624a597a6895db9775b5eeb`
+
 - 对照 fix.md 的产品名、操作说明、实际加载和防回归要求。executed_base 为 fe55f589a，初审 7f6769ba3，路径修复后 validated_at 为 bc5d8aa64，真实模型补验版本为 71de333b4。
 - effective_base 为 e5c7f5e80，effective_through 为 71de333b4。目标增量仅规定正式发包先核对同版 IM 镜像并同步 latest，不改变节点如何同步已安装资产。保留该规则，产品输入与 bc5d8aa64 相同。
 
