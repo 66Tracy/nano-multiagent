@@ -1108,19 +1108,18 @@ impl DesktopUiBridge for TauriUiCoordinator {
         let zoom_menu = self.display_zoom_menu.lock().unwrap().clone();
         let app_clone = app.clone();
         let _ = app.run_on_main_thread(move || {
+            let latest = app_clone.try_state::<Arc<TauriUiCoordinator>>()
+                .map(|c| *c.inner().display_zoom_percent.lock().unwrap()).unwrap_or(clamped);
             if let Some(wv) = app_clone.get_webview(MAIN_WEBVIEW_LABEL) {
-                let applied = crate::display_zoom::apply_zoom_to_webview(&wv, clamped);
+                let applied = crate::display_zoom::apply_zoom_to_webview(&wv, latest);
                 let _ = wv.eval(&format!(
                     "window.{}={};window.dispatchEvent(new CustomEvent('{}',{{detail:{{zoom_percent:{}}}}}));",
-                    crate::display_zoom::DISPLAY_ZOOM_GLOBAL,
-                    applied,
-                    desktop_http::WINDOW_ZOOM,
-                    applied,
+                    crate::display_zoom::DISPLAY_ZOOM_GLOBAL, applied, desktop_http::WINDOW_ZOOM, applied,
                 ));
             }
             #[cfg(target_os = "macos")]
             if let Some(handles) = zoom_menu {
-                crate::display_zoom::update_menu_enabled(&handles, clamped);
+                crate::display_zoom::update_menu_enabled(&handles, latest);
             }
         });
     }
