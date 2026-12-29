@@ -2275,7 +2275,7 @@ export class Identity {
         (state?.node_epoch ?? 0) !== op.expected_epoch
       )
         throw new IdentityError(409, "node ownership changed");
-      if (op.expected_owner!==user.owner_id && this.get("SELECT 1 FROM agent_deletions WHERE node_id=? AND state!='deleted'",op.node_id))
+      if (op.expected_owner!==user.owner_id && this.get("SELECT 1 FROM agent_deletions WHERE node_id=? AND state!='deleted' AND (state!='failed' OR purged=1)",op.node_id))
         throw new IdentityError(409, "Agent deletion still pending");
       const snapshot = this.snapshot(op.node_id);
       if (serializeIdentityJson(snapshot) !== op.snapshot_json)

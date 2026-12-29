@@ -1105,7 +1105,7 @@ export function registerIdentityRoutes(app: FastifyInstance, ctx: ImContext) {
              AND COALESCE(p.collaboration_scope, 'team') = 'team'
              AND COALESCE(l.desired, 'enabled') = 'enabled'
              AND b.agent_id IS NULL
-             AND NOT EXISTS (SELECT 1 FROM agent_deletions d WHERE d.agent_id = p.agent_id)
+             AND NOT EXISTS (SELECT 1 FROM agent_deletions d WHERE d.agent_id = p.agent_id AND (d.state != 'failed' OR d.purged = 1))
            LIMIT 1`,
           requestedAgent,
         );
