@@ -2,8 +2,11 @@
 
 ## 范围与版本
 
-- 需求范围为 incident 两项及 design M1。独立审查 code_b，executed_base 为 e5c7f5e80，validated_at 为 393bca66c。
-- effective_base 为 e5c7f5e80，effective_through 为 393bca66c。后续只更新文档与归档，目标 develop 未推进。检查覆盖客户端准入、宿主状态证据、旧宿主和侧栏、切换器消费者。
+- 需求范围为 incident 两项及 design M1。独立审查 code_b，executed_base 为 e5c7f5e80。
+- validated_at: 393bca66c
+- effective_base 为 e5c7f5e80。
+- effective_through: 393bca66c
+- 后续只更新文档与归档，目标 develop 未推进。检查覆盖客户端准入、宿主状态证据、旧宿主和侧栏、切换器消费者。
 - 结论为 **Approved**。
 
 ## 审查结果
