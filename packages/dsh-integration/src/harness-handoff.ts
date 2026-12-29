@@ -239,6 +239,8 @@ export async function readHandoff(
   let remaining = input.detailSeq === undefined ? input.limit : 1;
   for (let i = events.length - 1; i >= 0 && remaining > 0; i--) {
     const record = events[i]!;
+    if(input.resultFor && (record.type!=='tool/result' ||
+      (record.data.message as {toolCallId?:string})?.toolCallId!==input.resultFor))continue;
     if (
       input.detailSeq !== undefined ? record.seq !== input.detailSeq : record.seq >= (input.beforeSeq ?? Infinity)
     )

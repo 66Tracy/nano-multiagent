@@ -136,7 +136,7 @@ export const hostControl = {
   'agent.deletion.rollback':rpc(input({...agent,revision:count.optional(),forceUnpurged:bool.optional()}),z.object({rolledBack:bool})),
   'agent.disable':rpc(input({...agent,revision:count,historicalBindings:z.array(boundSession).optional()}),z.object({confirmed:bool})),
   'agent.enable':rpc(input({...agent,revision:count,disabledThroughRevision:count.optional(),blockedScheduleIds:ids.optional()}),z.object({enabled:z.literal(true)})),
-  'session.handoff.read':rpc(input({...agent,...session,limit:z.int().min(1).max(64),beforeSeq:count.optional(),detailSeq:count.optional(),offset:count.optional()}),
+  'session.handoff.read':rpc(input({...agent,...session,limit:z.int().min(1).max(64),beforeSeq:count.optional(),resultFor:id.optional(),detailSeq:count.optional(),offset:count.optional()}),
     z.object({events:z.array(z.object({seq:count,time:z.number(),type:id,data:dataObject})).max(64),beforeSeq:count.optional(),nextOffset:count.optional()})),
   'session.handoff.snapshot':rpc(input({...agent,...session,recover:bool.optional(),restart:bool.optional(),idleOnly:bool.optional(),deadlineAt:z.number().optional(),maxBytes:count.optional()}),z.object({busy:bool,busyReason:text.optional(),summary:text,interruptedTurn:z.object({turn:count,channel:id}).optional()})),
   'configuration.features':rpc(dataObject,z.never()),

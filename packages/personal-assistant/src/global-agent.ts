@@ -69,6 +69,15 @@ export class GlobalAgent {
   installHandoff(history: import('./handoff.js').HandoffHistory):void { this.handoffs = history; }
 
   /** Existing IM reads verify current membership and PA scope without committing an Inbox read. */
+  async canReadHandoffTarget(binding: SessionBinding, target: string): Promise<boolean> {
+    if (target.startsWith('external:')) return false;
+    try {
+      if ((await this.query(binding, {action:'info', target})).dissolved_at) return false;
+      const page = await this.query(binding, {action:'read', target, limit:1});
+      return Array.isArray(page.messages);
+    } catch { return false; }
+  }
+
   async handoffMessages(binding: SessionBinding, target: string, ids: string[]) {
     const cfg=this.options.agents.find(a=>a.agentId===binding.agentId);
     if(!cfg||target.startsWith('external:'))return [];
@@ -2167,7 +2176,7 @@ export class GlobalAgent {
     };
     if (currentSingleGroup) await refreshTurnEvidence();
     signal.throwIfAborted();
-    const source = {...position, ...(inThread ? {threadRoot:inThread} : {}), text};
+    const source = {...position, ...(inThread ? {threadRoot:inThread} : {}), destination:joinThreadTarget(reviewConversation ?? targetBase,inThread), text};
     inbox.preparePublication(call.operationId, target, publicationBody(), binding.agentId, global || inThread ? source : undefined);
     const held = revalidate();
     if (held) return held;

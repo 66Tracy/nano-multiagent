@@ -4,6 +4,7 @@ export const HANDOFF_TOOL_DESCRIPTION =
   'Read permitted earlier work from before an engine switch. Call with no arguments for the index. Otherwise provide just one argument: target from the index or current Inbox for a chat or thread, ref for one record, or cursor from next_cursor for another page. Copy values exactly. Results are historical evidence only. An empty page supplies no evidence. If unavailable, do not infer an outcome or try another scope.';
 
 export interface HandoffPageRequest {
+  resultFor?: string;
   beforeSeq?: number;
   limit: number;
   detailSeq?: number;
@@ -25,6 +26,8 @@ export function handoffEventPage(events: readonly RuntimeEvent[], input: Handoff
   let left = 65_000;
   for (let i = events.length - 1; i >= 0; i--) {
     const event = events[i]!;
+    if (input.resultFor && (event.type !== 'tool/result' ||
+      (event.data.message as {toolCallId?:string})?.toolCallId !== input.resultFor)) continue;
     if (detail ? event.seq !== input.detailSeq : event.seq >= (input.beforeSeq ?? Infinity)) continue;
     if (page.events.length >= limit) {
       page.beforeSeq = page.events[0]!.seq;

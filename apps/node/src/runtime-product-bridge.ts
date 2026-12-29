@@ -222,6 +222,7 @@ export function installProductBridge(options: BridgeOptions) {
   const { nodeSurfaceLock, hostCredentialVault, hostDynamicMcp } = options.tools;
   const { taskContext, tasks, proactive: proactiveCoordinator, globalAgent: globalProduct } = options.paRuntime;
   const history = new HandoffHistory(store,options.inbox,agents,{
+    canRead: (binding,target)=>globalProduct.canReadHandoffTarget(binding,target),
     messages: (binding,target,ids)=>globalProduct.handoffMessages(binding,target,ids),
     redact: text=>options.tools.nodeRedaction.redactText(text),
     read: async (source,page)=>{

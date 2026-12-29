@@ -145,6 +145,8 @@ async function materialize({ id, history, target, role = 'single', prompt, owner
   const sessionId = rotation.newBinding.sessionId;
   input(sessionId, target ?? conversationId, { id: owner ? ownerId : 'u_guest' }, prompt, true);
   const host = new HandoffHistory(store, inbox, [next], {
+    // All destinations of simulated writes in this frozen suite remain accessible.
+    canRead: async () => true,
     messages: async (_, scope, ids) => messages.filter((m) => m.target === scope && ids.includes(m.id)),
     read: async (source, request) =>
       HostEventLedger.readHandoff(home, { agentId, sessionId: source.sessionId, ...request }),

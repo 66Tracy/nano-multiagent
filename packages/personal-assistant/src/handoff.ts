@@ -30,6 +30,8 @@ type Evidence = {
   target: string;
   turn: number;
   eligible: boolean;
+  verifyOnly?: boolean;
+  siblings?: number;
   input?: RelayInput;
   sent?: boolean;
   outgoing?: string;
@@ -37,9 +39,18 @@ type Evidence = {
   order: number;
 };
 type Entry = { key: string; turn: number; order: number; fact: HandoffFact };
-type Link = { target: string; source: string; before?: number; skip?: number; key?: string; offset?: number };
+type Link = {
+  target: string;
+  source: string;
+  messageOffset?: number;
+  before?: number;
+  skip?: number;
+  key?: string;
+  offset?: number;
+};
 export interface HandoffAccess {
   read(source: Source, page: HandoffPageRequest & { actionsOnly?: boolean }): Promise<HandoffPage>;
+  canRead?(binding: SessionBinding, target: string): Promise<boolean>;
   messages(binding: SessionBinding, target: string, ids: string[]): Promise<Message[]>;
   redact(text: string): string;
 }
@@ -154,25 +165,36 @@ export class HandoffHistory {
       .filter((m) => m.message.sender_type === 'user' && !m.metadata.pa_observation && !m.metadata.context_only);
   }
 
-  private evidence(source: Source, global: boolean, target: string): Evidence[] {
+  private evidence(source: Source, global: boolean, loc: Link, turns: number[]) {
     const id = source.sessionId;
-    const inputs = (
-      global
-        ? this.inbox.handoffDb
-            .prepare(
-              `SELECT i.seq AS n,i.payload,g.turn,
-        i.review_state='admitted' AND i.consumed=1 AND NOT EXISTS
-        (SELECT 1 FROM scope_cancelled c WHERE c.agent_id=i.agent_id AND c.message_id=i.message_id) AS allowed
-      FROM ingestions g JOIN inbox i ON i.seq=g.seq WHERE g.session_id=? AND i.agent_id=? ORDER BY n DESC LIMIT 256`,
-            )
-            .all(id, source.agentId)
-        : this.store.handoffDb
-            .prepare(
-              `SELECT rowid AS n,payload,turn,accepted=1 AND scope_blocked=0 AS allowed
-       FROM inputs WHERE session_id=? ORDER BY rowid DESC LIMIT 256`,
-            )
-            .all(id)
-    ) as { n: number; payload: string; turn: number; allowed: number }[];
+    const offset = loc.messageOffset ?? 0;
+    // Page the target itself. Count all siblings before filtering so a split or
+    // mixed turn cannot authorize its tools through a single visible message.
+    const db = global ? this.inbox.handoffDb : this.store.handoffDb;
+    const rows = global
+      ? `SELECT i.seq AS n,i.payload,g.turn,i.target,COUNT(*) OVER(PARTITION BY g.turn) siblings,
+          i.review_state='admitted' AND i.consumed=1 AND NOT EXISTS
+          (SELECT 1 FROM scope_cancelled c WHERE c.agent_id=i.agent_id AND c.message_id=i.message_id) AS allowed
+        FROM ingestions g JOIN inbox i ON i.seq=g.seq WHERE g.session_id=? AND i.agent_id=?`
+      : `SELECT rowid AS n,payload,turn,COUNT(*) OVER(PARTITION BY turn) siblings,
+          json_extract(payload,'$.conversation_id') || COALESCE(':'||NULLIF(json_extract(payload,'$.metadata.thread_root_message_id'),''),'') AS target,
+          accepted=1 AND scope_blocked=0 AS allowed FROM inputs WHERE session_id=?`;
+    const inputs = db
+      .prepare(
+        `WITH all_inputs AS (${rows}), scoped AS (
+      SELECT *,row_number() OVER(ORDER BY n DESC) AS pos FROM all_inputs WHERE target=?)
+      SELECT * FROM scoped WHERE (pos>? AND pos<=?) OR turn IN (SELECT value FROM json_each(?))
+      ORDER BY n DESC LIMIT 256`,
+      )
+      .all(id, ...(global ? [source.agentId] : []), loc.target, offset, offset + 25, json(turns)) as {
+      n: number;
+      payload: string;
+      turn: number;
+      allowed: number;
+      siblings: number;
+      pos: number;
+    }[];
+    let more = inputs.some((i) => i.pos === offset + 25);
     const items: Evidence[] = inputs.reverse().map((row) => {
       const input = JSON.parse(row.payload) as RelayInput;
       return {
@@ -180,6 +202,8 @@ export class HandoffHistory {
         target: topic(input),
         turn: row.turn,
         order: row.n,
+        siblings: row.siblings,
+        verifyOnly: row.pos <= offset || row.pos > offset + 24,
         input,
         eligible:
           !!row.allowed &&
@@ -193,9 +217,18 @@ export class HandoffHistory {
     const pubs = this.inbox.handoffDb
       .prepare(
         `SELECT rowid AS n,id,state,target,result,source FROM publications
-      WHERE agent_id=? AND state IN ('confirmed','unknown','sending') AND substr(id,1,?)=? ORDER BY n DESC LIMIT 128`,
+      WHERE agent_id=? AND state IN ('confirmed','unknown','sending') AND substr(id,1,?)=? AND
+        (json_extract(source,'$.turn') IN (SELECT value FROM json_each(?)) OR
+          (json_extract(source,'$.turn') IS NULL AND COALESCE(json_extract(source,'$.destination'),target)=?))
+        ORDER BY n DESC LIMIT 129`,
       )
-      .all(source.agentId, id.length + 1, id + ':') as {
+      .all(
+        source.agentId,
+        id.length + 1,
+        id + ':',
+        json(items.filter((i) => !i.verifyOnly).map((i) => i.turn)),
+        loc.target,
+      ) as {
       n: number;
       id: string;
       state: string;
@@ -203,13 +236,21 @@ export class HandoffHistory {
       result: string;
       source: string | null;
     }[];
+    if (offset)
+      for (let i = pubs.length - 1; i >= 0; i--) if (object(pubs[i]!.source).turn === undefined) pubs.splice(i, 1);
     for (const pub of pubs.reverse()) {
       const result = object(pub.result),
         meta = object(pub.source);
+      const t =
+        typeof meta.destination === 'string'
+          ? meta.destination
+          : meta.threadRoot && !pub.target.includes(':')
+            ? pub.target + ':' + meta.threadRoot
+            : pub.target;
       if (pub.state !== 'confirmed') {
         items.push({
           id: pub.id,
-          target: pub.target,
+          target: t,
           turn: Number(meta.turn ?? 0),
           order: pub.n,
           unknown: true,
@@ -218,7 +259,6 @@ export class HandoffHistory {
         continue;
       }
       if (result.status !== 'sent' || typeof result.message_id !== 'string') continue;
-      const t = meta.threadRoot && !pub.target.includes(':') ? pub.target + ':' + meta.threadRoot : pub.target;
       items.push({
         id: this.store.toolReferences.resolveMessageId(source.agentId, result.message_id),
         target: t,
@@ -232,9 +272,12 @@ export class HandoffHistory {
     if (!global) {
       const replies = this.store.handoffDb
         .prepare(
-          "SELECT turn,message_id FROM deliveries WHERE session_id=? AND state='confirmed' AND message_id IS NOT NULL ORDER BY turn DESC LIMIT 128",
+          "SELECT turn,message_id FROM deliveries WHERE session_id=? AND state='confirmed' AND message_id IS NOT NULL AND turn IN (SELECT value FROM json_each(?)) ORDER BY turn DESC",
         )
-        .all(id) as { turn: number; message_id: string }[];
+        .all(id, json(items.filter((i) => !i.verifyOnly).map((i) => i.turn))) as {
+        turn: number;
+        message_id: string;
+      }[];
       for (const row of replies) {
         const parent = items.find((x) => x.turn === row.turn && x.input);
         if (parent)
@@ -248,7 +291,7 @@ export class HandoffHistory {
           });
       }
     }
-    return items;
+    return { items, more };
   }
 
   private async collect(
@@ -260,13 +303,10 @@ export class HandoffHistory {
   ) {
     const { target } = loc;
     const global = cfg.mode === 'global';
-    const evidence = this.evidence(source, global, target);
-    const selected = evidence.filter((x) => x.target === target && x.eligible && !x.unknown);
-    const rowIds = [...new Set([...selected.slice(-24), ...selected.slice(0, 1)].map((r) => r.id))];
     const events: RuntimeEvent[] = [];
     let before = loc.before;
-    let omitted = selected.length > rowIds.length;
-    for (let n = 0; n < 2; n++) {
+    let omitted = false;
+    for (let n = 0; !loc.messageOffset && n < 2; n++) {
       if (Date.now() >= deadline) {
         omitted = true;
         break;
@@ -286,6 +326,11 @@ export class HandoffHistory {
         if (!events.some((item) => item.seq === event.seq)) events.push(event);
       events.sort((a, b) => a.seq - b.seq);
     }
+    const turns = [...new Set(events.map((e) => Number(e.data.turn)).filter(Number.isInteger))];
+    const { items: evidence, more } = this.evidence(source, global, loc, turns);
+    omitted ||= more;
+    const selected = evidence.filter((x) => x.target === target && x.eligible && !x.unknown);
+    const rowIds = [...new Set(selected.map((r) => r.id))];
     const visible = await this.access.messages(root, target, rowIds);
     const byId = new Map(visible.map((m) => [m.id, m]));
     const safe = new Set<number>(),
@@ -304,7 +349,11 @@ export class HandoffHistory {
         excluded.add(row.turn);
         continue;
       }
-      if (row.input) safe.add(row.turn);
+      if (row.input) {
+        if (row.siblings !== evidence.filter((x) => x.input && x.turn === row.turn).length) excluded.add(row.turn);
+        safe.add(row.turn);
+      }
+      if (row.verifyOnly) continue;
       if (loc.before !== undefined || entries.some((e) => e.key === 'm:' + row.id)) continue;
       entries.push({
         key: 'm:' + row.id,
@@ -338,6 +387,7 @@ export class HandoffHistory {
         const own =
           author?.metadata.conversation_type === 'direct' && author.message.sender_user_id === root.ownerId;
         if (!own && row.target !== target) continue;
+        if (row.unknown && row.target !== target && !(await this.access.canRead?.(root, row.target))) continue;
         const destination = String(this.store.toolReferences.targetRef(root.agentId, row.target));
         if (row.unknown) {
           entries.push({
@@ -365,6 +415,26 @@ export class HandoffHistory {
           });
         }
       }
+    // A page boundary may split a call from its terminal event. Only recover
+    // a matching result from this same retired root and originating turn.
+    const terminals = new Set(
+      events.filter((e) => e.type === 'tool/result').map((e) => object(e.data.message).toolCallId),
+    );
+    for (const call of events.filter((e) => e.type === 'tool/call' && eligible(Number(e.data.turn)))) {
+      const resultFor = call.data.callId;
+      if (typeof resultFor !== 'string' || terminals.has(resultFor) || Date.now() >= deadline) continue;
+      const paired = await this.access.read(source, { resultFor, limit: 1 }).catch(() => undefined);
+      const end = paired?.events[0];
+      if (
+        end?.type === 'tool/result' &&
+        end.seq > call.seq &&
+        end.data.turn === call.data.turn &&
+        object(end.data.message).toolCallId === resultFor
+      ) {
+        events.push(end);
+        terminals.add(resultFor);
+      }
+    }
     for (const action of projectActions(events, source.runtime !== 'dsh')) {
       if (!eligible(action.turn)) continue;
       const { seq, turn, resultSeq, ...fact } = action;
@@ -398,10 +468,16 @@ export class HandoffHistory {
       .map(({ key, fact }) => {
         for (const field of ['text', 'command', 'path'] as const)
           if (fact[field]) fact[field] = this.access.redact(fact[field]);
-        fact.ref = this.save(root.sessionId, { target, source: source.sessionId, before: loc.before, key });
+        fact.ref = this.save(root.sessionId, {
+          target,
+          source: source.sessionId,
+          before: loc.before,
+          messageOffset: loc.messageOffset,
+          key,
+        });
         return fact;
       });
-    return { items, before, sliced, omitted: omitted || before !== undefined };
+    return { items, before, more, sliced, omitted: omitted || before !== undefined };
   }
 
   private source(root: SessionBinding, cfg: AgentConfiguration, id: string) {
@@ -580,6 +656,7 @@ export class HandoffHistory {
           target: loc.target,
           source: loc.source,
           before: loc.before,
+          messageOffset: loc.messageOffset,
           key: loc.key,
         });
         const fact = page.items.find((i) => i.ref === reference);
@@ -596,9 +673,11 @@ export class HandoffHistory {
       const next =
         page.before !== undefined
           ? { ...loc, before: page.before, skip: 0 }
-          : older
-            ? { target: loc.target, source: older.sessionId }
-            : undefined;
+          : page.more
+            ? { target: loc.target, source: loc.source, messageOffset: (loc.messageOffset ?? 0) + 24 }
+            : older
+              ? { target: loc.target, source: older.sessionId }
+              : undefined;
       return {
         ...handoffIndex(
           page.items,

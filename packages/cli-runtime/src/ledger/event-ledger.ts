@@ -131,8 +131,10 @@ export class HostEventLedger {
         SELECT e.seq, e.time, e.turn, e.type, e.payload_json
         FROM events e JOIN sessions s ON s.session_id = e.session_id
         WHERE s.agent_id = ? AND e.session_id = ? AND e.seq ${detailSeq === undefined ? '<' : '='} ?
+        ${params.resultFor ? "AND e.type='tool/result' AND json_extract(e.payload_json,'$.message.toolCallId')=?" : ''}
         ${actions} ORDER BY e.seq DESC LIMIT ?
       `).all(agentId, sessionId, detailSeq ?? beforeSeq ?? Number.MAX_SAFE_INTEGER,
+        ...(params.resultFor ? [params.resultFor] : []),
         ...(params.actionsOnly ? [sessionId,sessionId] : []),
         detailSeq === undefined ? Math.min(64, Math.max(1, params.limit)) + 1 : 1);
       const events = rows.reverse().map(row => ({
