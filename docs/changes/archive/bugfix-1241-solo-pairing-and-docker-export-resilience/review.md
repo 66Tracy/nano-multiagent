@@ -1,27 +1,30 @@
-# bugfix-1241-solo-pairing-and-docker-export-resilience: Review
+# bugfix-1241-solo-pairing-and-docker-export-resilience: Independent Code Review
 
 ## 范围与版本
 
 - 关联修复记录：[fix.md](fix.md)
-- Reviewed HEAD：`8e00b3e32a2224e1ac04beb7ac5710f4296afd6a`
-- Validated At：`8e00b3e32a2224e1ac04beb7ac5710f4296afd6a`
+- Reviewer: Independent Code Reviewer (Adversarial Review, fresh context)
+- Reviewed HEAD：`82bed9c056cca1a9141d6c14b74f991199b47e7f`
+- Validated At：`82bed9c056cca1a9141d6c14b74f991199b47e7f`
 - 整体结论：`Approved`
 
 ## 审查结果
 
 | 问题 / 要求 | 能力、执行者与模式 | 判断 | 决定性证据 / 限制 |
 |---|---|---|---|
-| R3-14：Docker 导出弹窗抗轮询重置、请求代际守卫、Desktop Rust 单飞 409 互斥锁、im-server 同秒防碰撞归档名 | 代码审查与自动化单测回归 | `pass` | `solo-docker-export-dialog.test.tsx`（5/5）验证 15s `soloNetwork` 轮询保留输入与导出中态、晚到空字段预填不清空密码、重开后迟到 Export A 不覆盖 Export B；`cargo test --lib solo_export` 与 `solo_bridge_endpoints_rollback_on_create_failure_and_docker_export_stdin_security`（2/2）验证并发返回 `409 solo_export_in_progress` 且成功/失败均释放 RAII 守卫；`docker-migration-export.test.ts`（6/6）验证同秒并发导出生成唯一归档名且均完整落盘。 |
-| R3-15：第二台电脑配对兑换与本机节点绑定分阶段恢复、URL 剥离与 `<AccountAvatarDirectory>` 重挂载防重放 | 代码审查与自动化单测回归 | `pass` | `pair-redeem-page.test.tsx`（3/3）及 `desktop-solo-pair-and-teammate.test.tsx`（3/3）验证：Phase 2 失败后展示 `bind_failed` 恢复态，点击「重试连接本机节点」仅重调 `connectDesktopLocalNode`（1 次 redeem、2 次 connect），支持「先进入聊天」，并在模拟 `<AvatarIdentities key={user?.id ?? ""}>` 重挂载及 `lan_im_id` 升级 `storageKey` 场景下保持仅 1 次 `pair-redeem` 并顺利完成绑定跳转。 |
-| R3-16：远程访问配对二维码/链接实时倒计时、IP 变更与 10 分钟 TTL 失效阻断复制及一键重生成 | 代码审查与自动化单测回归 | `pass` | `remote-access-pairing-resilience.test.tsx`（2/2）及 `desktop-solo-remote-access.test.tsx`（1/1）验证：局域网 IP 从 `192.168.1.25` 变为 `192.168.2.37` 时隐藏二维码与复制按钮并展示地址变更提示、一键重生成复用原 `kind`；`expires_at` 过期（含休眠跳变未触发定时器前点击复制）同步阻断剪贴板写入并切换至过期提示与重生成操作。 |
-| 仓库门禁：源码行数上限、测试体积约束、前端类型检查、Change Unit 归档与五端对齐豁免 | 自动化门禁脚本核验 | `pass` | `src/IM/frontend` `tsc --noEmit` 0 错误、6 个前端测试套件 17/17 通过；`check_source_size.py --base origin/develop` 阻断 0 份；所有新增测试文件 <= 286 行；`check_change_unit_archived.py` 与 `check_platform_parity.py` 均通过。 |
+| R3-14：Docker 导出弹窗抗轮询重置、请求代际守卫、Desktop Rust `SoloExportGuard` 单飞与 `im-server` 防碰撞归档名 | Independent Code Reviewer，对抗审查并修复 | `pass` | 核实 `SoloExportGuard` 在 `spawn_blocking` 闭包内通过 RAII `Drop` 释放，panic/断连/错误均安全归还；独立审查补充在 `stdin` 写入失败路径显式回收子进程，并在 `SoloDockerExportDialog.handleReveal` 补齐 `exportRunIdRef` 代际守卫避免重开后迟到错误污染。`cargo test --lib solo_export`（1/1）、`solo-docker-export-dialog.test.tsx`（5/5）与 `docker-migration-export.test.ts`（6/6）全部通过。 |
+| R3-15：配对兑换与本机节点绑定分阶段恢复、URL 剥离、跨工作区切换隔离与重挂载防重放 | Independent Code Reviewer，对抗审查并修复 | `pass` | 独立审查发现并在 `82bed9c05` 中修复：在 `redeemPairingCode` / `connectDesktopLocalNode` 在途期间切换桌面工作区/上下文 epoch 时可能污染新工作区会话的竞态，以及已挂载状态下接收新配对码未同步输入框状态的问题；已补充跨工作区切换回归测试。`pair-redeem-page.test.tsx`（4/4）与 `desktop-solo-pair-and-teammate.test.tsx`（3/3）全部通过。 |
+| R3-16：远程访问配对二维码/链接倒计时、1s 定时器清理、地址变更失效与 10 分钟 TTL 阻断复制 | Independent Code Reviewer，对抗审查并修复 | `pass` | 独立审查发现并在 `82bed9c05` 中修复 `RemoteAccessPage` 在配对码已过期或地址失效后 1s `setInterval` 仍持续空转重渲染的问题，改为在 `isPairingInvalid` 为真时立即清理定时器与 `visibilitychange` 监听；同步核实休眠跳变点击复制被同步阻断且 `useClipboardWrite` 重置。`remote-access-pairing-resilience.test.tsx`（2/2）与 `desktop-solo-remote-access.test.tsx`（1/1）全部通过。 |
+| 仓库门禁：源码行数上限、类型检查、Change Unit 归档与五端对齐 | Independent Code Reviewer，自动门禁核验 | `pass` | `src/IM/frontend` `tsc -b --noEmit` 0 错误；5 组前端套件（15/15）、Rust `solo_export`（1/1）与 `docker-migration-export.test.ts`（6/6）全过；`check_source_size.py` 0 阻断，`check_change_unit_archived.py` 与 `check_platform_parity.py` 均通过。 |
 
 ## Findings 与关闭
 
-无存活阻塞项。
+1. **已修复（High）**：`src/IM/frontend/src/features/auth/pair-redeem-page.tsx` 中 `startPairRedeemFlow` 与 `runDesktopNodeBindPhase` 此前未在 `await redeemPairingCode` / `connectDesktopLocalNode` 返回后校验当前 `imOrigin` 与 `contextEpoch`，若用户在兑换在途切换桌面工作区，旧响应会调用 `setSession` 污染新工作区状态；另补充 `initialCode` 变更时同步 `setCode`。已在 `82bed9c05` 中修复并补充回归测试通过。
+2. **已修复（Medium）**：`src/IM/frontend/src/features/settings/remote-access/remote-access-page.tsx` 的 1 秒倒计时 `setInterval` 在 `activePairing` 过期或地址失效后仍持续触发重渲染。已在 `82bed9c05` 中改为在 `isPairingInvalid` 为真时立即停止定时器并卸载监听。
+3. **已修复（Low）**：`apps/desktop/src/host_server/solo_export.rs` 在向子进程 `stdin` 写 JSON 失败早退前未 `kill/wait` 回收子进程；`solo-docker-export-dialog.tsx` 的 `handleReveal` 未校验 `exportRunIdRef` 代际。均已在 `82bed9c05` 中补齐防护。
 
 ## 流程收口
 
 - 总评: Approved
 - 开放问题: 无
-- 交付范围：分支 `unit/bugfix-1241-solo-pairing-and-docker-export-resilience` 已归档 `fix.md` 与 `review.md`，提交推送并向 `develop` 创建 PR，保留 worktree 待合并后清理。
+- 交付范围：分支 `unit/bugfix-1241-solo-pairing-and-docker-export-resilience` 已完成独立对抗代码审查、测试回归与门禁核验并推送至远端。
