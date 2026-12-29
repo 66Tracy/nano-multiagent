@@ -1,6 +1,7 @@
 import {
   isCustomAcpWorkerRuntime,
   isExternalCliMainRuntime,
+  inheritedWorkerRuntime,
   type AgentConfiguration,
   type ExternalCliMainRuntime,
   type ResolvedAcpWorkerLaunchConfig,
@@ -28,33 +29,16 @@ export function resolveAllowedWorkerRuntime(
   config: AgentConfiguration,
   requested?: string,
 ): ExternalCliMainRuntime {
+  const enabled = config.workerRuntimes ?? (config.workerRuntime ? [config.workerRuntime] : []);
   const policy = config.workerPolicy;
-  const nodeEnabled = (config.workerRuntimes ?? []).filter(
-    (rt): rt is ExternalCliMainRuntime => rt !== 'dsh',
-  );
-  const allowed = policy
-    ? policy.allowed_runtimes.filter((rt): rt is ExternalCliMainRuntime => rt !== 'dsh')
-    : nodeEnabled;
-  if (requested === 'dsh') {
-    throw new Error('External CLI main agents cannot delegate to DSH workers.');
+  const runtime = requested ?? policy?.default_runtime ?? inheritedWorkerRuntime(enabled, config.mainRuntime ?? 'dsh');
+  if (!runtime) throw new Error('No external CLI worker runtime is available on this node.');
+  if (runtime === 'dsh') throw new Error('External CLI main agents cannot delegate to DSH workers.');
+  if (!isExternalCliMainRuntime(runtime)) throw new Error(`Unsupported worker runtime: ${runtime}`);
+  if (!enabled.includes(runtime) || (policy && !policy.allowed_runtimes.includes(runtime))) {
+    throw new Error(`Worker runtime "${runtime}" is not allowed by worker_policy or is disabled on this node.`);
   }
-  if (requested) {
-    if (!isExternalCliMainRuntime(requested)) {
-      throw new Error(`Unsupported worker runtime: ${requested}`);
-    }
-    if (allowed.length > 0 && !allowed.includes(requested)) {
-      throw new Error(`Worker runtime "${requested}" is not allowed by worker_policy.`);
-    }
-    return requested;
-  }
-  if (policy?.default_runtime && policy.default_runtime !== 'dsh') {
-    return policy.default_runtime;
-  }
-  if (config.mainRuntime && config.mainRuntime !== 'dsh' && (!allowed.length || allowed.includes(config.mainRuntime))) {
-    return config.mainRuntime;
-  }
-  if (allowed.length > 0) return allowed[0]!;
-  throw new Error('No external CLI worker runtime is available on this node.');
+  return runtime;
 }
 
 /** Build the launch/capability fingerprint used to decide warm worker reuse vs. rebuild. */
@@ -71,10 +55,8 @@ export function computeWorkerRuntimeFingerprint(params: {
     : undefined;
   const model =
     worker.requestedModel ?? config.workerPolicy?.runtime_models?.[worker.runtime]?.default_model ?? undefined;
-  const reasoningEffort =
-    worker.requestedReasoningEffort ??
-    config.workerPolicy?.runtime_models?.[worker.runtime]?.reasoning_effort ??
-    undefined;
+  const reasoningEffort = worker.requestedReasoningEffort ??
+    (worker.requestedModel ? undefined : config.workerPolicy?.runtime_models?.[worker.runtime]?.reasoning_effort ?? undefined);
   const hasComputer = Boolean(params.hasComputerHost && config.toolAllowlist?.includes('computer_use'));
   return {
     hasThread: worker.hasThread,

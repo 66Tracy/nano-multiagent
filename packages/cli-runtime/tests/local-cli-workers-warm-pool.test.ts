@@ -96,6 +96,31 @@ function makeWorkers(
 }
 
 describe('LocalCliWorkers warm retention, drift rebuild, graceful idle exit, and shared pool cap', () => {
+  it('pins an inherited allowlisted model and respects live grants independently of the main runtime', async () => {
+    const { drivers } = setupMocks();
+    const row = { runtime: 'codex' as const, available: true, enabled: true, detail: '', resolved_path: null,
+      model_probe_status: 'ready' as const, models: [{ id: 'allowed' }], default_model: 'allowed', checked_at: null };
+    const { workers, configRef } = makeWorkers({ getWorkerCatalog: () => [row] });
+    configRef.current.mainRuntime = 'claude';
+    configRef.current.workerPolicy = { default_runtime: 'codex', allowed_runtimes: ['codex'],
+      runtime_models: { codex: { allowed_models: ['allowed'] } } };
+    const dispatch = (options = {}) => workers.delegate({ action: 'start', prompt: 'work', ...options }, 'call', new AbortController().signal);
+    try {
+      await dispatch();
+      expect(drivers[0]!.options).toMatchObject({ runtime: 'codex', model: 'allowed' });
+      await expect(dispatch({model: 'other'})).rejects.toThrow(/allowed/);
+      row.enabled = false;
+      await expect(dispatch()).rejects.toThrow(/disabled/);
+      configRef.current.workerPolicy = null;
+      await expect(dispatch({runtime: 'claude'})).rejects.toThrow(/disabled/);
+      await expect(dispatch()).rejects.toThrow(/No external/);
+      expect(drivers).toHaveLength(1);
+      await drivers[0]!.options.onEnd('turn', 'completed', 'done', 1);
+    } finally {
+      await workers.closeAll();
+    }
+  });
+
   it('reuses warm thread worker across turns, rebuilds on idle ACP/computer/model drift, and handles spontaneous idle exit', async () => {
     const { drivers, bridgeCloseSpies } = setupMocks();
     const acpRef: { current: ResolvedAcpWorkerLaunchConfig } = {

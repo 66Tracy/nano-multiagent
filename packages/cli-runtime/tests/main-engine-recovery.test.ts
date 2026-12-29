@@ -40,7 +40,7 @@ function fixture(runtime: ExternalCliMainRuntime = 'acp:lab', idleTimeoutMs?: nu
   if (runtime === 'acp:lab') writeFileSync(script, source);
   const cfg: AgentConfiguration = {
     agentId: 'a', revision: 'one', workspace: join(root, 'work'), agentHome: join(root, 'home'),
-    mode: 'global', mainRuntime: runtime, model: 'candidate', provider: runtime,
+    mode: 'global', mainRuntime: runtime, model: 'candidate', provider: runtime, workerRuntimes: [runtime],
   };
   let now = 100;
   const rt = new CliMainRuntime({

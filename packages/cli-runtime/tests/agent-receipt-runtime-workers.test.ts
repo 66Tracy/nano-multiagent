@@ -197,6 +197,7 @@ describe('Agent receipt semantics (cli-runtime main runtime and workers)', () =>
         provider: 'codex',
         mode: 'global',
         mainRuntime: 'codex',
+        workerRuntimes: ['codex'],
         workspace: home,
       }),
       ledger,

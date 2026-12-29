@@ -2470,6 +2470,7 @@ export class CliMainRuntime {
         rootSessionId: slot.sessionId,
         agentHome,
         getConfig: () => this.agents.get(slot.agentId) ?? cfg,
+        getWorkerCatalog: () => this.workerCatalog,
         getActiveTurn: () => (current() && !slot.driver?.ended ? slot.activeTurn : undefined),
         ledger,
         onWorkChanged: sid => this.emit('session.work.changed', { sessionId: sid, rootSessionId: sid, agentId: slot.agentId }),

@@ -195,29 +195,10 @@ export function normalizeMainRuntimeTransition(
     fail(422, { code: 'unsupported_for_main_runtime', message: `plugin_management is not supported for main_runtime "${target}".` });
   }
 
-  // Preserve dormant settings in Native. For active CLI policies, strip 'dsh' and collapse empty allowed_runtimes to null.
-  let nextWorkerPolicy = candidate.worker_policy ?? null;
-  if (nextWorkerPolicy && candidate.execution_mode !== 'native') {
-    if (options.previousExecutionMode === 'native' && nextWorkerPolicy.allowed_runtimes.includes('dsh')) {
-      fail(422, { code: 'invalid_worker_policy', message: 'Choose an available background engine before switching to Super. A CLI main engine cannot use DSH Workers.' });
-    }
-    const allowed = nextWorkerPolicy.allowed_runtimes.filter(rt => rt !== 'dsh');
-    if (allowed.length === 0) {
-      nextWorkerPolicy = null;
-    } else {
-      const nextDefault =
-        nextWorkerPolicy.default_runtime === 'dsh'
-          ? (allowed.includes(target) ? target : allowed[0]!)
-          : nextWorkerPolicy.default_runtime;
-      const runtimeModels = nextWorkerPolicy.runtime_models
-        ? Object.fromEntries(Object.entries(nextWorkerPolicy.runtime_models).filter(([k]) => k !== 'dsh'))
-        : undefined;
-      nextWorkerPolicy = {
-        allowed_runtimes: allowed,
-        default_runtime: nextDefault,
-        ...(runtimeModels && Object.keys(runtimeModels).length ? { runtime_models: runtimeModels } : {}),
-      };
-    }
+  // Only the user may replace a restricted policy with dynamic inheritance.
+  const nextWorkerPolicy = candidate.worker_policy ?? null;
+  if (candidate.execution_mode !== 'native' && nextWorkerPolicy?.allowed_runtimes.includes('dsh')) {
+    fail(422, { code: 'invalid_worker_policy', message: 'Choose an available background engine before switching. A CLI main engine cannot use DSH Workers.' });
   }
   const nextFeatures = { ...(candidate.features ?? {}) };
   delete nextFeatures.plugin_management;

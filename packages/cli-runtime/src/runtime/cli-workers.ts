@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import {
   isCustomAcpWorkerRuntime,
   type AgentConfiguration,
+  type WorkerRuntimeCatalogItem,
   type ExternalCliMainRuntime,
   type ResolvedAcpWorkerLaunchConfig,
   type RuntimeWorkerDetail,
@@ -65,6 +66,7 @@ export interface LocalCliWorkersOptions {
   rootSessionId: string;
   agentHome?: string;
   getConfig: () => AgentConfiguration;
+  getWorkerCatalog?: () => readonly WorkerRuntimeCatalogItem[];
   ledger: HostEventLedger;
   onWorkChanged: (sessionId: string) => void;
   onProductCall: (
@@ -153,10 +155,6 @@ export class LocalCliWorkers {
       bindingCreatedAt: thread.bindingCreatedAt,
       messageIds,
     });
-  }
-
-  private resolveAllowedRuntime(requested?: string): ExternalCliMainRuntime {
-    return resolveAllowedWorkerRuntime(this.options.getConfig(), requested);
   }
 
   private async undelegate(worker: ManagedWorkerHandle, reason: string, callId: string, signal: AbortSignal) {
@@ -423,33 +421,25 @@ export class LocalCliWorkers {
 
     // action === 'start'
     const config = this.options.getConfig();
-    const runtime = this.resolveAllowedRuntime(typeof args.runtime === 'string' ? args.runtime : undefined);
+    const catalog = this.options.getWorkerCatalog?.() ?? [];
+    // An authoritative catalog with no eligible rows must not reactivate stale grants.
+    const enabled = catalog.length
+      ? catalog.filter(row => row.enabled && row.runtime !== 'dsh').map(row => row.runtime)
+      : config.workerRuntimes;
+    const current = { ...config, workerRuntimes: enabled };
+    const runtime = resolveAllowedWorkerRuntime(current, typeof args.runtime === 'string' ? args.runtime : undefined);
     const label = typeof args.label === 'string' && args.label.trim() ? args.label.trim() : `${runtime}-worker`;
     const prompt = String(args.prompt ?? '');
     if (!prompt.trim()) throw new Error('prompt is required to start a delegated worker.');
     const cwd = typeof args.cwd === 'string' && args.cwd.trim() ? args.cwd.trim() : (config.workspace ?? process.cwd());
 
-    if (config.workerPolicy) {
-      const decision = resolveWorkerDispatch(
-        {
-          mode: config.mode,
-          provider: config.provider,
-          model: config.model,
-          reasoningEffort: config.reasoningEffort,
-          workerRuntime: runtime,
-          workerRuntimes: (config.workerRuntimes ?? [runtime]).filter(rt => rt !== 'dsh'),
-          workerPolicy: config.workerPolicy,
-        },
-        [],
-        [],
-        {
-          runtime,
-          model: typeof args.model === 'string' ? args.model : undefined,
-          reasoningEffort: typeof args.reasoning_effort === 'string' ? args.reasoning_effort : undefined,
-        },
-      );
-      if (!decision.ok) throw new Error(decision.message);
-    }
+    const decision = resolveWorkerDispatch(current, catalog, [], {
+      runtime,
+      model: typeof args.model === 'string' ? args.model : undefined,
+      reasoningEffort: typeof args.reasoning_effort === 'string' ? args.reasoning_effort : undefined,
+    });
+    if (!decision.ok) throw new Error(decision.message);
+    const { cliModel: requestedModel, cliReasoningEffort: requestedReasoningEffort } = decision;
 
     const acpLaunch = isCustomAcpWorkerRuntime(runtime)
       ? this.options.resolveAcpLaunch?.(runtime)
@@ -457,10 +447,6 @@ export class LocalCliWorkers {
     if (isCustomAcpWorkerRuntime(runtime) && !acpLaunch) {
       throw new Error(`Custom ACP worker runtime "${runtime}" is not configured on this node.`);
     }
-
-    const requestedModel = typeof args.model === 'string' && args.model.trim() ? args.model.trim() : undefined;
-    const requestedReasoningEffort =
-      typeof args.reasoning_effort === 'string' && args.reasoning_effort.trim() ? args.reasoning_effort.trim() : undefined;
 
     const workerId = `w_${randomUUID().slice(0, 12)}`;
     const handle = this.persistence.create(
@@ -584,7 +570,8 @@ export class LocalCliWorkers {
       const modelOverride =
         handle.requestedModel ?? config.workerPolicy?.runtime_models?.[runtime]?.default_model ?? undefined;
       const effortOverride =
-        handle.requestedReasoningEffort ?? config.workerPolicy?.runtime_models?.[runtime]?.reasoning_effort ?? undefined;
+        handle.requestedReasoningEffort ??
+        (handle.requestedModel ? undefined : config.workerPolicy?.runtime_models?.[runtime]?.reasoning_effort ?? undefined);
       const runtimeFingerprint: WorkerRuntimeFingerprint = {
         hasThread: Boolean(handle.thread),
         hasComputer: Boolean(computerCall),

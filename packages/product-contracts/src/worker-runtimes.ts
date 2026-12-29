@@ -262,6 +262,29 @@ export function normalizeWorkerPolicyForMainRuntime(
   };
 }
 
+/**
+ * Restrict node grants to workers supported by the main engine, in node order.
+ *
+ * Args:
+ *   enabled: Backends opened for background work on this node.
+ *   main: The main engine, which never grants background access itself.
+ */
+export function compatibleWorkerRuntimes(enabled: readonly WorkerRuntime[], main: WorkerRuntime): WorkerRuntime[] {
+  return enabled.filter(runtime => main === 'dsh' || runtime !== 'dsh');
+}
+
+/**
+ * Pick the inherited preference without promoting a disabled main engine.
+ *
+ * Args:
+ *   enabled: Ordered node grants.
+ *   main: Main engine to prefer when eligible.
+ */
+export function inheritedWorkerRuntime(enabled: readonly WorkerRuntime[], main: WorkerRuntime): WorkerRuntime | undefined {
+  const compatible = compatibleWorkerRuntimes(enabled, main);
+  return compatible.includes(main) ? main : compatible[0];
+}
+
 /** Return the preferred default runtime from a non-empty list (preferring built-in DSH). */
 export function defaultWorkerRuntimeFor(runtimes: readonly WorkerRuntime[]): WorkerRuntime {
   if (runtimes.includes('dsh')) return 'dsh';
