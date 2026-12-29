@@ -318,13 +318,13 @@ export function useWorkStopAction({
         }
       }
 
+      const current = workStopReceipts.get(requestScopeKey);
+      if (!current || current.latestSeq !== reqSeq) {
+        return;
+      }
       const authState = useAuthStore.getState();
       if ((authState.user?.id ?? null) !== userId || authState.revision !== authRevision) {
         deleteWorkStopEntry(requestScopeKey);
-        return;
-      }
-      const current = workStopReceipts.get(requestScopeKey);
-      if (!current || current.latestSeq !== reqSeq) {
         return;
       }
 

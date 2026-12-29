@@ -323,10 +323,15 @@ describe("R3-10: Offscreen unavailable task cards do not poll every 3s", () => {
     expect(new URL(nodeRequests.at(-1)!, "http://localhost").searchParams.get("refs")).toBe("tg-gone-0:n-0");
   });
 
-  it("drops in-flight and pending work-stop receipts across SPA logout and re-login as the same user", async () => {
-    const req = deferred<Response>();
+  it("drops in-flight and pending work-stop receipts across SPA logout and re-login without clobbering new session stop", async () => {
+    const req1 = deferred<Response>();
+    const req2 = deferred<Response>();
+    let callCount = 0;
     vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
-      if (String(input).includes("/im/v1/agents/agent-a/work/cancel")) return req.promise;
+      if (String(input).includes("/im/v1/agents/agent-a/work/cancel")) {
+        callCount += 1;
+        return callCount === 1 ? req1.promise : req2.promise;
+      }
       return jsonResponse({});
     }));
     const onRefresh = vi.fn();
@@ -346,12 +351,26 @@ describe("R3-10: Offscreen unavailable task cards do not poll every 3s", () => {
     });
     expect(screen.queryByTestId("stop-status")).not.toBeInTheDocument();
 
-    // Pre-logout response arrives late -> must be dropped without polluting new session or calling onRefresh.
+    // Start Stop #2 in the new session before pre-logout Stop #1 settles.
+    fireEvent.click(screen.getByTestId("full-work-stop-btn"));
+    fireEvent.click(await screen.findByTestId("full-work-confirm-stop"));
+    await waitFor(() => expect(callCount).toBe(2));
+
+    // Pre-logout Stop #1 arrives late -> must NOT wipe Stop #2 or call onRefresh.
     await act(async () => {
-      req.resolve(jsonResponse({ status: "pending", operation_id: "op-old" }));
-      await req.promise;
+      req1.resolve(jsonResponse({ status: "pending", operation_id: "op-old" }));
+      await req1.promise;
     });
-    expect(screen.queryByTestId("stop-status")).not.toBeInTheDocument();
+    expect(screen.getByTestId("stop-status")).toHaveTextContent("正在停止本轮执行");
     expect(onRefresh).not.toHaveBeenCalled();
+
+    // New session Stop #2 settles cleanly.
+    await act(async () => {
+      req2.resolve(jsonResponse({ status: "stopped" }));
+      await req2.promise;
+    });
+    expect(screen.getByTestId("stop-status")).toHaveTextContent("本轮已停止");
+    expect(onRefresh).toHaveBeenCalledTimes(1);
+    resetWorkStopReceipts();
   });
 });
