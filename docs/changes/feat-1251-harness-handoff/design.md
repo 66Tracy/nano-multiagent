@@ -1,6 +1,6 @@
 # feat-1251 切换主引擎后接续当前委托 — 技术方案
 
-> 对齐 [spec.md](spec.md)（817dc2238），代码基线 0e13530f9。按单个 M1、提供受限历史回查设计，两项均为作者推荐。
+> 对齐 [spec.md](spec.md)（817dc2238），代码基线 0e13530f9。用户明确「我没想好，你来思考吧」。作者选定单个 M1 和受限只读回查。
 
 ## Changelog
 
@@ -51,14 +51,14 @@ feat-932 定义引擎选择与 8 KiB 交接，feat-939 定义隔离恢复，feat
 
 ### 1. 轮换与恢复
 
-- 在 PA `configuration.ts` 的内部 pending 回执新增可选 switch，记录原引擎、目标引擎、操作 ID、冻结时的活动绑定（旧根、原会话及该操作分配的新根）。首次 prepare 取得既有安全屏障后、persist 前保存；同一操作恢复使用原值，不从已更新的 config 反推原引擎。保留 architecture transition 的空闲条件。prepare 重试先核对旧绑定仍属本次操作；任何不相干的代际不接续。
-- `agent-configuration-service.ts` 将普通换引擎和架构联合换引擎汇入同一轮换入口。按 switch 的原引擎完成既有清理、Work 同步和 Dreaming 交接。Store.rotateAgentSessions 在同一事务内校验冻结集合、退役旧根、建立新绑定并写 `handoff_links(new_session PK, old_session UNIQUE, agent, conversation, from_runtime, to_runtime, operation_id, owner, pa_binding_epoch)`。沿用原绑定中的实际 owner 与 PA bindingId/epoch；只记 ID，不含正文。已有匹配的新根和边则继续后续步骤；不匹配拒绝覆盖，新增活动绑定须回到安全准备。无活动绑定无需建边。
+- 在 PA `configuration.ts` 的内部 pending 回执新增可选 switch，记录原引擎、目标引擎、操作 ID、旧 AgentConfiguration.personal 的完整身份对（bindingId、epoch，非 PA 显式记为普通）、冻结时的活动绑定（旧根、原会话及该操作分配的新根）。首次 prepare 取得既有安全屏障后、persist 前保存；同一操作恢复使用原值，不从已更新的 config 反推原引擎。保留 architecture transition 的空闲条件。prepare 重试先核对旧绑定仍属本次操作；任何不相干的代际不接续。
+- `agent-configuration-service.ts` 将普通换引擎和架构联合换引擎汇入同一轮换入口。按 switch 的原引擎完成既有清理、Work 同步和 Dreaming 交接。Store.rotateAgentSessions 在同一事务内校验冻结集合、退役旧根、建立新绑定并写 `handoff_links(new_session PK, old_session UNIQUE, agent, conversation, from_runtime, to_runtime, operation_id, owner, pa_binding_id, pa_binding_epoch)`。ownerId 来自旧 SessionBinding，PA 身份对取自 persist 前的 switch 回执，重放不能用新配置补全。写边、逐跳取材及返回前均与现配置比对完整身份。旧回执缺身份、PA 与普通互变、bindingId 不同或 epoch 不同均断开历史，即使另一字段相同也不查旧分区。保留配置恢复而不假造旧归属。已有匹配的新根和边则继续后续步骤；不匹配拒绝覆盖，新增活动绑定须回到安全准备。无活动绑定无需建边。
 - 恢复 pending 时先恢复目标 Agent 的入口屏障，再按回执重入。Work 登记沿用稳定事件 ID 和 supersedes_session_id，定时任务重绑同一目标。配置生效并对齐绑定才放行新提交，persist 前失败不轮换，persist 后中断保持 pending。如已有原子轮换不重复执行。纯架构变更、仅改模型、主动重启不创跨引擎边。
 - Node 托管运行时移除跨引擎 save/consume 和重复导出，保留 DSH snapshot 的忙闲/中断职能。纯架构及独立 CLI 调用保留原路径，但不得覆盖新边。升级前遗留文本只按原来一次性规则处理，存在新边时丢弃同键文本，避免日后复活。Agent 清除、聊天删除和失效绑定同步切断关联；保留原事件自己的删除策略。
 
 ### 2. Consumer 与触发
 
-消费者是新绑定的 DSH 或 CLI/ACP 主 Agent。触发单位是**会话内首次接续某个来源**。SingleThread 用当前绑定和可信话题，Global/PA 从 inbox_notifications、inbox_dispatches 中按 session/inputId 解出本次唤醒涉及的 target（含话题根），只用路由，不读取未消费正文。多目标分区显示，不能从总提醒推断某人已下令。没有可靠目标时只给历史存在提示和按目标发现入口，待正常 inbox(read) 确认目标后再查。心跳、审批、定时唤醒、Worker 回报、工具重试和模型探测不消耗接续机会。
+消费者是新绑定的 DSH 或 CLI/ACP 主 Agent。触发单位是**会话内首次接续某个来源**。SingleThread 用当前绑定和可信话题，Global/PA 从 inbox_notifications、inbox_dispatches 中按 session/inputId 解出本次唤醒涉及的 target（含话题根），只用路由，不读取未消费正文。多目标分区显示，不能从总提醒推断某人已下令。没有可靠目标时只给不暴露任何来源的回查用法，待正常 inbox(read) 确认目标后再查。心跳、审批、定时唤醒、Worker 回报、工具重试和模型探测不消耗接续机会。
 
 在 `apps/node` 注册内部反向 RPC `product.handoff.prepare`，两端传实际根和已准入的输入 ID、可用预算。Node 从当前绑定、触发记录和配置推导身份与目标，委托 PA 按权取材。非换引擎根直接返回空。不持有 SQLite 事务跨进程等待。新请求即使没有交接也按原路径处理。
 
@@ -70,6 +70,8 @@ feat-932 定义引擎选择与 8 KiB 交接，feat-939 定义隔离恢复，feat
 | SingleThread | 以绑定和 inputs 的已接受真实消息为准，成组输入还原成员顺序，过滤取消、禁用和未提交；按 deliveries 与实际消息回执区分已送达、未确认。 |
 | 当前委托 | 优先显式回复链、同一任务的原消息及当前状态、同一话题根，再按该目标最近的人类往返。新“继续”是当前输入，最新修正选自先前历史。没有关联时保留最近对话和可查线索，不把整个聊天第一句或无关任务当成本次目标。 |
 | 操作与结论 | 按原根、轮次、callId 配对，保留命令、明确退出码、错误、实际变更路径与可见结果。仅发起或缺失结果记 unknown，工具返回无错误不推断测试通过；旧 Assistant 文字只作内部说明。用真实 messageId 去重对外回复，不能仅以文本相等合并两次发送。 |
+
+**终结依据**。外部驱动 work-details.ts 的真实 toolEnd 与 end() 批量关闭未决项分别带 result 和 synthetic 标识。RuntimeWorkerDetail 的工具结束 payload 增加可选终结来源和结构化退出码，cli-main-runtime.ts 追加账本保留这两项、reason_code 和实际补全的已脱敏文件路径。合成收尾、断连、超时或中断而没有实际返回，即使有成对 tool/result 和 isError 也只记结果未知。显式拒绝记未获准，真实非零退出记执行失败。旧事件无标识时只认独立业务回执或已识别的原生终结证据（如 Codex 命令的结构化 exitCode），普通错误文本、isError 或同轮已结束都不足以确定外部动作结果。DSH 同样排除中断占位。业务送达以已有消息回执为准，高于进程退出和工具返回，已确认、待核、未送出分别展示。
 
 所有查询先取当前非 history 的活动根，核对 owner、Agent、节点、生命周期、PA bindingId/epoch、会话、前任边及原根归属。SingleThread 固定原聊天，Global/PA 按 target 与话题分组，关联任务只采当前有权读取的内容。跨目标已确认发送只有在有明确业务关联且双方来源仍获准时才向有权的请求者给出，不对原群自动公开其他聊天。
 
@@ -83,7 +85,14 @@ feat-932 定义引擎选择与 8 KiB 交接，feat-939 定义隔离恢复，feat
 - runtime-rpc 导出内部页契约：原根范围内序号、轮次、类型、关联 ID、时间、可见文本或状态、来源证据、续页位置。内部每页最多 64 条、64 KiB，按原始位置推进。超大工具结果直接按记录定位分段，禁止整份轨迹过 RPC。CLI 用序号及调用 ID 查配对；DSH 按页查原事件，必要时续读查配对和来源，未成对前不判成功。产品消息、已确认发送、失败结果和文件变更**分开取候选**，避免最后一批全是 read。优先按相关轮次取，首轮每类最多两页、总准备预算 2 秒，超限保留可续查位置；不遍历所有旧会话。已知链上空根可沿索引跳过，其他历史按页继续。
 - 模型入口 `read_handoff({target?,ref?,cursor?})`。无参数列本次获准的历史范围与最近索引，target 用所给短引用定位话题，ref 读一条，cursor 续上页，不接受原始 Agent、session、文件路径或任意 SQL。SingleThread 自动绑定本聊天；Global/PA 无目标时只列当前触发的已核准目标，已正常读取 Inbox 的目标也能用其短引用发现。当前请求者与范围无法证明时不列举敏感目标。返回按时间排列的种类、来源、状态、时间、短引用及缺口；20 项、总计 8 KiB 内分页，长正文带 partial 和下一页，UTF-8 字符边界连续。以源序号排序并用稳定 ID 打破并列，续页覆盖前任链，不仅覆盖首轮候选。失权、跨域或缺失统一 unavailable，不暴露是否存在。
 - 复用 toolReferences 的宿主映射方式，ref 和游标绑定当前根、目标、前任边、种类、源位置和偏移，不能通过替换字段访问任意旧根。按需产生、随根失效；游标只定位，不能替代授权。切回时重建当前引用。返回历史材料标注为数据，不能触发消息读取回执、委托、自动审批或刷新当前任务状态。
-- 在 product-contracts 统一声明产品方法与反向 RPC，Node runtime-product-bridge 转入 PA。DSH 用根作用域工具和 capabilities，CLI 用主 MCP gateway、catalog、security-gate；同步实际工具描述、固定可用范围、根身份校验和测试，不改变现有可选工具开关。不向可区分的子会话、Worker、Dreaming 和验证会话注册或放行。外部 Native 可能共享 MCP 身份，不能把 slot 的 rootSessionId 当作可靠子进程隔离。共享时仅允许当前主会话已核验目标内的同等可见资料，禁止通过工具扩大权限；无法证明来源范围则不给正文。若引擎无法提供受控工具入口，首屏仍保留获准事实和可用聊天引用，不提示不存在的工具。
+- 在 product-contracts 统一声明产品方法与反向 RPC，Node runtime-product-bridge 转入 PA。DSH 用根作用域工具和 capabilities，CLI 用主 MCP gateway、catalog、security-gate；同步实际工具描述、固定可用范围、根身份校验和测试，不改变现有可选工具开关。不向可区分的子会话、Worker、Dreaming 和验证会话注册或放行。外部 Native 可能共享 MCP 身份，不能把 slot 的 rootSessionId 当作可靠子进程隔离。共享时仅允许当前主会话已核验目标内的同等可见资料，禁止通过工具扩大权限；无法证明来源范围则不给正文。宿主固定工具与引擎实际消费分开验证，具体见下。
+
+**固定工具与帮助**。read_handoff 是根级上下文基础工具，无前任也固定注册，无参返回空页，有参返回 unavailable。独立于 DSH 换窗插件、工作模式与业务工具白名单，空白名单也不能借此执行任何被禁工具。同步 product-contracts/capabilities.ts 的 fixedTools、Node 能力投影、DSH 根注册和有效集、CLI 两种模式的固定集合与 host tools/list、tools/call，核对预览和实际输入。只读方法不触发模型审批，宿主逐次核权。同步随包 nanoassistant-docs/references 下 web-im-and-agents.md 的切换解释、skills-tools-memory.md 的固定工具与权限说明，核查 nano-agent-creation、nano-memory、nano-ongoing-work 的相关引导。区分同会话 history、消息检索、Worker 和前任根，说明保留和无法取回的边界。
+
+**ACP 不消费工具时的查回**。参考 [T3 定位和读取](https://github.com/pingdotgg/t3code/blob/1ff4a25a/packages/provider-core/src/server/handoffBudget.ts#L479-L484)，按引用读执行项，不做全节点全文搜索。握手或传入 mcpServers 不证明模型能调工具。外部引擎复用同一套宿主只读取材，在 CLI 本次会话没有成功消费 read_handoff 时支持引用定位，不把握手当能力探测。无可验证调用时不提示模型必能调工具。除首次接续外，对后续真实追问也可在同一轮 prepare 内查回：
+- 宿主在获准目标下优先为省略的失败结果提供短引用、时间、命令名和下一页引用。仅从已准入真人新输入提取所给引用（例如 H7）或原命令名、文件名等精确线索。报错追问只在当前事项中按失败类型选取；单条直接展开，不唯一给出带时间、操作名和引用的候选供澄清，不靠关键词推断事项或授权。按原索引分页，不把用户文本当查询语句。首屏外仍可用同一引用加续页标记取到较长结果，优先给请求的页留空间，沿用相同权限和字节预算。
+- SingleThread 在正常新输入前附加对应的历史页。Global/PA 不提前读取提醒正文，改在已准入的正常 inbox(read) 结果交付时按该次实际返回的真人消息匹配，由 CLI host-gateway 在收件证据判定后将独立 historical_context 附在消息数组之外，不进入当前消息、送达或授权证据。严格使用结果预算剩余空间，绝不挤掉正常消息；仅整页放得下时追加，否则只给短引用。新一页按剩余量缩小，必须能推进。无新增模型循环。外部引擎若连正常 Inbox 或回复都不能用，原本就不能完成 Global 聊天；沿用现有产品工具不可用处理，不降级为直读未读或替用户发送。握手成功本身不计为查回成功。
+- 两条路径共用同一只读取材接口，直接调用和附带定位都可读仅存于旧命令输出的错误。历史正文、模型输出和引用本身不能代替本轮身份与权限。未找到、超限或无法核权按缺口处理，不自动重试命令。
 
 ### 5. 预算和选择
 
@@ -94,7 +103,7 @@ feat-932 定义引擎选择与 8 KiB 交接，feat-939 定义隔离恢复，feat
 ### 6. Context Lifecycle 与交付
 
 - DSH 在根的公开 agent/pre-step 上仿照 task-context 的独立消息装配，针对实际进入步骤的输入，置于环境信息之后、新请求之前。独立稳定消息 ID 和 nano-system 历史来源，消息体用转义 JSON，历史正文不参与当前人类授权、审批证据、收件核销、任务激活、Dreaming 新经历及下一次导出。沿用原私有来源限制。拒绝步骤不落已交接。CLI 在真实 turn 的 pending/媒体完成后、driver.send 前调用同一准备入口，把转义内容放入现有 handoff_snapshot，原 turnInput 不拼入历史账本。对已发出 prompt 的 steer 不重发原输入，走正常 Inbox 读取后按目标查回。
-- 用新根、目标、触发输入 ID 标识本次投递；同根准备按已有运行时轮次串行。Store 按新根与目标保存首个已交付标记，DSH 在实际持久消息出现后确认，CLI 以 send 成功并留下本地历史标记确认。重试先查标记或已有持久证据。明确未送达不消费，未知时不重发用户请求、不重跑动作；下次独立输入可再次收到只读背景。无可用材料、超时等临时失败不封死后续回查。接续后仅保留简短回查指引，丢失原生会话或换窗时也能从工具说明重新发现。旧输入被撤销时不续送；现有来源撤销和原生上下文清理需覆盖新增历史块，无法局部撤下的块整块失效，后续只按新权限重取。
+- 用新根、目标、触发输入 ID 标识本次投递；同根准备按已有运行时轮次串行。Store 按新根与目标保存首个已交付标记，DSH 在实际持久消息出现后确认，CLI 以 send 成功并留下本地历史标记确认。重试先查标记或已有持久证据。明确未送达不消费，未知时不重发用户请求、不重跑动作；下次独立输入可再次收到只读背景。无可用材料、超时等临时失败不封死后续回查。接续后仅保留简短回查指引，丢失原生会话或换窗时也能从工具说明重新发现。撤销分三段。① prepare 到实际交付之间，把来源及版本随候选带到 DSH pre-step 放行、CLI send 和工具结果返回边界，和来源撤销共用派发屏障。已撤销或版本过期的未发送块整块撤下，对独立新请求继续处理。② 已经交给原生会话的内容按 PA 来源控制条款保留，不承诺抹除历史或修改外部 CLI 缓存；停止采用要求和当前对外限制仍生效。③ 后续首次接续、分页、查回、重启恢复及二次切换均再核权，不从已交付副本重新取材。
 - **Before / After**：旧输入可能只剩 `[tool] inbox / [tool] send_message / [tool] bash`。新输入示例（均为历史）为“话题 T，主人委托保留测试，后补充暂不提交；已确认在 T 回复‘正在检查’；文件 ci.yml 已改；测试退出 1，详情 H7；另一次调用结果未知”。本轮“继续，只给我看报错”仍是独立的新输入。模型用 H7 查失败原文；不把历史当执行授权，不自动提交或重发进度。
 
 ## 本次审查安排
@@ -117,7 +126,7 @@ feat-932 定义引擎选择与 8 KiB 交接，feat-939 定义隔离恢复，feat
 
 ## 契约层增量 (delta-spec)
 
-- Gateway [agent-capabilities](specs/gateway/agent-capabilities.md) 修改每会话 8 KiB 摘要约束，新增按事项交接、状态与查回保证。[global-agent](specs/gateway/global-agent.md) 恢复条款改引新交接规则。归并时更新 Gateway 索引计数和对齐标记。
+- Gateway [agent-capabilities](specs/gateway/agent-capabilities.md) 修改全局基础工具、工具选择与每会话 8 KiB 摘要约束，新增按事项交接、状态与查回保证。[global-agent](specs/gateway/global-agent.md) 恢复条款改引新交接规则。归并时更新 Gateway 索引计数和对齐标记。
 - IM 和客户端 no spec delta。仍预告新上下文携带有限关键背景；候选校验、会话、真实收发与 Work 协议不变。内部 RPC 和模型工具随节点同步构建。
 
 ## 风险与回退
@@ -138,13 +147,13 @@ feat-932 定义引擎选择与 8 KiB 交接，feat-939 定义隔离恢复，feat
 
 **Review 驱动方式与 Validation**
 
-1. 真实 Web 设置和聊天发起 SingleThread 短对话、私聊/群聊同词不同指代，DSH→Codex→另一外部引擎→DSH。核对短问答完整、先切两次再说话仍能继续和无历史独立新任务。覆盖内置及自定义 ACP 互切，真实模型核查工具发现和原文分页。
+1. 真实 Web 设置和聊天发起 SingleThread 短对话、私聊/群聊同词不同指代，DSH→Codex→另一外部引擎→DSH。核对短问答完整、先切两次再说话仍能继续和无历史独立新任务。覆盖内置及自定义 ACP 互切，真实模型核查工具发现和原文分页。另用仅握手成功、不使用 read_handoff 的 ACP 在 SingleThread 追问首屏外的早期失败串，确认结果来自只读旧事件，按引用续页，未重跑命令。对支持 Inbox 但未调回查的 ACP 核对真实结果与回执分离。核对空白名单、禁用换窗、无前任及子身份的工具目录与实调；让 PA 从随包手册回答切换能保留什么。
 2. Global、PA 分别在原话题经 Inbox 发 CI 委托，追加限制、无关聊天、自动提醒、大量读取，确认失败后切换。实际说“继续”，再询问省略的早期错误。核对文件、首尾测试结果、无提交、新限制、回查引用和输出。旧事实已可回查时不要求用户重述。对照授权撤销、观察与转述、群聊不披露、同名不同目标及不可用时的澄清。
-3. 隔离群确认一次发送，另一次以可控的回执中断制造未知态，切换和切回。对照 IM 实际送达数量、未读、审批、Work、触发身份及操作 ID。采用同步点覆盖轮换前后崩溃、准备后失权与驱动发送失败；正常真栈与故障注入结果分列。
+3. 隔离群确认一次发送，另一次以可控的回执中断制造未知态，切换和切回。对照 IM 实际送达数量、未读、审批、Work、触发身份及操作 ID。采用同步点覆盖轮换前后崩溃、准备后失权与驱动发送失败；另做 CLI 工具开始后断连生成合成结束，与真实非零返回和旧库无来源对照。persist 后中断重放验证同 epoch 异 bindingId 和反向组合。区分交付前撤销、已交付保留、重启后不得重新查回。正常真栈与故障注入结果分列。
 4. 对照 [模型取证](../../development/llm-integration.md) 核查最终请求中的来源、顺序、缺口提示、当前限制及真实工具响应，比较切换前后的模型调用清单，区分候选验证、正常工作和交接。CLI 用实际发送边界和原生轨迹交叉验证，标明无法观察的模型内部。只提交脱敏判定与证据定位。
 
 ## Milestones
 
 | ID | 标题 | 依赖 | 并行组 | 范围 | 退出标准 |
 |---|---|---|---|---|---|
-| M1-harness-handoff | 跨引擎接续与受限回查 | 无 | 单组 | apps/node、packages/{product-contracts,personal-assistant,dsh-integration,cli-runtime}、对应测试与 Gateway specs | [reviewer] Runbook 1–4 覆盖 spec 六场景，真实跨进程和模型证据、录屏核对当前委托、操作状态、隔离、缺失和查回。[worker] 覆盖配置回放、两端注册/来源与实际请求、连续/联合切换、未知投递、权限撤销、无历史、分页及中文字节上限；多于 200 条活动后仍能查早期错误。保留原热切换与恢复断言，跑受影响包 typecheck、窄测、跨包契约、三系统路径回归、docs-check 和五端检查，交接额外模型调用为零。 |
+| M1-harness-handoff | 跨引擎接续与受限回查 | 无 | 单组 | apps/node、packages/{product-contracts,personal-assistant,dsh-integration,cli-runtime}（含驱动与随包手册）、对应测试与 Gateway specs | [reviewer] Runbook 1–4 覆盖 spec 六场景，真实跨进程和模型证据、录屏核对当前委托、操作状态、隔离、缺失和查回。[worker] 覆盖配置回放、两端注册/来源与实际请求、连续/联合切换、未知投递、权限撤销、无历史、分页及中文字节上限；多于 200 条活动后仍能查早期错误，覆盖 MCP 直调与不消费工具的 ACP、合成终结、PA 身份对、固定集合和手册。保留原热切换与恢复断言，跑受影响包 typecheck、窄测、跨包契约、三系统路径回归、docs-check 和五端检查，交接额外模型调用为零。 |

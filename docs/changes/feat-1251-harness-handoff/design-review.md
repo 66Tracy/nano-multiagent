@@ -1,0 +1,53 @@
+# feat-1251 设计审查
+
+## Round 1
+
+### Metadata
+
+- reviewer: Codex /root/review1251，独立 Gate 2，组合 agent-context-review 设计模式及 product-journey-review 旅程检查。
+- target: 7e5b58c534e03528fc990ee0f0d04b665dcf0281，代码基线 0e13530f9。含 spec、design、两个 Gateway delta 及 M1-harness-handoff/.gitkeep。
+- review_mode: full
+- mode_reason: 首轮，覆盖主引擎切换、恢复、模型历史与工具权限。
+- started_at: 2026-12-29T19:29:03+09:00
+- completed_at: 2026-12-29T19:31:41+09:00
+- duration: 158 s
+
+### Verdict
+
+**Issues Found**，3 CRITICAL / 2 WARNING。
+
+### Coverage 与证据
+
+- 用户约束与六场景。无额外交接模型调用、短问答顺序、长工作保留用户修正、真实发言与未知动作、早期报错、跨聊天隔离、无历史或失权都有对应设计和 Runbook。用户未指定预算或算法。按事项在新输入到达时选择历史，适合多目标 Global。切换时原子保留前任关系也能覆盖中间引擎未发言的 A→B→C。
+- 现状与职责。核对 apps/node/src/agent-configuration-service.ts:513–610 的普通与联合分支、packages/personal-assistant/src/configuration.ts 的 perform/pending、store.ts:515–555、apps/node/src/runtime-hosts.ts:218–241 和 packages/cli-runtime/src/runtime/cli-main-runtime.ts:1361–1388、2054–2116。旧配置重放与一次性摘要确有不同入口。由 Store 管轮换事务、PA 选材核权、Node 按旧分区读事件、integration 用公开观察接口，符合包边界。复用 apps/node/src/runtime-partitions.ts:578–599 的历史分区定位和 packages/dsh-integration/src/knowledge/memory-sources.ts:80–90 的 own 范围可避免激活旧会话。按根受限查回解决了原生 history 与 read_worker 都不覆盖的范围。
+- Agent Context。packages/personal-assistant/src/inbox.ts:816–831 冻结提醒和 dispatch，1592–1631 可从已消费来源与 publication 找依据。apps/im-server/src/work.ts:689–725、863–865 校验当前根及来源。apps/node/src/runtime-product-bridge.ts:337–349 和 packages/dsh-integration/src/task-context.ts 的 prepare/commit 是可复用接点。design:90–98 对当轮新输入、历史顺序与部分材料给出明确示例。实施审查应亲读真实首次输入、回查后的下一请求和失权后的出站边界，核对不重复发言、不升级授权。
+- Delta。逐段比对 current 与 MODIFIED，agent-capabilities 保留 5 个 Scenario、global-agent 保留 4 个，各仅修改一条旧交接表述。ADDED 未锁定具体预算和算法，同样能按权限找回记录的其他索引实现也能满足。IM 预告见 docs/specs/im/agents-nodes.md:1567，沿用现有界面成立。固定工具条款及回查可用范围见下。
+- M1 单组无并行写冲突。新增关联随初始化建立，无需生产一次性迁移。Runbook 明确真实 Web 配置、IM 聊天、两端模型、跨进程、故障与录屏，兼顾 ACP 和五端。没有需要通过原型决定的交互。当前为设计审查，未运行待实现产品，未验证测试账号及模型资源。
+
+### 历史问题闭环
+
+首轮，无历史问题。
+
+### Issues
+
+**R1-C1 · PA 旧绑定凭据取错位置。** design:54–55、74 要沿用原绑定的 bindingId/epoch，但 packages/product-contracts/src/index.ts:56–63 的 SessionBinding 无这两个字段，packages/personal-assistant/src/global-agent.ts:391–396 建根也不写。身份在 AgentConfiguration.personal（index.ts:29–30），真实分区以二者共同定位（apps/node/src/runtime-partitions.ts:592–595）。当前回执只冻结引擎和会话集合，边只列 pa_binding_epoch。持久化目标后重放时无法按文中来源证明旧 PA 身份，可能拒掉合法接续或错用新身份。请在原配置仍可信时冻结完整身份，写清边如何持有或引用这对值，恢复与逐跳核验遇到缺失或不符时如何处理。覆盖 persist 后中断及同 epoch 不同 bindingId。
+
+**R1-C2 · 外部命令中断也会生成成对的结果事件。** design:72、83、143 将发起和返回配对，未定义如何区分驱动代为收尾的结果。packages/cli-runtime/src/drivers/drivers.ts:88–96、288 和 work-details.ts:116–130 在断连或中断时对所有未结工具合成带 reason_code 的 tool_end。runtime/cli-main-runtime.ts:2750–2782 写账本时只留 callId、isError 与内容，丢失该区分。一个已发出但结果未知的命令可呈现为已确认失败，进而误导重试。明确新记录保留何种终结依据、旧记录缺证明时如何判 unknown，优先使用独立业务回执。补一条工具已开始且未见真实返回就断连的验证，与明确的非零退出区分。仅中断 IM 回执不能覆盖此路径。
+
+**R1-C3 · 无受控工具入口的引擎缺少查回路径。** design:84–86 允许只提供首屏和可用聊天引用，但 spec:58–62、78 及 delta agent-capabilities:51–54 要求覆盖已支持 ACP，允许找回仅存于执行日志的旧错误。apps/node/src/worker-models.ts:1241–1257 的自定义 ACP 就绪判断没有验证工具消费，packages/cli-runtime/src/drivers/acp-driver.ts:640–658 传入 MCP 配置也不能证明调用可用。错误若只在被裁掉的工具结果里，聊天引用不能找回。请收口该分支，说明受支持引擎如何获得可执行的受限查回，或明确无法调用时的能力边界并同步需求和契约。验证须区分可实际调用的 ACP 与仅握手成功的情况。
+
+**R1-W1 · 已交付材料与待发送材料的撤销边界不明确。** design:97 要求原生清理覆盖历史块，含无法局部撤下时整块失效。现有 packages/dsh-integration/src/chat-scope.ts:261–267 明确跳过已送达记录，packages/cli-runtime/src/runtime/cli-main-runtime.ts:1391–1403 只处理 Dreaming 与 pending，原生 session 还能继续复用。docs/specs/gateway/personal-agent.md:333–347 也明确保留原始历史。请区分准备后发送前、已送达原生历史、以后新注入与回查三种情况，明确哪些能阻止、哪些仅能停止后续取用，覆盖恢复后的失权复验。否则验收可能把已读历史未消失判成失败，或把待发撤销遗漏掉。
+
+**R1-W2 · 新固定工具未同步既有契约和随包说明。** design:86、120–121、150 计划固定提供 read_handoff。docs/specs/gateway/agent-capabilities.md:490–501、904–926 对根固定项及显式白名单例外已有约束，现有 delta 未覆盖。实际由 packages/product-contracts/src/capabilities.ts:231–244、apps/node/src/capabilities.ts:146 及 CLI runtime/catalog-inspector.ts:139–165 等共同决定。packages/personal-assistant/assets/skills/nanoassistant-docs/references/web-im-and-agents.md:83 仍告诉模型切换时写入精简摘要，skills-tools-memory.md:37 列固定工具。请按 docs/development/change-workflow.md:82–89 纳入 M1，更新受影响条款和手册，明确空白名单、子会话与没有前任时的可见及调用规则，并核对配置目录和实际模型工具。
+
+### Recommendations
+
+无额外建议。
+
+### Author Resolutions
+
+- R1-C1 accepted。SessionBinding 仅含 ownerId 等，见 design §1。旧配置完整身份对进入回执与前任边，缺失或任一不符均断开，Runbook 3 加重放验证。
+- R1-C2 accepted。WorkerTurnDetails.end 的合成终结会丢掉来源，见 §3 终结依据。区分真实、合成与旧事件，补断连和非零退出对照。
+- R1-C3 accepted。ACP initialize 不证明会调用 MCP。§4 与 Runbook 1 补正常请求中由宿主按引用或失败线索受限查询，覆盖只有执行事件保留的原文，delta 同步，保留原范围。
+- R1-W1 accepted。按 personal-agent 的来源控制及 chat-scope 的 delivered 边界，在 §6、delta 和 Runbook 3 分开交付前撤销、历史保留和后续核验。
+- R1-W2 accepted。修改 agent-capabilities 的两条固定工具契约，§4、M1 和 Runbook 1 纳入目录、运行时、白名单及随包手册核对。
