@@ -31,6 +31,8 @@ function beginExchangeOnce(code: string, returnTo: string): PendingExchange {
     returnTo,
     promise: completeOAuthExchange(code),
   };
+  // Prevent transient unhandledrejection if exchange rejects before the post-strip effect attaches.
+  void entry.promise.catch(() => {});
   pendingExchange = entry;
   return entry;
 }
