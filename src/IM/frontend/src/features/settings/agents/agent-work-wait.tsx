@@ -72,16 +72,23 @@ export function TurnStop({target, agentId, name, stoppedInHistory, close, refres
   target: WorkStopTarget; agentId: string; name: string; stoppedInHistory: boolean; close(): void; refresh(): void;
 }) {
   const zh = useTranslation().i18n.language.startsWith("zh");
-  const [operation_id] = useState(randomUuid);
+  const [operation_id, setOperationId] = useState(randomUuid);
   const [state, setState] = useState<"confirm" | "stopping" | "pending" | "stopped" | "ended" | "stale">("confirm");
   const mountedRef = useRef(true);
   const activeAgentIdRef = useRef(agentId);
   const requestSeqRef = useRef(0);
   const refreshRef = useRef(refresh);
-  refreshRef.current = refresh;
   useEffect(() => {
+    refreshRef.current = refresh;
+  }, [refresh]);
+  useEffect(() => {
+    const changed = activeAgentIdRef.current !== agentId;
     activeAgentIdRef.current = agentId;
     requestSeqRef.current += 1;
+    if (changed) {
+      setState("confirm");
+      setOperationId(randomUuid());
+    }
   }, [agentId]);
   useEffect(() => {
     mountedRef.current = true;

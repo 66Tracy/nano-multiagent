@@ -93,6 +93,7 @@ function scheduleTerminalClear(key: string, expectedSeq: number): number {
 
 /** Clear cached per-agent stop receipts (for test isolation or session reset). */
 export function resetWorkStopReceipts(): void {
+  nextWorkStopSeq += 1;
   for (const key of [...workStopReceipts.keys()]) {
     deleteWorkStopEntry(key);
   }
@@ -200,7 +201,10 @@ export function useWorkStopAction({
   const frozenStopTargetRef = useRef<FrozenStopTargetSnapshot | null>(null);
   const activeScopeKeyRef = useRef(scopeKey);
   const onRefreshRef = useRef(onRefresh);
-  onRefreshRef.current = onRefresh;
+
+  useEffect(() => {
+    onRefreshRef.current = onRefresh;
+  }, [onRefresh]);
 
   useEffect(() => {
     if (!stopDialogOpen) return;
@@ -219,7 +223,11 @@ export function useWorkStopAction({
     activeScopeKeyRef.current = scopeKey;
     setStopDialogOpen(false);
     frozenStopTargetRef.current = null;
-    setStopState(workStopReceipts.get(scopeKey)?.stopState ?? "idle");
+    const existing = workStopReceipts.get(scopeKey);
+    if (existing && isTerminalStopState(existing.stopState)) {
+      existing.observedTerminal = true;
+    }
+    setStopState(existing?.stopState ?? "idle");
 
     const unsubscribe = subscribeWorkStopScope(scopeKey, (settled) => {
       if (activeScopeKeyRef.current !== scopeKey) return;
@@ -262,6 +270,7 @@ export function useWorkStopAction({
   const dispatchFrozenStopRequest = useCallback(
     async (frozen: FrozenStopTargetSnapshot) => {
       const requestScopeKey = workStopScopeKey(userId, frozen.agentId);
+      const authRevision = useAuthStore.getState().revision;
       const reqSeq = ++nextWorkStopSeq;
       const previous = workStopReceipts.get(requestScopeKey);
       if (previous?.clearTimer != null) {
@@ -309,7 +318,8 @@ export function useWorkStopAction({
         }
       }
 
-      if ((useAuthStore.getState().user?.id ?? null) !== userId) {
+      const authState = useAuthStore.getState();
+      if ((authState.user?.id ?? null) !== userId || authState.revision !== authRevision) {
         deleteWorkStopEntry(requestScopeKey);
         return;
       }

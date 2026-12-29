@@ -322,4 +322,36 @@ describe("R3-10: Offscreen unavailable task cards do not poll every 3s", () => {
     expect(nodeRequests.length).toBeGreaterThan(countBeforeResume);
     expect(new URL(nodeRequests.at(-1)!, "http://localhost").searchParams.get("refs")).toBe("tg-gone-0:n-0");
   });
+
+  it("drops in-flight and pending work-stop receipts across SPA logout and re-login as the same user", async () => {
+    const req = deferred<Response>();
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      if (String(input).includes("/im/v1/agents/agent-a/work/cancel")) return req.promise;
+      return jsonResponse({});
+    }));
+    const onRefresh = vi.fn();
+    render(
+      <StopHarness agentId="agent-a" agentName="Agent A" sessionId="sess-a" turnId="turn-a" onRefresh={onRefresh} />,
+    );
+
+    fireEvent.click(screen.getByTestId("full-work-stop-btn"));
+    fireEvent.click(await screen.findByTestId("full-work-confirm-stop"));
+    await waitFor(() => expect(screen.getByTestId("stop-status")).toHaveTextContent("正在停止本轮执行"));
+
+    // Simulate SPA logout -> re-login as the same user (authStore.revision advances).
+    act(() => {
+      useAuthStore.getState().clear();
+      resetWorkStopReceipts();
+      useAuthStore.getState().setSession({ access_token: "token-2", user: TEST_AUTH_USER }, true);
+    });
+    expect(screen.queryByTestId("stop-status")).not.toBeInTheDocument();
+
+    // Pre-logout response arrives late -> must be dropped without polluting new session or calling onRefresh.
+    await act(async () => {
+      req.resolve(jsonResponse({ status: "pending", operation_id: "op-old" }));
+      await req.promise;
+    });
+    expect(screen.queryByTestId("stop-status")).not.toBeInTheDocument();
+    expect(onRefresh).not.toHaveBeenCalled();
+  });
 });
