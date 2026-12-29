@@ -9,6 +9,8 @@ import { AttachmentUploadError, uploadOneAttachment } from "../attachments/use-a
 import type { Message } from "../chat-types";
 import { reconstructWireContent, resolveMentionSpans, trimDraftWithEntities } from "./mention-parser";
 import { resolveTaskLinkSpans } from "./composer-task-links";
+import { resolveDraftEmojiSpans } from "../emoji/composer-emoji";
+import type { ChatComposerHandle } from "./composer-focus-registry";
 import { normalizeSelectedQuoteText } from "./message-selection-utils";
 import {
   editComposerDraft,
@@ -36,8 +38,8 @@ interface MainComposerOptions {
   optimisticOwner: string;
   composerSnapshots: Map<string, ComposerSnapshot>;
   onSendRef: React.RefObject<MessagePaneProps["onSend"]>;
-  composerRef: React.RefObject<HTMLTextAreaElement | null>;
-  threadInputRef: React.RefObject<HTMLTextAreaElement | null>;
+  composerRef: React.RefObject<ChatComposerHandle | null>;
+  threadInputRef: React.RefObject<ChatComposerHandle | null>;
   forceScrollToBottomRef: React.RefObject<boolean>;
   composerBusy: boolean;
   mainMessagesById: ReadonlyMap<string, Message>;
@@ -65,8 +67,11 @@ export function useMainComposer({
   const composerBlocksCooperationStart = useSyncExternalStore(subscribeMainComposer, () => {
     const snap = composerSnapshots.get(conversation.id) ?? EMPTY_COMPOSER_SNAPSHOT;
     const snapUploads = snap.uploads ?? EMPTY_UPLOADS;
+    const snapTaskLinks = resolveTaskLinkSpans(snap.draft, snap.draftTaskLinks ?? []);
+    const snapEmojis = resolveDraftEmojiSpans(snap.draft, snap.draftEmojis ?? [], snapTaskLinks);
     return (
       Boolean(snap.draft.trim()) ||
+      snapEmojis.length > 0 ||
       snap.pending.length > 0 ||
       snapUploads.some(item => item.status === "queued" || item.status === "uploading" || item.status === "failed")
     );
@@ -94,8 +99,7 @@ export function useMainComposer({
     else editDraft({ draft: nextDraft, draftMentions: nextMentions, draftTaskLinks: existingTaskLinks, draftEmojis: existingEmojis, slashDismissed: false });
     requestAnimationFrame(() => {
       const el = rootId ? threadInputRef.current : composerRef.current;
-      el?.focus();
-      el?.setSelectionRange(nextDraft.length, nextDraft.length);
+      el?.focusEnd();
     });
   }, [composerSnapshots, conversation.id, editDraft]);
 
@@ -107,9 +111,8 @@ export function useMainComposer({
     }
     const el = composerRef.current;
     if (el) {
-      el.focus();
       requestAnimationFrame(() => {
-        el.setSelectionRange(draftSeed.text.length, draftSeed.text.length);
+        el.focusEnd();
       });
     }
     onDraftSeedConsumedRef.current?.();
@@ -322,15 +325,7 @@ export function useMainComposer({
         // Preserve draftMentions, draftTaskLinks, replyTo, pending, and uploads non-destructively.
         editDraftRef.current({ draft: nextDraft });
         window.requestAnimationFrame(() => {
-          const input = composerRef.current;
-          if (!input) return;
-          input.focus();
-          const end = input.value.length;
-          try {
-            input.setSelectionRange(end, end);
-          } catch {
-            // Ignore non-selectable input states.
-          }
+          composerRef.current?.focusEnd();
         });
       },
       attachFiles(files: File[]) {

@@ -1,0 +1,226 @@
+import { createRef } from "react";
+import { describe, expect, it, vi } from "vitest";
+import { act, fireEvent, render, screen } from "@testing-library/react";
+import { ChatComposer, type ChatComposerProps } from "./chat-composer";
+import {
+  buildHydratedPastedContent,
+  hydrateSnapshotToDoc,
+  serializeDocToSnapshot,
+  type ComposerDocSnapshotFields,
+} from "./composer-doc";
+import type { ChatComposerHandle } from "./composer-focus-registry";
+import {
+  insertComposerText,
+  readComposerSnapshot,
+  requireComposerEditor,
+} from "./composer-test-helpers";
+import { TASK_LINK_ICON_PLACEHOLDER } from "./composer-task-links";
+import { COMPOSER_EMOJI_PLACEHOLDER } from "../emoji/composer-emoji";
+
+function makeBaseProps(overrides: Partial<ChatComposerProps> = {}): ChatComposerProps {
+  return {
+    draftScopeKey: "test-scope",
+    isGroup: true,
+    isMobile: false,
+    visible: true,
+    placeholder: "Message…",
+    cancelReplyLabel: "Cancel reply",
+    inputRef: createRef<ChatComposerHandle | null>(),
+    draft: "",
+    draftMentions: [],
+    draftTaskLinks: [],
+    draftEmojis: [],
+    pending: [],
+    uploads: [],
+    retryClock: 0,
+    slashDismissed: false,
+    mentionCandidates: [],
+    renderReplyPreview: () => null,
+    onDraftPatch: vi.fn(),
+    onAddFiles: vi.fn(),
+    onRemovePending: vi.fn(),
+    onRemoveUpload: vi.fn(),
+    onRetryUpload: vi.fn(),
+    onSubmit: vi.fn(),
+    ...overrides,
+  };
+}
+
+describe("composer-doc schema, paste sanitization, CRLF & legacy round-trip", () => {
+  it("hydrates and serializes legacy mentions (without start/end), task links, emojis, and multiline text losslessly", () => {
+    const taskLabel = `${TASK_LINK_ICON_PLACEHOLDER}Fix IME`;
+    const emojiPlaceholder = COMPOSER_EMOJI_PLACEHOLDER;
+    const draft = `@禅 请看 ${taskLabel}\n第二行 ${emojiPlaceholder}`;
+    const taskStart = draft.indexOf(taskLabel);
+    const emojiStart = draft.indexOf(emojiPlaceholder);
+
+    const legacySnapshot: ComposerDocSnapshotFields = {
+      draft,
+      // Legacy persisted mention without start/end fields
+      draftMentions: [{ target_id: "agent-zen", label: "@禅", type: "agent" }],
+      draftTaskLinks: [
+        {
+          url: "http://localhost:5173/tasks/g-1?task=t-1",
+          label: taskLabel,
+          title: "Fix IME",
+          start: taskStart,
+          end: taskStart + taskLabel.length,
+        },
+      ],
+      draftEmojis: [
+        {
+          id: "smile",
+          token: "[微笑]",
+          start: emojiStart,
+          end: emojiStart + emojiPlaceholder.length,
+        },
+      ],
+    };
+
+    const docJson = hydrateSnapshotToDoc(legacySnapshot);
+    expect(docJson.type).toBe("doc");
+    expect(docJson.content?.length).toBe(2);
+
+    render(
+      <ChatComposer
+        {...makeBaseProps({
+          draft: legacySnapshot.draft,
+          draftMentions: legacySnapshot.draftMentions,
+          draftTaskLinks: legacySnapshot.draftTaskLinks,
+          draftEmojis: legacySnapshot.draftEmojis,
+        })}
+      />,
+    );
+
+    const textbox = screen.getByRole("textbox");
+    const editor = requireComposerEditor(textbox);
+    const roundTripped = serializeDocToSnapshot(editor.state.doc);
+
+    expect(roundTripped.draft).toBe(draft);
+    expect(roundTripped.draftMentions).toEqual([
+      {
+        target_id: "agent-zen",
+        label: "@禅",
+        type: "agent",
+        start: 0,
+        end: 2,
+      },
+    ]);
+    expect(roundTripped.draftTaskLinks).toEqual([
+      {
+        url: "http://localhost:5173/tasks/g-1?task=t-1",
+        label: taskLabel,
+        title: "Fix IME",
+        start: taskStart,
+        end: taskStart + taskLabel.length,
+      },
+    ]);
+    expect(roundTripped.draftEmojis).toEqual([
+      {
+        id: "smile",
+        token: "[微笑]",
+        start: emojiStart,
+        end: emojiStart + emojiPlaceholder.length,
+      },
+    ]);
+  });
+
+  it("normalizes CRLF and CR line endings and preserves code-span emoji literals when building pasted content", () => {
+    const content = buildHydratedPastedContent("line1\r\n`[微笑]` [微笑]\rline3");
+    expect(content).toHaveLength(3);
+    expect(content[0].content).toEqual([{ type: "text", text: "line1" }]);
+    // Second line keeps `[微笑]` inside backticks as plain text and hydrates bare [微笑] as inlineEmoji
+    expect(content[1].content).toEqual([
+      { type: "text", text: "`[微笑]` " },
+      { type: "inlineEmoji", attrs: { id: "smile", token: "[微笑]" } },
+    ]);
+    expect(content[2].content).toEqual([{ type: "text", text: "line3" }]);
+  });
+
+  it("sanitizes external rich HTML pastes into plain text while preserving internal Crewden atom pastes", () => {
+    const onDraftPatch = vi.fn();
+    const { rerender } = render(<ChatComposer {...makeBaseProps({ onDraftPatch })} />);
+    const textbox = screen.getByRole("textbox");
+
+    // 1. External rich HTML (with <b>, <a>, <script>, CRLF plain text) must paste as clean plain text.
+    act(() => {
+      fireEvent.paste(textbox, {
+        clipboardData: {
+          files: [],
+          items: [],
+          types: ["text/html", "text/plain"],
+          getData: (type: string) => {
+            if (type === "text/html") {
+              return '<b>bold</b><a href="https://evil.example">link</a><script>window.__xss=1</script>';
+            }
+            if (type === "text/plain") {
+              return "bold link\r\nsecond line";
+            }
+            return "";
+          },
+        },
+      });
+    });
+
+    const afterExternal = readComposerSnapshot(textbox);
+    expect(afterExternal.draft).toBe("bold link\nsecond line");
+    expect(textbox.querySelector("b, strong, a, script")).toBeNull();
+    expect(textbox.querySelectorAll("p")).toHaveLength(2);
+
+    // 2. Internal Crewden HTML paste preserves MentionNode + InlineEmojiNode atoms.
+    rerender(<ChatComposer {...makeBaseProps({ draftScopeKey: "test-scope-2", onDraftPatch })} />);
+
+    const internalHtml =
+      '<p><span data-crewden-mention="agent-zen" data-crewden-mention-label="@禅" data-crewden-mention-type="agent">@禅</span> <span data-crewden-emoji-id="smile" data-crewden-emoji-token="[微笑]">[微笑]</span></p>';
+
+    act(() => {
+      fireEvent.paste(textbox, {
+        clipboardData: {
+          files: [],
+          items: [],
+          types: ["text/html", "text/plain"],
+          getData: (type: string) => {
+            if (type === "text/html") return internalHtml;
+            if (type === "text/plain") return "@禅 [微笑]";
+            return "";
+          },
+        },
+      });
+    });
+
+    const afterInternal = readComposerSnapshot(textbox);
+    expect(afterInternal.draft).toBe(`@禅 ${COMPOSER_EMOJI_PLACEHOLDER}`);
+    expect(afterInternal.draftMentions).toEqual([
+      { target_id: "agent-zen", label: "@禅", type: "agent", start: 0, end: 2 },
+    ]);
+    expect(afterInternal.draftEmojis).toEqual([
+      { id: "smile", token: "[微笑]", start: 3, end: 3 + COMPOSER_EMOJI_PLACEHOLDER.length },
+    ]);
+  });
+
+  it("supports Shift+Enter paragraph splits and undo/redo history commands", () => {
+    render(<ChatComposer {...makeBaseProps()} />);
+
+    const textbox = screen.getByRole("textbox");
+    const editor = requireComposerEditor(textbox);
+
+    insertComposerText(textbox, "hello");
+    act(() => {
+      fireEvent.keyDown(textbox, { key: "Enter", shiftKey: true });
+    });
+    insertComposerText(textbox, "world");
+
+    expect(readComposerSnapshot(textbox).draft).toBe("hello\nworld");
+    expect(textbox.querySelectorAll("p")).toHaveLength(2);
+
+    act(() => {
+      editor.commands.undo();
+    });
+    expect(readComposerSnapshot(textbox).draft).not.toBe("hello\nworld");
+
+    act(() => {
+      editor.commands.redo();
+    });
+    expect(readComposerSnapshot(textbox).draft).toBe("hello\nworld");
+  });
+});

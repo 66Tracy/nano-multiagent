@@ -46,8 +46,12 @@ export async function uploadOneAttachment(file: File, conversationId: string): P
 }
 
 /** Add pasted images or regular files once, leaving plain text without files to the native input. */
-export function pasteComposerFiles(event: ClipboardEvent<HTMLTextAreaElement>, addFiles: (files: File[]) => void) {
+export function pasteComposerFiles(
+  event: { clipboardData: DataTransfer | null; preventDefault(): void },
+  addFiles: (files: File[]) => void,
+) {
   const clipboard = event.clipboardData;
+  if (!clipboard) return;
   const itemFiles = Array.from(clipboard.items ?? [])
     .filter((item) => item.kind === "file")
     .map((item) => item.getAsFile())

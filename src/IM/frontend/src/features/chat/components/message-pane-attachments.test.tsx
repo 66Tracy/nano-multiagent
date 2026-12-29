@@ -5,6 +5,7 @@ import { expect, it, vi } from "vitest";
 import { setLanguage } from "../../../i18n";
 import type { Attachment, Conversation } from "../chat-types";
 import { AttachmentUploadError } from "../attachments/use-attachment-upload";
+import { readComposerSnapshot } from "./composer-test-helpers";
 import { pane } from "./message-pane-test-fixture";
 
 const conversation: Conversation = {
@@ -45,7 +46,7 @@ it("shows every local preview before upload completes and retries a failure on t
   expect(screen.getByRole("status", { name: "Waiting to upload: second.png" })).toBeInTheDocument();
   expect(composer).toHaveFocus();
   await userEvent.type(composer, "Keep typing");
-  expect(composer).toHaveValue("Keep typing");
+  expect(readComposerSnapshot(composer).draft).toBe("Keep typing");
   expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
   expect(onSend).not.toHaveBeenCalled();
 
