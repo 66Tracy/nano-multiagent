@@ -68,6 +68,7 @@ import {
 } from "./optimistic-send-bubble";
 import { AvatarIdentities } from "./avatar";
 import { ChatComposer } from "./chat-composer";
+import type { ChatComposerHandle } from "./composer-focus-registry";
 import { formatBatchAnnotationsCopyText, summarizeBatchAnnotations } from "./forward-message-modal";
 import {
   isSystemMessage,
@@ -133,7 +134,7 @@ interface ThreadColumnProps {
   /** Explicit offline signal so pending threads only show offline copy when actually offline. */
   isOffline?: boolean;
   readOnlyNotice?: ReactNode;
-  threadInputRef?: RefObject<HTMLTextAreaElement | null>;
+  threadInputRef?: RefObject<ChatComposerHandle | null>;
   activeMenuMessageId?: string | null;
   onDismissMenu?(): void;
   onRead?(id: string): void | Promise<boolean | void>;
@@ -492,7 +493,7 @@ export function ThreadColumn({
   const [error, setError] = useState("");
   const [highlight, setHighlight] = useState<string>();
   const highlightTimerRef = useRef<number | null>(null);
-  const fallbackInputRef = useRef<HTMLTextAreaElement>(null);
+  const fallbackInputRef = useRef<ChatComposerHandle>(null);
   const inputRef = threadInputRef ?? fallbackInputRef;
   const scrollerRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
@@ -732,15 +733,7 @@ export function ThreadColumn({
         const nextDraft = `${existing}${separator}${quoteText}`;
         saveRef.current({ draft: nextDraft });
         window.requestAnimationFrame(() => {
-          const input = inputRef.current;
-          if (!input) return;
-          input.focus();
-          const end = input.value.length;
-          try {
-            input.setSelectionRange(end, end);
-          } catch {
-            // Ignore non-selectable input states.
-          }
+          inputRef.current?.focusEnd();
         });
       },
       attachFiles(files: File[]) {

@@ -9,6 +9,7 @@ import { createMessage } from "../chat-api";
 import type { Attachment, Conversation, Message } from "../chat-types";
 import { Avatar } from "../components/avatar";
 import { forgetComposerUser, resetComposerStores } from "../components/composer-draft-store";
+import { readComposerSnapshot } from "../components/composer-test-helpers";
 import { pane } from "../components/message-pane-test-fixture";
 import { ThreadColumn } from "../components/thread-column";
 import { AttachmentUploadScheduler, sharedAttachmentUploadScheduler } from "./attachment-upload-queue";
@@ -263,7 +264,7 @@ describe("Main composer upload cancellation and pre-flight validation", () => {
     expect(screen.getByRole("alert")).toHaveTextContent(
       "You can attach up to five files per message.",
     );
-    expect(textbox).toHaveValue("keep my draft");
+    expect(readComposerSnapshot(textbox).draft).toBe("keep my draft");
   });
 
   it("fails over-limit and empty files locally with 0 transport calls while allowing exact 10MiB PNG and 25MiB generic files", async () => {
@@ -284,7 +285,7 @@ describe("Main composer upload cancellation and pre-flight validation", () => {
     expect(screen.getAllByText("File too large")).toHaveLength(2);
     expect(screen.getByText("Empty file")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
-    expect(textbox).toHaveValue("draft survives");
+    expect(readComposerSnapshot(textbox).draft).toBe("draft survives");
 
     // Remove the invalid cards, then add exact-limit 10MiB PNG and 25MiB generic file -> both upload cleanly.
     await userEvent.click(screen.getByRole("button", { name: "Remove too-big.bin" }));

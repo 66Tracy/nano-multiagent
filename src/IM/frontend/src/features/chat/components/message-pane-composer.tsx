@@ -1,6 +1,7 @@
 import React from "react";
 import type { MessageSticker } from "@nano/product-contracts/default-emojis";
 import { ChatComposer } from "./chat-composer";
+import type { ChatComposerHandle } from "./composer-focus-registry";
 import { useUploadRetryClock } from "../attachments/composer-attachment-card";
 import type { Conversation, MentionCandidate } from "../chat-types";
 import type { SlashCommandCandidate, SlashSkillCandidate } from "./slash-candidates";
@@ -57,7 +58,7 @@ export function MessagePaneComposerHost({
   cancelReplyLabel: string;
   zh: boolean;
   directory: ReadonlyMap<string, string>;
-  inputRef: React.RefObject<HTMLTextAreaElement | null>;
+  inputRef: React.RefObject<ChatComposerHandle | null>;
   mentionCandidates: MentionCandidate[];
   slashSkills: SlashSkillCandidate[];
   slashCommands: SlashCommandCandidate[];
