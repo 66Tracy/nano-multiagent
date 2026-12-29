@@ -98,6 +98,10 @@ export interface LocalCliWorkersOptions {
   nowMs?: () => number;
 }
 
+class ThreadStartCancelled extends Error {
+  constructor() { super('Thread assignment cancelled.'); }
+}
+
 /**
  * Zero-DSH first-level external CLI worker manager for external CLI main agents.
  *
@@ -107,7 +111,7 @@ export interface LocalCliWorkersOptions {
  */
 export class LocalCliWorkers {
   private readonly workers = new Map<string, ManagedWorkerHandle>();
-  private readonly threadStarts = new Map<string, Promise<boolean>>();
+  private readonly threadStarts = new Map<string, { ready: Promise<boolean>; controller: AbortController }>();
   private readonly threadConsumption = new ThreadConsumptionTracker();
   private readonly warmPool: WorkerWarmPool;
   private readonly workRecorder: CliWorkerWorkRecorder;
@@ -177,6 +181,7 @@ export class LocalCliWorkers {
       ...(worker.runtimeDisplayName ? { runtime_display_name: worker.runtimeDisplayName } : {}),
       thread_target: target, ...(rebind ? { rebind: true } : {}),
     }, callId, signal) as Record<string, unknown>;
+    this.threadStarts.get(worker.workerId)?.controller.signal.throwIfAborted();
     if (result?.ok !== true) throw new Error(String(result?.message ?? result?.error ?? 'Thread delegation refused.'));
     const { thread_target: short, canonical_thread_target: canonical } = result;
     if (typeof short !== 'string' || !short.trim() || typeof canonical !== 'string' || !canonical.trim() ||
@@ -374,9 +379,11 @@ export class LocalCliWorkers {
       signal.throwIfAborted();
       const driver = await this.ensureWorkerDriver(worker, wasRunning);
       signal.throwIfAborted();
+      this.threadStarts.get(workerId)?.controller.signal.throwIfAborted();
       await driver.send(instruction + prompt);
     } catch (error) {
       await this.closeWorkerRuntime(worker);
+      this.threadStarts.get(workerId)?.controller.signal.throwIfAborted();
       if (target && worker.thread) {
         worker.thread = undefined;
         worker.state = 'completed';
@@ -396,8 +403,16 @@ export class LocalCliWorkers {
   // and keep it until the driver accepts the original assignment, including on rebind.
   private async startThread<T>(workerId: string, start: () => Promise<T>): Promise<T> {
     if (this.threadStarts.has(workerId)) throw new Error('Worker is already starting a thread.');
-    const pending = Promise.resolve().then(start);
-    this.threadStarts.set(workerId, pending.then(() => true, () => false));
+    const controller = new AbortController();
+    const pending = Promise.resolve().then(async () => {
+      controller.signal.throwIfAborted();
+      try {
+        return await start();
+      } finally {
+        controller.signal.throwIfAborted();
+      }
+    });
+    this.threadStarts.set(workerId, { ready: pending.then(() => true, () => false), controller });
     try {
       return await pending;
     } finally {
@@ -507,6 +522,10 @@ export class LocalCliWorkers {
         await this.launch(handle, prompt);
       }
     } catch (error) {
+      if (error instanceof ThreadStartCancelled) {
+        await this.closeWorkerRuntime(handle);
+        throw error;
+      }
       handle.state = 'failed';
       this.persistWorker(handle);
       this.emitWorkerChange(handle, callId);
@@ -687,7 +706,10 @@ export class LocalCliWorkers {
 
   private async launch(handle: ManagedWorkerHandle, prompt: string) {
     await this.warmPool.prepareForLaunch(handle.workerId);
+    const start = this.threadStarts.get(handle.workerId);
+    start?.controller.signal.throwIfAborted();
     const driver = await this.openWorkerRuntime(handle, false);
+    start?.controller.signal.throwIfAborted();
     handle.state = 'running';
     this.persistWorker(handle);
     this.emitWorkerChange(handle, handle.activeCallId);
@@ -724,7 +746,7 @@ export class LocalCliWorkers {
     images?: ThreadDeliveryImage[];
   }): Promise<{ delivered: boolean; state: ManagedWorkerHandle['state'] | 'missing' }> {
     const pending = this.threadStarts.get(params.workerId);
-    const ready = !pending || await pending;
+    const ready = !pending || await pending.ready;
     const worker = this.workers.get(params.workerId);
     if (!ready || !worker || !worker.thread || worker.thread.canonical !== params.threadTarget ||
         (params.bindingCreatedAt !== undefined && worker.thread.bindingCreatedAt !== params.bindingCreatedAt)) {
@@ -760,6 +782,7 @@ export class LocalCliWorkers {
   async stopThread(workerId: string): Promise<{ stopped: boolean; state: ManagedWorkerHandle['state'] | 'missing' }> {
     const worker = this.workers.get(workerId) ?? this.persistence.hydrate(this.workers, workerId);
     if (!worker) return { stopped: false, state: 'missing' };
+    this.threadStarts.get(workerId)?.controller.abort(new ThreadStartCancelled());
     this.threadConsumption.clear(workerId);
     worker.thread = undefined;
     await worker.driver?.stop().catch(() => {});
@@ -772,6 +795,10 @@ export class LocalCliWorkers {
   }
 
   async releaseThread(workerId: string): Promise<{ released: true }> {
+    if (this.threadStarts.has(workerId)) {
+      await this.stopThread(workerId);
+      return { released: true };
+    }
     const worker = this.workers.get(workerId);
     if (worker) {
       this.threadConsumption.clear(workerId);

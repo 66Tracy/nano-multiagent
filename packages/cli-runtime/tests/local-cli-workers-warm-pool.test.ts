@@ -121,6 +121,44 @@ describe('LocalCliWorkers warm retention, drift rebuild, graceful idle exit, and
     expect(drivers.flatMap(driver => driver.sendCalls)).toEqual(accepted ? ['original', 'changed'] : []);
   });
 
+  it.each(['stop', 'release', 'late driver', 'send failure'])('does not revive a revoked assignment on %s', async scenario => {
+    const { drivers } = setupMocks();
+    const releases = vi.fn();
+    let id = '';
+    let delivery: Promise<{ delivered: boolean }> | undefined;
+    const { workers } = makeWorkers({
+      onProductCall: async (method, args) => {
+        if (method !== 'thread_delegation.bind') {
+          releases();
+          return { ok: true };
+        }
+        id = String(args.worker_id);
+        delivery = workers.deliverThread({ workerId: id, threadTarget: 'canon:c_1:m_1', text: 'changed' });
+        if (scenario === 'stop') await workers.stopThread(id);
+        if (scenario === 'release') await workers.releaseThread(id);
+        return { ok: true, thread_target: args.thread_target, canonical_thread_target: 'canon:c_1:m_1' };
+      },
+    });
+    const open = vi.mocked(driversMod.openCliWorker);
+    const original = open.getMockImplementation()!;
+    open.mockImplementationOnce(async options => {
+      const driver = await original(options);
+      if (scenario === 'late driver') await workers.stopThread(id);
+      if (scenario === 'send failure') driver.send = async () => { throw new Error('not accepted'); };
+      return driver;
+    });
+    const start = workers.delegate(
+      { action: 'start', runtime: 'codex', prompt: 'original', thread_target: 'c_1:m_1' },
+      'call-1', new AbortController().signal,
+    );
+    await expect(start).rejects.toThrow(scenario === 'send failure' ? 'not accepted' : 'cancelled');
+    expect(await delivery).toMatchObject({ delivered: false });
+    expect(drivers.flatMap(driver => driver.sendCalls)).toEqual([]);
+    expect(drivers.every(driver => driver.ended)).toBe(true);
+    expect(workers.hasActiveWorkers()).toBe(false);
+    expect(releases).toHaveBeenCalledTimes(scenario === 'send failure' ? 1 : 0);
+  });
+
   it('reuses warm thread worker across turns, rebuilds on idle ACP/computer/model drift, and handles spontaneous idle exit', async () => {
     const { drivers, bridgeCloseSpies } = setupMocks();
     const acpRef: { current: ResolvedAcpWorkerLaunchConfig } = {
