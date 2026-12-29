@@ -129,6 +129,45 @@ describe("Crewden Desktop multi-workspace switcher across AppShell rail and Desk
     act(() => useAuthStore.getState().clear());
   });
 
+  it("refreshes a background start without reopening and ignores stale probes after stopping", async () => {
+    const user = userEvent.setup();
+    const snapshot = makeWorkspacesFixture();
+    const local = snapshot.items[0];
+    local.keep_alive_in_background = local.node_online = false;
+    local.node_state = "stopped";
+    setDesktopBootContextForTest({ imOrigin: snapshot.active_storage_key, contextEpoch: 1, platform: "win32-x64" });
+    let resolveStale!: (value: Response) => void;
+    const stale = new Promise<Response>(resolve => { resolveStale = resolve; });
+    let polls = 0;
+    globalThis.fetch = vi.fn(async (url) => {
+      if (String(url).includes("/manage")) {
+        local.keep_alive_in_background = !local.keep_alive_in_background;
+        local.node_state = "stopped";
+        local.node_online = false;
+      } else if (local.keep_alive_in_background) {
+        if (++polls === 2) return stale;
+        local.node_state = "online";
+        local.node_online = true;
+      }
+      return Response.json(snapshot);
+    });
+    render(<DesktopWorkspaceSwitchDialog open onClose={vi.fn()} />);
+    await user.click(await screen.findByRole("button", { name: "本机团队的更多选项" }));
+    const toggle = screen.getByRole("checkbox");
+    await user.click(toggle);
+    expect(await screen.findByText("节点在线", {}, { timeout: 3000 })).toBeVisible();
+    await user.click(toggle);
+    await user.click(toggle);
+    await waitFor(() => expect(polls).toBe(2), { timeout: 3000 });
+    await user.click(toggle);
+    await waitFor(() => expect(toggle).not.toBeChecked());
+    local.node_state = "online";
+    local.node_online = local.keep_alive_in_background = true;
+    await act(async () => { resolveStale(Response.json(snapshot)); });
+    expect(toggle).not.toBeChecked();
+    expect(screen.getByText("节点未运行")).toBeVisible();
+  });
+
   it("shows independent managed-node states in both languages", async () => {
     const snapshot = makeWorkspacesFixture();
     snapshot.items[0].node_state = "not_ready";

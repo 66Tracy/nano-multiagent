@@ -109,6 +109,33 @@ export function DesktopWorkspaceSwitchDialog({
     return () => window.removeEventListener("keydown", onKey);
   }, [open, busy, onClose, options, showAddForm, items, initialMode, showSoloInviteOption]);
 
+  // The host acknowledges keep-alive before the background node finishes starting.
+  // Probe serially while this dialog is visible, without changing any workspace preferences.
+  const needsRefresh = items.some(item => item.node_managed && !item.is_active &&
+    item.keep_alive_in_background && !item.node_online);
+  useEffect(() => {
+    if (!open || busy || !needsRefresh) return;
+    let cancelled = false;
+    let remaining = 30;
+    let timer: number;
+    async function refreshNodeStates() {
+      try {
+        const snapshot = await getDesktopWorkspaces();
+        if (cancelled) return;
+        setItems(current => current.map(item => {
+          const fresh = snapshot.items.find(row => row.storage_key === item.storage_key);
+          if (!fresh || !fresh.node_managed || fresh.keep_alive_in_background !== item.keep_alive_in_background) return item;
+          return { ...item, node_state: fresh.node_state, node_online: fresh.node_online };
+        }));
+      } catch {
+        // A failed read cannot establish that a node stopped.
+      }
+      if (!cancelled && --remaining > 0) timer = window.setTimeout(refreshNodeStates, 1000);
+    }
+    timer = window.setTimeout(refreshNodeStates, 1000);
+    return () => { cancelled = true; window.clearTimeout(timer); };
+  }, [open, busy, needsRefresh]);
+
   if (!open || !isDesktopClient()) return null;
 
   let draftInvite: TeamInviteTarget | null = null;
