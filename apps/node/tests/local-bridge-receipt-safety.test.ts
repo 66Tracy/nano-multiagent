@@ -8,6 +8,8 @@ import { NodeConfiguration, type NodeConfigurationFile } from '../src/configurat
 import {
   deleteLocalNodeAcpWorker,
   requestBridgeDeleteAcpWorker,
+  requestBridgeImportModels,
+  requestBridgeSyncAgentKnowledge,
   requestBridgeUpdateRuntimeSettings,
   requestBridgeUpsertAcpWorker,
   updateLocalNodeConfig,
@@ -148,9 +150,25 @@ describe('LocalNodeBridge receipt-lost safety (R3-01)', () => {
         2_000,
       );
       expect(upsertRes.kind).toBe('receipt_lost');
+
+      // Mutating solo-bridge RPCs must also fail closed on post-write drop (never collapse to null disk-fallback)
+      expect(await requestBridgeImportModels(configPath, 'owner-1', [], {}, 2_000)).toMatchObject({
+        ok: false,
+        status: 503,
+        code: 'import_models_bridge_receipt_lost',
+      });
+      expect(await requestBridgeSyncAgentKnowledge(configPath, 'owner-1', 'agent-1', {}, 2_000)).toMatchObject({
+        ok: false,
+        status: 503,
+        code: 'sync_agent_knowledge_bridge_receipt_lost',
+      });
     } finally {
       await closeBridge();
     }
+
+    // Genuine pre-connect unreachable still returns null for solo-bridge offline disk fallback
+    expect(await requestBridgeImportModels(configPath, 'owner-1', [], {}, 2_000)).toBeNull();
+    expect(await requestBridgeSyncAgentKnowledge(configPath, 'owner-1', 'agent-1', {}, 2_000)).toBeNull();
   });
 
   it('converges via readback without 409 or restart when write applies to disk before bridge drops reply (active_tasks=2 and idle)', async () => {

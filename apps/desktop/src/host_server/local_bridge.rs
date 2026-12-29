@@ -32,13 +32,21 @@ pub(super) async fn connect_local_bridge_ipc(endpoint: &str) -> Result<(BoxedIpc
     Err("Unsupported platform".to_string())
 }
 
-pub(super) async fn write_local_bridge(writer: &mut BoxedIpcWrite, method: LocalBridgeMethod, mut fields: Value) -> std::io::Result<()> {
+fn prepare_local_bridge_frame(method: LocalBridgeMethod, mut fields: Value) -> std::io::Result<Vec<u8>> {
     fields["method"] = json!(method.name());
     if !method.valid(&fields) {
-        return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "Invalid local bridge request"));
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "Invalid local bridge request",
+        ));
     }
     let mut frame = serde_json::to_vec(&fields)?;
     frame.push(b'\n');
+    Ok(frame)
+}
+
+pub(super) async fn write_local_bridge(writer: &mut BoxedIpcWrite, method: LocalBridgeMethod, fields: Value) -> std::io::Result<()> {
+    let frame = prepare_local_bridge_frame(method, fields)?;
     writer.write_all(&frame).await
 }
 
@@ -208,16 +216,16 @@ async fn call_local_bridge_rpc(
     fields: Value,
     timeout_dur: Duration,
 ) -> LocalBridgeCallOutcome {
+    let Ok(frame) = prepare_local_bridge_frame(method, fields) else {
+        return LocalBridgeCallOutcome::Unreachable;
+    };
     let deadline = tokio::time::Instant::now() + timeout_dur;
     let (reader, mut writer) = match connect_bridge_for_rpc(endpoint, deadline).await {
         Ok(streams) => streams,
         Err(outcome) => return outcome,
     };
-    match tokio::time::timeout_at(deadline, write_local_bridge(&mut writer, method, fields)).await {
+    match tokio::time::timeout_at(deadline, writer.write_all(&frame)).await {
         Ok(Ok(())) => {}
-        Ok(Err(err)) if err.kind() == std::io::ErrorKind::InvalidInput => {
-            return LocalBridgeCallOutcome::Unreachable;
-        }
         Ok(Err(_)) => return LocalBridgeCallOutcome::ReceiptLost,
         Err(_) => return LocalBridgeCallOutcome::Timeout,
     }

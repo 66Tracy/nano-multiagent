@@ -34,6 +34,12 @@ function sendBridgeRpcFrame(
   timeoutMs: number,
 ): Promise<BridgeFrameTransportOutcome> {
   const endpoint = localNodeBridgeEndpoint(configPath);
+  let encoded: string;
+  try {
+    encoded = JSON.stringify(payload) + '\n';
+  } catch {
+    return Promise.resolve({ kind: 'unreachable' });
+  }
   return new Promise<BridgeFrameTransportOutcome>(resolvePromise => {
     let writeStarted = false;
     let settled = false;
@@ -53,7 +59,7 @@ function sendBridgeRpcFrame(
     socket.once('connect', () => {
       writeStarted = true;
       try {
-        socket.write(JSON.stringify(payload) + '\n', err => {
+        socket.write(encoded, err => {
           if (err) {
             finish({ kind: 'receipt_lost', error: err.message || 'Bridge write failed' });
           }
@@ -406,7 +412,23 @@ export async function requestBridgeImportModels(
     },
     timeoutMs,
   );
-  if (transport.kind !== 'frame') return null;
+  if (transport.kind === 'unreachable') return null;
+  if (transport.kind === 'timeout') {
+    return {
+      ok: false,
+      status: 504,
+      code: 'import_models_bridge_timeout',
+      message: '本机节点导入模型服务超时，未覆盖磁盘配置，请刷新状态后确认或重试',
+    };
+  }
+  if (transport.kind === 'receipt_lost') {
+    return {
+      ok: false,
+      status: 503,
+      code: 'import_models_bridge_receipt_lost',
+      message: '本机节点导入模型服务回执中断，未能确认是否已生效，未覆盖磁盘配置，请刷新状态后确认或重试',
+    };
+  }
   const success = localBridgeReplies.importModels.safeParse(transport.frame);
   if (success.success && success.data.id === 'import-models') {
     return { ok: true, result: success.data.result };
@@ -422,7 +444,12 @@ export async function requestBridgeImportModels(
           : 500;
     return { ok: false, status, code, message };
   }
-  return null;
+  return {
+    ok: false,
+    status: 503,
+    code: 'import_models_bridge_receipt_lost',
+    message: '本机节点导入模型服务回执异常，未能确认是否已生效，未覆盖磁盘配置，请刷新状态后确认或重试',
+  };
 }
 
 export type BridgeSyncKnowledgeOutcome =
@@ -448,7 +475,23 @@ export async function requestBridgeSyncAgentKnowledge(
     },
     timeoutMs,
   );
-  if (transport.kind !== 'frame') return null;
+  if (transport.kind === 'unreachable') return null;
+  if (transport.kind === 'timeout') {
+    return {
+      ok: false,
+      status: 504,
+      code: 'sync_agent_knowledge_bridge_timeout',
+      message: '本机节点同步知识配置超时，未覆盖磁盘配置，请稍后重试',
+    };
+  }
+  if (transport.kind === 'receipt_lost') {
+    return {
+      ok: false,
+      status: 503,
+      code: 'sync_agent_knowledge_bridge_receipt_lost',
+      message: '本机节点同步知识配置回执中断，未能确认是否已生效，未覆盖磁盘配置，请刷新状态后确认或重试',
+    };
+  }
   const success = localBridgeReplies.syncAgentKnowledge.safeParse(transport.frame);
   if (success.success && success.data.id === 'sync-agent-knowledge') {
     return { ok: true, synced: success.data.result.synced };
@@ -459,7 +502,12 @@ export async function requestBridgeSyncAgentKnowledge(
     const status = code === 'foreign_owner' ? 403 : code === 'node_busy' ? 409 : 500;
     return { ok: false, status, code, message };
   }
-  return null;
+  return {
+    ok: false,
+    status: 503,
+    code: 'sync_agent_knowledge_bridge_receipt_lost',
+    message: '本机节点同步知识配置回执异常，未能确认是否已生效，未覆盖磁盘配置，请刷新状态后确认或重试',
+  };
 }
 
 /** Map a custom ACP worker bridge error code to its corresponding HTTP status code. */
