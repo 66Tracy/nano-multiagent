@@ -537,15 +537,53 @@ enum ComposerInlineEmoji {
         let nextLen = nsNext.length
         let minLen = min(prevLen, nextLen)
         let delta = nextLen - prevLen
-        let prefixCap: Int
-        if let cursor = nextCursor {
-            prefixCap = min(minLen, max(0, min(cursor, nextLen) - max(0, delta)))
-        } else {
-            prefixCap = minLen
+
+        var rawCommonPrefix = 0
+        while rawCommonPrefix < minLen && nsPrev.character(at: rawCommonPrefix) == nsNext.character(at: rawCommonPrefix) {
+            rawCommonPrefix += 1
         }
-        var prefixLen = 0
-        while prefixLen < prefixCap && nsPrev.character(at: prefixLen) == nsNext.character(at: prefixLen) {
-            prefixLen += 1
+
+        var prefixLen = rawCommonPrefix
+        if let cursor = nextCursor {
+            let candidateCap = min(minLen, max(0, min(cursor, nextLen) - max(0, delta)))
+            if candidateCap < rawCommonPrefix {
+                // Only cap below the natural common prefix when the remaining tail aligns identically;
+                // otherwise a stale or composition-start cursor would slice into a preceding emoji atom.
+                let tailMatches: Bool
+                if delta >= 0 {
+                    let tailLen = prevLen - candidateCap
+                    var matched = true
+                    var idx = 0
+                    while idx < tailLen {
+                        if nsPrev.character(at: candidateCap + idx) != nsNext.character(at: candidateCap + delta + idx) {
+                            matched = false
+                            break
+                        }
+                        idx += 1
+                    }
+                    tailMatches = matched
+                } else {
+                    let prevStart = candidateCap - delta
+                    if prevStart <= prevLen {
+                        let tailLen = nextLen - candidateCap
+                        var matched = true
+                        var idx = 0
+                        while idx < tailLen {
+                            if nsPrev.character(at: prevStart + idx) != nsNext.character(at: candidateCap + idx) {
+                                matched = false
+                                break
+                            }
+                            idx += 1
+                        }
+                        tailMatches = matched
+                    } else {
+                        tailMatches = false
+                    }
+                }
+                if tailMatches {
+                    prefixLen = candidateCap
+                }
+            }
         }
         var suffixLen = 0
         let maxSuffix = minLen - prefixLen
