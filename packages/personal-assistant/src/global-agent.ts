@@ -63,6 +63,37 @@ function unwrapCredentialGatewayResult(payload: Record<string, unknown>, operati
 
 /** Cross-chat cognition and delivery. The runtime alone schedules model turns. */
 export class GlobalAgent {
+  private handoffs?: import('./handoff.js').HandoffHistory;
+
+  /** Bind the read-only history reader to product authority, never to a supplied model identity. */
+  installHandoff(history: import('./handoff.js').HandoffHistory):void { this.handoffs = history; }
+
+  /** Existing IM reads verify current membership and PA scope without committing an Inbox read. */
+  async handoffMessages(binding: SessionBinding, target: string, ids: string[]) {
+    const cfg=this.options.agents.find(a=>a.agentId===binding.agentId);
+    if(!cfg||target.startsWith('external:'))return [];
+    const refs=this.options.store.toolReferences;
+    const access=await this.query(binding,{action:'info',target});
+    if(access.dissolved_at)return [];
+    const project=(value:unknown)=>{
+      const msg=value as {message_id:string;source?:{target?:string;delivery?:string};sender?:{id?:string;name?:string;kind?:string;is_owner?:boolean;represents?:{id:string;name:string}};content?:{type:string;text?:string}[];source_time?:string;complete_message?:boolean};
+      if(!ids.includes(msg.message_id)||msg.source?.target!==target||msg.source.delivery==='observer'||
+        !msg.complete_message||!msg.sender||msg.sender.kind==='system'||!Array.isArray(msg.content))return [];
+      const sender=msg.sender;
+      const text=msg.content.filter(p=>p.type==='text').map(p=>p.text??'').join('\n');
+      if(!text)return [];
+      return [{id:msg.message_id,text,time:msg.source_time,sender:{kind:sender.kind,
+        id:sender.id?refs.userRef(binding.agentId,sender.id):undefined,is_owner:sender.is_owner,
+        represents:sender.represents?{id:refs.userRef(binding.agentId,sender.represents.id),name:sender.represents.name}:undefined}}];
+    };
+    const page=await this.query(binding,{action:'read',target,limit:50});
+    const messages=(Array.isArray(page.messages)?page.messages:[]).flatMap(project);
+    for(const id of ids.filter(id=>!messages.some(m=>m.id===id))){
+      const single=await this.query(binding,{action:'read',target,message_id:id,limit:1}).catch(()=>undefined);
+      if(Array.isArray(single?.messages))messages.push(...single.messages.flatMap(project));
+    }
+    return messages;
+  }
   private readonly sourceRefreshes = new Map<string, Promise<ReadonlySet<string>>>();
   private readonly personalAllowedSources = new Map<string, ReadonlySet<string>>();
   private readonly personalSourcesRefreshCount = new Map<string, number>();
@@ -1592,6 +1623,10 @@ export class GlobalAgent {
   private async callAdmitted(call: ProductCall): Promise<unknown> {
     const binding = this.options.store.bindings().find(binding => binding.sessionId === call.rootSessionId);
     if (!binding || binding.conversationId.startsWith('history:') || binding.ownerId !== call.ownerId || binding.agentId !== call.agentId || binding.ownerId !== this.options.ownerId) throw new Error('Product identity mismatch');
+    if (call.method === 'read_handoff') {
+      if (call.sessionId !== binding.sessionId) throw new Error('History requires the active main session');
+      return this.handoffs?.read(binding.sessionId,binding.agentId,call.args) ?? {items:[],next_cursor:null};
+    }
     if ((call.method === 'inbox' || call.method === 'conversations' || call.method === 'read_messages' || call.method === 'search_messages' || call.method === 'threads' || call.method === 'download_attachment' || call.method === 'memory.conversations' || call.method === 'send_message' || call.method === 'events' || call.method === 'propose_event_source' || call.method === 'thread_delegation.bind' || call.method === 'thread_delegation.undelegate') && call.sessionId !== call.rootSessionId) throw new Error('Only the global main Agent may use product conversation tools');
     if (call.method === 'worker.thread.read' || call.method === 'worker.thread.reply' || call.method === 'worker.thread.reply.evidence' || call.method === 'worker.thread.report' || call.method === 'worker.thread.handback') {
       const workerId = typeof call.args.worker_id === 'string' ? call.args.worker_id.trim() : '';

@@ -10,7 +10,7 @@ import { json } from "node:stream/consumers";
 const rows = await json(process.stdin);
 // The current reminder is inline, outside the exported formatter. Fail on drift.
 const source = readFileSync("packages/cli-runtime/src/runtime/cli-main-runtime.ts", "utf8");
-const notice = source.match(/extraNotes.push\('(Treat historical messages[^']+)'\)/)?.[1];
+const notice = source.match(/'(Treat historical messages[^']+)'/)?.[1];
 if (!notice || !/exportHandoffSummary[^}]*recentConversationSummary\(sessionId, 7_500\)/.test(source))
   throw Error("Recheck baseline against this checkout before running it.");
 const home = mkdtempSync(join(tmpdir(), "handoff-replay-"));

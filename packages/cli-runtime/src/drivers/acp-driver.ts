@@ -32,7 +32,7 @@ import {
 } from './acp-driver-helpers.js';
 import type { CliEndState, CliWorkerOptions, TurnEvents } from './drivers.js';
 
-const ANTIGRAVITY_MAX_INPUT_BYTES = 185_000;
+export const ANTIGRAVITY_MAX_INPUT_BYTES = 185_000;
 
 const tokenCount = (value: unknown): value is number =>
   typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
@@ -274,6 +274,7 @@ async function startAcpV1Attempt(params: AcpV1DriverParams, hosted: HostedMcpSer
       settledToolIds.add(callId);
       if (state === 'completed') {
         events.details.toolEnd(callId, entry.name, lastAssistantText || 'Awaiting parent response', false, {
+          synthetic: true,
           args: entry.rawInput ? (sanitizeAcpToolOutput(entry.rawInput, redact) as Record<string, unknown>) : undefined,
         });
       }
@@ -620,6 +621,8 @@ async function startAcpV1Attempt(params: AcpV1DriverParams, hosted: HostedMcpSer
           const rawOut = upd.content !== undefined ? upd.content : upd.rawOutput;
           events.details.toolEnd(callId, entry.name, sanitizeAcpToolOutput(rawOut, redact), upd.status !== 'completed', {
             reason: upd.status === 'cancelled' ? 'interrupted' : undefined,
+            synthetic: upd.status === 'cancelled',
+            exitCode: (upd.rawOutput as { exitCode?: number } | undefined)?.exitCode,
             args: safeInput,
           });
           events.permissions.cancelCall(callId);

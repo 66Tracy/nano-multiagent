@@ -27,7 +27,7 @@ export const MAIN_AGENT_EXCLUSIVE_TOOLS: ReadonlySet<string> = new Set([
   'agent_creation', 'agent_management', 'node_management', 'events', 'propose_event_source', 'plugin_manager', 'workflow',
   'external_credential', 'dynamic_mcp',
   ...cordisInspectTools,
-  'delegate_worker', 'read_worker', 'personal_sources',
+  'delegate_worker', 'read_worker', 'read_handoff', 'personal_sources',
   'schedule_create', 'schedule_list', 'schedule_view', 'schedule_edit',
   'task_graph', 'computer_use', 'run_code',
 ]);
@@ -190,7 +190,7 @@ export class ToolSelection {
     const fixed = fixedTools(state.config.mode, isOrdinaryChild(agent) || globalWorkRole(agent, state.config) ? 'subagent' : state.config.personal ? 'personal' : 'root', true, 'dsh', state.config.executionMode);
     // Scope-local product & thread-worker tools must be excluded from DSH's global tools.restrict() mask;
     // their lifecycle is owned directly by their scope registrations.
-    state.dispose = agent.ctx.tools.restrict({ allow: [...new Set([...this.selection(state.config, [...known], agent), ...fixed])].filter(name => known.has(name) && name !== 'run_code' && name !== 'send_user_message' && !(THREAD_WORKER_TOOL_NAMES as readonly string[]).includes(name) && !(state.config.mode === 'global' && ['inbox', 'conversations', 'read_messages', 'search_messages', 'threads', 'download_attachment', 'delegate_worker', 'read_worker', 'events', 'propose_event_source'].includes(name)) && !disabled.includes(name)) });
+    state.dispose = agent.ctx.tools.restrict({ allow: [...new Set([...this.selection(state.config, [...known], agent), ...fixed])].filter(name => known.has(name) && name !== 'run_code' && name !== 'read_handoff' && name !== 'send_user_message' && !(THREAD_WORKER_TOOL_NAMES as readonly string[]).includes(name) && !(state.config.mode === 'global' && ['inbox', 'conversations', 'read_messages', 'search_messages', 'threads', 'download_attachment', 'delegate_worker', 'read_worker', 'events', 'propose_event_source'].includes(name)) && !disabled.includes(name)) });
   }
 }
 

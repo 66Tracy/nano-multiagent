@@ -23,6 +23,7 @@ import * as SkillCreation from './features/skill-creation.js';
 import * as Cron from './features/cron.js';
 import type { AgentConfiguration } from './index.js';
 import { WorkspaceExtensions, type CatalogToolSchema, type PluginCommand, type WorkspaceToolMetadata } from './workspace-tools.js';
+import { registerHandoffTool } from './harness-handoff.js';
 import { registerCredentialAndMcpTools } from './credentials/tools.js';
 
 type Fiber = ReturnType<Context['plugin']>;
@@ -383,6 +384,8 @@ Other Agents in Nano IM may run on different nodes. A local path shared by anoth
       await agent.ctx.plugin(GlobalMode,{mode:config.mode,executionMode:config.executionMode,personal:!!config.personal,proactiveCare:Skills.allowsProactiveCareSkill(config, false)}).await();
     }
     if (config.personal && !internal) await agent.ctx.inject(['tools', 'nanoProduct'], child => GlobalMode.registerUserMessage(child)).await();
+    // Explicit root forks retain the parent's wire prefix but never its product identity.
+    if (!internal && !isWorkWorker) await agent.ctx.inject(['tools', 'nanoProduct'], registerHandoffTool).await();
     this.tools.attach(agent, config, isWorkWorker);
     await agent.ctx.plugin(ContextOrder).await();
   }

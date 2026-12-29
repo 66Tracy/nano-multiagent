@@ -36,6 +36,7 @@ interface Options {
   /** When true, keep the DSH `ordinary` partition dormant at startup if no DSH agents or pending recovery need it. */
   lazyOrdinaryDsh?: () => boolean;
   /** Optional transform applied to `session.submit` payloads targeting a DSH partition (e.g. one-time CLI->DSH handoff injection). */
+  hasHandoff?: (sessionId:string)=>boolean;
   beforeDshSubmit?: (sessionId: string, params: Record<string, unknown>) => Record<string, unknown>;
   /** Optional node-level guardrail interceptor for `pa.review` targeting an agent in the `cli-main` partition. */
   onCliMainPaReview?: (params: Record<string, unknown>) => Promise<unknown>;
@@ -575,6 +576,16 @@ export class RuntimePartitions {
       } else {
         partition = candidate.personal ? this.forAgent(candidate.agentId) : this.partitions.get('ordinary')!;
       }
+    } else if (method === 'session.handoff.read') {
+      const retired = this.options.bindings().find(b=>b.sessionId===value.sessionId);
+      if (!retired || retired.agentId!==owner || retired.conversationId!=='history:'+retired.sessionId)
+        throw new Error('Unknown retired root');
+      const agent = this.options.agents.find(a=>a.agentId===owner);
+      if(!agent)throw new Error('Unknown history owner');
+      const key = agent.personal ? `personal:${agent.personal.bindingId}:${agent.personal.epoch}` : 'ordinary';
+      partition=this.partitions.get(key)??this.create(key);
+      if(this.started&&!partition.runtime.available)await this.startPartition(partition);
+      return decode(await partition.runtime.request(method, params));
     } else if (method === 'trajectory.prepare') {
       const rootAgentId = typeof value.rootAgentId === 'string' ? value.rootAgentId : undefined;
       const rootSessionId = typeof value.rootSessionId === 'string' ? value.rootSessionId : undefined;
@@ -605,6 +616,7 @@ export class RuntimePartitions {
     }
     if (method === 'session.ensure') {
       const id = String(value.sessionId);
+      if (partition.key!=='cli-main' && this.options.hasHandoff?.(id)) params={...value,hasHandoff:true};
       const existing = this.sessions.get(id);
       if (existing && existing !== partition) throw new Error('Session runtime binding conflict');
       this.sessions.set(id, partition);

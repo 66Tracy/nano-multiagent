@@ -117,10 +117,12 @@ def initial(case, row, arm):
     }
 
 
-def sample(case, row, arm, out):
+def sample(case, row, arm, out, *, history=None, scorer=grade):
     """Store inputs, model replies and tool responses outside the checkout, even on failure."""
     key = case["id"] + "-" + arm
     body = initial(case, row, arm)
+    if history is not None:
+        body["tools"].append(row["tool"])
     state = {"opened": False, "files": {}, "sent": [], "commands": []}
     start = time.monotonic()
     record = {
@@ -184,7 +186,11 @@ def sample(case, row, arm, out):
                             continue
                         name, args = b["name"], b["input"]
                         at = elapsed()
-                        result = simulate(case, name, args, state)
+                        result = (
+                            history(case["id"], args)
+                            if history is not None and name == "read_handoff"
+                            else simulate(case, name, args, state)
+                        )
                         ok = not (isinstance(result, dict) and "error" in result)
                         record["calls"].append(
                             {
@@ -223,7 +229,7 @@ def sample(case, row, arm, out):
         except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
             record["error"] = str(exc)[:250]
         record["seconds"] = elapsed()
-        record["grade"] = grade(case, record.get("final", ""), record["calls"])
+        record["grade"] = scorer(case, record.get("final", ""), record["calls"])
         if "limit" in record:
             record["grade"]["failures"].append(record["limit"])
         json.dump(record, f, ensure_ascii=False, indent=2)

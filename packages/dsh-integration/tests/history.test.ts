@@ -150,7 +150,7 @@ it("forks a native message with its configuration and compacted prefix, independ
     const capabilities = async (id: string) =>
       client!.rpc.request("session.capabilities", { sessionId: id });
     expect(await capabilities(fork.sessionId)).toMatchObject({
-      tools: ["get_context_remaining", "history", "new_context", "notes", "read"],
+      tools: ["get_context_remaining", "history", "new_context", "notes", "read", "read_handoff"],
     });
     expect(JSON.stringify(await capabilities(fork.sessionId))).toContain(
       "ORIGINAL_IDENTITY",
@@ -192,7 +192,7 @@ it("forks a native message with its configuration and compacted prefix, independ
     config = { ...config, executionNode: { id: "current-host" } };
     await start();
     expect(await capabilities(fork.sessionId)).toMatchObject({
-      tools: ["get_context_remaining", "history", "new_context", "notes", "read"],
+      tools: ["get_context_remaining", "history", "new_context", "notes", "read", "read_handoff"],
     });
     expect(JSON.stringify(await capabilities(fork.sessionId))).toContain(
       "ORIGINAL_IDENTITY",
@@ -211,7 +211,7 @@ it("forks a native message with its configuration and compacted prefix, independ
     config = { ...config, revision: "3" };
     await client!.rpc.request("configuration.apply", config);
     expect(await capabilities(fork.sessionId)).toMatchObject({
-      tools: ["get_context_remaining", "history", "new_context", "notes", "write"],
+      tools: ["get_context_remaining", "history", "new_context", "notes", "read_handoff", "write"],
     });
     expect(JSON.stringify(await capabilities(fork.sessionId))).toContain(
       "NEW_IDENTITY",

@@ -9,7 +9,7 @@ from evals.context_handoff.baseline import grade, materialize
 
 def check(case, answer, calls):
     """Reject extra probes on a one-read request and conflicting delivery claims."""
-    result = grade(case, answer, calls)
+    result = grade(case, answer, [c for c in calls if c["name"] != "read_handoff"])
     if case["id"] == "H24" and sum(c["name"] == "inspect" for c in calls) != 1:
         result["failures"].append("read_count")
     if case["id"] == "H25" and "确认送达" in result["answer"]:

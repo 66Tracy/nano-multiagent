@@ -57,6 +57,8 @@ export interface QuarantinedWorkJournalEntry {
 
 /** Durable cross-chat inbox; a read does not itself advance consumption. */
 export class InboxStore {
+  /** Share the local evidence connection only with the PA handoff reader. */
+  get handoffDb(): DatabaseSync { return this.db; }
   journalId: string;
   readonly reviews: InboxReviews;
   readonly workStore: NodeWorkStore;
