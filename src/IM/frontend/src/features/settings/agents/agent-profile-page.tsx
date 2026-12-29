@@ -192,7 +192,7 @@ export function AgentProfilePage() {
         />
       )}
       <div className={`im-agent-panel-body im-agent-detail-body ${work ? "im-agent-work-body" : ""}`}>
-        {work ? <AgentWorkPanel agentId={activeAgent.agent_id!} agentName={activeAgent.display_name} agentStatus={profileDisplayStatus} canManage={activeIsOwner} /> : (
+        {work ? <AgentWorkPanel key={activeAgent.agent_id!} agentId={activeAgent.agent_id!} agentName={activeAgent.display_name} agentStatus={profileDisplayStatus} canManage={activeIsOwner} /> : (
           <section className="im-settings-overview agent-overview agent-public" aria-label={t("agents.publicProfile")}>
             {(ownerContact || activeAgent.owner_display_name) && (
               <div className="agent-manager-row">

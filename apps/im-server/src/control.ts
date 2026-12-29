@@ -5,7 +5,7 @@ import { captureTaskContextAccess } from './task-context-access.js';
 import { sortedJsonUtf8 } from '@nano/product-contracts/serialization';
 import {createHash, randomUUID} from 'node:crypto';
 import type {DatabaseSync} from 'node:sqlite';
-import {canonicalAgentConfiguration, normalizeAgentWorkerPolicy, normalizeSkillDenylist, normalizeWorkspacePathForMatch, parseAgentConfigurationFields, type AgentConfigurationFields, type AgentWorkerPolicy, type ConfigurationResult, type MainAgentRuntime} from '@nano/product-contracts';
+import {canonicalAgentConfiguration, isAbsoluteWorkspacePath, normalizeAgentWorkerPolicy, normalizeSkillDenylist, normalizeWorkspacePathForMatch, parseAgentConfigurationFields, type AgentConfigurationFields, type AgentWorkerPolicy, type ConfigurationResult, type MainAgentRuntime} from '@nano/product-contracts';
 import { clearNonBlockingFailedDeletion, hasBlockingAgentDeletion } from './agent-deletion-guard.js';
 import {cliNativeSatisfiedTools, definitionsForRole, effectiveFeatures, filterToolsForMainRuntime, normalizeLegacyScheduleTools, pluginInspectTools, validateCapabilities} from '@nano/product-contracts/capabilities';
 import {chatId, fail, now, transaction} from './context.js';
@@ -598,6 +598,7 @@ const safeRejections = new Set([
   "workspace_initialization_failed",
   "workspace_parent_missing",
   "workspace_parent_unusable",
+  "workspace_path_invalid",
   "workspace_target_not_directory",
 ]);
 /** Recover durable Gateway apply receipts before exposing a committed profile. */
@@ -630,6 +631,10 @@ export class ConfigOperations {
     let previous = write.kind === 'apply' ? write.previous : null;
     const applied = write.kind === 'compensation' ? write.applied : null;
     this.authorize(owner, node, candidate.agent_id);
+    const explicitWorkspace = optionalText(candidate.workspace_root);
+    if (write.kind === 'create' && explicitWorkspace && !isAbsoluteWorkspacePath(explicitWorkspace, 'any')) {
+      fail(422, { code: 'workspace_path_invalid', message: 'Workspace path must be an absolute path on the target node.' });
+    }
     if (hasBlockingAgentDeletion(this.dependencies.db, candidate.agent_id)) fail(409, 'agent_deletion_requested');
     clearNonBlockingFailedDeletion(this.dependencies.db, candidate.agent_id);
     const binding=configurationPersonalBinding(this.dependencies.db,candidate.agent_id,owner,node);

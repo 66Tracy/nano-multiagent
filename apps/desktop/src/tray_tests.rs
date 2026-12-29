@@ -240,15 +240,15 @@ fn tray_click_target_route_prefers_pending_alert_falls_back_to_latest_unread_and
         Some("/chat/conv-1")
     );
 
-    // Normal unmuted alert (`is_zero_unread_alert = false`) must NOT pollute pending_alert_route,
+    // Normal unmuted alert (`is_zero_unread_alert = false`) must NOT pollute pending alert ledger,
     // so remote read clearing latest_unread_route leaves tray click idle (None).
-    coord.request_taskbar_attention(Some("/chat/conv-1"), false);
+    coord.request_taskbar_attention(Some("/chat/conv-1"), false, None);
     coord.update_unread_target(None);
     assert_eq!(coord.take_tray_click_target_route(), None);
 
     // Zero-unread alert (`is_zero_unread_alert = true`, e.g. muted @mention) is prioritized and consumed once.
     coord.update_unread_target(Some("/chat/conv-1"));
-    coord.request_taskbar_attention(Some("/chat/conv-muted?thread=m1"), true);
+    coord.request_taskbar_attention(Some("/chat/conv-muted?thread=m1"), true, None);
     assert_eq!(
         coord.take_tray_click_target_route().as_deref(),
         Some("/chat/conv-muted?thread=m1")
@@ -258,16 +258,81 @@ fn tray_click_target_route_prefers_pending_alert_falls_back_to_latest_unread_and
         Some("/chat/conv-1")
     );
 
-    // Navigating to the matching route clears pending_alert_route.
-    coord.request_taskbar_attention(Some("/settings/team"), true);
+    // Navigating to the matching route clears that alert from the ledger.
+    coord.request_taskbar_attention(Some("/settings/team"), true, None);
     let _ = coord.update_current_route("/settings/team");
     assert_eq!(
         coord.take_tray_click_target_route().as_deref(),
         Some("/chat/conv-1")
     );
 
-    // Session reset clears both latest_unread_route and pending_alert_route.
-    coord.request_taskbar_attention(Some("/settings/team"), true);
+    // Session reset clears both latest_unread_route and zero-unread alert ledger.
+    coord.request_taskbar_attention(Some("/settings/team"), true, None);
     coord.clear_session_navigation();
     assert_eq!(coord.take_tray_click_target_route(), None);
+}
+
+#[test]
+fn tray_coordinator_dismisses_zero_unread_alerts_selectively_and_updates_dot() {
+    use crate::notifications::{DeliveredNotificationMeta, DismissFilter};
+
+    let coord = TauriUiCoordinator::default();
+    coord.update_unread_badge(0);
+    assert!(!coord.show_tray_unread_dot());
+
+    let perm_meta = DeliveredNotificationMeta {
+        scope: "scope-1".to_string(),
+        route: "/chat/c-perm".to_string(),
+        kind: Some("chat_permission".to_string()),
+        request_id: Some("req-1".to_string()),
+        permission_tag: None,
+    };
+    let mention_meta = DeliveredNotificationMeta {
+        scope: "scope-1".to_string(),
+        route: "/chat/c-muted?thread=t9".to_string(),
+        kind: Some("mention".to_string()),
+        request_id: None,
+        permission_tag: None,
+    };
+
+    // Mention arrives first, approval arrives second -> dot ON, click target = approval route.
+    coord.request_taskbar_attention(Some(&mention_meta.route), true, Some(&mention_meta));
+    coord.request_taskbar_attention(Some(&perm_meta.route), true, Some(&perm_meta));
+    assert!(coord.show_tray_unread_dot());
+
+    // Remote permission.resolved dismisses approval only -> dot stays ON, route falls back to muted mention.
+    coord.dismiss_taskbar_attention(&DismissFilter::PermissionRequest {
+        scope: "scope-1".to_string(),
+        conversation_id: "c-perm".to_string(),
+        request_id: "req-1".to_string(),
+    });
+    assert!(coord.show_tray_unread_dot());
+
+    // Remote muted conversation read/hidden clears last alert -> dot OFF and click route cleared.
+    coord.dismiss_taskbar_attention(&DismissFilter::ConversationAll {
+        scope: "scope-1".to_string(),
+        conversation_id: "c-muted".to_string(),
+    });
+    assert!(!coord.show_tray_unread_dot());
+    assert_eq!(coord.take_tray_click_target_route(), None);
+
+    // Join requests alert clears cleanly on DismissFilter::JoinRequests, while unread > 0 keeps dot lit.
+    let join_meta = DeliveredNotificationMeta {
+        scope: "scope-1".to_string(),
+        route: "/chat?join_requests=1".to_string(),
+        kind: Some("join_request".to_string()),
+        request_id: None,
+        permission_tag: None,
+    };
+    coord.update_unread_badge(2);
+    coord.update_unread_target(Some("/chat/c-normal"));
+    coord.request_taskbar_attention(Some(&join_meta.route), true, Some(&join_meta));
+    coord.dismiss_taskbar_attention(&DismissFilter::JoinRequests {
+        scope: "scope-1".to_string(),
+    });
+    assert!(coord.show_tray_unread_dot());
+    assert_eq!(
+        coord.take_tray_click_target_route().as_deref(),
+        Some("/chat/c-normal")
+    );
 }

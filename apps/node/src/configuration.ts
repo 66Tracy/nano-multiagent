@@ -25,6 +25,7 @@ import type {
   WorkerRuntimeCatalogItem,
 } from '@nano/product-contracts';
 import {canonicalAgentConfiguration, agentConfigurationFingerprint} from '@nano/product-contracts/configuration';
+import {isAbsoluteWorkspacePath, workspacePathPlatformForRuntime} from '@nano/product-contracts/workspace-path';
 import {normalizeKnowledge} from '@nano/product-contracts/knowledge';
 import {
   compareWorkerRuntimes,
@@ -576,19 +577,26 @@ export class NodeConfiguration {
     if (previous && JSON.stringify(previous.personal_agent ?? null) !== JSON.stringify(candidate.personal_agent ?? null)) throw new Error('Personal binding is immutable');
     if (candidate.personal_agent && (candidate.personal_agent.ownerId !== this.value.node.user_id || candidate.work_mode !== 'global')) throw new Error('Personal Agent must belong to this node owner and use global mode');
     if (previous && previous.work_mode !== candidate.work_mode) throw new Error('Work mode is immutable');
-    const workspace = candidate.workspace_root || previous?.workspace_root || this.defaultWorkspace(candidate.agent_id);
+    const explicitWorkspace = candidate.workspace_root?.trim() || undefined;
+    if (explicitWorkspace && !isAbsoluteWorkspacePath(explicitWorkspace, workspacePathPlatformForRuntime(process.platform))) {
+      throw Object.assign(
+        new Error(`Workspace path must be an absolute path on this node: ${explicitWorkspace}`),
+        { error_code: 'workspace_path_invalid' },
+      );
+    }
+    const workspace = explicitWorkspace || previous?.workspace_root || this.defaultWorkspace(candidate.agent_id);
     if (previous?.work_mode === 'global' && !sameCanonicalPath(resolve(workspace), resolve(previous.workspace_root!))) throw new Error('Global Agent workspace is immutable');
     const legacy = this.runtime({...candidate, workspace_root:workspace}).knowledge?.memoryMode === 'legacy';
     const candidateMode = candidate.work_mode === 'global' ? 'global' : 'single_thread';
     const invalid = validateCapabilities(candidate, {features: definitionsForRole(Boolean(candidate.personal_agent), undefined, candidateMode, mainRuntime).filter(feature => feature.key !== 'dreaming' || !legacy)});
     if (invalid.length) throw Object.assign(new Error('Invalid capability dependencies'), {error_code: 'invalid_capability_dependencies', blocks: invalid});
-    const explicitWorkspace = Boolean(candidate.workspace_root?.trim());
+    const hasExplicitWorkspace = Boolean(explicitWorkspace);
     const resolved = { ...candidate, workspace_root: resolve(workspace) };
     this.runtime(resolved);
     // Runtime preparation mounts this directory before the configuration is committed.
     await this.serialize(async()=>{
       const path = resolved.workspace_root;
-      if (creating && explicitWorkspace && options?.confirmExistingWorkspace !== undefined) {
+      if (creating && hasExplicitWorkspace && options?.confirmExistingWorkspace !== undefined) {
         const existingStat = await lstat(path).catch((err: NodeJS.ErrnoException) =>
           err.code === 'ENOENT' ? null : Promise.reject(err),
         );

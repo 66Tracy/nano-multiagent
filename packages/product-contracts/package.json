@@ -191,6 +191,10 @@
     "./permission-presentation": {
       "types": "./lib/permission-presentation.d.ts",
       "default": "./lib/permission-presentation.js"
+    },
+    "./workspace-path": {
+      "types": "./lib/workspace-path.d.ts",
+      "default": "./lib/workspace-path.js"
     }
   },
   "scripts": {

@@ -199,7 +199,7 @@ extension IMHTTPRoute {
         "GET /im/ws/agent-trajectory": .init(required: ["ticket", "agent_id", "session_id"], optional: []),
         "GET /im/ws/node-trajectory": .init(required: ["ticket"], optional: []),
         "GET /im/v1/agents/:agent_id/event-sources/:source_id/recent": .init(required: [], optional: ["limit"]),
-        "GET /im/v1/auth/oauth/:provider/start": .init(required: [], optional: ["client", "return_to", "invite_code", "locale"]),
+        "GET /im/v1/auth/oauth/:provider/start": .init(required: [], optional: ["client", "return_to", "invite_code", "locale", "desktop_nonce"]),
         "GET /im/v1/auth/oauth/:provider/callback": .init(required: [], optional: ["code", "state", "error", "error_description"]),
     ]
     static let maxParamLength = 512
