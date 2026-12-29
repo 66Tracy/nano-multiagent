@@ -124,12 +124,15 @@ pub(super) async fn handle_solo_docker_export(
                 "admin_password": &admin_password,
                 "public_url": &public_url,
             });
-            serde_json::to_writer(&mut stdin, &stdin_payload).map_err(|_| {
-                json_error(
+            if serde_json::to_writer(&mut stdin, &stdin_payload).is_err() {
+                drop(stdin);
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(json_error(
                     StatusCode::INTERNAL_SERVER_ERROR,
                     "无法向迁移包导出进程写入配置",
-                )
-            })?;
+                ));
+            }
         }
         let output = child.wait_with_output().map_err(|e| {
             json_error(

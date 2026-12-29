@@ -283,4 +283,55 @@ describe("PairRedeemPage resilience (R3-15)", () => {
     expect(redeemCalls).toBe(1);
     expect(connectCalls).toBe(1);
   });
+
+  it("drops stale redeem completion when Desktop switches workspace mid-flight", async () => {
+    setupRemoteDesktopContext("http://192.168.1.25:18011");
+
+    let resolveRedeem!: (res: Response) => void;
+    let connectCalls = 0;
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith("/im/v1/auth/pair-redeem")) {
+        return await new Promise<Response>((resolve) => {
+          resolveRedeem = resolve;
+        });
+      }
+      if (url === "/desktop/v1/local-node/connect") {
+        connectCalls += 1;
+        return Response.json({ ok: true });
+      }
+      return Response.json({ items: [] });
+    }) as typeof fetch;
+
+    renderRouter({
+      routes: appRoutes,
+      initialEntries: ["/pair?kind=node#code=CRWD-SWITCH-9999"],
+      auth: null,
+    });
+
+    await waitFor(() => expect(resolveRedeem).toBeDefined());
+
+    // User switches Desktop workspace to a different server/epoch before redeem completes.
+    setDesktopBootContextForTest({
+      imOrigin: "https://other-team.example.com",
+      contextEpoch: 9,
+      platform: "win32-x64",
+      workspaceMode: "remote",
+      storageKey: "https://other-team.example.com",
+      soloAvailable: true,
+      soloStartupState: "ready",
+    });
+
+    resolveRedeem(
+      Response.json({
+        access_token: "stale-server-jwt",
+        user: SOLO_OWNER,
+        kind: "node",
+      }),
+    );
+    await new Promise((r) => setTimeout(r, 20));
+
+    expect(useAuthStore.getState().user).toBeNull();
+    expect(connectCalls).toBe(0);
+  });
 });

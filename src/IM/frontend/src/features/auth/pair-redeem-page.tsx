@@ -12,6 +12,7 @@ type PairingFlowPhase = "redeeming" | "binding_node" | "bind_failed" | "done";
 
 interface ActivePairingFlow {
   scopeKey: string;
+  contextEpoch: number | null;
   code: string;
   bindDesktopNode: boolean;
   userId: string | null;
@@ -78,6 +79,10 @@ function currentPairFlowScopeKey(): string {
     getDesktopBootContext()?.imOrigin ??
     (typeof window !== "undefined" ? window.location.origin : "")
   );
+}
+
+function currentPairFlowContextEpoch(): number | null {
+  return getDesktopBootContext()?.contextEpoch ?? null;
 }
 
 function extractInitialCode(hash: string, searchParams: URLSearchParams): string {
@@ -177,14 +182,33 @@ function formatBindErrorMessage(err: unknown): string {
 }
 
 async function runDesktopNodeBindPhase(flow: ActivePairingFlow): Promise<void> {
-  setActivePairingFlow({ ...flow, phase: "binding_node", errorMessage: null });
-  const running = activePairingFlow;
+  if (
+    currentPairFlowScopeKey() !== flow.scopeKey ||
+    currentPairFlowContextEpoch() !== flow.contextEpoch
+  ) {
+    setActivePairingFlow(null);
+    return;
+  }
+  const running: ActivePairingFlow = { ...flow, phase: "binding_node", errorMessage: null };
+  setActivePairingFlow(running);
   try {
     await connectDesktopLocalNode();
-    if (activePairingFlow !== running) return;
+    if (
+      activePairingFlow !== running ||
+      currentPairFlowScopeKey() !== flow.scopeKey ||
+      currentPairFlowContextEpoch() !== flow.contextEpoch
+    ) {
+      return;
+    }
     setActivePairingFlow({ ...running, phase: "done", errorMessage: null });
   } catch (err) {
-    if (activePairingFlow !== running) return;
+    if (
+      activePairingFlow !== running ||
+      currentPairFlowScopeKey() !== flow.scopeKey ||
+      currentPairFlowContextEpoch() !== flow.contextEpoch
+    ) {
+      return;
+    }
     setActivePairingFlow({
       ...running,
       phase: "bind_failed",
@@ -195,12 +219,14 @@ async function runDesktopNodeBindPhase(flow: ActivePairingFlow): Promise<void> {
 
 async function startPairRedeemFlow(params: {
   scopeKey: string;
+  contextEpoch: number | null;
   code: string;
   deviceName: string;
   bindDesktopNode: boolean;
 }): Promise<void> {
   const initialFlow: ActivePairingFlow = {
     scopeKey: params.scopeKey,
+    contextEpoch: params.contextEpoch,
     code: params.code,
     bindDesktopNode: params.bindDesktopNode,
     userId: null,
@@ -214,7 +240,14 @@ async function startPairRedeemFlow(params: {
       device_name: params.deviceName,
       bind_desktop_node: params.bindDesktopNode || undefined,
     });
-    if (activePairingFlow !== initialFlow) return;
+    if (
+      activePairingFlow !== initialFlow ||
+      currentPairFlowScopeKey() !== params.scopeKey ||
+      currentPairFlowContextEpoch() !== params.contextEpoch
+    ) {
+      if (activePairingFlow === initialFlow) setActivePairingFlow(null);
+      return;
+    }
     const afterRedeem: ActivePairingFlow = {
       ...initialFlow,
       userId: session.user.id,
@@ -269,10 +302,12 @@ export function PairRedeemPage() {
   const desktopClient = isDesktopClient();
   const bindDesktopNode = desktopClient && requestedKind === "node";
   const scopeKey = currentPairFlowScopeKey();
+  const contextEpoch = currentPairFlowContextEpoch();
 
   const matchingFlow =
     sharedFlow &&
     sharedFlow.scopeKey === scopeKey &&
+    sharedFlow.contextEpoch === contextEpoch &&
     (sharedFlow.userId === null || sharedFlow.userId === currentUser?.id)
       ? sharedFlow
       : null;
@@ -296,6 +331,7 @@ export function PairRedeemPage() {
     if (
       activePairingFlow &&
       activePairingFlow.scopeKey === scopeKey &&
+      activePairingFlow.contextEpoch === contextEpoch &&
       (activePairingFlow.phase === "redeeming" || activePairingFlow.phase === "binding_node")
     ) {
       return;
@@ -304,6 +340,7 @@ export function PairRedeemPage() {
     try {
       await startPairRedeemFlow({
         scopeKey,
+        contextEpoch,
         code: trimmed,
         deviceName: deviceName.trim() || defaultDeviceLabel(),
         bindDesktopNode,
@@ -327,19 +364,21 @@ export function PairRedeemPage() {
     if (
       active &&
       active.scopeKey === scopeKey &&
+      active.contextEpoch === contextEpoch &&
       (active.code === initialCode ||
         active.phase === "redeeming" ||
         active.phase === "binding_node")
     ) {
       return;
     }
+    setCode(initialCode);
     // Strip the one-time code from the URL immediately so remounts or reloads cannot replay it.
     const cleanPath = buildCleanedPairPath(location.pathname, location.search, location.hash);
     stripPairingCodeFromBrowserUrl(cleanPath);
     navigate(cleanPath, { replace: true });
     void executeRedeem(initialCode);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [initialCode, scopeKey]);
+  }, [initialCode, scopeKey, contextEpoch]);
 
   const effectiveBindDesktopNode = matchingFlow ? matchingFlow.bindDesktopNode : bindDesktopNode;
   const activePhase = matchingFlow?.phase ?? null;

@@ -140,8 +140,19 @@ export function RemoteAccessPage() {
 
   const inviteState = teamHostingQuery.data;
 
+  const isPairingOriginStale = Boolean(
+    activePairing && activePairing.share_origin !== activeShareOrigin,
+  );
+  const isPairingExpired = Boolean(
+    activePairing && nowSec >= activePairing.expires_at,
+  );
+  const isPairingInvalid = isPairingOriginStale || isPairingExpired;
+  const pairingRemainingSec = activePairing
+    ? Math.max(0, activePairing.expires_at - nowSec)
+    : 0;
+
   useEffect(() => {
-    if (!activePairing) return;
+    if (!activePairing || isPairingInvalid) return;
     const syncNow = () => setNowSec(Math.floor(Date.now() / 1000));
     syncNow();
     const timer = window.setInterval(syncNow, 1000);
@@ -155,18 +166,7 @@ export function RemoteAccessPage() {
       window.clearInterval(timer);
       document.removeEventListener("visibilitychange", onVisibilityChange);
     };
-  }, [activePairing]);
-
-  const isPairingOriginStale = Boolean(
-    activePairing && activePairing.share_origin !== activeShareOrigin,
-  );
-  const isPairingExpired = Boolean(
-    activePairing && nowSec >= activePairing.expires_at,
-  );
-  const isPairingInvalid = isPairingOriginStale || isPairingExpired;
-  const pairingRemainingSec = activePairing
-    ? Math.max(0, activePairing.expires_at - nowSec)
-    : 0;
+  }, [activePairing, isPairingInvalid]);
 
   function copyActivePairingText(key: string, value: string) {
     if (!activePairing) return;

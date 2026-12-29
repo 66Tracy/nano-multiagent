@@ -185,11 +185,12 @@ export function SoloDockerExportDialog({
 
   async function handleReveal() {
     if (!result) return;
+    const runId = exportRunIdRef.current;
     setRevealError(null);
     try {
       await revealDesktopSoloDockerArchive(result.file_name);
     } catch (err) {
-      if (!isOpenRef.current) return;
+      if (exportRunIdRef.current !== runId || !isOpenRef.current) return;
       setRevealError(
         err instanceof Error
           ? err.message
