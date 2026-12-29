@@ -34,11 +34,13 @@ mod history;
 mod http_contract;
 mod im_fixture;
 mod local_bridge_fast_path;
+mod local_bridge_receipt_safety;
 #[cfg(unix)]
 mod local_work;
 mod media_proxy;
 #[cfg(unix)]
 mod network_fixture;
+mod oauth_relay;
 mod offline_startup;
 mod pairing;
 mod refresh;
