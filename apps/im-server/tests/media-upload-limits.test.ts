@@ -184,6 +184,27 @@ describe("attachment upload limits and concurrency headers", () => {
       contentLength: "2",
     }).promise;
     expect(afterRelease.file_name).toBe("ok.txt");
+
+    // Chunked transfer encoding (absent Content-Length) must succeed for valid payloads and still enforce streaming limits.
+    const chunkedOk = await fixture.upload(Readable.from([Buffer.from("hello "), Buffer.from("world")]), {
+      fileName: "chunked.txt",
+      contentType: "text/plain",
+    }).promise;
+    expect(chunkedOk.file_name).toBe("chunked.txt");
+
+    await expect(
+      fixture.upload(Readable.from([]), {
+        fileName: "chunked-empty.txt",
+        contentType: "text/plain",
+      }).promise,
+    ).rejects.toMatchObject({ statusCode: 400, detail: "empty attachment" });
+
+    await expect(
+      fixture.upload(Readable.from([Buffer.alloc(MAX_IMAGE_BYTES + 1, 0x61)]), {
+        fileName: "chunked-big.png",
+        contentType: "image/png",
+      }).promise,
+    ).rejects.toMatchObject({ statusCode: 413, detail: "attachment too large" });
   });
 
   it("returns HTTP 413 on declared oversized Content-Length and 429 with Retry-After through Fastify", async () => {

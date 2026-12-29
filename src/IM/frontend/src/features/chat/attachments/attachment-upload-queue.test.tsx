@@ -8,7 +8,7 @@ import { authFetchJson } from "../../auth/auth-fetch";
 import { createMessage } from "../chat-api";
 import type { Attachment, Conversation, Message } from "../chat-types";
 import { Avatar } from "../components/avatar";
-import { resetComposerStores } from "../components/composer-draft-store";
+import { forgetComposerUser, resetComposerStores } from "../components/composer-draft-store";
 import { pane } from "../components/message-pane-test-fixture";
 import { ThreadColumn } from "../components/thread-column";
 import {
@@ -156,6 +156,67 @@ describe("AttachmentUploadScheduler and uploadOneAttachment", () => {
     resolveSecond(attachmentFor("second.png"));
     await waitFor(() => expect(completed).toEqual(["u2"]));
     expect(scheduler.activeCount).toBe(0);
+  });
+
+  it("never leaks slots on synchronous onStart/run throws and cancels user uploads on forgetComposerUser", async () => {
+    const scheduler = new AttachmentUploadScheduler(1);
+    const errors: string[] = [];
+    const completed: string[] = [];
+
+    scheduler.enqueue({
+      uploadId: "throw-start",
+      userId: "u-me",
+      conversationId: "c1",
+      scopeKey: "c1",
+      run: async () => attachmentFor("never.png"),
+      onStart: () => { throw new Error("boom-start"); },
+      onSuccess: () => completed.push("throw-start"),
+      onError: () => errors.push("throw-start"),
+    });
+    scheduler.enqueue({
+      uploadId: "throw-run",
+      userId: "u-me",
+      conversationId: "c1",
+      scopeKey: "c1",
+      run: () => { throw new Error("boom-run"); },
+      onStart: () => {},
+      onSuccess: () => completed.push("throw-run"),
+      onError: () => errors.push("throw-run"),
+    });
+    scheduler.enqueue({
+      uploadId: "ok-after-throws",
+      userId: "u-me",
+      conversationId: "c1",
+      scopeKey: "c1",
+      run: async () => attachmentFor("ok.png"),
+      onStart: () => {},
+      onSuccess: () => completed.push("ok-after-throws"),
+      onError: () => errors.push("ok-after-throws"),
+    });
+
+    await waitFor(() => expect(completed).toEqual(["ok-after-throws"]));
+    expect(errors).toEqual(["throw-start", "throw-run"]);
+    expect(scheduler.activeCount).toBe(0);
+
+    // Account sign-out / switch cleanup aborts active uploads via registerComposerCleanupHooks.
+    let userSignal: AbortSignal | undefined;
+    sharedAttachmentUploadScheduler.enqueue({
+      uploadId: "u-logout",
+      userId: "u-switching",
+      conversationId: "c1",
+      scopeKey: "c1",
+      run: (signal) => {
+        userSignal = signal;
+        return new Promise<Attachment>(() => {});
+      },
+      onStart: () => {},
+      onSuccess: () => {},
+      onError: () => {},
+    });
+    expect(sharedAttachmentUploadScheduler.activeCount).toBe(1);
+    forgetComposerUser("u-switching");
+    expect(userSignal?.aborted).toBe(true);
+    expect(sharedAttachmentUploadScheduler.activeCount).toBe(0);
   });
 });
 

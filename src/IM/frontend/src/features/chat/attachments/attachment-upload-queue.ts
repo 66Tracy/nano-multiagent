@@ -146,7 +146,19 @@ export class AttachmentUploadScheduler {
       const task = this.queue.shift()!;
       if (task.cancelled) continue;
       this.active.set(task.job.uploadId, task);
-      task.job.onStart();
+      try {
+        task.job.onStart();
+      } catch (error) {
+        if (this.active.get(task.job.uploadId) === task) this.active.delete(task.job.uploadId);
+        if (!task.cancelled && !task.controller.signal.aborted) {
+          try {
+            task.job.onError(error);
+          } catch {
+            // Isolate callback errors so remaining queued uploads still pump.
+          }
+        }
+        continue;
+      }
       if (task.cancelled || this.active.get(task.job.uploadId) !== task) continue;
       void this.runTask(task);
     }
@@ -159,10 +171,13 @@ export class AttachmentUploadScheduler {
       execution = job.run(controller.signal);
     } catch (error) {
       if (this.active.get(job.uploadId) === task) this.active.delete(job.uploadId);
-      if (!task.cancelled && !controller.signal.aborted) {
-        job.onError(error);
+      try {
+        if (!task.cancelled && !controller.signal.aborted) {
+          job.onError(error);
+        }
+      } finally {
+        this.pump();
       }
-      this.pump();
       return;
     }
     // Swallow late rejections from underlying transports after local cancellation.
