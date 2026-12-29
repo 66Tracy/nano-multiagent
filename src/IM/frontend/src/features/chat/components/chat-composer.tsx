@@ -423,10 +423,10 @@ export function ChatComposer({
         // 4. Enter / Shift+Enter / mobile contract.
         if (event.key === "Enter") {
           if (cur.isMobile || event.shiftKey) {
-            // Split into a new canonical paragraph (`paragraph+` model).
+            // Replace any active selection before splitting into a new canonical paragraph (`paragraph+`).
             event.preventDefault();
-            const tr = view.state.tr.split(view.state.selection.from).scrollIntoView();
-            view.dispatch(tr);
+            const tr = view.state.tr.deleteSelection();
+            view.dispatch(tr.split(tr.selection.from).scrollIntoView());
             return true;
           }
           if (noModifiers) {

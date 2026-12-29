@@ -306,4 +306,42 @@ describe("composer-doc schema, paste sanitization, CRLF & legacy round-trip", ()
     expect(pastedExternal.draft).toBe("@禅 剪贴板测试");
     expect(pastedExternal.draftMentions).toEqual([]);
   });
+
+  it("replaces an active selection with a paragraph break on desktop Shift+Enter and mobile Enter (F-01)", () => {
+    const { rerender } = render(
+      <ChatComposer {...makeBaseProps({ draftScopeKey: "f01-desktop", draft: "hello world!" })} />,
+    );
+
+    const textbox = screen.getByRole("textbox");
+    const editor = requireComposerEditor(textbox);
+
+    // Select "world" (linear offsets 6..11 -> ProseMirror positions 7..12 inside single paragraph)
+    act(() => {
+      editor.commands.setTextSelection({ from: 7, to: 12 });
+      fireEvent.keyDown(textbox, { key: "Enter", shiftKey: true });
+    });
+
+    expect(readComposerSnapshot(textbox).draft).toBe("hello \n!");
+    expect(textbox.querySelectorAll("p")).toHaveLength(2);
+
+    // Mobile Enter with non-empty selection behaves identically
+    rerender(
+      <ChatComposer
+        {...makeBaseProps({
+          draftScopeKey: "f01-mobile",
+          isMobile: true,
+          draft: "alpha beta gamma",
+        })}
+      />,
+    );
+
+    // Select "beta " (linear offsets 6..11 -> ProseMirror positions 7..12)
+    act(() => {
+      editor.commands.setTextSelection({ from: 7, to: 12 });
+      fireEvent.keyDown(textbox, { key: "Enter" });
+    });
+
+    expect(readComposerSnapshot(textbox).draft).toBe("alpha \ngamma");
+    expect(textbox.querySelectorAll("p")).toHaveLength(2);
+  });
 });
