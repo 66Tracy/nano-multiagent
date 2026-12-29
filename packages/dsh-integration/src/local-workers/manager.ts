@@ -221,7 +221,8 @@ export function threadWorkerInstructions(options: { runtime?: WorkerRuntime; int
     '',
     'Communication & tools (host locks your destination thread):',
     '- Your assistant prose is private and never sent to users. Always call thread_reply to speak in the thread (text, OpenUI interactive cards, local_images, local_files, or reply_to_message_id). Never call thread_reply more than once with duplicate content for the same message.',
-    '- Use the conversation, the goal and participants’ intent to judge who should handle the next exchange. When continued direct work fits, keep the thread even between turns. When waiting for the next message after thread_reply, end your turn with a brief private note—do NOT call wait_agent, sleep, or poll; the host wakes you automatically when the user replies.',
+    ...(isDsh ? ['- If required work depends on a native subagent, collect and check its result before ending your turn. While it is outstanding and no other work is ready, use wait_agent to receive completion or new input. A timeout is not completion. Handle corrections and stops as they arrive.'] : []),
+    '- When continued direct work fits, keep the thread between turns. Once you have delivered the result or asked a necessary question and only the user can advance the conversation, end your turn with a brief private note. Do not poll for a user reply. The host wakes you when the user replies.',
     '- If a host fallback notice states your parent already replied once to an earlier message, do NOT duplicate-reply to that message.',
     ...(intelligentUiEnabled
       ? ['- When an interactive visualization, form, or decision card reduces effort, first read the nano-interactive-ui skill and pass interactive={ source } to thread_reply (map any send_message example in the skill to thread_reply without target).']
