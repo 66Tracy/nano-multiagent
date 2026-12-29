@@ -477,8 +477,19 @@ struct DesktopPermissions: Codable, Sendable, Equatable {
     var install_source: String? = nil
     var message: String? = nil
 
+    var isSupportedPlatform: Bool {
+        platform == "darwin" || platform == "win32"
+    }
+
     var resolvedState: String {
-        guard platform == "darwin" else { return "unsupported" }
+        guard isSupportedPlatform else { return "unsupported" }
+        if platform == "win32" {
+            if state == "needs_permissions" {
+                return available ? "ready" : "start_failed"
+            }
+            if let state, !state.isEmpty { return state }
+            return available ? "ready" : "start_failed"
+        }
         if let state, !state.isEmpty { return state }
         if available && accessibility == true && screen_recording == true { return "ready" }
         return available ? "needs_permissions" : "start_failed"
@@ -486,6 +497,14 @@ struct DesktopPermissions: Codable, Sendable, Equatable {
 
     var needsAttention: Bool {
         ["needs_permissions", "start_failed", "not_installed"].contains(resolvedState)
+    }
+
+    var needsPermissionBadge: Bool {
+        resolvedState == "needs_permissions"
+    }
+
+    var needsRecoveryBadge: Bool {
+        resolvedState == "start_failed" || resolvedState == "not_installed"
     }
 
     var displayAppName: String {

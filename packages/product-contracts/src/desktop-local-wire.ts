@@ -210,6 +210,7 @@ export const desktopDisplayZoomPercent = int.min(80).max(150);
 export const desktopShellCapabilities = z.object({
   imageViewer: bool.optional(),
   directoryPicker: bool.optional(),
+  externalOAuth: bool.optional(),
 });
 export type DesktopShellCapabilities = z.output<typeof desktopShellCapabilities>;
 export const desktopBootGlobal = '__CREWDEN_DESKTOP__';
@@ -236,7 +237,14 @@ const id = str.optional(), observerId = str.min(1);
 const localRequest = <const M extends string, S extends z.ZodRawShape>(method:M, fields:S) => z.object({method:z.literal(method), id, ...fields});
 export const desktopBridgeRequests = {
   ping:localRequest('local.ping', {}),
-  inspect:localRequest('local.inspect', {ownerId:str.min(1), logQuery:str.optional()}),
+  inspect:localRequest('local.inspect', {
+    ownerId:str.min(1),
+    logQuery:str.optional(),
+    includeLogs:bool.optional(),
+    includeBrowser:bool.optional(),
+    probeChrome:bool.optional(),
+    includeWorkers:bool.optional(),
+  }),
   holdLanMove:localRequest('local.lan.hold', {ownerId:str.min(1)}),
   refreshWorkers:localRequest('local.workers.refresh', {ownerId:str}),
   updateRuntimeSettings:localRequest('local.runtime_settings.update', {

@@ -271,6 +271,8 @@ const connection: RelaySession = createRelaySession({
   get deletions() {
     return deletions;
   },
+  reconcileOrphanDeletions: (knownIds, pendingIntents) =>
+    lifecycleHost.reconcileOrphanDeletions(knownIds, pendingIntents),
   get managed() {
     return managed;
   },
@@ -686,7 +688,8 @@ signatureWatch.unref();
 const workStoragePruneWatch = setInterval(() => {
   if (stopping) return;
   try {
-    inbox.pruneWorkStorage();
+    // Cap per-tick raw journal deletes so post-offline catch-up drains smoothly across ticks.
+    inbox.pruneWorkStorage({ maxJournalDeleteRows: 5_000 });
   } catch (error) {
     reportError(error);
   }

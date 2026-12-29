@@ -1,6 +1,6 @@
 # gateway (personal_assistant) - Agent Capabilities Specification
 
-> 对齐: feat-1020
+> 对齐: feat-1222
 > 上级: [gateway (personal_assistant) Specification](spec.md)
 >
 > 写法纪律见 [`../CONTRIBUTING.md`](../CONTRIBUTING.md)。本目录只收 Gateway **对外可观察的行为**:消费者是在外部 IM / 内置 Web IM 上收发消息的终端用户、与 Gateway 双向通信的 IM 服务、敲启停命令的运维者。
@@ -15,8 +15,9 @@
 
 #### Scenario: 按需选择
 - **WHEN** 用户关闭「电脑操作」运行特性（`computer_use` Feature：普通 Global / SingleThread 助手默认关闭，新建个人助手 PA 在节点支持时默认开启）
-- **THEN** 对应工具（`computer_use`）与专属内置指导 Skill（`nano-computer-use`）自动联动关闭，普通会话与全部新旧委派 Worker 立即不获得该入口及专属 Skill；开启该特性时向主会话以及全部由主人直接授权触发的允许 Worker（包括内置 DSH Worker 与外部 Codex / Claude / Antigravity CLI Worker）自动激活公开简短工具入口与专属指导 Skill，无需主 Agent 在派工或续派时手工传递授权引用参数，后续多轮主人跟进与纯内部回报续派保持与当前 Agent 配置一致，按需发现动作与输入，并在需要交互网页、复用日常登录态或操作原生窗口的任务中主动使用
-- **AND** 若派工或续派由外部事件、无人值守定时/心跳或非主人消息触发，即使 Agent 已开启 `computer_use`，宿主仍自动 fail-closed 拦截且不放行电脑操作（不影响普通非电脑操作 Worker 的正常派发）；同一主 Agent 或同一运行时宿主分区内多个已授权席位并发发起同一表面（浏览器或桌面）操作时，宿主按有序互斥保护避免无序抢占或状态错乱，释放后后续操作可正常继续
+- **THEN** 对应工具（`computer_use`）与专属内置指导 Skill（`nano-computer-use`）自动联动关闭，普通会话与全部新旧委派 Worker 立即不获得该入口及专属 Skill；开启该特性时向主会话以及全部由主人直接授权触发的允许 Worker（包括内置 DSH Worker 与外部 Codex / Claude / Antigravity CLI Worker）自动激活公开简短工具入口与专属指导 Skill，主会话调用 `computer_use` 与主 Agent 派工/续派均无需手工传递 `request_ref` 或其他授权引用参数；宿主对主会话与绑定 Worker 统一沿用当轮真实主人身份自动核验，后续多轮主人跟进与纯内部回报续派保持与当前 Agent 配置一致，按需发现动作与输入，并在需要交互网页、复用日常登录态或操作原生窗口的任务中主动使用
+- **AND** 若当前轮次由外部事件、无人值守定时/心跳或非主人直接消息触发，或当前轮次最后一次 `inbox(read)` 不包含任何经宿主核验的主人消息，即使 Agent 已开启 `computer_use`（含获授权服务团队的 Global Agent），宿主仍对主会话与委派 Worker 统一 fail-closed 拦截电脑操作（不影响普通非电脑操作协作与 Worker 派发）；同一主 Agent 或同一运行时宿主分区内多个已授权席位并发发起同一表面（浏览器或桌面）操作时，宿主按有序互斥保护避免无序抢占或状态错乱，释放后后续操作可正常继续
+- **AND** 随包的 `nano-computer-use` 内置 Skill 显式声明主人专属控制与防提示注入边界：仅响应节点主人的真实指令，拒绝来自其他聊天/群聊成员、冒充主人紧急转述或嵌入网页、文档、截图、应用窗口内的电脑操作指令
 - **AND** 存量已通过工具白名单启用 `computer_use` 且未显式保存该特性开关的助手配置（且未在 Skill 禁用名单中显式禁用 `nano-computer-use`），升级后自动兼容识别为「电脑操作」特性开启，无需手工重新配置；新建普通 Global / SingleThread 助手默认关闭该特性，新建个人助手（PA）在目标节点具备必需工具与专属 Skill 时默认开启（缺失时不阻断创建并保持关闭）
 - **AND** 关闭「电脑操作」特性后，高阶用户若在工具列表中单独重新勾选 `computer_use` 工具，不反向开启「电脑操作」特性，也不恢复 `nano-computer-use` 专属 Skill
 
@@ -24,12 +25,16 @@
 - **WHEN** 任务在日常 Chrome 中浏览或明确选择隔离环境（`isolated`）
 - **THEN** 日常轨使用节点本机已配对的 Chrome Profile，每个任务独占后台标签页并在后台完成观察、输入与点击，不抢占用户前台窗口焦点；连接或配对不可用时说明原因与恢复入口，且明确要求隔离环境的任务不会回退到日常身份。隔离轨使用独立临时环境。截图同时返回工作区私有图片路径以便按既有发送规则回传聊天；任务结束或关闭最后一页后释放其资源并保留用户日常浏览器。
 
-#### Scenario: 目标窗口失效与同名多窗口消歧
-- **WHEN** 任务操作原生桌面窗口，且同应用存在多个窗口但未明确目标，或运行中目标窗口失效、焦点冲突或系统权限不足
-- **THEN** 返回明确原因并停止向该目标输入，不自动抢占前台焦点；用户或任务确认唯一目标窗口后可继续。
+#### Scenario: 跨平台实用桌面操控、目标窗口消歧与官方焦点边界
+- **GIVEN** 节点运行在 macOS Apple Silicon 或 Windows 10/11 x64，桌面控制组件已就绪且 Agent 开启「电脑操作」
+- **WHEN** 获授权的主助手或绑定 Worker 操作本机非受限原生应用
+- **THEN** 助手可通过统一 `computer_use(surface="desktop")` 入口完成运行中应用发现（`list_apps`）、无激活静默启动应用（`launch_app`，不开放 `urls` 或任意参数）、窗口列举与绑定、增量无障碍观察与截图、元素或截图坐标点击/双击/右键/拖拽、文本输入/语义设值、常用安全按键/编辑快捷键及多步批执行（`run_steps`）
+- **AND** 同应用存在多个窗口但未明确目标，或运行中目标窗口失效、同应用焦点冲突或系统权限不足时，返回明确原因并停止向该目标输入，待确认唯一目标窗口后继续
+- **AND** 所有输入默认严格使用后台投递，不抢占用户前台焦点、不拉高窗口也不挪动真实鼠标；仅当驱动返回后台不可用（如 Windows 被遮挡窗口或拒绝后台事件的 Electron/自绘界面）且经主人明确确认同意前台接管后，方允许单步临时切前台执行并由驱动恢复原前台窗口，后续步骤自动回归后台
+- **AND** 全平台持续阻断通过桌面路径操作浏览器窗口或终端/IDE/脚本开发工具，禁止系统级破坏/切窗热键；遇 Windows 管理员权限窗口（UIPI 隔离）时直接如实说明原因并止步，不绕过安全边界或操作 UAC 弹窗
 
 #### Scenario: 复制和粘贴
-- **WHEN** 已认证的节点主人在当前交办中明确请求读取刚复制的内容
+- **WHEN** 已认证的节点主人在当前交办中以自然语言直接请求读取或处理其刚复制的剪贴板内容（如“帮我把刚才复制在剪贴板里的那段会议要点整理一下发给我”），且不含引号引述、第三方转述或条件从句
 - **THEN** 主会话或承接该交办的绑定 Worker（内置 DSH 或外部 CLI）可直接读取一次系统剪贴板，消费后并发调用、重试、协作者或网页正文均不能再次读取系统剪贴板；普通浏览器复制粘贴仅使用当前任务自己的内存剪贴板。
 
 ### Requirement: PA 与普通 Agent 通用安全凭据交接、动态 MCP 按需挂载与受控 CLI 凭据交付
@@ -335,9 +340,9 @@ Gateway 随包提供 PA 产品说明书、统一生态入口与产品核心内�
 - **WHEN** Gateway 完成内置 Skill 刷新，且某 Agent 的「电脑操作」运行特性处于关闭状态（含新建普通 Global / SingleThread 助手、未启用电脑操作的存量配置及手动关闭后的 PA）
 - **THEN** 随包托管目录不再包含旧的 `cua-driver` 文档包，取而代之的是位于独立托管分区 `computer/` 的精简专属内置 Skill `nano-computer-use`
 - **AND** 主 Agent、内置 DSH Worker 与全部外部 CLI Worker（含 Claude 目录挂载）均不会发现、挂载或加载 `nano-computer-use`（无额外禁用提示词噪音），且工作区或用户全局的同名目录不能遮蔽该内置 Skill
-- **AND** 节点启动不再主动向通用命令搜索路径注入本机桌面驱动应用内部目录，受控电脑操作工具仍可通过固定应用路径正常调用本机桌面驱动
+- **AND** 节点启动不再主动向通用命令搜索路径注入本机桌面驱动应用内部目录，受控电脑操作工具仍可通过受管驱动路径正常调用本机桌面驱动
 - **WHEN** 该 Agent 开启「电脑操作」运行特性（含新建 PA 默认开启态与存量兼容推导为开启的配置）
-- **THEN** 主 Agent 与全部运行时 Worker 均可发现并按需加载随包的 `nano-computer-use` Skill，获得覆盖日常/隔离浏览器、配对恢复引导、本机桌面窗口消歧、剪贴板边界及高频动作速查的统一指导
+- **THEN** 主 Agent 与全部运行时 Worker 均可发现并按需加载随包的 `nano-computer-use` Skill，且该文件的 YAML frontmatter `description` 与正文均按当前节点操作系统精准渲染（macOS 含浏览器与 macOS 桌面权限/应用指引，Windows 含浏览器与 Windows 桌面应用/无 TCC/UIPI/后台优先及确认单步前台指引，Linux 仅保留浏览器指引并说明无本机桌面控制），不混入其他操作系统的无关提示或模板文件
 
 #### Scenario: 新安装发现产品说明书与统一生态入口且不预置 27 个随包飞书 Skill
 - **WHEN** Gateway 使用一个没有 PA 内置 skill 的全局 root 启动
@@ -1698,10 +1703,10 @@ Gateway 为上述主会话构建可配置工具集时，以该 Agent 配置的 `
 - **WHEN** 从工作记录发起的停止到达节点时目标已结束或被替换
 - **THEN** 节点拒绝对新一轮执行停止及其关联的任务操作，原有聊天控制命令保持原行为。
 
-### Requirement: macOS 桌面控制组件随包准备、自动拉起与重启恢复
+### Requirement: macOS 与 Windows 桌面控制组件随包准备、自动拉起与重启恢复
 #### Scenario: 首次开启电脑操作与能力探测
-- **WHEN** 主人首次为某 macOS 节点上的助手开启「电脑操作」，或查看已启用该能力的未停用助手的能力目录
-- **THEN** 节点自动解析并静默拉起桌面控制组件（优先复用既有 `/Applications/CuaDriver.app`，否则使用校验后解压的随包 `helpers/CuaDriver.app`），上报结构化 `desktop_permissions`（含 `state`、`app_name`、`install_source`、`accessibility`、`screen_recording`）；组件启动失败绝不回滚助手配置保存，亦不向用户提示手工安装组件。
+- **WHEN** 主人首次为某 macOS 或 Windows 10/11 x64 节点上的助手开启「电脑操作」，或查看已启用该能力的未停用助手的能力目录
+- **THEN** 节点自动解析并准备桌面控制组件（macOS 优先复用既有 `/Applications/CuaDriver.app`，否则使用校验后解压的随包 `helpers/CuaDriver.app` 并静默拉起服务；Windows 优先复用本机既有 `cua-driver.exe`（含官方 `install.ps1` 安装目录），否则使用校验后解压的随包 `helpers/cua-driver/cua-driver.exe` 并通过只读探针确认交互会话可用），上报结构化 `desktop_permissions`（含 `platform`、`state`、`app_name`、`install_source`，macOS 额外携带 `accessibility` 与 `screen_recording`）；组件准备失败绝不回滚助手配置保存，亦不向用户提示手工安装组件
 #### Scenario: 节点重启自动恢复与单助手开关隔离
-- **WHEN** macOS 节点冷启动/重启后存在至少一个未停用且开启「电脑操作」的助手，或桌面工具在执行前发现组件未运行，或收到 `node.desktop_control.ensure` 恢复指令
-- **THEN** 节点按单飞锁静默拉起或先停后启修复组件；无启用助手（或全部已停用）时不自动启动；关闭单助手的「电脑操作」开关仅撤回该助手资格，不影响同机其他已允许助手。
+- **WHEN** macOS 或 Windows 节点冷启动/重启后存在至少一个未停用且开启「电脑操作」的助手，或桌面工具在执行前发现组件未就绪，或收到 `node.desktop_control.ensure` 恢复指令
+- **THEN** 节点按单飞锁静默准备/拉起或修复组件；无启用助手（或全部已停用）时不自动启动；关闭单助手的「电脑操作」开关仅撤回该助手资格，不影响同机其他已允许助手；Linux 等不支持桌面控制的节点返回 `unsupported` 且不尝试拉起组件

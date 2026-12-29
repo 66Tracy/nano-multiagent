@@ -3,6 +3,7 @@ import { randomUuid } from "../../random-uuid";
 import * as Dialog from "@radix-ui/react-dialog";
 import { useQuery } from "@tanstack/react-query";
 import { useRef, useState } from "react";
+import { useDesktopUnsavedForm } from "../../desktop/use-desktop-unsaved-form";
 import { useTranslation } from "../../i18n";
 import { getConversation, listConversations } from "../chat/chat-api";
 import { AnchoredPortal } from "../chat/components/anchored-portal";
@@ -76,6 +77,29 @@ export function TaskEditor({
   const [conflict, setConflict] = useState(false);
   const [latest, setLatest] = useState<TaskNode | null>(null);
   const resultRef = useRef<HTMLTextAreaElement | null>(null);
+
+  const initialTitle = node?.title ?? target.initialTitle ?? "";
+  const initialDescription = node?.description ?? "";
+  const initialResult = node?.result ?? "";
+  const initialStatus: TaskStatus = target.claim ? "doing" : node?.status ?? "todo";
+  const initialWaitReason = node?.wait?.reason ?? "";
+  const initialWaitCondition = node?.wait?.condition ?? "";
+  const initialMode: TaskMode = node?.mode ?? target.defaultMode ?? (parent ? "none" : "dag");
+  const initialAssignee = node?.assignee ? `${node.assignee.type}:${node.assignee.id}` : "";
+  const initialConversationId = graph?.conversation?.id ?? target.conversationId ?? "";
+  const isDirty =
+    title !== initialTitle ||
+    description !== initialDescription ||
+    result !== initialResult ||
+    status !== initialStatus ||
+    waitReason !== initialWaitReason ||
+    waitCondition !== initialWaitCondition ||
+    expiresDirty ||
+    mode !== initialMode ||
+    assignee !== initialAssignee ||
+    conversationId !== initialConversationId ||
+    note.trim().length > 0;
+  useDesktopUnsavedForm(isDirty || busy);
 
   const conversations = useQuery({
     queryKey: ["task-write-conversations"],

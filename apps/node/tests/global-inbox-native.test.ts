@@ -451,9 +451,7 @@ export function apply(ctx){let step=0;ctx.on('llm/stream',async function*(o){
   let call;
   if(step===0)call=['inbox',{action:'read',target:${JSON.stringify(target)}}];
   if(step===1||step===2){
-    const row=o.messages.find(m=>m.toolCallId==='probe-0');
-    const refs=JSON.parse(row.content[0].text).messages;
-    call=['computer_use',{surface:'desktop',action:'read_clipboard',request_ref:refs[step-1].id}];
+    call=['computer_use',{surface:'desktop',action:'read_clipboard'}];
   }
   if(call){yield {type:'block-end',index:0,block:{type:'tool-call',id:'probe-'+step++,name:call[0],arguments:JSON.stringify(call[1])}};yield {type:'finish',reason:{kind:'tool-calls'}};return;}
   yield {type:'block-end',index:0,block:{type:'text',text:'done'}};yield {type:'finish',reason:{kind:'stop'}};

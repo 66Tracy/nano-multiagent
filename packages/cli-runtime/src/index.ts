@@ -40,6 +40,8 @@ export * from './credentials/redaction-core.js';
 export * from './credentials/host-credential-vault.js';
 export * from './credentials/host-dynamic-mcp.js';
 export * from './ledger/event-ledger.js';
+export * from './ledger/worker-ledger.js';
+export * from './ledger/dreaming-index.js';
 export * from './ledger/dreaming-sources.js';
 export * from './ledger/pending-context.js';
 export * from './mcp/security-gate.js';

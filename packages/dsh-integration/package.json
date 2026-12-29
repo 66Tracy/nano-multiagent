@@ -101,7 +101,7 @@
     "@modelcontextprotocol/client": "2.2.0",
     "@nano/cli-runtime": "workspace:*",
     "@nano/product-contracts": "workspace:*",
-    "@playwright/mcp": "0.0.86",
+    "@playwright/mcp": "0.0.88",
     "cheerio": "1.2.0",
     "dsh-agent-context": "https://github.com/Mrchen116/dsh-agent-context/releases/download/v0.3.0-rc.12/dsh-agent-context-0.3.0-rc.12.tgz",
     "js-yaml": "4.1.0",

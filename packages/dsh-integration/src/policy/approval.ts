@@ -288,7 +288,7 @@ export class NanoApproval extends Service {
       try {
         const evidence = await this.ctx.nanoComputer.prepare(exec);
         preparedComputer = true;
-        if (evidence.access !== 'review') {
+        if (evidence.access !== 'review' && evidence.access !== 'foreground') {
           if (downstream.kind !== 'allow') return downstream;
           await this.record(exec,'computer_local','allow','',policy);
           return {kind:'allow'};

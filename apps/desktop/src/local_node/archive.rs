@@ -91,6 +91,17 @@ impl RuntimeArchive {
         if is_runtime_slot_healthy(target) {
             return Ok(());
         }
+        // Hold the shared `runtimes/<sha>.publish-lock` lease so Node's `update-worker`
+        // and background GC never race this extraction or publication.
+        let _publication = super::PublicationLock::acquire(target).map_err(|e| match self {
+            Self::InstallerSeed if e.kind() != io::ErrorKind::Other => {
+                format!("Create runtime directory in {}: {e}", runtimes_dir.display())
+            }
+            _ => format!("Cannot lock runtime {}: {e}", target.display()),
+        })?;
+        if is_runtime_slot_healthy(target) {
+            return Ok(());
+        }
         // A published Windows junction owns this backing directory for the lifetime of the runtime.
         let prefix = match self {
             Self::InstallerSeed => "seed-content-",
@@ -174,6 +185,47 @@ pub(crate) fn publish_seed_runtime(stage: &Path, target: &Path) -> Result<(), St
 
 pub(crate) fn extract_tar_gz(archive: &Path, dest: &Path) -> Result<(), String> {
     extract_tar_members(archive, dest, &[])
+}
+
+/// Extract a `.zip` archive using Windows inbox `bsdtar` (`tar.exe -xf`, without `-z`) or POSIX `tar`/`unzip`.
+pub(crate) fn extract_zip(archive: &Path, dest: &Path) -> Result<(), String> {
+    let work_dir = if cfg!(target_os = "windows") {
+        normalize_windows_verbatim_path(dest.to_path_buf())
+    } else {
+        dest.to_path_buf()
+    };
+    let archive_arg = if cfg!(target_os = "windows") {
+        normalize_windows_verbatim_path(archive.to_path_buf())
+    } else {
+        archive.to_path_buf()
+    };
+    let program = if cfg!(target_os = "windows") {
+        resolve_windows_system_binary("tar.exe")
+    } else {
+        let posix_tar = PathBuf::from("/usr/bin/tar");
+        if posix_tar.is_file() {
+            posix_tar
+        } else {
+            PathBuf::from("tar")
+        }
+    };
+    let mut cmd = Command::new(program);
+    configure_hidden_command(&mut cmd);
+    let out = cmd
+        .current_dir(&work_dir)
+        .arg("-xf")
+        .arg(&archive_arg)
+        .output()
+        .map_err(|e| format!("Extract zip {} to {}: {e}", archive.display(), dest.display()))?;
+    if !out.status.success() {
+        return Err(format!(
+            "Extract zip {} to {}: tar extraction failed: {}",
+            archive.display(),
+            dest.display(),
+            String::from_utf8_lossy(&out.stderr).trim()
+        ));
+    }
+    Ok(())
 }
 
 pub(super) fn extract_tar_members(archive: &Path, dest: &Path, members: &[&str]) -> Result<(), String> {

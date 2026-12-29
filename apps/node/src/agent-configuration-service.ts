@@ -28,6 +28,7 @@ import { InspectionError, RpcError } from '@nano/dsh-integration/client';
 import {
   createNodeDocumentFileSystem,
   ensureDesktopDriverRunning,
+  isSupportedDesktopPlatform,
   HostEventLedger,
   MemoryDocuments,
   PROACTIVITY_SIGNALS_REL,
@@ -247,7 +248,20 @@ export function createAgentConfiguration(options: AgentConfigurationOptions) {
       );
     },
     resolve: async (candidate, creating, intent) => {
-      if (deletionLedger.read(candidate.agent_id)) throw new Error('Agent deletion requested');
+      const deletion = deletionLedger.read(candidate.agent_id);
+      if (deletion || inbox.isDeletedAgent(candidate.agent_id)) {
+        const incomplete = Boolean(deletion?.purgeStarted || deletion?.runtimePurged) || inbox.isDeletedAgent(candidate.agent_id);
+        throw Object.assign(
+          new Error(
+            incomplete
+              ? 'Agent deletion cleanup did not finish on this computer.'
+              : 'Agent deletion requested',
+          ),
+          {
+            error_code: incomplete ? 'agent_deletion_cleanup_incomplete' : 'agent_deletion_requested',
+          },
+        );
+      }
       const workerCatalog = await workerModelCatalog.snapshot().catch(() => undefined);
       const confirmExistingWorkspace = creating
         ? (intent?.agent as { confirm_existing_workspace?: boolean } | undefined)?.confirm_existing_workspace === true
@@ -683,9 +697,9 @@ export function createAgentConfiguration(options: AgentConfigurationOptions) {
         await scheduleDeletions.recover([next.agentId]);
         await tasks.changed(next.agentId);
       }
-      // Best-effort silent start of bundled macOS desktop component when Computer Use is newly turned on;
+      // Best-effort silent prepare/start of bundled macOS/Windows desktop component when Computer Use is newly turned on;
       // never fail or roll back the agent configuration save if the helper cannot start.
-      if (process.platform === 'darwin' && next.features?.computer_use === true && previous?.features?.computer_use !== true) {
+      if (isSupportedDesktopPlatform() && next.features?.computer_use === true && previous?.features?.computer_use !== true) {
         await ensureDesktopDriverRunning(AbortSignal.timeout(3_000), { timeoutMs: 2_500 }).catch(reportError);
       }
     },

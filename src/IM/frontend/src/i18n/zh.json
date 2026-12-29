@@ -177,7 +177,12 @@
       "success": "密码已更新，请使用新密码重新登录。"
     },
     "oauth": {
-      "completing": "正在完成登录…"
+      "completing": "正在完成登录…",
+      "desktopWaiting": "已在外部浏览器打开 {{provider}} 授权，请在浏览器中完成确认。",
+      "desktopReopen": "重新打开",
+      "desktopCancel": "取消",
+      "desktopOpenFailed": "无法打开系统浏览器，请重试或改用账号密码登录。",
+      "desktopUnsupported": "当前团队服务器或桌面端版本暂不支持第三方登录，请使用账号密码登录或升级至最新版本。"
     }
   },
   "shell": {
@@ -460,6 +465,7 @@
         "unlinkAction": "解绑",
         "oauthLinkedFeedback": "已成功绑定 {{provider}} 账号。",
         "oauthUnlinkedFeedback": "已解绑 {{provider}} 账号。",
+        "oauthDesktopUnsupported": "当前团队服务器或桌面端版本暂不支持在桌面端绑定第三方账号，请升级至最新版本或改用网页端操作。",
         "lastMethodHint": "请至少保留一种可用的登录方式。"
       }
     },
@@ -1170,7 +1176,7 @@
         "pathPlaceholder": "/Users/me/projects/research-agent",
         "pathHelp": "填写文件夹在所选节点上的完整路径。要处理已有项目，请填项目所在的文件夹。",
         "pathRequired": "请输入目标节点上的绝对路径。",
-        "pathAbsolute": "Workspace Root 必须是绝对路径或以 ~/ 开头。",
+        "pathAbsolute": "请输入目标节点上的完整绝对路径（Windows 如 C:\\reports 或 \\\\server\\share\\dir，macOS/Linux 如 /path/to/dir）。",
         "parentMissing": "{{node}} 上的父目录不存在。",
         "parentUnusable": "{{node}} 上的父目录不可用。",
         "targetNotDirectory": "目标已存在，但不是目录。",
@@ -1505,10 +1511,11 @@
       "itemFailed": "未生效",
       "itemFailedHint": "本次修改未生效，可重试或取消",
       "needsPermission": "需本机授权",
+      "needsRecovery": "待恢复",
       "desktopPermissionsTitle": "需要 Mac 系统权限",
       "desktopPermissionsStartingTitle": "正在准备桌面控制",
       "desktopPermissionsRecoveryTitle": "桌面控制组件暂未启动",
-      "desktopPermissionsReady": "Mac 桌面控制权限已就绪",
+      "desktopPermissionsReady": "桌面控制组件已就绪",
       "desktopPermissionsNeedBothLocal": "{{agent}}可以操作网页。要让它看见窗口并操作 Mac 应用，还需要开启「屏幕录制」和「辅助功能」。",
       "desktopPermissionsNeedBothRemote": "{{agent}}可以操作网页。要让它看见窗口并操作 Mac 应用，请前往「{{computer}}」开启「屏幕录制」和「辅助功能」。",
       "desktopPermissionsNeedScreenLocal": "{{agent}}可以操作网页。要让它看见 Mac 应用窗口，还需要开启「屏幕录制」。",
@@ -1517,7 +1524,7 @@
       "desktopPermissionsNeedAccessibilityRemote": "{{agent}}可以操作网页。要让它操作 Mac 应用，请前往「{{computer}}」开启「辅助功能」。",
       "desktopPermissionsCheckHintLocal": "在系统设置中勾选「{{appName}}」即可，切回 Crewden 后会自动生效。",
       "desktopPermissionsCheckHintRemote": "请在「{{computer}}」的系统设置 → 隐私与安全性中勾选「{{appName}}」。",
-      "desktopPermissionsStarting": "{{agent}}可以操作网页。正在自动准备 Mac 桌面控制组件…",
+      "desktopPermissionsStarting": "{{agent}}可以操作网页。正在自动准备桌面控制组件…",
       "desktopPermissionsUnavailable": "{{agent}}可以操作网页。{{computer}}上的桌面控制组件暂未启动，请重试恢复。",
       "desktopPermissionsOpenSettings": "打开系统设置",
       "desktopPermissionsOpening": "正在打开…",
