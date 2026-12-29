@@ -305,7 +305,7 @@ extension IMHTTPRoute {
         .init("/im/v1/agents/:agent_id/capability-usage", ["GET": .none, "HEAD": .none]),
         .init("/im/v1/agents/:agent_id/channels", ["GET": .none, "HEAD": .none, "POST": .json]),
         .init("/im/v1/agents/:agent_id/config", ["GET": .none, "HEAD": .none, "PATCH": .json]),
-        .init("/im/v1/agents/:agent_id/deletion", ["GET": .none, "HEAD": .none, "POST": .json]),
+        .init("/im/v1/agents/:agent_id/deletion", ["GET": .none, "HEAD": .none, "POST": .json, "DELETE": .none]),
         .init("/im/v1/agents/:agent_id/event-sources", ["GET": .none, "HEAD": .none, "POST": .json]),
         .init("/im/v1/event-source-proposals/:proposal_id/confirm", ["POST": .json]),
         .init("/im/v1/event-source-proposals/:proposal_id/cancel", ["POST": .json]),

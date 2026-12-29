@@ -271,6 +271,8 @@ const connection: RelaySession = createRelaySession({
   get deletions() {
     return deletions;
   },
+  reconcileOrphanDeletions: (knownIds, pendingIntents) =>
+    lifecycleHost.reconcileOrphanDeletions(knownIds, pendingIntents),
   get managed() {
     return managed;
   },

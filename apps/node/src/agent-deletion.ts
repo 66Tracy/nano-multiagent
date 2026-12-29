@@ -1,14 +1,19 @@
 import { DatabaseSync } from 'node:sqlite';
-import type { AgentDeletionIntent, AgentDeletionState } from '@nano/product-contracts';
+import type { AgentDeletionFailureStage, AgentDeletionIntent, AgentDeletionState } from '@nano/product-contracts';
 
 interface DeletionPlan extends Record<string, unknown> {
   sessionIds: string[];
 }
-interface Receipt {
+export interface AgentDeletionReceipt {
   intent: AgentDeletionIntent;
   plan?: DeletionPlan;
   runtimePurged?: true;
   complete?: true;
+}
+
+export interface AgentDeletionReportMeta {
+  purged?: boolean;
+  failure_stage?: AgentDeletionFailureStage;
 }
 
 interface Dependencies {
@@ -16,7 +21,14 @@ interface Dependencies {
   plan(intent: AgentDeletionIntent): Promise<DeletionPlan>;
   purge(intent: AgentDeletionIntent, plan: DeletionPlan): Promise<void>;
   finalize(intent: AgentDeletionIntent, plan: DeletionPlan): Promise<void>;
-  report(intent: AgentDeletionIntent, state: AgentDeletionState, detail?: string): Promise<void>;
+  report(
+    intent: AgentDeletionIntent,
+    state: AgentDeletionState,
+    detail?: string,
+    meta?: AgentDeletionReportMeta,
+  ): Promise<void>;
+  isTouched?(agentId: string): boolean;
+  rollback?(intent: AgentDeletionIntent): Promise<void>;
 }
 
 /** Persist the irreversible scope and runtime checkpoint independently of the relay connection. */
@@ -28,19 +40,38 @@ export class AgentDeletionLedger {
     this.db.exec('PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; CREATE TABLE IF NOT EXISTS deletions(agent_id TEXT PRIMARY KEY, receipt TEXT NOT NULL)');
   }
 
-  read(agentId: string): Receipt | undefined {
+  read(agentId: string): AgentDeletionReceipt | undefined {
     const row = this.db.prepare('SELECT receipt FROM deletions WHERE agent_id=?').get(agentId);
-    return row ? JSON.parse(String(row.receipt)) as Receipt : undefined;
+    return row ? JSON.parse(String(row.receipt)) as AgentDeletionReceipt : undefined;
   }
 
-  save(receipt: Receipt): void {
+  save(receipt: AgentDeletionReceipt): void {
     this.db.prepare('INSERT INTO deletions VALUES(?,?) ON CONFLICT(agent_id) DO UPDATE SET receipt=excluded.receipt')
-      .run(receipt.intent.agent_id,JSON.stringify(receipt));
+      .run(receipt.intent.agent_id, JSON.stringify(receipt));
+  }
+
+  /** Return all persisted deletion receipts (complete and incomplete). */
+  entries(): AgentDeletionReceipt[] {
+    return this.db.prepare('SELECT receipt FROM deletions').all().map((row) =>
+      JSON.parse(String(row.receipt)) as AgentDeletionReceipt,
+    );
+  }
+
+  /**
+   * Remove a pre-purge deletion receipt when deletion failed before touching data.
+   *
+   * Refuses to remove any receipt that has already started purging (`runtimePurged`) or completed.
+   */
+  remove(agentId: string): boolean {
+    const saved = this.read(agentId);
+    if (!saved || saved.complete || saved.runtimePurged) return false;
+    this.db.prepare('DELETE FROM deletions WHERE agent_id=?').run(agentId);
+    return true;
   }
 
   states(): Map<string, boolean> {
-    return new Map(this.db.prepare('SELECT agent_id,receipt FROM deletions').all().map(row=>
-      [String(row.agent_id),!!(JSON.parse(String(row.receipt)) as Receipt).complete]));
+    return new Map(this.db.prepare('SELECT agent_id,receipt FROM deletions').all().map(row =>
+      [String(row.agent_id), !!(JSON.parse(String(row.receipt)) as AgentDeletionReceipt).complete]));
   }
 
   close(): void { this.db.close(); }
@@ -55,47 +86,137 @@ export class NodeAgentDeletions {
   apply(intent: AgentDeletionIntent): Promise<void> {
     const current = this.active.get(intent.agent_id);
     if (current) return current;
-    const task = this.run(intent).finally(()=>this.active.delete(intent.agent_id));
-    this.active.set(intent.agent_id,task);
+    const task = this.run(intent).finally(() => this.active.delete(intent.agent_id));
+    this.active.set(intent.agent_id, task);
     return task;
   }
 
   private async run(intent: AgentDeletionIntent): Promise<void> {
     const d = this.dependencies;
     const saved = this.ledger.read(intent.agent_id);
-    if (saved && (saved.intent.operation_id!==intent.operation_id || saved.intent.revision!==intent.revision ||
-      !saved.complete && JSON.stringify(saved.intent.workspace)!==JSON.stringify(intent.workspace)))
+    if (saved && (saved.intent.operation_id !== intent.operation_id || saved.intent.revision !== intent.revision ||
+      !saved.complete && JSON.stringify(saved.intent.workspace) !== JSON.stringify(intent.workspace)))
       throw new Error('Agent deletion scope changed');
-    const receipt = saved ?? {intent};
-    if (receipt.complete) { await d.report(intent,'deleted'); return; }
+    const receipt: AgentDeletionReceipt = saved ?? { intent };
+    if (receipt.complete) {
+      await d.report(intent, 'deleted', undefined, { purged: true });
+      return;
+    }
+    let stage: AgentDeletionFailureStage = receipt.runtimePurged ? 'cleanup' : 'stop';
     try {
-      if (!receipt.runtimePurged) d.assertStopped(intent);
+      if (!receipt.runtimePurged) {
+        stage = 'stop';
+        d.assertStopped(intent);
+      }
       this.ledger.save(receipt);
-      await d.report(intent,'deleting');
+      await d.report(intent, 'deleting');
       if (!receipt.plan) {
+        stage = 'plan';
         receipt.plan = await d.plan(intent);
         this.ledger.save(receipt);
       }
+      stage = 'cleanup';
       if (!receipt.runtimePurged) {
-        await d.purge(intent,receipt.plan);
+        receipt.runtimePurged = true;
+        this.ledger.save(receipt);
+        await d.purge(intent, receipt.plan);
+      }
+      await d.finalize(intent, receipt.plan);
+      const { agent_id, operation_id, revision } = intent;
+      this.ledger.save({ intent: { agent_id, operation_id, revision }, complete: true });
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error);
+      const touched = Boolean(receipt.runtimePurged) || stage === 'cleanup' || d.isTouched?.(intent.agent_id) === true;
+      if (!touched) {
+        await d.rollback?.(intent).catch(() => {});
+        this.ledger.remove(intent.agent_id);
+        await d.report(intent, 'failed', detail, { purged: false, failure_stage: stage });
+        return;
+      }
+      if (!receipt.runtimePurged) {
         receipt.runtimePurged = true;
         this.ledger.save(receipt);
       }
-      await d.finalize(intent,receipt.plan);
-      const {agent_id,operation_id,revision} = intent;
-      this.ledger.save({intent:{agent_id,operation_id,revision},complete:true});
-    } catch (error) {
-      const detail = error instanceof Error ? error.message : String(error);
-      await d.report(intent,'failed',detail);
+      await d.report(intent, 'failed', detail, { purged: true, failure_stage: 'cleanup' });
       return;
     }
-    await d.report(intent,'deleted');
+    await d.report(intent, 'deleted', undefined, { purged: true });
   }
 
   async close(): Promise<void> {
     await Promise.allSettled(this.active.values());
     this.ledger.close();
   }
+}
+
+/**
+ * Reconcile local orphan deletion fences against the authoritative IM deletion set before `runtime.start()`.
+ *
+ * Unpurged orphan fences are automatically rolled back so the assistant recovers without restarting
+ * the node; partially purged orphan fences are never restored and instead reported to IM so the user
+ * can retry and finish cleanup.
+ */
+export async function reconcileOrphanDeletionFences(options: {
+  ledger: AgentDeletionLedger;
+  knownDeletionAgentIds: ReadonlySet<string>;
+  isTouched: (agentId: string) => boolean;
+  ensureDirectories: (agentId: string) => Promise<void>;
+  rollbackRuntimeFence: (agentId: string, revision?: number, forceUnpurged?: boolean) => Promise<void>;
+  reconcileDormantOwners: (
+    knownDeletionAgentIds: ReadonlySet<string>,
+    canForceUnpurged: (agentId: string) => boolean,
+  ) => Promise<{ removed: string[]; retainedPurged: string[] }>;
+  reportOrphanIncomplete: (receipt: AgentDeletionReceipt) => Promise<void>;
+  onError: (error: unknown) => void;
+}): Promise<{ recovered: string[]; reportedIncomplete: string[] }> {
+  const recovered = new Set<string>();
+  const reportedIncomplete: string[] = [];
+  const orphanReceipts = new Map<string, AgentDeletionReceipt>();
+
+  for (const receipt of options.ledger.entries()) {
+    const agentId = receipt.intent.agent_id;
+    if (receipt.complete || options.knownDeletionAgentIds.has(agentId)) continue;
+    orphanReceipts.set(agentId, receipt);
+  }
+
+  for (const [agentId, receipt] of orphanReceipts) {
+    const touched = Boolean(receipt.runtimePurged) || options.isTouched(agentId);
+    if (!touched) {
+      try {
+        await options.rollbackRuntimeFence(agentId, receipt.intent.revision, true);
+        options.ledger.remove(agentId);
+        await options.ensureDirectories(agentId);
+        recovered.add(agentId);
+      } catch (error) {
+        options.onError(error);
+      }
+      continue;
+    }
+    try {
+      await options.reportOrphanIncomplete(receipt);
+      reportedIncomplete.push(agentId);
+    } catch (error) {
+      options.onError(error);
+    }
+  }
+
+  try {
+    const dormant = await options.reconcileDormantOwners(
+      options.knownDeletionAgentIds,
+      (agentId) => {
+        const saved = options.ledger.read(agentId);
+        return !saved?.runtimePurged && !saved?.complete && !options.isTouched(agentId);
+      },
+    );
+    for (const agentId of dormant.removed) {
+      await options.ensureDirectories(agentId).catch(options.onError);
+      recovered.add(agentId);
+    }
+  } catch (error) {
+    options.onError(error);
+  }
+
+  return { recovered: [...recovered], reportedIncomplete };
 }
 
 /**

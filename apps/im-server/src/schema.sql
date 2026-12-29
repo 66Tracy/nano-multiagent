@@ -948,7 +948,10 @@ CREATE TABLE IF NOT EXISTS agent_deletions (
   operation_id TEXT UNIQUE NOT NULL, request_id TEXT NOT NULL,
   owner_id TEXT NOT NULL, node_id TEXT NOT NULL, node_epoch INTEGER NOT NULL,
   revision INTEGER NOT NULL, profile_version INTEGER NOT NULL, workspace_json TEXT,
-  state TEXT NOT NULL, error_detail TEXT
+  state TEXT NOT NULL, error_detail TEXT,
+  purged INTEGER NOT NULL DEFAULT 0,
+  failure_stage TEXT,
+  auto_stopped INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS agent_deletions_node ON agent_deletions(node_id,state);
 CREATE TABLE IF NOT EXISTS deleted_agent_work_links (

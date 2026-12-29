@@ -25,6 +25,10 @@ export {
   resolveWorkerExecutable,
 } from './local-workers/worker-executable.js';
 export { SecretRedactionRegistry } from './credentials/redaction.js';
+export {
+  reconcileDormantDeletionOwners,
+  type DormantDeletionOwnersReconcileResult,
+} from './dormant-deletion-owners.js';
 
 const require = createRequire(import.meta.url);
 const integrationRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');

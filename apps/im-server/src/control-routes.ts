@@ -377,14 +377,15 @@ export function registerControlRoutes(app: FastifyInstance, ctx: ImContext) {
         }
       }
     } else if (connection && view !== 'saved') {
-      if (pendingOperation && parsedQuery.refresh !== '1') {
-        // Return any cached live capabilities immediately while pending so clients keep
+      const cachedDuringPending =
+        pendingOperation && parsedQuery.refresh !== '1'
+          ? catalogs.peek(catalogScope(profile))
+          : undefined;
+      if (cachedDuringPending) {
+        // Return cached live capabilities immediately while pending so clients keep
         // the full Tools/Skills/Features catalog without blocking on a node RPC.
-        const cached = catalogs.peek(catalogScope(profile));
-        if (cached) {
-          live = agentCapabilities(profile, cached.capabilities);
-          liveModels = projectLiveModels(live) ?? liveModels;
-        }
+        live = agentCapabilities(profile, cachedDuringPending.capabilities);
+        liveModels = projectLiveModels(live) ?? liveModels;
       } else {
         const before = profile;
         let catalog: CatalogRead | undefined;
