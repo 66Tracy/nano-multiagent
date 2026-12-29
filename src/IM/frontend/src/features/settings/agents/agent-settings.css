@@ -122,7 +122,7 @@
 .im-settings-feature-name { font-size: 13px; color: var(--im-text); font-weight: 500; }
 .im-settings-feature .im-settings-feature-help { margin-top: 3px; font-size: 12px; font-weight: 400; line-height: 1.5; color: var(--im-text-muted); }
 .im-settings-feature-state { font-size: 12px; color: var(--im-text-muted); }
-.im-settings-feature .im-feature-checkbox { width: 16px; height: 16px; border-radius: 4px; }
+.im-feature-checkbox { width: 16px; height: 16px; border-radius: 4px; accent-color: var(--im-accent); }
 .im-agent-settings [data-testid="features-section"] { padding-block: 4px; }
 .im-settings-metadata { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px 32px; margin: 0; }
 .im-settings-metadata div { min-width: 0; }

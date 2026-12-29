@@ -13,6 +13,14 @@ interface CssRule {
   properties: Set<string>;
 }
 
+interface ScopedRule {
+  file: string;
+  selector: string;
+  /** Each entry is one ancestor selector segment (OR within a segment, AND across segments). */
+  ancestorGroups: string[][];
+  properties: Set<string>;
+}
+
 export interface CssScopeViolation {
   kind: "split-scope-control" | "orphaned-scoped-control";
   className: string;
@@ -40,8 +48,17 @@ const GEOMETRY_PROPS = new Set([
   "height",
 ]);
 
-const TAILWIND_UTILITY_RE =
-  /^(?:[a-z0-9-[\]]+:)*(?:flex|grid|inline|block|hidden|w-|h-|min-|max-|p[xytrbl]?-|m[xytrbl]?-|text-|bg-|border|rounded|gap-|items-|justify-|shrink|grow|cursor|opacity|transition|sr-only|truncate|whitespace|overflow|relative|absolute|fixed|z-|top-|right-|bottom-|left-|inset|shadow|ring|outline|font-|leading-|tracking-|select-|pointer-|space-|divide-|self-|col-|row-|order-|aspect-|object-|align-|break-|fill-|stroke-|accent-|appearance-|duration-|ease-|scale-|translate-|rotate-|animate-|group|peer|size-|underline|no-underline|capitalize|uppercase|lowercase|italic|not-italic|tabular-nums|line-clamp-)/;
+const NON_SUBSTANTIVE_BASE_PROPS = new Set([
+  "outline",
+  "outline-color",
+  "outline-offset",
+  "outline-style",
+  "outline-width",
+]);
+
+/** Narrow matcher for genuine Tailwind utility tokens that may occasionally be tweaked inside a scoped CSS rule (e.g. `.im-work-tool-body .text-xs`). */
+const TAILWIND_TEXT_UTILITY_RE =
+  /^(?:[a-z0-9-]+:)*text-(?:xs|sm|base|lg|xl|[2-9]xl|\[.+\])$/;
 
 const ROOT_SRC = resolve(__dirname, "..");
 
@@ -69,7 +86,7 @@ function walkFiles(dir: string, suffix: string, out: SourceFile[] = []): SourceF
   return out;
 }
 
-/** Parse CSS into flat selector/property rules while descending into @media/@container/@supports blocks. */
+/** Parse CSS into flat selector/property rules while descending into @media/@container/@supports/@layer blocks. */
 function parseCssRules(file: string, rawCss: string): CssRule[] {
   const css = rawCss.replace(/\/\*[\s\S]*?\*\//g, "");
   const rules: CssRule[] = [];
@@ -304,19 +321,38 @@ interface RelativeImport {
   specifiers: string[];
 }
 
+/** Parse individual ES import statements without letting one import clause bleed across statements. */
 function extractRelativeImports(file: string, tsx: string): RelativeImport[] {
+  const stripped = tsx
+    .replace(/\/\*[\s\S]*?\*\//g, "")
+    .replace(/^\s*\/\/.*$/gm, "");
   const imports: RelativeImport[] = [];
   const baseDir = dirname(file);
-  for (const m of tsx.matchAll(/import\s+(?:type\s+)?([\s\S]*?)from\s+['"](\.[^'"]+)['"]/g)) {
+
+  // Match only a single import statement's clause (default, namespace, or named bindings) up to `from '...'`.
+  const singleImportRe =
+    /(?:^|[\r\n;])\s*import\s+(?:type\s+)?((?:\*\s+as\s+[A-Za-z_$][\w$]*|[A-Za-z_$][\w$]*(?:\s*,\s*(?:\{[^;{}]*\}|\*\s+as\s+[A-Za-z_$][\w$]*))?|\{[^;{}]*\}))\s+from\s+['"](\.[^'"]+)['"]/g;
+
+  for (const m of stripped.matchAll(singleImportRe)) {
     const clause = m[1];
     const spec = m[2];
     if (spec.endsWith(".css")) continue;
     const moduleKey = posix
       .normalize(posix.join(baseDir, spec))
       .replace(/\.(?:ts|tsx|js|jsx)$/, "");
-    const specifiers = [...clause.matchAll(/\b([A-Za-z_][A-Za-z0-9_]*)\b/g)]
-      .map((s) => s[1])
-      .filter((s) => s !== "as" && s !== "type");
+
+    // Capture local binding names (handle `Orig as Local` by taking the local identifier).
+    const specifiers: string[] = [];
+    for (const part of clause.replace(/[{}]/g, ",").split(",")) {
+      const cleaned = part.replace(/^\s*type\s+/, "").trim();
+      if (!cleaned) continue;
+      const alias = cleaned.match(/\bas\s+([A-Za-z_$][\w$]*)$/);
+      if (alias) {
+        specifiers.push(alias[1]);
+      } else if (/^[A-Za-z_$][\w$]*$/.test(cleaned)) {
+        specifiers.push(cleaned);
+      }
+    }
     imports.push({ moduleKey, specifiers });
   }
   return imports;
@@ -329,12 +365,21 @@ function hasAny(set: Set<string>, needles: Set<string>): boolean {
   return false;
 }
 
+function isBareBaseClassSelector(segment: string): string | null {
+  // Accept plain `.cls` or `button.cls` / `a.cls`, rejecting pseudo-classes (`:hover`, `:focus-visible`),
+  // pseudo-elements (`::before`), attributes (`[disabled]`), and compound modifier selectors (`.a.b`).
+  const m = segment.match(/^(?:[a-z]+)?\.([a-zA-Z_-][a-zA-Z0-9_-]*)$/);
+  return m ? m[1] : null;
+}
+
 /**
  * Audit CSS/TSX pairs for two root-cause styling regressions:
- * 1. split-scope-control: a control class defines bare visual styles (.btn { border/background/color })
- *    without bare geometry, while relying on an ancestor-scoped rule (.parent .btn) for padding/font-size/height.
- * 2. orphaned-scoped-control: a control uses custom class(es) defined exclusively under ancestor selectors,
- *    yet neither the component's own JSX nor all of its direct rendering hosts provide any required ancestor class.
+ * 1. split-scope-control: any control class that defines bare box visual styles (background/border)
+ *    without bare geometry (padding/font-size/height), while relying on an ancestor-scoped rule
+ *    (`.parent .btn`) for geometry — banned globally so controls remain self-contained across hosts.
+ * 2. orphaned-scoped-control: a control whose project-defined CSS classes lack any self-contained bare
+ *    base styling and are only styled under ancestor selectors, yet some render host path fails to
+ *    supply all required ancestor segments for at least one matching rule.
  */
 export function auditCssScopeContracts(
   cssFiles: SourceFile[],
@@ -342,25 +387,20 @@ export function auditCssScopeContracts(
 ): CssScopeViolation[] {
   const allRules = cssFiles.flatMap((cf) => parseCssRules(cf.path, cf.content));
 
-  const bareProps = new Map<string, Set<string>>();
-  const scopedRulesByTarget = new Map<
-    string,
-    Array<{ file: string; selector: string; ancestors: string[]; properties: Set<string> }>
-  >();
+  const bareBaseProps = new Map<string, Set<string>>();
+  const scopedRulesByTarget = new Map<string, ScopedRule[]>();
 
   for (const rule of allRules) {
     const segments = splitCompoundSegments(rule.selector);
     if (segments.length === 0) continue;
 
     if (segments.length === 1) {
-      const segClasses = extractClasses(segments[0]);
-      // Only single-class bare selectors define standalone control classes; compound rules like `.desktop-btn.primary` are modifiers.
-      if (segClasses.length === 1) {
-        const cls = segClasses[0];
-        let props = bareProps.get(cls);
+      const bareCls = isBareBaseClassSelector(segments[0]);
+      if (bareCls) {
+        let props = bareBaseProps.get(bareCls);
         if (!props) {
           props = new Set<string>();
-          bareProps.set(cls, props);
+          bareBaseProps.set(bareCls, props);
         }
         for (const p of rule.properties) props.add(p);
       }
@@ -368,8 +408,11 @@ export function auditCssScopeContracts(
     }
 
     const targetClasses = extractClasses(segments[segments.length - 1]);
-    const ancestorClasses = segments.slice(0, -1).flatMap((seg) => extractClasses(seg));
-    if (ancestorClasses.length === 0) continue;
+    const ancestorGroups = segments
+      .slice(0, -1)
+      .map((seg) => extractClasses(seg))
+      .filter((group) => group.length > 0);
+    if (ancestorGroups.length === 0) continue;
 
     for (const cls of targetClasses) {
       let list = scopedRulesByTarget.get(cls);
@@ -380,11 +423,22 @@ export function auditCssScopeContracts(
       list.push({
         file: rule.file,
         selector: rule.selector,
-        ancestors: ancestorClasses,
+        ancestorGroups,
         properties: rule.properties,
       });
     }
   }
+
+  // A bare base class is self-contained when its non-pseudo base rule sets substantive styling
+  // (not merely an outline reset; pseudo rules like `:focus-visible` are already excluded from `bareBaseProps`).
+  const isSelfContainedBare = (cls: string): boolean => {
+    const props = bareBaseProps.get(cls);
+    if (!props) return false;
+    for (const p of props) {
+      if (!NON_SUBSTANTIVE_BASE_PROPS.has(p)) return true;
+    }
+    return false;
+  };
 
   const jsxClassesByFile = new Map<string, Set<string>>();
   const fileByModuleKey = new Map<string, SourceFile>();
@@ -437,9 +491,9 @@ export function auditCssScopeContracts(
   const violations: CssScopeViolation[] = [];
   const seenKeys = new Set<string>();
 
-  // Rule 1: split-scope-control
+  // Rule 1: split-scope-control (global invariant across all control classes)
   for (const cls of [...controlClassesUsed].sort()) {
-    const bp = bareProps.get(cls);
+    const bp = bareBaseProps.get(cls);
     if (!bp) continue;
     if (!hasAny(bp, BOX_VISUAL_PROPS) || hasAny(bp, GEOMETRY_PROPS)) continue;
 
@@ -448,47 +502,71 @@ export function auditCssScopeContracts(
     );
     if (scopedWithGeometry.length === 0) continue;
 
-    // Only flag when geometry is provided via an ancestor class different from the control itself
-    // and at least one control usage appears outside a file that declares that ancestor class.
-    const requiredAncestors = new Set(scopedWithGeometry.flatMap((r) => r.ancestors));
     const key = `split:${cls}`;
     if (seenKeys.has(key)) continue;
     seenKeys.add(key);
 
     const sample = scopedWithGeometry[0];
+    const requiredAncestors = [
+      ...new Set(scopedWithGeometry.flatMap((r) => r.ancestorGroups.flat())),
+    ];
     violations.push({
       kind: "split-scope-control",
       className: cls,
       location: `${sample.file} (${sample.selector})`,
-      detail: `Class .${cls} defines bare visual styles without bare padding/font-size/height, while relying on ancestor-scoped "${sample.selector}" (requires one of: ${[...requiredAncestors].join(", ")}) for geometry.`,
+      detail: `Class .${cls} defines bare box visual styles without bare padding/font-size/height, while relying on ancestor-scoped "${sample.selector}" (requires: ${requiredAncestors.join(", ")}) for geometry.`,
     });
   }
 
   // Rule 2: orphaned-scoped-control
   for (const usage of controlUsages) {
-    const customClasses = usage.classes.filter((c) => !TAILWIND_UTILITY_RE.test(c));
-    if (customClasses.length === 0) continue;
-    // Skip if any custom class on this element already has a bare definition (e.g. `.desktop-btn compact`).
-    if (customClasses.some((c) => bareProps.has(c))) continue;
+    // Ground membership in actual project CSS declarations instead of regex-guessing Tailwind prefixes,
+    // so custom classes like `group-settings-*` or `accent-ghost` are never silently ignored.
+    const projectClasses = usage.classes.filter(
+      (c) =>
+        !TAILWIND_TEXT_UTILITY_RE.test(c) &&
+        (bareBaseProps.has(c) || scopedRulesByTarget.has(c)),
+    );
+    if (projectClasses.length === 0) continue;
 
-    const scopedClasses = customClasses.filter((c) => scopedRulesByTarget.has(c));
+    // Skip when the element already carries a self-contained bare control class (e.g. `.desktop-btn compact`).
+    if (projectClasses.some((c) => isSelfContainedBare(c))) continue;
+
+    const scopedClasses = projectClasses.filter((c) => scopedRulesByTarget.has(c));
     if (scopedClasses.length === 0) continue;
 
     const ownClasses = effectiveClassesByFile.get(usage.file) ?? new Set<string>();
 
     for (const cls of scopedClasses) {
       const rules = scopedRulesByTarget.get(cls) ?? [];
-      const satisfiedBy = (classSet: Set<string>) =>
-        rules.some((r) => r.ancestors.some((anc) => classSet.has(anc)));
+      // Ignore pure modifier tokens (e.g. `.is-active`) when the same control carries another primary scoped class.
+      if (
+        /^(?:is-|has-)/.test(cls) &&
+        scopedClasses.some((other) => other !== cls && !/^(?:is-|has-)/.test(other))
+      ) {
+        continue;
+      }
+
+      // A rule matches only when ALL ancestor segments (AND) are satisfied by the accumulated host chain.
+      const satisfiedBy = (accumulated: Set<string>) =>
+        rules.some((r) =>
+          r.ancestorGroups.every((group) => group.some((anc) => accumulated.has(anc))),
+        );
 
       if (satisfiedBy(ownClasses)) continue;
 
-      // Walk the importer graph: every render host path must eventually supply a required ancestor class.
       const missingHosts: string[] = [];
-      const checkFile = (filePath: string, visited: Set<string>): boolean => {
+      const checkChain = (
+        filePath: string,
+        accumulated: Set<string>,
+        visited: Set<string>,
+      ): boolean => {
         if (visited.has(filePath)) return true;
         visited.add(filePath);
-        if (satisfiedBy(effectiveClassesByFile.get(filePath) ?? new Set<string>())) return true;
+        const merged = new Set(accumulated);
+        for (const c of effectiveClassesByFile.get(filePath) ?? []) merged.add(c);
+        if (satisfiedBy(merged)) return true;
+
         const modKey = filePath.replace(/\.(?:ts|tsx)$/, "");
         const parents = importersByModule.get(modKey) ?? [];
         if (parents.length === 0) {
@@ -497,29 +575,30 @@ export function auditCssScopeContracts(
         }
         let allSatisfied = true;
         for (const parent of parents) {
-          if (!checkFile(parent, new Set(visited))) allSatisfied = false;
+          if (!checkChain(parent, merged, new Set(visited))) allSatisfied = false;
         }
         return allSatisfied;
       };
 
       const moduleKey = usage.file.replace(/\.(?:ts|tsx)$/, "");
       const directImporters = importersByModule.get(moduleKey) ?? [];
-      let hostSatisfied = false;
-      if (directImporters.length > 0) {
-        hostSatisfied = directImporters.every((imp) => checkFile(imp, new Set([usage.file])));
-      }
+      const hostSatisfied =
+        directImporters.length > 0 &&
+        directImporters.every((imp) => checkChain(imp, ownClasses, new Set([usage.file])));
       if (hostSatisfied) continue;
 
       const key = `orphan:${usage.file}:${usage.line}:${cls}`;
       if (seenKeys.has(key)) continue;
       seenKeys.add(key);
 
-      const required = [...new Set(rules.flatMap((r) => r.ancestors))].sort();
+      const required = rules
+        .map((r) => r.ancestorGroups.map((g) => g.join("|")).join(" > "))
+        .filter((v, idx, arr) => arr.indexOf(v) === idx);
       violations.push({
         kind: "orphaned-scoped-control",
         className: cls,
         location: `${usage.file}:${usage.line}`,
-        detail: `Control .${cls} is only styled under ancestor(s) [${required.join(", ")}], which are missing from ${usage.file}${missingHosts.length ? ` and host(s) [${[...new Set(missingHosts)].join(", ")}]` : ""}.`,
+        detail: `Control .${cls} is only styled under ancestor chain(s) [${required.join(", ")}], which are missing from ${usage.file}${missingHosts.length ? ` and host(s) [${[...new Set(missingHosts)].join(", ")}]` : ""}.`,
       });
     }
   }
@@ -572,7 +651,7 @@ describe("frontend CSS scope contract", () => {
     ]);
   });
 
-  it("catches the pre-fix orphaned .desktop-proxy-inline-btn regression even when a file imports desktop-proxy-fields", () => {
+  it("catches orphaned .desktop-proxy-inline-btn even when a bare :focus-visible rule exists", () => {
     const legacyCss: SourceFile[] = [
       {
         path: "desktop/desktop-proxy-fields.css",
@@ -584,6 +663,10 @@ describe("frontend CSS scope contract", () => {
             font-size: 12px;
             color: var(--im-accent);
             cursor: pointer;
+          }
+          .desktop-proxy-inline-btn:focus-visible {
+            outline: 2px solid var(--im-accent);
+            outline-offset: 2px;
           }
         `,
       },
@@ -622,6 +705,61 @@ describe("frontend CSS scope contract", () => {
         className: "desktop-proxy-inline-btn",
       }),
     ]);
+  });
+
+  it("does not bleed external imports into relative imports or ignore project-defined group-* classes", () => {
+    const css: SourceFile[] = [
+      {
+        path: "features/demo/child.css",
+        content: `
+          .child-scope .group-custom-btn { padding: 4px 8px; border: 1px solid #ccc; }
+          .outer-scope .inner-scope .nested-btn { padding: 4px 8px; border: 1px solid #ccc; }
+        `,
+      },
+    ];
+    const tsx: SourceFile[] = [
+      {
+        path: "features/demo/child.tsx",
+        content: `
+          export function Child() {
+            return <div className="child-scope"><button type="button" className="group-custom-btn">ok</button></div>;
+          }
+        `,
+      },
+      {
+        path: "features/demo/host.tsx",
+        content: `
+          import { Modal } from "external-ui";
+          import "./side-effect.css";
+          import { Child } from "./child";
+          export function Host() {
+            return (
+              <Modal>
+                <div className="outer-scope">
+                  <Child />
+                  <button type="button" className="group-custom-btn">orphan-group</button>
+                  <button type="button" className="nested-btn">missing-inner-scope</button>
+                </div>
+              </Modal>
+            );
+          }
+        `,
+      },
+    ];
+
+    const violations = auditCssScopeContracts(css, tsx);
+    expect(violations).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          kind: "orphaned-scoped-control",
+          className: "group-custom-btn",
+        }),
+        expect.objectContaining({
+          kind: "orphaned-scoped-control",
+          className: "nested-btn",
+        }),
+      ]),
+    );
   });
 
   it("allows valid bare controls with scoped overrides and ancestor-scoped controls mounted inside their host", () => {
