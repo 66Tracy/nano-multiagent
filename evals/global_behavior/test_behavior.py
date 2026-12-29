@@ -84,6 +84,12 @@ def test_receipts_and_model_mismatch(tmp_path, monkeypatch):
         dict(session="s", type="request/header", config=cfg),
         dict(session="s", type="tool/call", name="read", time=3000),
         dict(
+            session="s",
+            type="assistant/message",
+            usage=dict(totalTokens=50, cacheReadTokens=30),
+        ),
+        dict(session="s", type="turn/end", usage=dict(totalTokens=50)),
+        dict(
             session="nano-codex-review",
             type="request/header",
             config=dict(model="other"),
@@ -92,6 +98,7 @@ def test_receipts_and_model_mismatch(tmp_path, monkeypatch):
     monkeypatch.setattr(report, "traces", lambda root: {"a": events})
     result = next(report.report(tmp_path))
     assert result["first_seconds"] == 4 and result["before"] is False
+    assert (result["tokens"], result["cached_tokens"]) == (50, 30)
     assert result["model_verified"]
     assert result["public"] == ["ok card body"]
     cfg["reasoningEffort"] = "low"
@@ -120,6 +127,16 @@ def test_worker_model_drift_and_approval_separation(tmp_path):
                 "payload": {"model": "gpt-6.2-sol", "effort": effort},
             },
         ]
+        for total in (100, 200):
+            events.append(
+                dict(
+                    type="event_msg",
+                    payload=dict(
+                        type="token_count",
+                        info=dict(total_token_usage=dict(total_tokens=total)),
+                    ),
+                )
+            )
         (sessions / f"rollout-{name}.jsonl").write_text(
             "".join(json.dumps(e) + "\n" for e in events)
         )
@@ -127,3 +144,7 @@ def test_worker_model_drift_and_approval_separation(tmp_path):
         "root": {("gpt-6.2-sol", "high")},
         "worker": {("gpt-6.2-sol", "medium")},
     }
+
+    totals = {}
+    report.codex_turns(tmp_path, totals)
+    assert sum(u["total_tokens"] for u in totals["a"].values()) == 400

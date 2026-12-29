@@ -11,6 +11,7 @@ function capture(id,session,type,time,data) {
   const item = {session,type,time};
   if (type === 'tool/call') Object.assign(item,{name:data.name,args:data.arguments});
   else if (type === 'request/header') item.config=data.header.config;
+  else if (type === 'assistant/message' && data.usage) item.usage=data.usage;
   else if (type === 'turn/end') Object.assign(item,{reason:data.reason?.kind,usage:data.usage});
   else if (type === 'tool/result') item.error=data.message?.isError;
   else if (type === 'user/message') item.source=data.source?.kind;

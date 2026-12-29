@@ -23,7 +23,7 @@ def ms(row):
     return round(datetime.fromisoformat(row["created_at"]).timestamp() * 1000)
 
 
-def codex_turns(root):
+def codex_turns(root, totals=None):
     """Read actual CLI turn contexts, including workers and native subagents."""
     records = {}
     for file in (root / "cli-home" / "sessions").rglob("rollout-*.jsonl"):
@@ -46,6 +46,13 @@ def codex_turns(root):
                 if not line.endswith("\n"):
                     continue
                 item = json.loads(line)
+                if totals is not None and item.get("type") == "event_msg":
+                    data = item["payload"]
+                    if data.get("type") == "token_count" and data.get("info"):
+                        # Codex reports cumulative counts. Keep the last per session.
+                        count = data["info"].get("total_token_usage") or {}
+                        if count:
+                            totals.setdefault(aid, {})[meta["id"]] = count
                 if item.get("type") == "turn_context":
                     data = item["payload"]
                     records.setdefault(aid, {}).setdefault(meta["id"], set()).add(
@@ -58,7 +65,8 @@ def report(root):
     """Read the IM receipts and native ledger for a completed local batch."""
     chats = json.loads((root / "chats.json").read_text())
     records = traces(root)
-    cli = codex_turns(root)
+    totals = {}
+    cli = codex_turns(root, totals)
     db = sqlite3.connect(
         (root / "data/im_service.sqlite3").as_uri() + "?mode=ro", uri=True
     )
@@ -97,8 +105,19 @@ def report(root):
         for event in events:
             if event["type"] in ("turn/start", "turn/end"):
                 final[event["session"]] = event.get("reason", "active")
+        # DSH reports per message. Do not count the CLI ledger's turn totals again.
+        usage = [
+            (e["usage"].get("totalTokens", 0), e["usage"].get("cacheReadTokens", 0))
+            for e in events
+            if e["type"] == "assistant/message" and e.get("usage")
+        ] + [
+            (u["total_tokens"], u.get("cached_input_tokens", 0))
+            for u in totals.get(aid, {}).values()
+        ]
         yield dict(
             id=aid,
+            tokens=sum(u[0] for u in usage) if usage else None,
+            cached_tokens=sum(u[1] for u in usage) if usage else None,
             case=n,
             configs=list(configs),
             native_cli_sessions=len(cli_sessions),
