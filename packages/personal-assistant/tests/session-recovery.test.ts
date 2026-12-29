@@ -191,10 +191,15 @@ it('recovers only current roots after switching back and settles old receipts wi
     store.rotateAgentSessions('a','2');
     const latest = store.rotateAgentSessions('a','3').map(r=>r.newBinding.sessionId);
     await product.recover();
-    expect(calls.sort()).toEqual(latest.sort());
+    // A hot switch reserves new IDs before DSH sees session.ensure.
+    expect(calls).toEqual([]);
     expect(receipts).toEqual(['pending-ack:completed']);
     await product.recover();
     expect(receipts).toHaveLength(1);
     expect(store.recoveryCandidates(['a'])).toEqual([]);
+    // The first real writable registration must re-enable normal recovery.
+    store.markSessionWritable(latest[0]!, 'active-boot');
+    await product.recover();
+    expect(calls).toEqual([latest[0]]);
   } finally { await product.stop();store.close(); }
 });

@@ -669,6 +669,9 @@ export class NodeStore {
           this.db.prepare('UPDATE sessions SET conversation_id=?,binding=? WHERE session_id=?')
             .run(retired, JSON.stringify({ ...oldBinding, conversationId: retired }), oldSessionId);
           this.db.prepare('INSERT INTO sessions VALUES(?,?,?,?)').run(newSessionId, agentId, conversationId, JSON.stringify(newBinding));
+          // This ID has no native history. A hot DSH host learns it only on
+          // first ensure, which marks it writable before accepting any work.
+          this.confirmColdSession(newSessionId, undefined);
           this.db.prepare('UPDATE canonical_sessions SET session_id=? WHERE agent_id=? AND session_id=?')
             .run(newSessionId, agentId, oldSessionId);
           if (plan && trusted) {
