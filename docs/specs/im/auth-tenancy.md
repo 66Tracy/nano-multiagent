@@ -180,7 +180,7 @@
 
 ### Requirement: 数据面按登录身份、聊天成员与资源管理归属确定访问
 
-普通真人请求中，除 `/im/v1/auth/*` 外,所有数据面路由(`me` / conversations / messages / agents / nodes 等)要求合法 Bearer access token 和有效团队成员账号（`active`），待审批、已拒绝或已停用账号返回 `403 company_membership_required`;缺失或非法 token 返回 401。默认聊天列表按成员关系及双方 Agent owner 的只读观察资格；详情、消息、历史与受保护附件核对会话可见范围：有效团队成员可读公开群，私密群和普通私聊仅成员可读；恰含两个可协作 Agent 的私聊允许双方有效真人 owner 只读观察；一个 PA 与一个真人的私聊允许该 PA 主人按 [personal-agent](personal-agent.md) 只读观察，无资格返回 404；写入还须未解散会话的成员资格，且一对一对象为他人「私有」Agent 或当前无共同未解散私密群的他人「项目级」Agent 时禁止写入；Agent／Gateway 配置保持 owner 管理归属。联系人目录返回本人及本人名下全部可用助手，有效团队成员还可按 [统一权限矩阵](auth-tenancy.md#requirement-agent-与个人助手按统一权限矩阵控制发现会话轨迹与披露审核) 发现其他有效团队成员、其设为「团队公开」的普通 Agent 与已激活 PA、以及与查看者共同处于至少一个未解散私密群的「项目级」普通 Agent（隐藏他人「私有」助手及圈外「项目级」助手）；全局 Agent Work 的完整读取以 [agent-work](agent-work.md) 为准，不因此放开原聊天或管理操作。Gateway 机器数据入口另接受绑定当前已注册连接的运行凭据，范围见 [gateway-relay](gateway-relay.md)，不能用于真人账号／配置管理。请求主体身份取自服务端验证的 token,不接受 `?user_id=` 之类的查询参数作为信任锚。
+普通真人请求中，除 `/im/v1/auth/*` 外,所有数据面路由(`me` / conversations / messages / agents / nodes 等)要求合法 Bearer access token 和有效团队成员账号（`active`），待审批、已拒绝或已停用账号返回 `403 company_membership_required`;缺失或非法 token 返回 401。默认聊天列表按成员关系及 Agent 主人的只读观察资格；详情、消息、历史与受保护附件核对会话可见范围：有效团队成员可读公开群，私密群和普通私聊仅成员可读；恰含两个可协作 Agent 的私聊允许双方有效真人 owner 只读观察；一个 PA 与一个真人的私聊允许该 PA 主人按 [personal-agent](personal-agent.md) 只读观察；站内真人与非 PA 全局 Agent 私聊时，该 Agent 的有效主人可只读观察，无资格返回 404；写入还须未解散会话的成员资格，且一对一对象为他人「私有」Agent 或当前无共同未解散私密群的他人「项目级」Agent 时禁止写入；Agent／Gateway 配置保持 owner 管理归属。联系人目录返回本人及本人名下全部可用助手，有效团队成员还可按 [统一权限矩阵](auth-tenancy.md#requirement-agent-与个人助手按统一权限矩阵控制发现会话轨迹与披露审核) 发现其他有效团队成员、其设为「团队公开」的普通 Agent 与已激活 PA、以及与查看者共同处于至少一个未解散私密群的「项目级」普通 Agent（隐藏他人「私有」助手及圈外「项目级」助手）；全局 Agent Work 的完整读取以 [agent-work](agent-work.md) 为准，不因此放开原聊天或管理操作。Gateway 机器数据入口另接受绑定当前已注册连接的运行凭据，范围见 [gateway-relay](gateway-relay.md)，不能用于真人账号／配置管理。请求主体身份取自服务端验证的 token,不接受 `?user_id=` 之类的查询参数作为信任锚。
 
 #### Scenario: 无 token 的数据面请求返回 401
 - **WHEN** 浏览器前端未带 Bearer 调 `GET /im/v1/me` / `/im/v1/conversations` / `/im/v1/agents` / `/im/v1/nodes`
@@ -295,7 +295,12 @@ Web 原 `/settings/policies` 路由不再渲染 6 个不生效的占位策略预
 - **WHEN** 用户发送消息后改变时区或重试同一幂等发送
 - **THEN** 原消息保留创建时的发生时间和时区，不因当前账号时区改变而重写。
 
-### Requirement: 双方 Agent owner 对协作私聊有只读观察权
+### Requirement: Agent 主人对协作私聊有只读观察权
+
+#### Scenario: 他人与我的全局 Agent 私聊
+- **WHEN** 有效主人访问其他站内真人与自己名下可用全局 Agent 的一对一聊天
+- **THEN** 可读取已有及新增消息、搜索结果与受保护附件。收紧协作范围不取消主人回查资格，失去有效归属或访问资格后不再按此规则放行。该规则不覆盖单线程助手、外部渠道影子会话或交接时已隔离的原主人私聊。
+- **AND** 不新增成员、发言或上传权限，不将观察视为主人参与，不扩大个人助手可读取的来源。主人本人参与的直聊按成员权限处理。
 
 #### Scenario: 有效 owner 读取
 - **WHEN** 两个 Agent 的有效 owner 查看其私聊
