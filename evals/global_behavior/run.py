@@ -85,6 +85,18 @@ def configure(repo, root, tasks, url, password):
                 default_model=MODEL if engine == "codex" else ROUTE,
             )
         )
+        if engine == "codex" and mode == "super":
+            cfg["agents"][-1]["worker_policy"] = dict(
+                allowed_runtimes=["codex"],
+                default_runtime="codex",
+                runtime_models={
+                    "codex": dict(
+                        default_model=MODEL,
+                        reasoning_effort="high",
+                        allowed_models=[MODEL],
+                    )
+                },
+            )
         if engine == "dsh":
             cfg["agents"][-1]["tool_allowlist"] = [
                 *template["tool_allowlist"],
@@ -165,7 +177,7 @@ def run(args):
             os.link(home / "auth.json", local_home / "auth.json")
         env["CODEX_HOME"] = str(local_home)
         (local_home / "config.toml").write_text(
-            'web_search = "disabled"\n[features]\nplugins=false\napps=false\nhooks=false\nmemories=false\nskip_host_skill_discovery=true\n',
+            'model = "gpt-6.2-sol"\nmodel_reasoning_effort = "high"\nweb_search = "disabled"\n[features]\nplugins=false\napps=false\nhooks=false\nmemories=false\nskip_host_skill_discovery=true\n',
             encoding="utf8",
         )
         call(

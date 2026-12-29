@@ -23,14 +23,47 @@ def ms(row):
     return round(datetime.fromisoformat(row["created_at"]).timestamp() * 1000)
 
 
+def codex_turns(root):
+    """Read actual CLI turn contexts, including workers and native subagents."""
+    records = {}
+    for file in (root / "cli-home" / "sessions").rglob("rollout-*.jsonl"):
+        with file.open(encoding="utf8") as fh:
+            line = fh.readline()
+            if not line:
+                continue
+            meta = json.loads(line)["payload"]
+            source = meta.get("source")
+            if (
+                isinstance(source, dict)
+                and source.get("subagent", {}).get("other") == "guardian"
+            ):
+                continue
+            cwd = Path(meta["cwd"])
+            if not cwd.is_relative_to(root / "work"):
+                continue
+            aid = cwd.relative_to(root / "work").parts[0]
+            for line in fh:
+                if not line.endswith("\n"):
+                    continue
+                item = json.loads(line)
+                if item.get("type") == "turn_context":
+                    data = item["payload"]
+                    records.setdefault(aid, {}).setdefault(meta["id"], set()).add(
+                        (data.get("model"), data.get("effort"))
+                    )
+    return records
+
+
 def report(root):
     """Read the IM receipts and native ledger for a completed local batch."""
     chats = json.loads((root / "chats.json").read_text())
     records = traces(root)
+    cli = codex_turns(root)
     db = sqlite3.connect(
         (root / "data/im_service.sqlite3").as_uri() + "?mode=ro", uri=True
     )
     db.row_factory = sqlite3.Row
+    cards = dict(db.execute("select message_id,search_text from message_interactive"))
     for aid, info in chats.items():
         # Automatic action reviews are separate from the evaluated actors.
         events = [e for e in records[aid] if not e["session"].startswith("nano-codex-")]
@@ -54,6 +87,11 @@ def report(root):
             for r in events
             if "config" in r
         }
+        cli_sessions = cli.get(aid, {})
+        for actual in cli_sessions.values():
+            configs.update(actual)
+        if any(e["type"] == "session" for e in events) and not cli_sessions:
+            configs.add(("missing native CLI trace", None))
         first = ms(sent[0]) if sent else None
         final = {}
         for event in events:
@@ -63,6 +101,7 @@ def report(root):
             id=aid,
             case=n,
             configs=list(configs),
+            native_cli_sessions=len(cli_sessions),
             last=final,
             model_verified=configs == {("gpt-6.2-sol", "high")},
             first_after_read=round((first - calls[0]["time"]) / 1000, 1)
@@ -73,7 +112,12 @@ def report(root):
             if n in SUBSTANTIAL
             else None,
             follow=(root / (aid + ".follow")).exists(),
-            public=[r["content"] or "<inspect rich message>" for r in sent],
+            public=[
+                (r["content"] + " " + (cards.get(r["id"]) or "")).strip()
+                or "<inspect attachment>"
+                for r in sent
+            ],
+            message_ids=[r["id"] for r in sent],
             receipts=[(ms(r) - start, r["thread_root_id"]) for r in sent],
             files=[
                 str(p.relative_to(root / "work" / aid))

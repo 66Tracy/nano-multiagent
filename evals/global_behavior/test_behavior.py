@@ -75,11 +75,13 @@ def test_receipts_and_model_mismatch(tmp_path, monkeypatch):
                 None,
             ),
         )
+    db.execute("create table message_interactive(message_id,search_text)")
+    db.execute("insert into message_interactive values('4','card body')")
     db.commit()
     db.close()
     cfg = dict(model="gpt-6.2-sol", reasoningEffort="high")
     events = [
-        dict(session="s", type="session", config=cfg),
+        dict(session="s", type="request/header", config=cfg),
         dict(session="s", type="tool/call", name="read", time=3000),
         dict(
             session="nano-codex-review",
@@ -91,5 +93,37 @@ def test_receipts_and_model_mismatch(tmp_path, monkeypatch):
     result = next(report.report(tmp_path))
     assert result["first_seconds"] == 4 and result["before"] is False
     assert result["model_verified"]
+    assert result["public"] == ["ok card body"]
     cfg["reasoningEffort"] = "low"
     assert not next(report.report(tmp_path))["model_verified"]
+
+
+def test_worker_model_drift_and_approval_separation(tmp_path):
+    sessions = tmp_path / "cli-home/sessions"
+    sessions.mkdir(parents=True)
+    for name, source, effort in [
+        ("root", "vscode", "high"),
+        ("worker", "vscode", "medium"),
+        ("review", {"subagent": {"other": "guardian"}}, "low"),
+    ]:
+        events = [
+            {
+                "type": "session_meta",
+                "payload": {
+                    "source": source,
+                    "id": name,
+                    "cwd": str(tmp_path / "work" / "a"),
+                },
+            },
+            {
+                "type": "turn_context",
+                "payload": {"model": "gpt-6.2-sol", "effort": effort},
+            },
+        ]
+        (sessions / f"rollout-{name}.jsonl").write_text(
+            "".join(json.dumps(e) + "\n" for e in events)
+        )
+    assert report.codex_turns(tmp_path)["a"] == {
+        "root": {("gpt-6.2-sol", "high")},
+        "worker": {("gpt-6.2-sol", "medium")},
+    }
