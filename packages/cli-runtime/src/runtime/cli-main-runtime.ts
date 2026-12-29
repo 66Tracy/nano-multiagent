@@ -316,7 +316,7 @@ export class CliMainRuntime {
   private readonly redaction: SecretRedactionCore;
   private readonly idleTimeoutMs: number;
   private readonly workerWarmPool: WorkerWarmPool;
-  private workerCatalog: WorkerRuntimeCatalogItem[] = [];
+  private workerCatalog?: WorkerRuntimeCatalogItem[];
   private readonly acpWorkers = new Map<string, ResolvedAcpWorkerLaunchConfig>();
   private ownerTimezone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
   private logicalNowOffsetMs = 0;
@@ -388,7 +388,7 @@ export class CliMainRuntime {
   private displayNameForRuntime(runtime: ExternalCliMainRuntime): string | undefined {
     if (isCustomAcpWorkerRuntime(runtime)) {
       return this.acpWorkers.get(runtime)?.display_name
-        ?? this.workerCatalog.find(item => item.runtime === runtime)?.display_name
+        ?? this.workerCatalog?.find(item => item.runtime === runtime)?.display_name
         ?? runtime.slice(4);
     }
     return undefined;

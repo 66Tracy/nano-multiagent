@@ -100,18 +100,24 @@ describe('LocalCliWorkers warm retention, drift rebuild, graceful idle exit, and
     const { drivers } = setupMocks();
     const row = { runtime: 'codex' as const, available: true, enabled: true, detail: '', resolved_path: null,
       model_probe_status: 'ready' as const, models: [{ id: 'allowed' }], default_model: 'allowed', checked_at: null };
-    const { workers, configRef } = makeWorkers({ getWorkerCatalog: () => [row] });
+    let catalog = [row];
+    const { workers, configRef } = makeWorkers({ getWorkerCatalog: () => catalog });
     configRef.current.mainRuntime = 'claude';
     configRef.current.workerPolicy = { default_runtime: 'codex', allowed_runtimes: ['codex'],
       runtime_models: { codex: { allowed_models: ['allowed'] } } };
     const dispatch = (options = {}) => workers.delegate({ action: 'start', prompt: 'work', ...options }, 'call', new AbortController().signal);
     try {
-      await dispatch();
+      const started = await dispatch();
       expect(drivers[0]!.options).toMatchObject({ runtime: 'codex', model: 'allowed' });
       await expect(dispatch({model: 'other'})).rejects.toThrow(/allowed/);
       row.enabled = false;
       await expect(dispatch()).rejects.toThrow(/disabled/);
+      await drivers[0]!.options.onEnd('turn', 'completed', 'done', 1);
+      await workers.delegate({ action: 'send', worker_id: started.worker_id, prompt: 'continue' }, 'follow', new AbortController().signal);
+      expect(drivers[0]!.sendCalls.at(-1)).toContain('continue');
+      catalog = [];
       configRef.current.workerPolicy = null;
+      await expect(dispatch({ runtime: 'codex' })).rejects.toThrow(/disabled/);
       await expect(dispatch({runtime: 'claude'})).rejects.toThrow(/disabled/);
       await expect(dispatch()).rejects.toThrow(/No external/);
       expect(drivers).toHaveLength(1);
@@ -217,6 +223,10 @@ describe('LocalCliWorkers warm retention, drift rebuild, graceful idle exit, and
       },
       configRef,
     );
+    configRef.current = { ...configRef.current, workerPolicy: {
+      default_runtime: 'codex', allowed_runtimes: ['codex'],
+      runtime_models: { codex: { default_model: 'gpt-5', allowed_models: ['gpt-5'], reasoning_effort: 'low' } },
+    } };
     const bg = await bgWithComputer.workers.delegate(
       { action: 'start', runtime: 'codex', prompt: 'bg 1' },
       'call-bg-1',
@@ -234,7 +244,8 @@ describe('LocalCliWorkers warm retention, drift rebuild, graceful idle exit, and
       toolAllowlist: ['computer_use'],
       workerPolicy: {
         allowed_runtimes: ['codex', 'antigravity', 'acp:custom'],
-        runtime_models: { codex: { default_model: 'gpt-5-turbo', reasoning_effort: 'high' } },
+        default_runtime: 'codex',
+        runtime_models: { codex: { default_model: 'gpt-5-turbo', allowed_models: ['gpt-5-turbo'], reasoning_effort: 'high' } },
       },
     };
     await bgWithComputer.workers.delegate(
