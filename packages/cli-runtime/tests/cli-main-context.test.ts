@@ -31,6 +31,9 @@ describe('external main instructions', () => {
         expect(prompt.match(/Before starting or delegating substantial work/g)).toHaveLength(1);
         expect(prompt).toContain('work you initiate under standing responsibilities');
         expect(prompt).toContain('standing instructions for silence');
+        expect(prompt).toContain('before searching or opening work materials');
+        expect(prompt).toContain('delivery format alone');
+        expect(prompt).toContain('before claiming completion');
         expect(prompt).toContain('unless already acknowledged or silence applies');
         expect(prompt).toContain('Answer explicit status questions');
         expect(prompt).toContain('not delivery of the requested result');
