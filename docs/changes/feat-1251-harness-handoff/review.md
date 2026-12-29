@@ -4,9 +4,9 @@
 
 - 对照 [spec](spec.md) 与 [design](design.md) 的 M1 基线、M2 主引擎接续、证据回查和消融评测。
 - executed_base 与本轮 effective_base 为 fe55f589a。M2 首轮 validated_at 为 2a516515b，修复复验至 0adbe22ee，离线验证增量至 0ff6149a1。后续通用优化以 001d5dd73 为起点，增量复验至 0284bd283。
-- 本次返修增量 1412b33b1 **Approved**。F7、F8 已复验关闭。整单仍为 **Blocked (Inconclusive)**，Antigravity 原生输入等必验项未完整覆盖。历史复核结论保留各自版本范围。保留 active unit，不归档、不归并 current spec。
+- 本次返修增量 1412b33b1 **Approved**。F7、F8、F9 已复验关闭。整单仍为 **Blocked (Inconclusive)**，Antigravity 原生输入等必验项未完整覆盖。历史复核结论保留各自版本范围。保留 active unit，不归档、不归并 current spec。
 
-## 审查结果
+## 首轮审查结果
 
 | 问题 / 要求 | 能力、执行者与模式 | 判断 | 决定性证据 / 限制 |
 |---|---|---|---|
@@ -71,8 +71,8 @@
 | settings/Web | retained | src/IM/frontend/src/features/settings/agents/agent-edit.test.tsx | 主引擎选择、试答和节点确认接口不变。交接在保存后的根会话生效，实际 Web 已验证往返，设置文件 56 项通过 |
 | settings/iOS | retained | src/IM/ios/Tests/AgentContractsTests.swift | switchMainRuntime 和默认设置草稿契约保持不变，服务端增加内部历史读取，不引入客户端配置字段。本轮静态核对，未运行 iOS |
 
-## 流程收口
+## 首轮验证记录
 
 - 作者自测通过 6 包构建与类型检查，99 个测试文件 696 项，Web 设置 56 项，Python 契约及评测 32 项，Ruff 与契约清单。尚未跑三系统完整 CI。
-- 录屏为开发版双向随机码与修复版回执核对。旧版三条身份拒绝记录保留为待归因项。原始运行实例由独立审查读取后关闭。
+- 录屏为开发版双向随机码与修复版回执核对。旧版三条身份拒绝记录在本次返修中已归因并关闭，见上文 F9。原始运行实例由独立审查读取后关闭。
 - 仅记录局部通过，不将一次采样等同于跨版本模型重跑。未经用户对齐不将诊断转为正式评测账本。
