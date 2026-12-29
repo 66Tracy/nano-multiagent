@@ -11,53 +11,26 @@ import { Avatar } from "../components/avatar";
 import { forgetComposerUser, resetComposerStores } from "../components/composer-draft-store";
 import { pane } from "../components/message-pane-test-fixture";
 import { ThreadColumn } from "../components/thread-column";
-import {
-  AttachmentUploadScheduler,
-  sharedAttachmentUploadScheduler,
-} from "./attachment-upload-queue";
+import { AttachmentUploadScheduler, sharedAttachmentUploadScheduler } from "./attachment-upload-queue";
 import { AttachmentUploadError, uploadOneAttachment } from "./use-attachment-upload";
 
-vi.mock("../chat-api", () => ({
-  createMessage: vi.fn(),
-  lookupMessageAttempt: vi.fn().mockResolvedValue(null),
+vi.mock("../chat-api", () => ({ createMessage: vi.fn(), lookupMessageAttempt: vi.fn().mockResolvedValue(null) }));
+vi.mock("../../auth/auth-fetch", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../auth/auth-fetch")>()),
+  authFetchJson: vi.fn(),
 }));
-vi.mock("../../auth/auth-fetch", async (importOriginal) => {
-  const original = await importOriginal<typeof import("../../auth/auth-fetch")>();
-  return {
-    ...original,
-    authFetchJson: vi.fn(),
-  };
-});
 
 const MiB = 1024 * 1024;
-
 const conversation: Conversation = {
-  id: "queue-chat",
-  title: "Upload Queue Chat",
-  type: "group",
-  direct_kind: null,
-  participants: [],
-  participant_ids: [],
-  owner_id: "u-me",
-  creator_id: "u-me",
-  is_pinned: false,
-  is_muted: false,
-  unread_count: 0,
-  last_message_preview: null,
-  last_message_at: null,
-  created_at: "2026-11-02T00:00:00Z",
+  id: "queue-chat", title: "Upload Queue Chat", type: "group", direct_kind: null,
+  participants: [], participant_ids: [], owner_id: "u-me", creator_id: "u-me",
+  is_pinned: false, is_muted: false, unread_count: 0, last_message_preview: null,
+  last_message_at: null, created_at: "2026-11-02T00:00:00Z",
 };
-
 const rootMessage: Message = {
-  id: "root-1",
-  conversation_id: conversation.id,
-  sender: { type: "user", id: "u-peer", display_name: "Peer" },
-  sender_type: "user",
-  sender_user_id: "u-peer",
-  content: "Thread root",
-  created_at: "2026-11-02T00:01:00Z",
-  attachments: [],
-  permission_requests: [],
+  id: "root-1", conversation_id: conversation.id, sender: { type: "user", id: "u-peer", display_name: "Peer" },
+  sender_type: "user", sender_user_id: "u-peer", content: "Thread root", created_at: "2026-11-02T00:01:00Z",
+  attachments: [], permission_requests: [],
   delivery_status: "completed",
 };
 
@@ -340,6 +313,19 @@ describe("Thread column 2-concurrency upload scheduling and limits", () => {
       items: [],
     });
 
+    const renderThread = (uploadAttachment: (file: File, options?: { signal?: AbortSignal }) => Promise<Attachment>) =>
+      render(
+        withQueryClient(
+          createTestQueryClient(),
+          <ThreadColumn
+            conversation={conversation} selfUserId="u-me" isMobile={false} rootId={rootMessage.id}
+            uploadAttachment={uploadAttachment} onSent={() => {}} onClose={() => {}} mentionCandidates={[]}
+            renderAvatar={(item) => <Avatar id={item.sender_user_id} size={30} />}
+            renderBody={(item) => item.content} renderQuote={(item) => item.content}
+          />,
+        ),
+      );
+
     let active = 0;
     let maxConcurrent = 0;
     let count429 = 0;
@@ -356,87 +342,40 @@ describe("Thread column 2-concurrency upload scheduling and limits", () => {
       return attachmentFor(file.name, "text/plain");
     });
 
-    const client = createTestQueryClient();
-    render(
-      withQueryClient(
-        client,
-        <ThreadColumn
-          conversation={conversation}
-          selfUserId="u-me"
-          isMobile={false}
-          rootId={rootMessage.id}
-          uploadAttachment={uploadAttachment}
-          onSent={() => {}}
-          onClose={() => {}}
-          mentionCandidates={[]}
-          renderAvatar={(item) => <Avatar id={item.sender_user_id} size={30} />}
-          renderBody={(item) => item.content}
-          renderQuote={(item) => item.content}
-        />,
-      ),
-    );
-
+    renderThread(uploadAttachment);
     const threadInput = await screen.findByRole("textbox");
     const threadEl = threadInput.closest(".chat-thread-column") as HTMLElement;
-    const fiveFiles = Array.from({ length: 5 }, (_, i) =>
-      sizedFile(`note-${i + 1}.txt`, "text/plain", 128),
-    );
-    pasteTo(threadInput, fiveFiles);
+    pasteTo(threadInput, Array.from({ length: 5 }, (_, i) => sizedFile(`note-${i + 1}.txt`, "text/plain", 128)));
 
     await waitFor(() => expect(uploadAttachment).toHaveBeenCalledTimes(5));
-    await waitFor(() =>
-      expect(within(threadEl).getByRole("button", { name: "Send" })).toBeEnabled(),
-    );
+    await waitFor(() => expect(within(threadEl).getByRole("button", { name: "Send" })).toBeEnabled());
     expect(maxConcurrent).toBeLessThanOrEqual(2);
     expect(count429).toBe(0);
   });
 
   it("aborts a removed stuck upload in thread column and fails over-limit files locally", async () => {
-    vi.mocked(authFetchJson).mockResolvedValue({
-      root: rootMessage,
-      following: false,
-      items: [],
-    });
-
+    vi.mocked(authFetchJson).mockResolvedValue({ root: rootMessage, following: false, items: [] });
     const signals: Record<string, AbortSignal | undefined> = {};
-    const resolvers: Record<string, (value: Attachment) => void> = {};
     const uploadAttachment = vi.fn(
       (file: File, options?: { signal?: AbortSignal }) =>
-        new Promise<Attachment>((resolve) => {
-          signals[file.name] = options?.signal;
-          resolvers[file.name] = resolve;
-        }),
+        new Promise<Attachment>(() => { signals[file.name] = options?.signal; }),
     );
 
-    const client = createTestQueryClient();
     render(
       withQueryClient(
-        client,
+        createTestQueryClient(),
         <ThreadColumn
-          conversation={conversation}
-          selfUserId="u-me"
-          isMobile={false}
-          rootId={rootMessage.id}
-          uploadAttachment={uploadAttachment}
-          onSent={() => {}}
-          onClose={() => {}}
-          mentionCandidates={[]}
+          conversation={conversation} selfUserId="u-me" isMobile={false} rootId={rootMessage.id}
+          uploadAttachment={uploadAttachment} onSent={() => {}} onClose={() => {}} mentionCandidates={[]}
           renderAvatar={(item) => <Avatar id={item.sender_user_id} size={30} />}
-          renderBody={(item) => item.content}
-          renderQuote={(item) => item.content}
+          renderBody={(item) => item.content} renderQuote={(item) => item.content}
         />,
       ),
     );
-
     const threadInput = await screen.findByRole("textbox");
-    pasteTo(threadInput, [
-      sizedFile("oversized.png", "image/png", 11 * MiB),
-      sizedFile("stuck-thread.png", "image/png", 512),
-    ]);
-
+    pasteTo(threadInput, [sizedFile("oversized.png", "image/png", 11 * MiB), sizedFile("stuck-thread.png", "image/png", 512)]);
     expect(uploadAttachment).toHaveBeenCalledTimes(1);
     expect(screen.getByText("File too large")).toBeInTheDocument();
-
     await userEvent.click(screen.getByRole("button", { name: "Remove stuck-thread.png" }));
     expect(signals["stuck-thread.png"]?.aborted).toBe(true);
   });
