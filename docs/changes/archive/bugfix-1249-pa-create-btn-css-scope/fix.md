@@ -54,22 +54,33 @@
 
 ## 修复
 
-- 提交：`6d2397a2f`（`fix(bugfix-1249/M1-fix): make .im-settings-action self-contained and fix desktop rail PA CTA focus ring`）
+- 提交：
+  - `6d2397a2f`（`fix(bugfix-1249/M1-fix): make .im-settings-action self-contained and fix desktop rail PA CTA focus ring`）
+  - `ed4d1cd00`（`fix(bugfix-1249): make .desktop-proxy-inline-btn self-contained and add CSS scope contract guard`）
+  - `ccb53c309`（`fix(bugfix-1249): harden CSS scope contract guard and make .im-feature-checkbox self-contained`）
 - 修改文件：
   - `src/IM/frontend/src/features/settings/agents/agent-settings.css`：
     1. 将 `.im-settings-action` 的盒模型与排版样式（`display: inline-flex`、`min-height: 32px`、`padding: 5px 11px`、`border-radius: 6px`、`font-size: 13px`、`font-weight: 550`、`line-height: 20px`、`white-space: nowrap`）提升至 `.im-settings-action` 顶层规则自身，脱离 `.im-agent-settings` 祖先依赖，同时保留 `.im-agent-settings .im-btn` 对全局 `.im-btn` 的局部收窄覆写，并同步更新 `@media (max-width: 767px)` 移动端 `min-height: 40px` 规则；
     2. 补齐 `.im-settings-action:focus-visible` 与 `:is(.im-agent-settings, .im-agent-settings-rail) :is(button, a, summary):focus-visible` 键盘焦点环；
     3. 将主色变体改为 `.im-settings-action.im-settings-action-primary` 并补齐 `:hover:not(:disabled)` 悬停色，同步在 `.agents-pa-create-btn:hover:not(:disabled)` 补齐 `border-color: var(--im-accent-2)`；
-    4. 将桌面侧栏行重置规则收窄为 `.im-agent-settings-rail .agents-pa-section:not(.agents-pa-create-card) > button`，避免误伤创建卡片 CTA 按钮的 `outline`。
+    4. 将桌面侧栏行重置规则收窄为 `.im-agent-settings-rail .agents-pa-section:not(.agents-pa-create-card) > button`，避免误伤创建卡片 CTA 按钮的 `outline`；
+    5. 将 `.im-feature-checkbox` 基础尺寸/圆角/主色（`width: 16px; height: 16px; border-radius: 4px; accent-color: var(--im-accent)`）提升至顶层自洽，修复 `agent-detail-page.tsx:423,2535`（外层无 `.im-settings-feature`）的存量孤立复选框。
+  - `src/IM/frontend/src/desktop/desktop-proxy-fields.css`：
+    - 将全仓审计检出的存量同类问题 `.desktop-proxy-inline-btn`（含 `.danger`、`:hover:not(:disabled)`、`:focus-visible`）提升为顶层自洽类，并保留 `.model-services button.desktop-proxy-inline-btn*` 覆盖 `.model-services button`，修复其在 `DesktopNetworkProxyDialog`（`.dnp-editor`）、`ModelProxyDialog`（`.onboarding-proxy`）与卡片模式下的脱壳失样式问题。
   - `src/IM/frontend/src/features/settings/agents/agents-rail-desktop.test.tsx`：
     - 新增样式与组件回归测试，注入真实 `agent-settings.css` 验证无 `.im-agent-settings` 祖先时桌面侧栏「创建个人助手」按钮的计算样式与关键 CSS 规则不变量。
+  - `src/IM/frontend/src/styles/css-scope-contract.test.ts`：
+    - 新增全仓前端 CSS 作用域契约静态防回归门禁（随 `npm test` 与 GitHub CI `Frontend checks` 自动运行），覆盖 `split-scope-control`（禁止半作用域控件类）与 `orphaned-scoped-control`（禁止脱壳使用纯祖先作用域控件类）两条不变量，并附反向挑战测试与 `.desktop-proxy-inline-btn` jsdom 计算样式验证。
 
 ## 验证
 
 - **真实 Chromium 修复前后对照**（1440×900 @2x，`/settings/agents/agent-one` 桌面侧栏与 `/settings/agents` 目录页对照）：
   - 修复前桌面侧栏按钮：`padding: 0px`、`minHeight: auto`、`height: 26px`、`fontSize: 16px`、`fontWeight: 400`、`lineHeight: 24px`、`display: block`；Tab 聚焦时 `outlineStyle: none`；
   - 修复后桌面侧栏按钮：`padding: 5px 11px`、`minHeight: 32px`、`height: 32px`、`fontSize: 13px`、`fontWeight: 550`、`lineHeight: 20px`、`borderRadius: 6px`、`display: flex`（与列表页 `listDefaultStyles` 16 项计算样式完全一致）；Tab 聚焦时 `outlineStyle: solid`、`outlineWidth: 2px`、`outlineColor: rgb(107, 67, 216)`、`outlineOffset: 3px`。
+- **全仓 CSS 作用域契约门禁与反向挑战**：
+  - `npx vitest run src/styles/css-scope-contract.test.ts`（6/6 通过，~300ms 扫全仓 59 CSS + 290 TSX，0 违规）；
+  - 独立反向探针验证：替换为 `origin/develop` 旧版 `agent-settings.css` 时稳定拦住 `.im-settings-action` + 2 处 `.im-feature-checkbox`；替换为 `origin/develop` 旧版 `desktop-proxy-fields.css`（含混合裸 `:focus-visible` 变体）时稳定拦住 `.desktop-proxy-inline-btn`。
 - **前端测试与构建**：
-  - `cd src/IM/frontend && npx vitest run src/features/settings/agents/`：51 个测试文件全部通过（含新增回归测试与 `feat-1216-deletion-ux.test.tsx`）；
+  - `cd src/IM/frontend && npx vitest run src/styles/css-scope-contract.test.ts src/desktop/desktop-network-proxy.test.tsx src/features/settings/agents/agents-rail-desktop.test.tsx src/features/settings/agents/agent-detail-page.test.tsx` 全部通过（及此前 `src/features/settings/agents/` 全量 51 个测试文件全部通过）；
   - `cd src/IM/frontend && npm run build`：`tsc -b && vite build` 通过；
-  - 仓库脚本检查：`python3 scripts/check_source_size.py` 与 `python3 scripts/docs_check.py` 通过。
+  - 仓库脚本检查：`python3 scripts/check_source_size.py`、`python3 scripts/docs_check.py`、`python3 scripts/check_change_unit_archived.py`、`python3 scripts/check_platform_parity.py`、`npm run check:interactive-assets` 均通过。
