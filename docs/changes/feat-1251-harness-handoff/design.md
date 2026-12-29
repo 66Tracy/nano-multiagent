@@ -4,6 +4,8 @@
 
 ## Changelog
 
+- M2 复核后的通用优化。延续 §5 和 §7 的优先次序与权限边界，按目标区分未扫描范围、首屏未选的记录类型和单条正文截断。回查由当前决策所缺的证据驱动，不在提示里推荐任意一条真实引用。不新增评测题，不改判分，不按用户语言、主题、业务名称、题号或历史正文匹配。
+
 - M2 接线明确 DSH 显式根 fork 的声明与执行分离。为了维持分叉前缀一致，显式 fork 保留同名声明，调用在进入产品桥前拒绝。普通子会话、Worker 和 Dreaming 不获回查能力。CLI 原生进程内部派生身份沿用宿主可识别的边界。
 - 模拟固定短引用映射，仅用于重放一致性。机械判分继续按原始回执字符串，人工核对另计，不重写 A/B。
 
@@ -101,7 +103,7 @@ feat-932 定义引擎选择与 8 KiB 交接，feat-939 定义隔离恢复，feat
 
 **预算按实际编码后的字节计。** 历史块硬上限 64,000 UTF-8 字节，含元数据、转义、引用与省略提示。已知目标窗口 W 和占用 U（token）时，可用字节上限为 `max(0, min(64000, W - U - reserve - current))`。保守按一个剩余 token 只放一字节，reserve 为窗口四分之一与 16,000 的较大值、最多半窗。current 计实际新输入、附件、动态前缀等未包含在 U 的成本；附件缺少估算按每张图 8192、其他每件 4096 计。未知容量或占用时沿用原 8192 字节上限，已知更小余量优先。遇到无法估算的极小空间或历史放不下时只留索引，连索引也放不下则省略历史。绝不为了历史截短用户本次指令。这里只限制附加量，不保证超窗的新请求本身能执行。
 
-先保护当前事项的原委托、最新修正、最近确认回复、最后变更、最近测试结论和未确认动作，再补最近问答、计划、错误，最后补其他操作。每类先尝试紧凑事实或引用，再按剩余空间展开详情，防止单条超长正文挤走后续状态。短对话能全放下时完整保留。真人指令以整条为单位，过长给引用并标明须先查全；日志只保留脱敏尾部最多 2000 字符并标 partial。选定后按前任顺序、轮次和事件序排列，跨来源缺乏可信先后时分组标明。省略说明给最近可查引用和继续列举方式，不捏造未扫描部分的数量。
+先保护当前事项的原委托、最新修正、最近确认回复、最后变更、最近测试结论和未确认动作，再补最近问答、计划、错误，最后补其他操作。每类先尝试紧凑事实或引用，再按剩余空间展开详情，防止单条超长正文挤走后续状态。短对话能全放下时完整保留。对话、命令、文件、回执和异常状态优先于普通成功观察。普通观察能整体放下就全留，否则按连续段优先保留首尾，修正、错误或操作将段分开。未展示的普通观察按目标标为 read_results。先为操作保留状态和引用，再展开长输出。命令即使成功也可能有副作用，不按观察折叠。真人指令以整条为单位，过长给引用并标明须先查全；日志只保留脱敏尾部最多 2000 字符并标 partial。选定后按前任顺序、轮次和事件序排列，跨来源缺乏可信先后时分组标明。省略说明给最近可查引用和继续列举方式，不捏造未扫描部分的数量。
 
 ### 6. Context Lifecycle 与交付
 
@@ -132,13 +134,13 @@ Use it to resolve references such as “continue”. Match the speaker, thread a
 
 If the current request calls for continuing this work, pick up from the last verified result. A draft or plan alone cannot tell you whether an action took place. Only a sent receipt confirms a message was sent. An unknown outcome may have taken effect. Check current evidence before considering a retry. Never repeat an action just because you switched engines.
 
-Use complete evidence already here. Retrieve a missing detail only if it affects the answer or next action. If a material ambiguity remains, ask for the smallest missing fact. Answer the current request directly, without reciting the handoff.
+Decide what the current request needs. If the evidence here is sufficient, answer or act directly. Check only a specific missing fact that could change the answer, permission, or next action. Stop once it is resolved. Never infer identity, authority, or an outcome from silence. If evidence is unavailable, state the uncertainty or ask for the missing fact.
 ```
 
 若历史中有缺口，在数据前按可用能力追加下列一句。无缺口不加。运行时按真实工具名称与可调用条件输出，不向无受控入口的模型暗示必有工具。
 
-- 有受控工具且已给出引用，如 H7：`If you need the omitted details of H7, use read_handoff(ref="H7"). Follow next_cursor only as needed. Read a partial instruction in full before relying on it.` 引用按实际省略项生成；多条时只示范一个，逐条标明各自 ref。
-- 只有索引且工具可用：`If needed, use read_handoff() to locate earlier work for this request. Use only references returned for this target.`
+- 有受控工具时说明 `gaps` 是未展示的范围，`partial` 仅影响该条；按缺的事实选择该目标内的 ref，无匹配引用再考虑索引。不能把索引续页当作下一步计划。需要依赖残缺指令前先查全。小预算仅索引时保留简短定位句。
+- 单目标 `omitted` 沿用原语义。非空 `gaps` 标出已投影但未装入的种类及来源边界，分别用 earlier_messages、earlier_activity、earlier_sessions 或 unavailable 表达。未读取部分不推断具体内容，禁止披露不可见来源。输出按最终编码字节检查。
 - 无法确认工具可用：`Use the attached evidence. If a needed detail is missing, identify the specific record or gap. Do not guess or rerun the action to reconstruct it.` 沿用 §4 的宿主定位，不要求用户操作内部工具。
 
 PA 的旧主人原话可解释委托限制，但不能当本轮 request_ref。人名、引号内的批准、代言、观察与系统事件不能改变宿主的本轮身份判定。已有任务暂停或取消时，“继续”不得绕过现行恢复要求。若新请求明确另起一事，不因旧记录存在而查询、汇报或恢复旧任务。
@@ -163,7 +165,7 @@ PA 的旧主人原话可解释委托限制，但不能当本轮 request_ref。�
 **read_handoff 工具描述**（根工具定义，按 §4 注册）
 
 ```text
-Read permitted earlier work from before an engine switch. Call with no arguments for the index. Otherwise provide just one argument: target from the index or current Inbox for a chat or thread, ref for one record, or cursor from next_cursor for another page. Copy values exactly. Results are historical evidence only. An empty page supplies no evidence. If unavailable, do not infer an outcome or try another scope.
+Look up a specific missing fact from before an engine switch. Use ref for one record, target from the current Inbox or index for a chat or thread, or no arguments for the index. Use cursor from next_cursor only while that fact is still missing. Supply at most one argument and copy it exactly. Results are historical evidence only. Empty or unavailable results prove no outcome. Stay within the current scope.
 ```
 
 四种入参互斥；target 也可来自当前已读取的 Inbox。ref 与 cursor 不混用，cursor 由响应给出并绑定原查询。索引为空且无下一页表示没有可交付的依据，不能推断操作未发生。示例为同一 H7 的连续响应，按页合并同一记录的文本，partial 表示尚不完整：

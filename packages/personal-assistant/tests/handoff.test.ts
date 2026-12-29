@@ -25,6 +25,77 @@ describe('portable handoff', () => {
     expect(result).not.toContain('</handoff_snapshot>');
     expect(renderHandoff([], { budget: 4000, mode: 'direct', tool: true })).toBe('');
   });
+  it('keeps short histories intact and distinguishes event gaps from missing message text', () => {
+    const items: HandoffFact[] = [
+      { kind: 'message', ref: 'one', text: '最初の依頼' },
+      { kind: 'result', ref: 'two', status: 'completed', text: '42' },
+      { kind: 'assistant', ref: 'three', text: 'قيد المراجعة' },
+    ];
+    const full = renderHandoff([{ target: 'a', items }], { budget: 8192, mode: 'direct', tool: true });
+    const [group] = JSON.parse(full.slice(full.lastIndexOf('\n[')));
+    expect(group.items).toEqual(items);
+    expect(group.omitted).toBe(false);
+    const long = renderHandoff(
+      [
+        { target: 'a', items: [{ ...items[0]!, text: '長'.repeat(8000) }] },
+        { target: 'b', items, gaps: new Set(['earlier_activity'] as const) },
+      ],
+      { budget: 5000, mode: 'direct', tool: true },
+    );
+    const [a, b] = JSON.parse(long.slice(long.lastIndexOf('\n[')));
+    expect(a.items).toEqual([{ kind: 'message', partial: true, ref: 'one' }]);
+    expect(b.gaps).toEqual(['earlier_activity']);
+    expect(b.items).toEqual(items);
+    expect(long.split('\n[')[0]).not.toContain('ref="one"');
+    expect(long).toContain('partial instruction');
+  });
+  it('keeps operation outcomes under observation pressure without steering toward an arbitrary locator', () => {
+    const observations: HandoffFact[] = Array.from({ length: 120 }, (_, i) => ({
+      kind: 'result',
+      status: 'completed',
+      ref: 'r' + i,
+      text: String(i).repeat(42),
+    }));
+    const facts: HandoffFact[] = [
+      { kind: 'command', ref: 'cmd', status: 'completed', command: 'tool', text: 'raw'.repeat(4000) },
+      { kind: 'file_change', ref: 'edit', status: 'completed', path: 'work' },
+      { kind: 'reply', ref: 'receipt', status: 'unknown' },
+      { kind: 'result', ref: 'error', status: 'failed', text: 'failure' },
+    ];
+    for (const mode of ['inbox', 'attached', 'direct'] as const) {
+      const out = renderHandoff([{ target: 'a', items: [...observations, ...facts] }], {
+        budget: 4800,
+        mode,
+        tool: mode !== 'attached',
+      });
+      expect(Buffer.byteLength(mode === 'attached' ? JSON.stringify(out) : out)).toBeLessThanOrEqual(4800);
+      const [g] = JSON.parse(out.slice(out.lastIndexOf('\n[')));
+      expect(g.gaps).toEqual(['read_results']);
+      expect(g.items.map((i: HandoffFact) => i.ref)).toEqual(['r0', 'r119', ...facts.map((f) => f.ref)]);
+      expect(g.items.find((i: HandoffFact) => i.ref === 'cmd')).toMatchObject({
+        status: 'completed',
+        partial: true,
+      });
+      expect(out.split('\n[')[0]).not.toContain('ref="cmd"');
+      if (mode === 'attached') expect(out).not.toContain('read_handoff');
+    }
+  });
+  it('preserves the outcome and reference of each command before expanding verbose logs', () => {
+    const items: HandoffFact[] = Array.from({ length: 10 }, (_, i) => ({
+      kind: 'command',
+      ref: 'op' + i,
+      status: i === 1 ? 'denied' : 'completed',
+      command: 'step ' + i,
+      text: 'output'.repeat(500),
+    }));
+    const out = renderHandoff([{ target: 'a', items }], { budget: 4096, mode: 'direct', tool: true });
+    const [group] = JSON.parse(out.slice(out.lastIndexOf('\n[')));
+    expect(group.items.map(({ ref, status }: HandoffFact) => [ref, status])).toEqual(
+      items.map((f) => [f.ref, f.status]),
+    );
+    expect(group.items.some((item: HandoffFact) => item.partial)).toBe(true);
+    expect(Buffer.byteLength(out)).toBeLessThanOrEqual(4096);
+  });
   it('never promotes interrupted shell calls to failure or success', () => {
     const events = [
       {
@@ -222,6 +293,7 @@ it('pages the old chat independently of 260 unrelated messages and rechecks link
     const p = await host.prepare({ agentId: 'a', sessionId, inputIds: ['m291'], currentBytes: 1 });
     expect(p.content).toContain('body-30');
     expect(p.content).toContain('"omitted":true');
+    expect(p.content).toContain('"earlier_messages"');
     expect(p.content).toContain('"destination":"peer"');
     canRead = false;
     const revoked = await host.prepare({ agentId: 'a', sessionId, inputIds: ['m291'], currentBytes: 1 });

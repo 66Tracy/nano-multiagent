@@ -19,6 +19,7 @@ import {
   renderHandoff,
   type HandoffFact,
   type HandoffGroup,
+  type HandoffGap,
 } from './handoff-context.js';
 
 type Source = NonNullable<ReturnType<NodeStore['handoffSource']>>;
@@ -305,15 +306,15 @@ export class HandoffHistory {
     const global = cfg.mode === 'global';
     const events: RuntimeEvent[] = [];
     let before = loc.before;
-    let omitted = false;
+    const gaps = new Set<HandoffGap>();
     for (let n = 0; !loc.messageOffset && n < 2; n++) {
       if (Date.now() >= deadline) {
-        omitted = true;
+        gaps.add('unavailable');
         break;
       }
       const page = await this.access.read(source, { beforeSeq: before, limit: 64 }).catch(() => undefined);
       if (!page) {
-        omitted = true;
+        gaps.add('unavailable');
         break;
       }
       events.unshift(...page.events);
@@ -328,7 +329,8 @@ export class HandoffHistory {
     }
     const turns = [...new Set(events.map((e) => Number(e.data.turn)).filter(Number.isInteger))];
     const { items: evidence, more } = this.evidence(source, global, loc, turns);
-    omitted ||= more;
+    if (more) gaps.add('earlier_messages');
+    if (before !== undefined) gaps.add('earlier_activity');
     const selected = evidence.filter((x) => x.target === target && x.eligible && !x.unknown);
     const rowIds = [...new Set(selected.map((r) => r.id))];
     const visible = await this.access.messages(root, target, rowIds);
@@ -477,7 +479,7 @@ export class HandoffHistory {
         });
         return fact;
       });
-    return { items, before, more, sliced, omitted: omitted || before !== undefined };
+    return { items, before, more, sliced, gaps };
   }
 
   private source(root: SessionBinding, cfg: AgentConfiguration, id: string) {
@@ -548,21 +550,22 @@ export class HandoffHistory {
         }
         const lookup = cfg.mainRuntime !== 'dsh' && /报错|失败|错误|error|fail/i.test(query);
         if (delivered && !lookup) continue;
-        const group: HandoffGroup = { target: short, items: [] };
+        const gaps = new Set<HandoffGap>();
+        const group: HandoffGroup = { target: short, items: [], gaps };
         let source: Source | undefined = first;
         for (let n = 0; source && n < 8 && Date.now() < deadline; n++) {
           const page = await this.collect(root, cfg, { target, source: source.sessionId }, source, deadline);
           group.items.unshift(...page.items);
-          group.omitted ||= page.omitted;
+          for (const gap of page.gaps) gaps.add(gap);
           source = this.predecessor(root, cfg, source);
           if (group.items.length >= 64) break;
         }
-        group.omitted ||= !!source;
+        if (source) gaps.add('earlier_sessions');
         if (delivered) {
           group.items = group.items.filter((item) => item.status === 'failed');
           if (!group.items.length) continue;
         }
-        if (group.items.length || group.omitted) {
+        if (group.items.length || gaps.size) {
           groups.push(group);
           targets.push(target);
         }
