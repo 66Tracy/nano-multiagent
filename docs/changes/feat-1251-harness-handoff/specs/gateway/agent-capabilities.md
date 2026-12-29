@@ -7,6 +7,11 @@
 - **THEN** 除读取收件箱、查阅聊天、显式发言、委派、Worker 只读观测、跨引擎历史回查及通用凭据/动态 MCP 的固定基础工具外，仍默认拥有现有创建流程提供的工具
 - **AND** 不因选择全局模式变成只能统筹、不能正常查询或执行的空工具 Agent
 
+#### Scenario: 显式分叉保留前缀并拒绝回查
+- **WHEN** DSH 主根通过 `subagent_fork` 创建显式分叉
+- **THEN** 为保持前缀一致，分叉可以看到同名 `read_handoff` 声明，但执行必定在进入产品桥前拒绝，不得取得历史内容
+- **AND** 普通子会话、Worker 和 Dreaming 无回查权限
+
 #### Scenario: 固定基础工具与可配置工具区分
 - **GIVEN** 用户创建或编辑 Global（含 PA）或 `single_thread` 主 Agent
 - **WHEN** 查看和调整工具配置
