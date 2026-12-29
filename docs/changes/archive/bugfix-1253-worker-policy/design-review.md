@@ -45,7 +45,9 @@
 - started_at: 2026-12-29T23:32:01+08:00
 - completed_at: 2026-12-29T23:32:25.1511027+08:00
 - duration: 24 秒
-- Verdict: Approved (0 CRITICAL / 0 WARNING)
+### Verdict
+
+Approved (0 CRITICAL / 0 WARNING)
 
 ### 历史问题闭环与 Coverage
 
