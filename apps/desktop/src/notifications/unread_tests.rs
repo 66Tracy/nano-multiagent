@@ -175,7 +175,8 @@ async fn deliver_os_notification_requests_taskbar_attention_only_for_active_sess
         cleared: Mutex<u64>,
         updated: Mutex<Vec<u64>>,
         latest_routes: Mutex<Vec<Option<String>>>,
-        attention_requests: Mutex<Vec<(Option<String>, bool)>>,
+        attention_requests: Mutex<Vec<(Option<String>, bool, Option<DeliveredNotificationMeta>)>>,
+        dismissed_filters: Mutex<Vec<DismissFilter>>,
     }
 
     impl DesktopUiBridge for ClearAndAttentionBridge {
@@ -197,11 +198,20 @@ async fn deliver_os_notification_requests_taskbar_attention_only_for_active_sess
         fn clear_unread_badge(&self) {
             *self.cleared.lock().unwrap() += 1;
         }
-        fn request_taskbar_attention(&self, target_route: Option<&str>, is_zero_unread_alert: bool) {
-            self.attention_requests
-                .lock()
-                .unwrap()
-                .push((target_route.map(str::to_string), is_zero_unread_alert));
+        fn request_taskbar_attention(
+            &self,
+            target_route: Option<&str>,
+            is_zero_unread_alert: bool,
+            meta: Option<&DeliveredNotificationMeta>,
+        ) {
+            self.attention_requests.lock().unwrap().push((
+                target_route.map(str::to_string),
+                is_zero_unread_alert,
+                meta.cloned(),
+            ));
+        }
+        fn dismiss_taskbar_attention(&self, filter: &DismissFilter) {
+            self.dismissed_filters.lock().unwrap().push(filter.clone());
         }
         fn activate_route(&self, _target_route: &str) {}
         fn reload_webview(&self, _target_route: Option<&str>) {}
@@ -276,12 +286,33 @@ async fn deliver_os_notification_requests_taskbar_attention_only_for_active_sess
     };
 
     host.state.set_notification_session(Some(session_a.clone()));
-    // Muted / zero-unread conversation -> is_zero_unread_alert = true.
+    // Muted / zero-unread conversation -> is_zero_unread_alert = true with full metadata.
     deliver_os_notification(&host.state, &session_a, &notif);
-    assert_eq!(
-        *bridge.attention_requests.lock().unwrap(),
-        vec![(Some("/chat/c1?thread=root-7".to_string()), true)]
-    );
+    {
+        let reqs = bridge.attention_requests.lock().unwrap();
+        assert_eq!(reqs.len(), 1);
+        assert_eq!(reqs[0].0.as_deref(), Some("/chat/c1?thread=root-7"));
+        assert!(reqs[0].1);
+        assert_eq!(
+            reqs[0].2,
+            Some(DeliveredNotificationMeta {
+                scope: session_a.notification_scope(),
+                route: "/chat/c1?thread=root-7".to_string(),
+                kind: Some("mention".to_string()),
+                request_id: None,
+                permission_tag: None,
+            })
+        );
+    }
+
+    // Dismissing notifications notifies ui_bridge even in isolated hosts where OS toasts are suppressed,
+    // and ignores stale sessions.
+    let filter_a = DismissFilter::ConversationAll {
+        scope: session_a.notification_scope(),
+        conversation_id: "c1".to_string(),
+    };
+    dismiss_notifications(&host.state, &session_a, filter_a.clone());
+    assert_eq!(*bridge.dismissed_filters.lock().unwrap(), vec![filter_a.clone()]);
 
     // Once c1 has positive unread, has_unread_for_route strips `?thread=` and reports false for zero-unread alert.
     host.state.notification_center.upsert_conversation(
@@ -289,18 +320,27 @@ async fn deliver_os_notification_requests_taskbar_attention_only_for_active_sess
         bridge.as_ref(),
     );
     deliver_os_notification(&host.state, &session_a, &notif);
-    assert_eq!(
-        bridge.attention_requests.lock().unwrap().last(),
-        Some(&(Some("/chat/c1?thread=root-7".to_string()), false))
-    );
+    {
+        let reqs = bridge.attention_requests.lock().unwrap();
+        let last = reqs.last().unwrap();
+        assert_eq!(last.0.as_deref(), Some("/chat/c1?thread=root-7"));
+        assert!(!last.1);
+    }
 
-    // Stale event from session_a after switching to session_b must not trigger taskbar attention.
+    // Stale event from session_a after switching to session_b must not trigger or dismiss taskbar attention.
     host.state.set_notification_session(Some(session_b.clone()));
     deliver_os_notification(&host.state, &session_a, &notif);
+    dismiss_notifications(&host.state, &session_a, filter_a);
     assert_eq!(bridge.attention_requests.lock().unwrap().len(), 2);
+    assert_eq!(bridge.dismissed_filters.lock().unwrap().len(), 1);
 
     deliver_os_notification(&host.state, &session_b, &notif);
+    let filter_b = DismissFilter::JoinRequests {
+        scope: session_b.notification_scope(),
+    };
+    dismiss_notifications(&host.state, &session_b, filter_b.clone());
     assert_eq!(bridge.attention_requests.lock().unwrap().len(), 3);
+    assert_eq!(bridge.dismissed_filters.lock().unwrap().last(), Some(&filter_b));
 }
 
 #[test]
@@ -428,4 +468,95 @@ fn remove_conversation_drops_entry_and_updates_unread_badge() {
     assert_eq!(center.unread(), 0);
     assert_eq!(*ui.badge_count.lock().unwrap(), 0);
     assert_eq!(*ui.latest_unread_route.lock().unwrap(), None);
+}
+
+#[tokio::test]
+async fn end_to_end_zero_unread_approval_and_muted_mention_dismiss_through_tauri_coordinator() {
+    use crate::config::{DesktopCliOptions, DesktopPaths, StoredSessionEntry};
+    use crate::host_server::start_host_server_full;
+    use crate::tray::TauriUiCoordinator;
+    use std::sync::Arc;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let paths = DesktopPaths::resolve(&DesktopCliOptions {
+        isolated_root: Some(tmp.path().join("iso")),
+        ..Default::default()
+    })
+    .unwrap();
+    let coord = Arc::new(TauriUiCoordinator::default());
+    let host = start_host_server_full(
+        paths,
+        Some("https://team.example.com"),
+        None,
+        None,
+        None,
+        coord.clone(),
+    )
+    .await
+    .unwrap();
+
+    let session = ActiveDaemonSession {
+        storage_key: "https://team.example.com".to_string(),
+        im_origin: "https://team.example.com".to_string(),
+        session: StoredSessionEntry {
+            user_id: "u-1".to_string(),
+            owner_id: "u-1".to_string(),
+            username: "alice".to_string(),
+            refresh_token: "rt-1".to_string(),
+            cached_user: None,
+            updated_at: 1,
+        },
+    };
+    let scope = session.notification_scope();
+    host.state.set_notification_session(Some(session.clone()));
+    host.state.notification_center.replace_conversations(
+        &[
+            json!({ "id": "c-perm", "unread_count": 0, "is_muted": false }),
+            json!({ "id": "c-muted", "unread_count": 1, "is_muted": true }),
+        ],
+        coord.as_ref(),
+    );
+    assert!(!coord.show_tray_unread_dot());
+
+    // 1. Pending approval + muted @mention arrive at 0 effective unread.
+    deliver_os_notification(
+        &host.state,
+        &session,
+        &DesktopNotificationRecord {
+            kind: "chat_permission".to_string(),
+            title: "工具权限待确认".to_string(),
+            body: "bash".to_string(),
+            target_route: "/chat/c-perm".to_string(),
+            request_id: Some("req-e2e-1".to_string()),
+        },
+    );
+    deliver_os_notification(
+        &host.state,
+        &session,
+        &DesktopNotificationRecord {
+            kind: "mention".to_string(),
+            title: "Bob @提及了你".to_string(),
+            body: "ping".to_string(),
+            target_route: "/chat/c-muted?thread=t7".to_string(),
+            request_id: None,
+        },
+    );
+    assert!(coord.show_tray_unread_dot());
+
+    // 2. Remote conversation.hidden on c-muted clears muted @mention, leaving pending approval lit.
+    handle_conversation_hidden(&host.state, &session, &scope, "c-muted");
+    assert!(coord.show_tray_unread_dot());
+
+    // 3. Remote permission.resolved clears final approval -> red dot OFF & stale route gone.
+    dismiss_notifications(
+        &host.state,
+        &session,
+        DismissFilter::PermissionRequest {
+            scope: scope.clone(),
+            conversation_id: "c-perm".to_string(),
+            request_id: "req-e2e-1".to_string(),
+        },
+    );
+    assert!(!coord.show_tray_unread_dot());
+    assert_eq!(coord.take_tray_click_target_route(), None);
 }

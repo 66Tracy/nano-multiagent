@@ -37,11 +37,11 @@ use delivery::{
     deliver_os_notification, dismiss_notifications, handle_conversation_hidden,
     matches_notification_scope,
 };
+pub use dismiss::{ConversationUnreadSnapshot, DeliveredNotificationMeta, DismissFilter};
 use dismiss::{
     dismiss_filter_for_conversation_read, dismiss_filter_for_conversation_updated,
     dismiss_filter_for_sync_items, extract_permission_request_id,
-    permission_dismiss_filters_for_event, record_permission_request, DismissFilter,
-    PendingPermissionIndex,
+    permission_dismiss_filters_for_event, record_permission_request, PendingPermissionIndex,
 };
 
 mod reads;

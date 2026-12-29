@@ -5,6 +5,122 @@
 //! the taskbar button and composites a clean, digit-free red unread dot onto the colorful
 //! system tray icon.
 
+use crate::notifications::{DeliveredNotificationMeta, DismissFilter};
+
+const MAX_ZERO_UNREAD_ALERTS: usize = 128;
+
+fn sanitize_alert_route(route: &str) -> Option<String> {
+    let trimmed = route.trim();
+    if trimmed.starts_with('/') && !trimmed.starts_with("//") {
+        Some(trimmed.to_string())
+    } else {
+        None
+    }
+}
+
+/// Build sanitized zero-unread alert metadata for the taskbar attention ledger.
+///
+/// Returns `None` when `is_zero_unread_alert` is `false` or when no valid app-local
+/// route is available.
+pub fn build_zero_unread_alert_meta(
+    target_route: Option<&str>,
+    is_zero_unread_alert: bool,
+    meta: Option<&DeliveredNotificationMeta>,
+) -> Option<DeliveredNotificationMeta> {
+    if !is_zero_unread_alert {
+        return None;
+    }
+    if let Some(m) = meta {
+        let route = sanitize_alert_route(&m.route)
+            .or_else(|| target_route.and_then(sanitize_alert_route))?;
+        return Some(DeliveredNotificationMeta { route, ..m.clone() });
+    }
+    let route = target_route.and_then(sanitize_alert_route)?;
+    Some(DeliveredNotificationMeta {
+        scope: String::new(),
+        route,
+        kind: None,
+        request_id: None,
+        permission_tag: None,
+    })
+}
+
+/// Ordered ledger of active zero-unread alerts (pending tool approval, muted `@mention`,
+/// or admin join request) backing tray click routing and the Windows tray red dot.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct ZeroUnreadAlertLedger {
+    entries: Vec<DeliveredNotificationMeta>,
+}
+
+impl ZeroUnreadAlertLedger {
+    /// Append and deduplicate a zero-unread alert so the newest active alert stays last.
+    ///
+    /// Returns `true` when the alert had a valid local route and was recorded.
+    pub fn record(&mut self, mut meta: DeliveredNotificationMeta) -> bool {
+        let Some(route) = sanitize_alert_route(&meta.route) else {
+            return false;
+        };
+        meta.route = route;
+        self.entries.retain(|existing| {
+            if existing.scope != meta.scope {
+                return true;
+            }
+            match (&existing.request_id, &meta.request_id) {
+                (Some(a), Some(b)) => a != b,
+                (None, None) => !(existing.route == meta.route && existing.kind == meta.kind),
+                _ => true,
+            }
+        });
+        if self.entries.len() >= MAX_ZERO_UNREAD_ALERTS {
+            self.entries.remove(0);
+        }
+        self.entries.push(meta);
+        true
+    }
+
+    /// Remove all entries matched by `filter` and return whether at least one was removed.
+    pub fn dismiss_matching(&mut self, filter: &DismissFilter) -> bool {
+        let before = self.entries.len();
+        self.entries.retain(|meta| !filter.matches(meta));
+        self.entries.len() != before
+    }
+
+    /// Remove entries targeting `route` after the user navigates directly to that route.
+    pub fn remove_route(&mut self, route: &str) -> bool {
+        let Some(normalized) = sanitize_alert_route(route) else {
+            return false;
+        };
+        let before = self.entries.len();
+        self.entries.retain(|meta| meta.route != normalized);
+        self.entries.len() != before
+    }
+
+    /// Return the newest active zero-unread alert route without consuming it.
+    pub fn latest_route(&self) -> Option<&str> {
+        self.entries.last().map(|meta| meta.route.as_str())
+    }
+
+    /// Pop and return the newest active zero-unread alert route for tray left-click navigation.
+    pub fn take_latest_route(&mut self) -> Option<String> {
+        self.entries.pop().map(|meta| meta.route)
+    }
+
+    /// Clear all recorded zero-unread alerts.
+    pub fn clear(&mut self) {
+        self.entries.clear();
+    }
+
+    /// Return whether no unresolved zero-unread alerts remain.
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    /// Return the count of currently unresolved zero-unread alerts.
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+}
+
 /// Desired Windows taskbar attention transition for the main desktop window.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WindowsTaskbarAttentionAction {
@@ -16,18 +132,19 @@ pub enum WindowsTaskbarAttentionAction {
     Clear,
 }
 
-/// Pure state machine tracking unread transitions, Windows taskbar highlight, and tray unread dot.
+/// Pure state machine tracking unread transitions, Windows taskbar highlight, tray unread dot,
+/// and the active zero-unread alert ledger.
 ///
-/// Kept unconditionally compiled across all platforms so unit tests validate every
-/// transition on macOS, Linux, and Windows alike.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+/// Kept unconditionally compiled across all platforms so unit tests and cross-platform tray
+/// click routing share one authoritative implementation on macOS, Linux, and Windows alike.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct WindowsTaskbarAttentionTracker {
     /// Last observed unread total for the active session (`None` until first sync establishes baseline).
     last_unread: Option<u64>,
     highlighted: bool,
-    /// Active when a background/tray-only zero-unread alert (muted `@mention`, pending approval,
-    /// or join request) arrived while `last_unread` is 0; keeps the tray dot visible until focus or session clear.
-    zero_unread_alert: bool,
+    /// Ordered ledger of unresolved zero-unread alerts (muted `@mention`, pending approval,
+    /// or join request); keeps the tray dot and click target accurate until dismissed, focused, or cleared.
+    zero_unread_alerts: ZeroUnreadAlertLedger,
 }
 
 impl WindowsTaskbarAttentionTracker {
@@ -35,9 +152,9 @@ impl WindowsTaskbarAttentionTracker {
     ///
     /// - The first update after cold start or session switch (`last_unread == None`) only
     ///   establishes the session baseline so historical unreads do not falsely flash.
-    /// - Clearing on `total_unread == 0` requires a real positive-to-zero transition so
-    ///   zero-unread notifications (e.g. muted `@mention`, pending approval) are not
-    ///   extinguished by subsequent unrelated `0 -> 0` conversation updates.
+    /// - Clearing on `total_unread == 0` requires a real positive-to-zero transition and no
+    ///   remaining unresolved zero-unread alerts so pending approvals or muted `@mention`s are
+    ///   not extinguished by unrelated conversation updates.
     pub fn on_unread_updated(
         &mut self,
         total_unread: u64,
@@ -46,25 +163,19 @@ impl WindowsTaskbarAttentionTracker {
     ) -> WindowsTaskbarAttentionAction {
         let prev = self.last_unread;
         self.last_unread = Some(total_unread);
-        if total_unread > 0 {
-            self.zero_unread_alert = false;
-        }
 
         let Some(prev_unread) = prev else {
             return WindowsTaskbarAttentionAction::Noop;
         };
 
         if total_unread == 0 {
-            if prev_unread > 0 {
-                self.zero_unread_alert = false;
-                if self.highlighted {
-                    self.highlighted = false;
-                    return if has_taskbar_button {
-                        WindowsTaskbarAttentionAction::Clear
-                    } else {
-                        WindowsTaskbarAttentionAction::Noop
-                    };
-                }
+            if prev_unread > 0 && self.zero_unread_alerts.is_empty() && self.highlighted {
+                self.highlighted = false;
+                return if has_taskbar_button {
+                    WindowsTaskbarAttentionAction::Clear
+                } else {
+                    WindowsTaskbarAttentionAction::Noop
+                };
             }
             return WindowsTaskbarAttentionAction::Noop;
         }
@@ -77,7 +188,7 @@ impl WindowsTaskbarAttentionTracker {
         WindowsTaskbarAttentionAction::Noop
     }
 
-    /// Trigger Windows taskbar highlight (and tray red dot for zero-unread alerts) when an
+    /// Trigger Windows taskbar highlight (and record any zero-unread alert metadata) when an
     /// eligible background OS notification arrives.
     ///
     /// Covers events that do not increment total unread (muted `@mention`, pending tool
@@ -87,9 +198,12 @@ impl WindowsTaskbarAttentionTracker {
         &mut self,
         has_taskbar_button: bool,
         is_focused: bool,
+        zero_unread_alert: Option<DeliveredNotificationMeta>,
     ) -> WindowsTaskbarAttentionAction {
-        if !is_focused && self.last_unread.unwrap_or(0) == 0 {
-            self.zero_unread_alert = true;
+        if !is_focused {
+            if let Some(meta) = zero_unread_alert {
+                self.zero_unread_alerts.record(meta);
+            }
         }
         if has_taskbar_button && !is_focused && !self.highlighted {
             self.highlighted = true;
@@ -98,9 +212,50 @@ impl WindowsTaskbarAttentionTracker {
         WindowsTaskbarAttentionAction::Noop
     }
 
+    /// Dismiss active zero-unread alerts matching `filter` and stop taskbar flashing when
+    /// the last unresolved zero-unread alert clears at zero unread.
+    pub fn on_notifications_dismissed(
+        &mut self,
+        filter: &DismissFilter,
+        has_taskbar_button: bool,
+    ) -> WindowsTaskbarAttentionAction {
+        if self.zero_unread_alerts.dismiss_matching(filter) && self.zero_unread_alerts.is_empty() {
+            return self.on_zero_unread_alerts_cleared(has_taskbar_button);
+        }
+        WindowsTaskbarAttentionAction::Noop
+    }
+
+    /// Remove any zero-unread alerts matching `route` after direct navigation to that route.
+    pub fn on_route_visited(
+        &mut self,
+        route: &str,
+        has_taskbar_button: bool,
+    ) -> WindowsTaskbarAttentionAction {
+        if self.zero_unread_alerts.remove_route(route) && self.zero_unread_alerts.is_empty() {
+            return self.on_zero_unread_alerts_cleared(has_taskbar_button);
+        }
+        WindowsTaskbarAttentionAction::Noop
+    }
+
+    /// Reconcile taskbar highlight once all active zero-unread alerts have cleared.
+    pub fn on_zero_unread_alerts_cleared(
+        &mut self,
+        has_taskbar_button: bool,
+    ) -> WindowsTaskbarAttentionAction {
+        if self.last_unread.unwrap_or(0) == 0 && self.highlighted {
+            self.highlighted = false;
+            return if has_taskbar_button {
+                WindowsTaskbarAttentionAction::Clear
+            } else {
+                WindowsTaskbarAttentionAction::Noop
+            };
+        }
+        WindowsTaskbarAttentionAction::Noop
+    }
+
     /// Clear highlight and zero-unread tray alert state when the main window gains focus or is activated.
     pub fn on_window_focused(&mut self) -> WindowsTaskbarAttentionAction {
-        self.zero_unread_alert = false;
+        self.zero_unread_alerts.clear();
         if self.highlighted {
             self.highlighted = false;
             return WindowsTaskbarAttentionAction::Clear;
@@ -113,13 +268,13 @@ impl WindowsTaskbarAttentionTracker {
         self.highlighted = false;
     }
 
-    /// Reset unread baseline, tray alert flag, and active highlight on logout or account/server switch.
+    /// Reset unread baseline, zero-unread alert ledger, and active highlight on logout or account/server switch.
     pub fn on_session_cleared(
         &mut self,
         has_taskbar_button: bool,
     ) -> WindowsTaskbarAttentionAction {
         self.last_unread = None;
-        self.zero_unread_alert = false;
+        self.zero_unread_alerts.clear();
         if self.highlighted {
             self.highlighted = false;
             return if has_taskbar_button {
@@ -131,6 +286,21 @@ impl WindowsTaskbarAttentionTracker {
         WindowsTaskbarAttentionAction::Noop
     }
 
+    /// Return the newest active zero-unread alert route without consuming it.
+    pub fn pending_alert_route(&self) -> Option<&str> {
+        self.zero_unread_alerts.latest_route()
+    }
+
+    /// Consume and return the newest active zero-unread alert route for tray left-click navigation.
+    pub fn take_pending_alert_route(&mut self) -> Option<String> {
+        self.zero_unread_alerts.take_latest_route()
+    }
+
+    /// Return whether at least one unresolved zero-unread alert is currently active.
+    pub fn has_zero_unread_alerts(&self) -> bool {
+        !self.zero_unread_alerts.is_empty()
+    }
+
     /// Return whether the tracker currently considers the taskbar button highlighted.
     pub fn is_highlighted(&self) -> bool {
         self.highlighted
@@ -138,7 +308,7 @@ impl WindowsTaskbarAttentionTracker {
 
     /// Return whether the Windows system tray icon should display the digit-free unread red dot.
     pub fn show_tray_unread_dot(&self) -> bool {
-        self.last_unread.unwrap_or(0) > 0 || self.zero_unread_alert
+        self.last_unread.unwrap_or(0) > 0 || self.has_zero_unread_alerts()
     }
 }
 
@@ -283,235 +453,5 @@ pub fn apply_macos_dock_badge(win: &tauri::Window, total_unread: u64) {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn cold_start_baseline_does_not_flash_but_shows_tray_dot_and_highlights_on_increment() {
-        let mut tracker = WindowsTaskbarAttentionTracker::default();
-        assert!(!tracker.show_tray_unread_dot());
-
-        // First sync on cold start establishes baseline without flashing pre-existing unreads,
-        // while immediately turning on the tray unread dot so the user can see unreads.
-        assert_eq!(
-            tracker.on_unread_updated(5, true, false),
-            WindowsTaskbarAttentionAction::Noop
-        );
-        assert!(!tracker.is_highlighted());
-        assert!(tracker.show_tray_unread_dot());
-
-        // Reconnect sync with unchanged count is a no-op.
-        assert_eq!(
-            tracker.on_unread_updated(5, true, false),
-            WindowsTaskbarAttentionAction::Noop
-        );
-
-        // Genuine new unread while unfocused triggers highlight once.
-        assert_eq!(
-            tracker.on_unread_updated(6, true, false),
-            WindowsTaskbarAttentionAction::Highlight
-        );
-        assert!(tracker.is_highlighted());
-        assert!(tracker.show_tray_unread_dot());
-
-        // Further increments while already highlighted stay calm (no re-blink).
-        assert_eq!(
-            tracker.on_unread_updated(7, true, false),
-            WindowsTaskbarAttentionAction::Noop
-        );
-        // Partial decrease does not prematurely clear highlight or tray dot.
-        assert_eq!(
-            tracker.on_unread_updated(2, true, false),
-            WindowsTaskbarAttentionAction::Noop
-        );
-        assert!(tracker.is_highlighted());
-        assert!(tracker.show_tray_unread_dot());
-
-        // Reaching zero from positive clears both highlight and tray dot cleanly.
-        assert_eq!(
-            tracker.on_unread_updated(0, true, false),
-            WindowsTaskbarAttentionAction::Clear
-        );
-        assert!(!tracker.is_highlighted());
-        assert!(!tracker.show_tray_unread_dot());
-    }
-
-    #[test]
-    fn focused_or_hidden_window_never_highlights_and_focus_clears_active_highlight() {
-        let mut tracker = WindowsTaskbarAttentionTracker::default();
-        assert_eq!(
-            tracker.on_unread_updated(0, true, true),
-            WindowsTaskbarAttentionAction::Noop
-        );
-
-        // New message while focused does not highlight taskbar, but tray dot reflects unread > 0.
-        assert_eq!(
-            tracker.on_unread_updated(1, true, true),
-            WindowsTaskbarAttentionAction::Noop
-        );
-        assert!(!tracker.is_highlighted());
-        assert!(tracker.show_tray_unread_dot());
-
-        // Hidden to tray (`has_taskbar_button = false`) advances baseline without highlighting,
-        // keeping the tray unread dot visible.
-        tracker.on_window_hidden();
-        assert_eq!(
-            tracker.on_unread_updated(2, false, false),
-            WindowsTaskbarAttentionAction::Noop
-        );
-        assert!(!tracker.is_highlighted());
-        assert!(tracker.show_tray_unread_dot());
-
-        // Unfocused & visible on taskbar highlights on next new message, then clears on focus.
-        assert_eq!(
-            tracker.on_unread_updated(3, true, false),
-            WindowsTaskbarAttentionAction::Highlight
-        );
-        assert!(tracker.is_highlighted());
-        assert_eq!(
-            tracker.on_window_focused(),
-            WindowsTaskbarAttentionAction::Clear
-        );
-        assert!(!tracker.is_highlighted());
-        assert!(tracker.show_tray_unread_dot());
-        assert_eq!(
-            tracker.on_window_focused(),
-            WindowsTaskbarAttentionAction::Noop
-        );
-    }
-
-    #[test]
-    fn zero_unread_notification_lights_tray_dot_even_in_background_and_survives_zero_updates() {
-        let mut tracker = WindowsTaskbarAttentionTracker::default();
-        assert_eq!(
-            tracker.on_unread_updated(0, false, false),
-            WindowsTaskbarAttentionAction::Noop
-        );
-        assert!(!tracker.show_tray_unread_dot());
-
-        // Background / hidden-to-tray muted @mention (`has_taskbar_button = false`):
-        // does not flash non-existent taskbar button, but turns on tray red dot!
-        assert_eq!(
-            tracker.on_eligible_notification(false, false),
-            WindowsTaskbarAttentionAction::Noop
-        );
-        assert!(!tracker.is_highlighted());
-        assert!(tracker.show_tray_unread_dot());
-
-        // Subsequent unrelated 0 -> 0 conversation.updated MUST NOT extinguish tray dot.
-        assert_eq!(
-            tracker.on_unread_updated(0, false, false),
-            WindowsTaskbarAttentionAction::Noop
-        );
-        assert!(tracker.show_tray_unread_dot());
-
-        // Window gains focus -> clears zero-unread tray dot.
-        assert_eq!(
-            tracker.on_window_focused(),
-            WindowsTaskbarAttentionAction::Noop
-        );
-        assert!(!tracker.show_tray_unread_dot());
-
-        // Unfocused visible window muted @mention -> both taskbar highlight and tray dot activate,
-        // and survive unrelated 0 -> 0 updates until session clear.
-        assert_eq!(
-            tracker.on_eligible_notification(true, false),
-            WindowsTaskbarAttentionAction::Highlight
-        );
-        assert!(tracker.is_highlighted());
-        assert!(tracker.show_tray_unread_dot());
-        assert_eq!(
-            tracker.on_unread_updated(0, true, false),
-            WindowsTaskbarAttentionAction::Noop
-        );
-        assert!(tracker.is_highlighted());
-        assert!(tracker.show_tray_unread_dot());
-
-        assert_eq!(
-            tracker.on_session_cleared(true),
-            WindowsTaskbarAttentionAction::Clear
-        );
-        assert!(!tracker.is_highlighted());
-        assert!(!tracker.show_tray_unread_dot());
-    }
-
-    #[test]
-    fn session_switch_resets_baseline_so_new_account_historical_unreads_do_not_flash() {
-        let mut tracker = WindowsTaskbarAttentionTracker::default();
-        assert_eq!(
-            tracker.on_unread_updated(1, true, false),
-            WindowsTaskbarAttentionAction::Noop
-        );
-        assert_eq!(
-            tracker.on_unread_updated(2, true, false),
-            WindowsTaskbarAttentionAction::Highlight
-        );
-
-        assert_eq!(
-            tracker.on_session_cleared(true),
-            WindowsTaskbarAttentionAction::Clear
-        );
-        assert!(!tracker.show_tray_unread_dot());
-        assert_eq!(
-            tracker.on_session_cleared(true),
-            WindowsTaskbarAttentionAction::Noop
-        );
-
-        // New account's first sync with 4 historical unreads establishes baseline without flashing.
-        assert_eq!(
-            tracker.on_unread_updated(4, true, false),
-            WindowsTaskbarAttentionAction::Noop
-        );
-        assert!(!tracker.is_highlighted());
-        assert!(tracker.show_tray_unread_dot());
-
-        // Subsequent live message on new account highlights normally.
-        assert_eq!(
-            tracker.on_unread_updated(5, true, false),
-            WindowsTaskbarAttentionAction::Highlight
-        );
-        assert!(tracker.is_highlighted());
-
-        // Switching to a brand-new account with 0 historical unreads still highlights on 0 -> 1.
-        assert_eq!(
-            tracker.on_session_cleared(true),
-            WindowsTaskbarAttentionAction::Clear
-        );
-        assert_eq!(
-            tracker.on_unread_updated(0, true, false),
-            WindowsTaskbarAttentionAction::Noop
-        );
-        assert!(!tracker.show_tray_unread_dot());
-        assert_eq!(
-            tracker.on_unread_updated(1, true, false),
-            WindowsTaskbarAttentionAction::Highlight
-        );
-        assert!(tracker.show_tray_unread_dot());
-    }
-
-    #[test]
-    fn windows_tray_icon_dot_renderer_draws_clean_top_right_red_dot_without_clipping() {
-        let base_png: &[u8] = include_bytes!("../icons/128x128.png");
-        let (plain, w, h) = render_windows_tray_icon_rgba(base_png, false).unwrap();
-        let (dotted, w2, h2) = render_windows_tray_icon_rgba(base_png, true).unwrap();
-        assert_eq!((w, h), (128, 128));
-        assert_eq!((w2, h2), (128, 128));
-        assert_ne!(plain, dotted);
-
-        let px = |buf: &[u8], x: u32, y: u32| -> [u8; 4] {
-            let o = ((y * w + x) * 4) as usize;
-            [buf[o], buf[o + 1], buf[o + 2], buf[o + 3]]
-        };
-
-        // Top-right dot center (100, 28) must be crisp solid red #F04438.
-        assert_eq!(px(&dotted, 100, 28), [240, 68, 56, 255]);
-        // Separation ring around radius ~23 (e.g., x=100, y=51) must be solid white.
-        assert_eq!(px(&dotted, 100, 51), [255, 255, 255, 255]);
-        // Top/right outermost border pixels (100, 0) and (127, 28) stay identical (no clipping).
-        assert_eq!(px(&dotted, 100, 0), px(&plain, 100, 0));
-        assert_eq!(px(&dotted, 127, 28), px(&plain, 127, 28));
-        // Center face & bottom-left icon pixels remain completely untouched.
-        assert_eq!(px(&dotted, 64, 64), px(&plain, 64, 64));
-        assert_eq!(px(&dotted, 32, 96), px(&plain, 32, 96));
-    }
-}
+#[path = "taskbar_badge_tests.rs"]
+mod tests;
