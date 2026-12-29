@@ -239,7 +239,7 @@ function DiagnosticDisclosure({ diagnostic, zh, testId }: { diagnostic: string; 
         aria-expanded={open}
         onClick={() => setOpen(v => !v)}
       >
-        {zh ? "查看诊断信息" : "Diagnostic details"}
+        {zh ? "查看技术详情" : "Technical details"}
       </button>
       {open && (
         <pre className="mt-1 whitespace-pre-wrap rounded bg-slate-100 p-2 font-mono text-[11px] text-slate-700">

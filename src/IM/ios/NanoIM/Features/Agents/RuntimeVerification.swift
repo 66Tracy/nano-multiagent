@@ -53,9 +53,9 @@ struct RuntimeCandidate: Equatable {
 /// Return a specific runtime/verification recovery reason when the code is known; otherwise nil.
 func knownRuntimeRecoveryReason(_ code: String?) -> String? {
     switch code {
-    case "agent_deletion_cleanup_incomplete": return L("该助手此前的删除清理中途受阻，当前不可修改配置。请先前往删除状态重试完成清理。", "A previous deletion cleanup did not finish on this computer. Retry cleanup from deletion status.")
-    case "agent_deletion_requested": return L("该助手存在未完成的删除记录，当前无法保存配置。请前往查看删除状态。", "This assistant has an active deletion record and cannot save changes. Check deletion status.")
-    case "agent_configuration_pending_unsafe": return L("当前存在尚未确认的创建或配置变更，暂无法确认安全范围，请稍后刷新状态核实。", "An unconfirmed creation or configuration change prevents verifying a safe scope. Refresh status shortly.")
+    case "agent_deletion_cleanup_incomplete": return L("该助手的删除尚未完成，当前无法修改设置。请前往「删除状态」重试完成清理。", "This assistant's deletion has not finished. Retry cleanup from deletion status.")
+    case "agent_deletion_requested": return L("该助手存在未结束的删除操作，当前无法保存设置。请前往「删除状态」查看。", "This assistant has an unfinished deletion and cannot save changes. Check deletion status.")
+    case "agent_configuration_pending_unsafe": return L("上一笔设置尚未在电脑端确认，暂时无法保存新更改，请稍后重试。", "A previous setting change has not been confirmed on the computer yet. Try again shortly.")
     case "node_updating": return L("所属电脑正在更新，请等更新完成后重试。", "The computer is updating. Retry when the update finishes.")
     case "config_operation_pending": return L("正在应用配置，请等配置生效后重试。", "Configuration is being applied. Retry when it finishes.")
     case "agent_disabled": return L("助手未启用，请先启用助手再重试。", "Enable the assistant before retrying.")
@@ -126,19 +126,19 @@ func formatAgentConfigError(
     switch resolvedCode {
     case "agent_deletion_cleanup_incomplete":
         return .init(
-            summary: L("该助手此前的删除清理中途受阻，当前不可修改配置。请先前往删除状态重试完成清理。", "A previous deletion cleanup did not finish on this computer. Retry cleanup from deletion status."),
+            summary: L("该助手的删除尚未完成，当前无法修改设置。请前往「删除状态」重试完成清理。", "This assistant's deletion has not finished. Retry cleanup from deletion status."),
             diagnostic: diagnostic,
             recoveryAction: .viewDeletion
         )
     case "agent_deletion_requested":
         return .init(
-            summary: L("该助手存在未完成的删除记录，当前无法保存配置。请前往查看删除状态。", "This assistant has an active deletion record and cannot save changes. Check deletion status."),
+            summary: L("该助手存在未结束的删除操作，当前无法保存设置。请前往「删除状态」查看。", "This assistant has an unfinished deletion and cannot save changes. Check deletion status."),
             diagnostic: diagnostic,
             recoveryAction: .viewDeletion
         )
     case "agent_configuration_pending_unsafe":
         return .init(
-            summary: L("当前存在尚未确认的创建或配置变更，暂无法确认安全范围，请稍后刷新状态核实。", "An unconfirmed creation or configuration change prevents verifying a safe scope. Refresh status shortly."),
+            summary: L("上一笔设置尚未在电脑端确认，暂时无法保存新更改，请稍后重试。", "A previous setting change has not been confirmed on the computer yet. Try again shortly."),
             diagnostic: diagnostic,
             recoveryAction: nil
         )
@@ -210,7 +210,7 @@ func formatAgentConfigError(
         )
     default:
         return .init(
-            summary: L("本次修改未生效，可展开诊断信息查看原因后重试。", "Changes did not take effect. Expand diagnostic details to inspect the cause."),
+            summary: L("未能保存本次更改，请稍后重试；如需排查可展开「查看技术详情」。", "Could not save changes. Try again or expand technical details."),
             diagnostic: diagnostic,
             recoveryAction: nil
         )

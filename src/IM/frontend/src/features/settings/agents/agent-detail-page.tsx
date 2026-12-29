@@ -2700,7 +2700,7 @@ function AgentDetailPageContent({agentId, personal=false}: EditorProps & {agentI
                           aria-expanded={errorDiagnosticOpen}
                           onClick={() => setErrorDiagnosticOpen(open => !open)}
                         >
-                          {zh ? "查看诊断信息" : "Diagnostic details"}
+                          {zh ? "查看技术详情" : "Technical details"}
                         </button>
                       )}
                     </div>

@@ -246,7 +246,7 @@ describe("feat-1247 optimistic switches, structured errors, toast priority, and 
 
     // Diagnostic details stay collapsed until expanded, hiding raw technical error text from default view
     expect(screen.queryByText(/Agent deletion cleanup did not finish/)).toBeNull();
-    await user.click(screen.getByRole("button", { name: /Diagnostic details|查看诊断信息/ }));
+    await user.click(screen.getByRole("button", { name: /Technical details|查看技术详情/ }));
     expect(screen.getByText(/agent_deletion_cleanup_incomplete/)).toBeVisible();
 
     await user.click(screen.getByRole("button", { name: /View deletion status|查看删除状态/ }));
@@ -327,7 +327,7 @@ describe("feat-1247 optimistic switches, structured errors, toast priority, and 
     render(withMemoryDataRouter(client, <DeletionUxHarness agentId="ag-1247" />));
 
     // Pre-purge failure shows both Retry deletion and Dismiss on banner, and keeps bottom AgentDeletionCard visible (F-06)
-    expect(await screen.findByText(/Pre-deletion check failed|删除前核对未通过/)).toBeVisible();
+    expect(await screen.findByText(/Could not delete assistant|未能删除助手/)).toBeVisible();
     const statusBanner = screen.getByTestId("agent-deletion-status");
     expect(within(statusBanner).getByRole("button", { name: /Retry deletion|重试删除/ })).toBeVisible();
     const dismissBtn = within(statusBanner).getByRole("button", { name: /Dismiss|关闭提示/ });
@@ -361,7 +361,7 @@ describe("feat-1247 optimistic switches, structured errors, toast priority, and 
       detail: "Error: Agent deletion requested",
       zh: true,
     });
-    expect(legacyFence.summary).toContain("删除记录");
+    expect(legacyFence.summary).toContain("未结束的删除操作");
     expect(legacyFence.recoveryAction).toBe("view_deletion");
   });
 });

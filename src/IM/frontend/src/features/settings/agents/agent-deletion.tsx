@@ -109,8 +109,8 @@ function formatDeletionFailureDetail(
       ? {}
       : {
           summary: l(
-            "本地数据已部分清理，无法恢复使用。请先关闭占用目录的程序后重试完成清理。",
-            "Local data was partially cleared and cannot be restored. Retry cleanup to finish deletion.",
+            "部分本地数据已清理，无法恢复。请关闭可能占用文件的程序后，点击「重试完成清理」。",
+            "Part of the local data was already cleared and cannot be restored. Close any app using those files, then click Retry cleanup.",
           ),
         };
   }
@@ -122,25 +122,25 @@ function formatDeletionFailureDetail(
   if (/EPERM|EBUSY|EACCES|not permitted|busy|locked/i.test(trimmed)) {
     return {
       summary: isPrePurgeFailure
-        ? "本地目录或文件正被占用，本次删除未开始。请关闭相关程序后重试。"
-        : "本地目录或文件正被占用，清理中途受阻。请关闭相关程序后重试完成清理。",
+        ? "电脑上的相关文件正被其他程序占用，请关闭后再试。"
+        : "部分本地数据已清理，无法恢复。电脑上的相关文件正被其他程序占用，请关闭后点击「重试完成清理」。",
       diagnostic: trimmed,
     };
   }
   if (failureStage === "stop" || /stop/i.test(trimmed)) {
     return {
-      summary: "停止助手未在超时前确认，助手已恢复可用，可稍后重试删除。",
+      summary: "助手未能及时停止，已取消本次删除，可稍后重试。",
       diagnostic: trimmed,
     };
   }
   if (isPrePurgeFailure) {
     return {
-      summary: "删除前安全核对未通过，助手与文件均未被改动，可查看诊断信息或稍后重试。",
+      summary: "电脑上该助手的数据目录与记录不一致或正在变动，为防误删其他文件已取消本次删除，原有文件不受影响。",
       diagnostic: trimmed,
     };
   }
   return {
-    summary: "本地数据已部分清理，无法恢复使用。请查看诊断信息并在排除占用后重试完成清理。",
+    summary: "部分本地数据已清理，无法恢复。请关闭可能占用文件的程序后，点击「重试完成清理」。",
     diagnostic: trimmed,
   };
 }
@@ -167,10 +167,8 @@ export function AgentDeletionStatus({ deletion, online }: { deletion: AgentDelet
       ? l("等待电脑恢复在线以继续删除", "Waiting for the computer to reconnect")
       : isFailed
         ? (isPrePurgeFailure
-          ? (operation.failure_stage === "stop"
-            ? l("停止未完成，助手已恢复可用", "Stop did not finish; assistant remains available")
-            : l("删除前核对未通过，助手仍可正常使用", "Pre-deletion check failed; assistant remains usable"))
-          : l("删除清理中途受阻，助手已不可用", "Deletion cleanup was interrupted; assistant is unavailable"))
+          ? l("未能删除助手，当前仍可正常使用", "Could not delete assistant; it remains usable")
+          : l("删除未完成，助手当前无法使用", "Deletion incomplete; assistant is unavailable"))
         : operation.state === "deleted"
           ? l("已删除", "Deleted")
           : l("正在永久删除…", "Deleting permanently…");
@@ -206,7 +204,7 @@ export function AgentDeletionStatus({ deletion, online }: { deletion: AgentDelet
               aria-expanded={diagOpen}
               onClick={() => setDiagOpen(open => !open)}
             >
-              {l("查看诊断信息", "Diagnostic details")}
+              {l("查看技术详情", "Technical details")}
             </button>
             {diagOpen && (
               <pre className="mt-1 whitespace-pre-wrap rounded bg-slate-100 p-2 font-mono text-[11px] text-slate-700">

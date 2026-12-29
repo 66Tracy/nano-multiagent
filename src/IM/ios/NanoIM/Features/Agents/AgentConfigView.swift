@@ -1545,7 +1545,7 @@ struct AgentConfigView: View {
                         .tint(NanoTheme.accent)
                     }
                     if let errorDiagnostic {
-                        DisclosureGroup(L("查看诊断信息", "Diagnostic details")) {
+                        DisclosureGroup(L("查看技术详情", "Technical details")) {
                             Text(errorDiagnostic)
                                 .font(.system(.caption2, design: .monospaced))
                                 .foregroundStyle(NanoTheme.muted)
@@ -2122,7 +2122,7 @@ private struct AgentFeatureRows: View {
                                     }
                                 }
                                 if itemStatus.phase == .error, let diagnostic = itemStatus.diagnostic {
-                                    DisclosureGroup(L("查看诊断信息", "Diagnostic details")) {
+                                    DisclosureGroup(L("查看技术详情", "Technical details")) {
                                         Text(diagnostic)
                                             .font(.system(.caption2, design: .monospaced))
                                             .foregroundStyle(NanoTheme.muted)

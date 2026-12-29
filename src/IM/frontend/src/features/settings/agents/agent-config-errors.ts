@@ -38,24 +38,24 @@ export function formatAgentConfigError(input: {
     case "agent_deletion_cleanup_incomplete":
       return {
         summary: zh
-          ? "该助手此前的删除清理中途受阻，当前不可修改配置。请先前往删除状态重试完成清理。"
-          : "A previous deletion cleanup did not finish on this computer. Retry cleanup from deletion status.",
+          ? "该助手的删除尚未完成，当前无法修改设置。请前往「删除状态」重试完成清理。"
+          : "This assistant's deletion has not finished. Retry cleanup from deletion status before making changes.",
         diagnostic,
         recoveryAction: "view_deletion",
       };
     case "agent_deletion_requested":
       return {
         summary: zh
-          ? "该助手存在未完成的删除记录，当前无法保存配置。请前往查看删除状态。"
-          : "This assistant has an active deletion record and cannot save changes. Check deletion status.",
+          ? "该助手存在未结束的删除操作，当前无法保存设置。请前往「删除状态」查看。"
+          : "This assistant has an unfinished deletion and cannot save changes. Check deletion status.",
         diagnostic,
         recoveryAction: "view_deletion",
       };
     case "agent_configuration_pending_unsafe":
       return {
         summary: zh
-          ? "当前存在尚未确认的创建或配置变更，暂无法确认安全范围，请稍后刷新状态核实。"
-          : "An unconfirmed creation or configuration change prevents verifying a safe scope. Refresh status shortly.",
+          ? "上一笔设置尚未在电脑端确认，暂时无法保存新更改，请稍后重试。"
+          : "A previous setting change has not been confirmed on the computer yet. Try again shortly.",
         diagnostic,
       };
     case "agent_node_offline":
@@ -122,7 +122,7 @@ export function formatAgentConfigError(input: {
       };
     default:
       return {
-        summary: zh ? "本次修改未生效，可展开诊断信息查看原因后重试。" : "Changes did not take effect. Expand diagnostic details to inspect the cause.",
+        summary: zh ? "未能保存本次更改，请稍后重试；如需排查可展开「查看技术详情」。" : "Could not save changes. Try again or expand technical details.",
         diagnostic,
       };
   }
