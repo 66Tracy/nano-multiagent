@@ -286,6 +286,18 @@ export function DesktopWorkspaceSwitchDialog({
     : selected ? text("团队选项", "Crew options")
     : adding ? text("加入团队", "Join a team") : text("切换团队", "Switch crew");
 
+  function nodeLabel(item: DesktopWorkspaceItem) {
+    // Older hosts could collapse any probe failure into node_online=false.
+    const state = item.node_state ?? (item.node_online ? "online" : "unknown");
+    return {
+      online: text("节点在线", "Node online"),
+      disconnected: text("节点已断开", "Node disconnected"),
+      not_ready: text("节点运行中，未就绪", "Node running, not ready"),
+      stopped: text("节点未运行", "Node stopped"),
+      unknown: text("节点状态未知", "Node status unknown"),
+    }[state];
+  }
+
   function renderTeam(item: DesktopWorkspaceItem) {
     const local = item.mode === "solo";
     const name = workspaceName(item);
@@ -304,10 +316,7 @@ export function DesktopWorkspaceSwitchDialog({
           <strong><bdi>{name}</bdi></strong>
           <div className="desktop-workspace-sub">
             <bdi>{subtitle}</bdi>
-            {item.node_managed && <span>
-              <i className={item.node_online ? "desktop-status-dot online" : "desktop-status-dot"} />
-              {item.node_online ? text("节点在线", "Node online") : text("节点未启动", "Node stopped")}
-            </span>}
+            {item.node_managed && <span>{nodeLabel(item)}</span>}
           </div>
         </div>
       </div>
