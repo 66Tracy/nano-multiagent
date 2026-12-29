@@ -136,3 +136,38 @@ R1-C1、R1-C2、R1-C3、R1-W1、R1-W2 均沿用 Round 2 的 Author Resolutions �
 - R3-W1 accepted。§7.3 首步按当前提醒确定。InboxStore 分话题组织来源，独立 B 例只读 B，排除 A 的交接与 H7。
 - R3-R1 accepted。§7.1 按 inbox.ts 的实际返回区分逐条 sender 与可选页级 delivery。
 - R3-R2 accepted。§7.1 明确草稿无法判定动作是否发生，只有新请求需要接续时才从已验证结果继续。
+
+## Round 4
+
+### Metadata
+
+- reviewer: Codex /root/review1251，同一独立 Gate 2 reviewer。
+- target: fde786024f0c73722de1226d5a6a01260107f3e4。
+- review_mode: closure
+- mode_reason: 对比 f5f61fbe2..fde786024，受审改动仅涉及 §7.1 两处文案消歧及 §7.3 的跨话题示例。取材接口、契约、M1 和验收入口未改。
+- retained_from: Round 3 的上下文与旅程检查，以及 Round 2 的全量设计判断和 R1 闭环。
+- started_at: 2026-12-29T19:43:00+09:00
+- completed_at: 2026-12-29T19:43:15+09:00
+- duration: 15 s
+
+### Verdict
+
+**Approved**，0 CRITICAL / 0 WARNING。
+
+### Coverage 与历史问题闭环
+
+- **R3-W1 · closed**。Author Resolution 将首步限定为当前提醒所指话题。design:175、183–184 只在 A 被提醒时用 A 的目标，只有 B 未读时明确读取 B，并排除 A 的历史块与 H7。与 §2 多来源分组和 packages/personal-assistant/src/inbox.ts:1130–1147 的逐目标快照一致。独立观察与转述例仍检查越权行为，Runbook 4 可以按本轮实际目标判断。
+- **R3-R1 · closed**。Author Resolution 调整为逐消息核对发送者、按页核对可选 delivery。design:120 与 inbox.ts:1404–1417 和 packages/cli-runtime/src/mcp/host-gateway.ts:1162–1178 对齐。
+- **R3-R2 · closed**。Author Resolution 收窄继续工作的前提。design:130 明确只有当前请求要求接续才沿用已核实结果，草稿无法证明动作发生与否，未知结果须先核实，消除了直接恢复旧任务或误判未执行的歧义。
+
+### Issues
+
+无。
+
+### Recommendations
+
+无额外建议。
+
+### Author Resolutions
+
+R4 无新问题。已核对 §7.1 与 §7.3 的实际文案、示例引用和话题选择，接受本轮结论。真实模型输入与动作仍待实施后验收。
