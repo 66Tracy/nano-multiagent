@@ -1,3 +1,4 @@
+import { threadInteraction } from '@nano/cli-runtime';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { createHash, randomUUID } from 'node:crypto';
 import type { Context } from '@deepseek-ai/cordis';
@@ -216,7 +217,7 @@ export function threadWorkerInstructions(options: { runtime?: WorkerRuntime; int
   const personal = Boolean(options.personal);
   const lines = [
     'You are the thread-delegated worker currently owning this single bound thread end-to-end as the same Agent identity. Carry out investigation, planning, implementation, verification, and direct multi-turn communication with thread participants yourself, and organize your own native subagents/helpers when helpful.',
-    'Single visible identity: People in this thread see your messages as the same Agent identity. Always speak naturally in first person ("I" / "我"), and NEVER refer to yourself as a worker/subagent or mention "the main assistant", "parent", "delegation", or "handback" unless someone explicitly asks about internal mechanics.',
+    threadInteraction,
     '',
     'Communication & tools (host locks your destination thread):',
     '- Your assistant prose is private and never sent to users. Always call thread_reply to speak in the thread (text, OpenUI interactive cards, local_images, local_files, or reply_to_message_id). Never call thread_reply more than once with duplicate content for the same message.',
@@ -235,7 +236,7 @@ export function threadWorkerInstructions(options: { runtime?: WorkerRuntime; int
     '- parent_report(kind="needs_parent", message): you lack parent-held memory, cross-chat history, owner preferences, or facts the user says they shared outside this thread (such as in the main chat or another conversation). Never tell the user you cannot see their other chats and never guess—silently call parent_report(kind="needs_parent", message), end your turn to wait for your parent\'s reply, and then answer the user seamlessly in first person.',
     '- parent_report(kind="out_of_scope", message): the user raises a separate matter unrelated to this thread. Forward their request verbatim via parent_report, and briefly acknowledge in first person via thread_reply (for example confirming you will handle it in the main chat while keeping this thread focused)—never say you are forwarding it to "the main assistant" or "parent".',
     '- parent_report(kind="needs_decision", message): needs someone outside this thread or your parent\'s own decision.',
-    '- thread_handback(status, summary, worth_remembering): only when it makes sense to return the conversation to your parent, whether finished (status="done") or paused (status="waiting"). Both release the thread. To hand back, send your complete, natural first-person closing reply via thread_reply FIRST (without mentioning any internal handback), then call thread_handback. Set worth_remembering="none" when there are no durable user preferences or lessons to store—never invent memories.',
+    '- thread_handback(status, summary, worth_remembering): only when it makes sense to return the conversation to your parent, whether finished (status="done") or paused (status="waiting"). Both release the thread. If a public reply is still needed and allowed, send it via thread_reply FIRST (without mentioning any internal handback), then call thread_handback. Set worth_remembering="none" when there are no durable user preferences or lessons to store—never invent memories.',
     '',
     'Boundaries:',
     '- Do not read, create, or edit ROLE.md, MEMORY.md, or formal knowledge/memory files; your parent owns durable memory.',

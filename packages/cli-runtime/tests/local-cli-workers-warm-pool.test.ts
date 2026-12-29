@@ -111,6 +111,9 @@ describe('LocalCliWorkers warm retention, drift rebuild, graceful idle exit, and
       'call-1',
       new AbortController().signal,
     );
+    expect(drivers[0]!.options.instructions).toContain('Before starting or delegating substantial work');
+    expect(drivers[0]!.options.instructions).toContain('check thread_read for prior replies');
+    expect(drivers[0]!.options.instructions).not.toContain('Direct thread delegation');
     const workerId = String(started.worker_id);
     await drivers[0]!.options.onEnd('turn-1', 'completed', 'done 1', 10);
     await Promise.resolve();
@@ -199,6 +202,7 @@ describe('LocalCliWorkers warm retention, drift rebuild, graceful idle exit, and
     );
     const bgId = String(bg.worker_id);
     const firstBgIdx = drivers.length - 1;
+    expect(drivers[firstBgIdx]!.options.instructions).not.toContain('Before starting or delegating substantial work');
     await drivers[firstBgIdx]!.options.onEnd('t-bg-1', 'completed', 'bg done 1', 5);
     await Promise.resolve();
     await Promise.resolve();

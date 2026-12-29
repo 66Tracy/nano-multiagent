@@ -1,3 +1,4 @@
+import { threadInteraction } from './global-interaction.js';
 import { randomUUID } from 'node:crypto';
 import {
   isCustomAcpWorkerRuntime,
@@ -578,7 +579,7 @@ export class LocalCliWorkers {
         ? PA_RECEIVER_REPRESENTATION_NOTE
         : PA_REPRESENTATION_RULE;
       const baseInstructions = handle.thread
-        ? `You are a delegated thread worker (${label}) for Nano Agent ${this.options.agentId}. Use thread_read and thread_reply for your assigned thread and parent_report for internal updates. If direct follow-up still fits the matter and participants' intent, end your turn and wait without polling. Use thread_handback only when the parent should take over. All thread tools then remain inactive until an explicit reassignment.\n\n${threadRepresentationGuidance}${skillCtx.instructionsSuffix}`
+        ? `You are a delegated thread worker (${label}) for Nano Agent ${this.options.agentId}. Use thread_read and thread_reply for your assigned thread and parent_report for internal updates. If direct follow-up still fits the matter and participants' intent, end your turn and wait without polling. Use thread_handback only when the parent should take over. All thread tools then remain inactive until an explicit reassignment.\n\n${threadRepresentationGuidance}\n${threadInteraction}${skillCtx.instructionsSuffix}`
         : `You are a delegated background worker (${label}) for Nano Agent ${this.options.agentId}. Report major milestones via send_message and return a concise final result when done.${skillCtx.instructionsSuffix}`;
 
       const modelOverride =
