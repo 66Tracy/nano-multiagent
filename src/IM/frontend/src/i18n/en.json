@@ -1177,7 +1177,7 @@
         "pathPlaceholder": "/Users/me/projects/research-agent",
         "pathHelp": "Enter the full folder path on the selected node. For an existing project, use its project folder.",
         "pathRequired": "Enter an absolute path on the target node.",
-        "pathAbsolute": "Workspace Root must be an absolute path or start with ~/.",
+        "pathAbsolute": "Enter a full absolute path on the target node (for example, C:\\reports or \\\\server\\share\\dir on Windows, or /path/to/dir on macOS/Linux).",
         "parentMissing": "The parent directory does not exist on {{node}}.",
         "parentUnusable": "The parent directory is not usable on {{node}}.",
         "targetNotDirectory": "The target exists but is not a directory.",

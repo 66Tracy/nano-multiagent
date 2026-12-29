@@ -6,6 +6,7 @@ import type { ComputerBackend, PreparedAction } from './backend.js';
 import { prepareRunStepsAction, prepareSingleWindowAction } from './desktop-actions.js';
 import {
   type BoundWindow,
+  type DesktopMcpClient,
   type NavigationLease,
   type RawWindow,
   type WindowTarget,
@@ -34,6 +35,7 @@ import {
   verifyDesktopApp,
 } from './desktop-status.js';
 import { openMcp } from './mcp.js';
+import { isMcpClientClosed, isMcpTransportClosedError } from './mcp-lifecycle.js';
 
 export { validateSafeDesktopKey };
 
@@ -43,7 +45,9 @@ export interface DesktopBackendOptions {
 
 /** The host owns the MCP connection and all target identities for one task. */
 export class DesktopBackend implements ComputerBackend {
-  private connection?: ReturnType<typeof openMcp>;
+  private connection?: Promise<DesktopMcpClient>;
+  private activeClient?: DesktopMcpClient;
+  private connectionEpoch = 0;
   private stopped = false;
   private bound?: BoundWindow;
   private navigation?: NavigationLease;
@@ -65,10 +69,50 @@ export class DesktopBackend implements ComputerBackend {
     return this.platform === 'win32' ? winAppId.parse(raw) : macAppId.parse(raw);
   }
 
+  private invalidateConnection(epoch: number) {
+    if (this.connectionEpoch !== epoch) return;
+    this.connectionEpoch += 1;
+    this.connection = undefined;
+    const dead = this.activeClient;
+    this.activeClient = undefined;
+    this.bound = undefined;
+    this.navigation = undefined;
+    void dead?.close().catch(() => {});
+  }
+
+  private syncTransportLiveness() {
+    if (this.activeClient && isMcpClientClosed(this.activeClient)) {
+      this.invalidateConnection(this.connectionEpoch);
+    }
+  }
+
+  private wrapClient(raw: DesktopMcpClient, epoch: number): DesktopMcpClient {
+    const guard = <T>(fn: () => Promise<T>): Promise<T> =>
+      fn().catch((error) => {
+        if (isMcpTransportClosedError(error) || isMcpClientClosed(raw)) {
+          this.invalidateConnection(epoch);
+        }
+        throw error;
+      });
+    return {
+      tools: raw.tools,
+      call: (name, input, sig) => guard(() => raw.call(name, input, sig)),
+      callStructured: (name, input, sig) => guard(() => raw.callStructured(name, input, sig)),
+      ...(typeof raw.callWithStructured === 'function'
+        ? { callWithStructured: (name, input, sig) => guard(() => raw.callWithStructured(name, input, sig)) }
+        : {}),
+      isClosed: () => isMcpClientClosed(raw) || this.connectionEpoch !== epoch,
+      close: () => raw.close(),
+    } as DesktopMcpClient;
+  }
+
   private async client(signal: AbortSignal) {
     signal.throwIfAborted();
     if (this.stopped) throw new Error('Desktop task has ended.');
+    this.syncTransportLiveness();
     if (!this.connection) {
+      const epoch = ++this.connectionEpoch;
+      const onClose = () => this.invalidateConnection(epoch);
       this.connection = (async () => {
         let status = await desktopStatus(signal);
         if (!status.available && isSupportedDesktopPlatform(status.platform)) {
@@ -83,24 +127,34 @@ export class DesktopBackend implements ComputerBackend {
         }
         const connectMcp = async (binaryPath: string) => {
           try {
-            return await openMcp(binaryPath, ['mcp', '--legacy-mcp']);
+            return await openMcp(binaryPath, ['mcp', '--legacy-mcp'], undefined, undefined, { onClose });
           } catch (error) {
             const msg = error instanceof Error ? error.message : String(error);
             // Older pre-0.87 system-installed cua-driver binaries lack `--legacy-mcp`.
             if (/unexpected argument|unrecognized|unknown option/i.test(msg) && /--legacy-mcp/i.test(msg)) {
-              return await openMcp(binaryPath, ['mcp']);
+              return await openMcp(binaryPath, ['mcp'], undefined, undefined, { onClose });
             }
             // Upgrade Mac where an older daemon contract is still running: stop & restart daemon once.
             if (this.platform === 'darwin' && /incompatible daemon|contract version/i.test(msg)) {
               await ensureDesktopDriverRunning(signal, { repair: true });
-              return await openMcp(binaryPath, ['mcp', '--legacy-mcp']);
+              return await openMcp(binaryPath, ['mcp', '--legacy-mcp'], undefined, undefined, { onClose });
             }
             throw error;
           }
         };
-        return connectMcp(resolved.binaryPath);
+        const raw = await connectMcp(resolved.binaryPath);
+        if (this.stopped || this.connectionEpoch !== epoch || isMcpClientClosed(raw)) {
+          await raw.close().catch(() => {});
+          throw new Error(this.stopped ? 'Desktop task has ended.' : 'Desktop MCP connection closed.');
+        }
+        const wrapped = this.wrapClient(raw, epoch);
+        this.activeClient = wrapped;
+        return wrapped;
       })().catch((error) => {
-        this.connection = undefined;
+        if (this.connectionEpoch === epoch) {
+          this.connection = undefined;
+          this.activeClient = undefined;
+        }
         throw error;
       });
     }
@@ -457,6 +511,7 @@ export class DesktopBackend implements ComputerBackend {
   async prepare(action: string, input: Record<string, unknown>, signal: AbortSignal): Promise<PreparedAction> {
     signal.throwIfAborted();
     if (this.stopped) throw new Error('Desktop task has ended.');
+    this.syncTransportLiveness();
     if (action === 'describe' || action === 'status') {
       noArgs.parse(input);
       return {
@@ -711,8 +766,14 @@ export class DesktopBackend implements ComputerBackend {
 
   async close() {
     this.stopped = true;
+    const conn = this.connection;
+    const active = this.activeClient;
+    this.connectionEpoch += 1;
+    this.connection = undefined;
+    this.activeClient = undefined;
     this.bound = undefined;
     this.navigation = undefined;
-    await (await this.connection?.catch(() => undefined))?.close();
+    const client = active ?? (await conn?.catch(() => undefined));
+    await client?.close().catch(() => {});
   }
 }

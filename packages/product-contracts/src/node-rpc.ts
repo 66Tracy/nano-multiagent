@@ -300,7 +300,11 @@ export const nodeCommands = {
     ),
     {error_code:'invalid_acp_worker',message:'Custom ACP worker could not be removed.'},
   ),
-  'node.approval.resolve':command('node.approval.resolve.result',z.object({workspace_root:id}),z.object({inherited_approval_rules:z.unknown()})),
+  'node.approval.resolve':command(
+    'node.approval.resolve.result',
+    z.object({workspace_root:id}),
+    z.object({inherited_approval_rules:z.unknown().optional(),...failure}),
+  ),
   'agent.prompt.preview.request':inspection('agent.prompt.preview',previewInput.extend({agent_id:id}),preview),
   'node.prompt.preview.request':inspection('node.prompt.preview',previewInput,preview),
   'node.plugins.request':command('node.plugins',plugin,z.object({plugins:plugins.optional(),...errorText}).refine((p): p is WithField<typeof p, 'plugins' | 'error'> =>!!p.plugins || !!p.error),{error:'Invalid plugin command'}),

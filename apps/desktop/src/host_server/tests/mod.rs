@@ -45,6 +45,7 @@ mod pairing;
 mod refresh;
 mod session_lifecycle;
 mod sidebar;
+mod solo_export;
 #[cfg(unix)]
 mod solo_network;
 mod solo_recovery;

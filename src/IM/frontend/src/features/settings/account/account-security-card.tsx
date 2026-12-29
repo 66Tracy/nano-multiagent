@@ -4,6 +4,7 @@ import { useSearchParams } from "react-router-dom";
 import type { OAuthProviderName } from "@nano/product-contracts/im-identity-http";
 
 import { getDesktopCapability, isDesktopClient } from "../../../desktop/desktop-context";
+import { useDesktopUnsavedForm } from "../../../desktop/use-desktop-unsaved-form";
 import { getCurrentLanguage, useTranslation } from "../../../i18n";
 import {
   AuthApiError,
@@ -202,6 +203,13 @@ export function AccountSecurityCard() {
   }
 
   const security = securityQuery.data;
+  const inlineSecurityFormDirty =
+    (showEmailForm && (newEmail.trim().length > 0 || emailCode.trim().length > 0 || emailSent)) ||
+    (showPasswordForm && (currentPassword.length > 0 || newPassword.length > 0)) ||
+    sendCodeMutation.isPending ||
+    confirmEmailMutation.isPending ||
+    passwordMutation.isPending;
+  useDesktopUnsavedForm(inlineSecurityFormDirty);
   const linkedMap = new Map((security?.oauth_providers ?? []).map((item) => [item.provider, item]));
   const totalMethods = (security?.has_password ? 1 : 0) + (security?.oauth_providers.length ?? 0);
   const desktopLinkSupported =

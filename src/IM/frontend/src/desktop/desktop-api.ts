@@ -119,7 +119,7 @@ export class DesktopApiError extends Error {
 
 type HostRequest<Result> = {path: string; init: RequestInit; response: {parse(value: unknown): Result}};
 
-export async function hostFetchJson<Result>({path, init, response}: HostRequest<Result>, options?: Pick<RequestInit, "cache">): Promise<Result> {
+export async function hostFetchJson<Result>({path, init, response}: HostRequest<Result>, options?: Pick<RequestInit, "cache" | "keepalive">): Promise<Result> {
   const headers = new Headers(init.headers);
   if (init.body && !headers.has("Content-Type")) {
     headers.set("Content-Type", "application/json");
@@ -543,12 +543,15 @@ async function optionalAuthDesktopJson<Result>(request: HostRequest<Result>): Pr
 }
 
 /** Report active route and unsaved form dirty state to the Desktop loopback host. */
-export function reportDesktopAttention(input: {
-  loaded_ui_sha?: string;
-  current_route: string;
-  has_unsaved_form: boolean;
-}) {
-  return hostFetchJson(desktopRequest('attention', input));
+export function reportDesktopAttention(
+  input: {
+    loaded_ui_sha?: string;
+    current_route: string;
+    has_unsaved_form: boolean;
+  },
+  options?: Pick<RequestInit, "keepalive">,
+) {
+  return hostFetchJson(desktopRequest('attention', input), options);
 }
 
 /** Read current Crewden Desktop updater state, preferences, and active bundle metadata. */
