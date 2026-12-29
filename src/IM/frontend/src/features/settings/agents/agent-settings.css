@@ -1105,6 +1105,8 @@
   color: #475569;
 }
 .im-feature-status-slot {
+  position: relative;
+  z-index: 2;
   margin-top: 4px;
   display: flex;
   align-items: center;
@@ -1119,8 +1121,18 @@
 }
 .im-feature-slot-text.is-waiting { color: #b45309; }
 .im-feature-slot-text.is-verifying { color: #475569; }
-.im-feature-slot-text.is-error { color: #b91c1c; }
+.im-feature-slot-text.is-error {
+  color: #b91c1c;
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+}
 .im-feature-slot-text.is-muted { color: var(--im-text-muted); }
+.im-feature-diagnostic {
+  position: relative;
+  z-index: 2;
+  width: 100%;
+}
 .im-feature-slot-error {
   display: inline-flex;
   align-items: center;
