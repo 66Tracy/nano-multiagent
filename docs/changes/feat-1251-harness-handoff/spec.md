@@ -16,6 +16,8 @@
 
 > 开个unit吧。
 
+> 可以，把这套评测方案也加到这个 unit 里，先做评测集和基线，再做产品改动。开始吧
+
 ## 澄清记录
 
 用户接受不做语义压缩，关注不调用 LLM 的交接方式，并指定 T3 Code 为调研参考。以下场景和范围是 Agent 根据讨论整理的立项目标。用户未指定历史容量、具体算法或引擎接口。
@@ -25,6 +27,10 @@
 - [Gateway 主引擎切换](../../specs/gateway/agent-capabilities.md)沿用 feat-932 的有界交接，每会话最多 8 KiB。[IM 预告](../../specs/im/agents-nodes.md)明确新引擎开启新上下文，聊天和长期资产保留。
 - 在 Nano `0e13530f9`，[DSH](../../../packages/dsh-integration/src/index.ts)取最近 30 条符合条件的对话，[外部 CLI](../../../packages/cli-runtime/src/ledger/event-ledger.ts)先取最近 60 条指定事件，再过滤提醒、裁短正文，工具只留名称。两者都可能漏掉仅在收件箱读取结果中出现的委托原文、实际发送的回复和执行结果。这是代码路径分析，尚未实测复现。
 - T3 Code [交接说明](https://github.com/pingdotgg/t3code/blob/1ff4a25a/docs/user/portable-handoffs.md)、[历史选择](https://github.com/pingdotgg/t3code/blob/1ff4a25a/packages/provider-core/src/server/handoffBudget.ts#L341-L472)和[边界测试](https://github.com/pingdotgg/t3code/blob/1ff4a25a/apps/server/src/orchestration-v2/ContextHandoffBudget.test.ts)展示了如何优先保留用户目标、近期操作结果和可回查的历史。Nano 的 Global / PA 长期处理多项委托，整个主会话的第一句话可能与当前事项无关。
+
+## 交付顺序
+
+先建立 10 类各 5 题的评测集和未改产品的 A/B 基线，再改产品。A 保持连续历史，B 使用原交接，C 用新交接复测。另固定同一份选中材料比较无提示、原提醒和第 7 节新提示。独立核查交接造成的事实缺失、模型行为和真实产品旅程，禁止把数据传入当成任务成功。零调用检查与真模型分列。
 
 ## 用户场景
 
