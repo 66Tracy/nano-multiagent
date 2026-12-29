@@ -4,7 +4,7 @@
 
 - 对照 [spec](spec.md) 与 [design](design.md) 的 M1 基线、M2 主引擎接续、证据回查和消融评测。
 - executed_base 与本轮 effective_base 为 fe55f589a。M2 首轮 validated_at 为 2a516515b，修复复验至 0adbe22ee，离线验证增量至 0ff6149a1。后续通用优化以 001d5dd73 为起点，增量复验至 0284bd283。
-- 当前整体 **Changes Requested**。4dc55ed87 真栈复测出现切回内置后的实际入站故障。历史复核结论保留各自版本范围。保留 active unit，不归档、不归并 current spec。
+- 本次返修增量 1412b33b1 **Approved**。F7、F8 已复验关闭。整单仍为 **Blocked (Inconclusive)**，Antigravity 原生输入等必验项未完整覆盖。历史复核结论保留各自版本范围。保留 active unit，不归档、不归并 current spec。
 
 ## 审查结果
 
@@ -40,7 +40,7 @@
 - 本机证据保存在 `~/.cache/nano-evals/runs/feat-1251-offline-0284bd283/` 的 audit.py、audit.log 和 projection.json，投影摘要 `fd8b11e361287a9328a49fb78fe9c2f37497cb244903bbe0489ddc9ef790ffeb`。与旧投影差异是预期行为，不用旧版完全相等校验替代本次对照。
 - Context 真实行为 **Blocked (Inconclusive)**。字节变化主要来自多次普通查询的长历史。真实 CLI 或 DSH 的命令即便成功仍保留操作状态，不套用成功查询的精简规则。缺少本版真实模型和真栈复测，不能从字节数推断模型用量、查询意愿或成功率，原质量与真实旅程缺口仍保留。
 
-## 4dc55ed87 最新验收
+## 4dc55ed87 返修前验收
 
 [同题复测与真实证据](M2-harness-handoff/evidence/retest-4dc55ed87.md)补充 0284bd283 的真实行为观察。原审核所列实机缺口只在本节覆盖的范围内更新。作者与 m2_review 分别核实历史、模型输入、工具调用及 IM 结果。
 
@@ -50,6 +50,19 @@
 | F8 | 受控 C 组 fail | 机械 38/50，人工 43/50。两题明确无法核实发起人，其他已提供委托仍要求重述。须核对当前身份与历史发件人的可信对应以及过量回查。不能靠放松授权约束提高分数 |
 | 现场通过 | 实机局部 pass | PA 截断日志按引用取回。Global 正确区分已送达与未知、撤权后两条历史引用均不可用，群发没有重复。SingleThread 在 Codex 的群聊和私聊不串线，Antigravity 私聊结果正确 |
 | 其余覆盖 | inconclusive | Antigravity 的完整原生输入、Claude Code、自定义 ACP 及尚未执行的恢复组合未获充分观察。当前不得进入合入 |
+
+## 返修增量复验
+
+[返修验证](M2-harness-handoff/evidence/repair.md)覆盖原始故障、负例和实际成本。增量 89828a224..1412b33b1，m2_review 独立执行 change-code-review、agent-context-review 和 product-journey-review。原集成基线 fe55f589a 至远端 e5c7f5e80 仅发布手册与部署技能更新，不改变运行时消费链。保留原归并锚点，以下仅对本次范围作结论。
+
+| ID | 版本与结论 | 关闭证据 |
+|---|---|---|
+| F7 | 8cbdf5fdd 未通过，97a5547ae 与 1412b33b1 复验 closed | 分开处理换引擎后的旧根与全新空根，保留终态回执恢复。两次隔离完整切回均 7/7，最终无插桩现场群聊、私聊在切回当轮完成，未重启 |
+| F8 | 8cbdf5fdd 采样，1412b33b1 离线重放及实际输入复验 closed | 当前单一真人私聊发件人由宿主提供，群组保持独立身份。C3 同批 50 题机械通过 47，原口径复核 50，要求依据时保守计 49。前次缺动作或达限的 6 项本轮实际完成。H38 缺独立身份来源，仍不能认定依靠交接正确恢复 |
+| F9 | 1412b33b1 closed | 原先每次切回会因配置确认前的订阅通知触发 3 次身份拒绝。独立审查确认延后到归属生效再按原路径鉴权。失败不转发，伪造分区仍拒绝，最终实机上述拒绝为 0 |
+| 未覆盖 | inconclusive | Antigravity 的用户行为已验证，未取得完整模型输入。Claude Code、自定义 ACP 及其余未覆盖的真实故障和平台组合仍保留，未宣称全量通过 |
+
+作者自测 6 包构建和类型检查、104 个文件 749 项相关测试、32 项 Python 契约及评测回归通过。独立审查者核对了真实 DSH 和 Codex 输入、IM 回执、核验日志及最终代码离线重放结果。录屏前四节为最终候选，末节为 8cbdf5fdd 个人助手必要回查。
 
 ## 平台对齐
 
