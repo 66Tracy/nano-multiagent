@@ -51,7 +51,12 @@ export interface AgentDeletionView {
  */
 export function isBlockingAgentDeletionOperation(operation?: AgentDeletionOperationView | null): boolean {
   if (!operation) return false;
-  return operation.state !== 'failed' || operation.purged !== false;
+  if (operation.state !== 'failed') return true;
+  if (operation.purged === false) return false;
+  if (operation.purged === undefined && (operation.failure_stage === 'stop' || operation.failure_stage === 'plan')) {
+    return false;
+  }
+  return true;
 }
 
 /**

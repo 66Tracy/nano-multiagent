@@ -52,6 +52,9 @@ struct RuntimeCandidate: Equatable {
 
 func runtimeRecoveryReason(_ code: String?) -> String {
     switch code {
+    case "agent_deletion_cleanup_incomplete": return L("该助手此前的删除清理中途受阻，当前不可修改配置。请先前往删除状态重试完成清理。", "A previous deletion cleanup did not finish on this computer. Retry cleanup from deletion status.")
+    case "agent_deletion_requested": return L("该助手存在未完成的删除记录，当前无法保存配置。请前往查看删除状态。", "This assistant has an active deletion record and cannot save changes. Check deletion status.")
+    case "agent_configuration_pending_unsafe": return L("当前存在尚未确认的创建或配置变更，暂无法确认安全范围，请稍后刷新状态核实。", "An unconfirmed creation or configuration change prevents verifying a safe scope. Refresh status shortly.")
     case "node_updating": return L("所属电脑正在更新，请等更新完成后重试。", "The computer is updating. Retry when the update finishes.")
     case "config_operation_pending": return L("正在应用配置，请等配置生效后重试。", "Configuration is being applied. Retry when it finishes.")
     case "agent_disabled": return L("助手未启用，请先启用助手再重试。", "Enable the assistant before retrying.")
@@ -75,6 +78,177 @@ func runtimeRecoveryReason(_ code: String?) -> String {
     case "connection_failed": return L("引擎连接失败，请检查引擎设置后重试。", "Could not connect. Check the engine settings and retry.")
     default: return L("请检查电脑连接和模型设置后重试。", "Check the computer and model settings, then retry.")
     }
+}
+
+enum AgentConfigErrorRecoveryAction: Equatable, Sendable {
+    case viewDeletion
+}
+
+struct FormattedAgentConfigError: Equatable, Sendable {
+    let summary: String
+    let diagnostic: String?
+    let recoveryAction: AgentConfigErrorRecoveryAction?
+}
+
+func inferAgentConfigErrorCode(from detail: String?) -> String? {
+    guard let raw = detail?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else { return nil }
+    let lower = raw.lowercased()
+    if lower.contains("deletion cleanup did not finish") { return "agent_deletion_cleanup_incomplete" }
+    if lower.contains("agent deletion requested") { return "agent_deletion_requested" }
+    return nil
+}
+
+/// Format structured or legacy Agent config failures into plain user copy plus collapsible diagnostics.
+func formatAgentConfigError(
+    code: String?,
+    detail: String?,
+    computerName: String? = nil
+) -> FormattedAgentConfigError {
+    let trimmedDetail = detail?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    let trimmedCode = code?.trimmingCharacters(in: .whitespacesAndNewlines)
+    let resolvedCode = (trimmedCode?.isEmpty == false ? trimmedCode : nil) ?? inferAgentConfigErrorCode(from: trimmedDetail)
+    let host = (computerName?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 }
+        ?? L("运行电脑", "Computer")
+    var diagParts: [String] = []
+    if let resolvedCode { diagParts.append("code: \(resolvedCode)") }
+    if !trimmedDetail.isEmpty && trimmedDetail != resolvedCode { diagParts.append(trimmedDetail) }
+    let diagnostic = diagParts.isEmpty ? nil : diagParts.joined(separator: "\n")
+
+    switch resolvedCode {
+    case "agent_deletion_cleanup_incomplete":
+        return .init(
+            summary: L("该助手此前的删除清理中途受阻，当前不可修改配置。请先前往删除状态重试完成清理。", "A previous deletion cleanup did not finish on this computer. Retry cleanup from deletion status."),
+            diagnostic: diagnostic,
+            recoveryAction: .viewDeletion
+        )
+    case "agent_deletion_requested":
+        return .init(
+            summary: L("该助手存在未完成的删除记录，当前无法保存配置。请前往查看删除状态。", "This assistant has an active deletion record and cannot save changes. Check deletion status."),
+            diagnostic: diagnostic,
+            recoveryAction: .viewDeletion
+        )
+    case "agent_configuration_pending_unsafe":
+        return .init(
+            summary: L("当前存在尚未确认的创建或配置变更，暂无法确认安全范围，请稍后刷新状态核实。", "An unconfirmed creation or configuration change prevents verifying a safe scope. Refresh status shortly."),
+            diagnostic: diagnostic,
+            recoveryAction: nil
+        )
+    case "agent_node_offline":
+        return .init(
+            summary: L("\(host)当前离线，暂无法生效。", "\(host) is offline. Try again when it reconnects."),
+            diagnostic: diagnostic,
+            recoveryAction: nil
+        )
+    case "catalog_timeout", "catalog_busy":
+        return .init(
+            summary: L("电脑响应较慢，本次修改未生效，请稍后重试。", "The computer did not respond in time. Changes were not saved."),
+            diagnostic: diagnostic,
+            recoveryAction: nil
+        )
+    case "capability_in_use":
+        return .init(
+            summary: L("该能力正在被进行中的任务使用，请先暂停或完成后再关闭。", "This capability is in use by active work. Finish or pause active work first."),
+            diagnostic: diagnostic,
+            recoveryAction: nil
+        )
+    case "invalid_capability_dependencies":
+        return .init(
+            summary: L("所选能力之间存在依赖冲突，修改未保存。", "Selected capabilities have missing dependencies. Changes were not saved."),
+            diagnostic: diagnostic,
+            recoveryAction: nil
+        )
+    case "capability_unavailable", "unsupported_for_main_runtime":
+        return .init(
+            summary: L("当前主运行引擎或运行电脑暂不支持该能力。", "This capability is not supported by the current engine or computer."),
+            diagnostic: diagnostic,
+            recoveryAction: nil
+        )
+    case "capability_usage_unavailable":
+        return .init(
+            summary: L("暂时无法确认助手正在使用哪些功能，请稍后再试。", "Could not check which features are in use. Try again shortly."),
+            diagnostic: diagnostic,
+            recoveryAction: nil
+        )
+    case "cli_runtime_unready":
+        return .init(
+            summary: L("所选外部引擎尚未就绪，请在运行电脑上检查安装和登录状态。", "The selected external engine is not ready. Check its installation and sign-in on the computer."),
+            diagnostic: diagnostic,
+            recoveryAction: nil
+        )
+    case "agent_busy":
+        return .init(
+            summary: L("助手还有工作在进行，请等它完成后重试。", "The assistant is still working. Wait for it to finish and retry."),
+            diagnostic: diagnostic,
+            recoveryAction: nil
+        )
+    case "agent_disabled":
+        return .init(
+            summary: L("助手未启用，请先启用助手后再修改。", "Enable the assistant before applying this change."),
+            diagnostic: diagnostic,
+            recoveryAction: nil
+        )
+    case "workspace_parent_missing", "workspace_parent_unusable", "workspace_target_not_directory", "workspace_initialization_failed", "workspace_already_assigned":
+        return .init(
+            summary: L("工作区路径不可用，请检查运行电脑上的目录权限与路径设置。", "The workspace path is unusable. Check the directory and permissions on the computer."),
+            diagnostic: diagnostic,
+            recoveryAction: nil
+        )
+    case "profile_version_conflict", "operation_conflict":
+        return .init(
+            summary: L("设置在别处已更新，请核对最新设置后重试。", "Settings were updated elsewhere. Review the latest configuration and retry."),
+            diagnostic: diagnostic,
+            recoveryAction: nil
+        )
+    default:
+        return .init(
+            summary: L("本次修改未生效，可展开诊断信息查看原因后重试。", "Changes did not take effect. Expand diagnostic details to inspect the cause."),
+            diagnostic: diagnostic,
+            recoveryAction: nil
+        )
+    }
+}
+
+func formatAgentConfigError(_ error: Error, computerName: String? = nil) -> FormattedAgentConfigError {
+    if let api = error as? APIError {
+        return formatAgentConfigError(code: api.code, detail: api.detail, computerName: computerName)
+    }
+    return formatAgentConfigError(code: nil, detail: error.localizedDescription, computerName: computerName)
+}
+
+/// Choose the primary user-visible subject for a background config settlement banner.
+/// Priority: main_runtime > model > feature:* > tool:* > skill:* > profile.
+func formatAgentConfigChangedSummary(_ keys: [String]) -> String? {
+    if keys.contains("main_runtime") {
+        return L("主引擎切换", "Main engine switch")
+    }
+    if keys.contains("model") {
+        return L("模型配置", "Model settings")
+    }
+    if let feature = keys.first(where: { $0.hasPrefix("feature:") }) {
+        switch feature {
+        case "feature:computer_use": return L("电脑操作", "Computer Use")
+        case "feature:dreaming": return L("记忆整理", "Dreaming")
+        case "feature:intelligent_ui": return L("交互卡片", "Intelligent UI")
+        case "feature:task_graph": return L("任务图", "Task Graph")
+        case "feature:heartbeat": return L("定时巡检", "Heartbeat")
+        case "feature:cron_scheduling": return L("定时任务", "Scheduled jobs")
+        case "feature:proactive_planning": return L("主动筹划", "Proactive planning")
+        case "feature:plugin_management": return L("插件开发与管理", "Plugin management")
+        default: return String(feature.dropFirst("feature:".count))
+        }
+    }
+    if let tool = keys.first(where: { $0.hasPrefix("tool:") }) {
+        let name = String(tool.dropFirst("tool:".count))
+        return L("工具「\(name)」", "Tool \(name)")
+    }
+    if let skill = keys.first(where: { $0.hasPrefix("skill:") }) {
+        let name = String(skill.dropFirst("skill:".count))
+        return L("技能「\(name)」", "Skill \(name)")
+    }
+    if keys.contains("profile") {
+        return L("基础资料", "Profile")
+    }
+    return nil
 }
 
 /// A result is usable only while this page still owns the original request.

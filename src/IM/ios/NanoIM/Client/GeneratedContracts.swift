@@ -643,6 +643,7 @@ extension IMNativeOperation {
     static let settingsDeletion = Self("settings.deletion", "GET", "/im/v1/agents/:agent_id/deletion")
     static let settingsDeleteAgent = Self("settings.deleteAgent", "POST", "/im/v1/agents/:agent_id/deletion")
     static let settingsRetryDeletion = Self("settings.retryDeletion", "POST", "/im/v1/agents/:agent_id/deletion/retry")
+    static let settingsDismissDeletion = Self("settings.dismissDeletion", "DELETE", "/im/v1/agents/:agent_id/deletion")
     static let nodeUpdateBegin = Self("nodeUpdate.begin", "POST", "/im/v1/nodes/:node_id/update")
     static let nodeUpdateCancel = Self("nodeUpdate.cancel", "POST", "/im/v1/nodes/:node_id/update/cancel")
     static let tasksFocus = Self("tasks.focus", "GET", "/im/v1/task-graphs/focus")

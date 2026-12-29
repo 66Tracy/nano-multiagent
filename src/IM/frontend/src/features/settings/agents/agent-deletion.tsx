@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import { useIsMobile } from "../../../hooks/use-is-mobile";
 import { useTranslation } from "../../../i18n";
 import { subscribeUserStream } from "../../../realtime/user-stream";
+import { isBlockingAgentDeletionOperation } from "@nano/product-contracts/agent-deletion";
 import { settingsHttp, type AgentDeletionRequest as DeleteRequest, type AgentDeletionView as DeletionView } from '@nano/product-contracts/im-settings-http';
 import { sendImJson } from "../../auth/auth-fetch";
 import { useAuthStore } from "../../auth/auth-store";
@@ -51,7 +52,15 @@ export function useAgentDeletion(agentId: string, enabled: boolean, followOperat
     },
     onError: () => { void client.invalidateQueries({ queryKey }); },
   });
-  return { query, mutation };
+  const dismissMutation = useMutation({
+    mutationFn: async () => sendImJson(settingsHttp.dismissDeletion.request({ params: { agent_id: agentId } }), undefined, "Dismiss deletion"),
+    onSuccess: async result => {
+      await client.cancelQueries({ queryKey });
+      client.setQueryData(queryKey, result);
+    },
+    onError: () => { void client.invalidateQueries({ queryKey }); },
+  });
+  return { query, mutation, dismissMutation };
 }
 
 export type AgentDeletionHandle = ReturnType<typeof useAgentDeletion>;
@@ -63,7 +72,7 @@ export function deletionUnavailableReason(
   zh: boolean,
   readError = false,
 ): string | null {
-  if (view?.operation) return null;
+  if (isBlockingAgentDeletionOperation(view?.operation)) return null;
   if (!online || view?.reason === "node_offline") {
     return zh ? "电脑离线，重新上线后可删除。" : "Computer is offline. Deletion is available when it reconnects.";
   }
@@ -72,6 +81,11 @@ export function deletionUnavailableReason(
   }
   if (view?.reason === "stop_not_confirmed") {
     return zh ? "确认停止后可删除。" : "Deletion is available once stop is confirmed.";
+  }
+  if (view?.reason === "agent_configuration_pending_unsafe") {
+    return zh
+      ? "当前有尚未确认的创建或配置变更，暂不能确认安全删除范围。助手与文件均未被删除，请稍后刷新状态重试。"
+      : "An unconfirmed creation or configuration change prevents verifying a safe deletion scope. Neither the assistant nor its files were deleted.";
   }
   if (view && !view.eligible) {
     return zh ? "当前无法删除此助手。" : "This assistant cannot be deleted right now.";
@@ -93,14 +107,20 @@ export function AgentDeletionStatus({ deletion, online }: { deletion: AgentDelet
 
   const isFailed = operation.state === "failed";
   const isWaiting = operation.state === "waiting_node";
+  const isPrePurgeFailure = isFailed && (
+    operation.purged === false
+    || (operation.purged === undefined && (operation.failure_stage === "stop" || operation.failure_stage === "plan"))
+  );
   const title = operation.state === "stopping"
     ? l("正在停止运行中的任务…", "Stopping running tasks…")
     : isWaiting
       ? l("等待电脑恢复在线以继续删除", "Waiting for the computer to reconnect")
       : isFailed
-        ? (operation.failure_stage === "stop"
-          ? l("停止未完成，可重试", "Stop did not finish")
-          : l("清理失败，可重试", "Cleanup failed"))
+        ? (isPrePurgeFailure
+          ? (operation.failure_stage === "stop"
+            ? l("停止未完成，助手已恢复可用", "Stop did not finish; assistant remains available")
+            : l("删除前核对未通过，助手仍可正常使用", "Pre-deletion check failed; assistant remains usable"))
+          : l("删除清理中途受阻，助手已不可用", "Deletion cleanup was interrupted; assistant is unavailable"))
         : operation.state === "deleted"
           ? l("已删除", "Deleted")
           : l("正在永久删除…", "Deleting permanently…");
@@ -110,10 +130,14 @@ export function AgentDeletionStatus({ deletion, online }: { deletion: AgentDelet
       ? l("确认停止后将自动进入永久清理，无需再次操作。", "Permanent cleanup starts automatically once stopped.")
       : operation.state === "deleting"
         ? l("正在清理本地执行数据，同电脑上其他助手不受影响。", "Cleaning up local execution data. Other assistants on this computer are unaffected.")
-        : undefined);
+        : isFailed && !isPrePurgeFailure
+          ? l("本地数据已部分清理，无法恢复使用。请先关闭占用目录的程序后重试完成清理。", "Local data was partially cleared and cannot be restored. Retry cleanup to finish deletion.")
+          : undefined);
 
   return (
     <div
+      data-testid="agent-deletion-status"
+      tabIndex={-1}
       className={`im-agent-deletion-banner ${isFailed ? "is-failed" : isWaiting ? "is-waiting" : ""}`.trim()}
       role="status"
       aria-live="polite"
@@ -124,14 +148,28 @@ export function AgentDeletionStatus({ deletion, online }: { deletion: AgentDelet
         {mutation.isError && <span role="alert">{mutation.error.message}</span>}
       </div>
       {isFailed && (
-        <button
-          type="button"
-          className="im-settings-action"
-          disabled={!online || mutation.isPending}
-          onClick={() => mutation.mutate({ operation_id: operation.operation_id })}
-        >
-          {operation.failure_stage === "stop" ? l("重试停止并删除", "Retry stop and delete") : l("重试清理", "Retry cleanup")}
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            className="im-settings-action"
+            disabled={!online || mutation.isPending || deletion.dismissMutation?.isPending}
+            onClick={() => mutation.mutate({ operation_id: operation.operation_id })}
+          >
+            {isPrePurgeFailure
+              ? l("重试删除", "Retry deletion")
+              : l("重试完成清理", "Retry cleanup")}
+          </button>
+          {isPrePurgeFailure && deletion.dismissMutation && (
+            <button
+              type="button"
+              className="im-settings-action is-muted"
+              disabled={mutation.isPending || deletion.dismissMutation.isPending}
+              onClick={() => deletion.dismissMutation.mutate()}
+            >
+              {l("关闭提示", "Dismiss")}
+            </button>
+          )}
+        </div>
       )}
     </div>
   );
@@ -171,7 +209,7 @@ export function AgentDeletionDialog({
       setDeleteWorkspace(false);
       setRequestId(randomUuid());
       syncingInitial.current = true;
-      setConfirmation(view && !view.operation && view.eligible ? view : null);
+      setConfirmation(view && !isBlockingAgentDeletionOperation(view.operation) && view.eligible ? view : null);
       void deletion.query.refetch().finally(() => {
         syncingInitial.current = false;
       });
@@ -185,7 +223,7 @@ export function AgentDeletionDialog({
 
   useEffect(() => {
     // If lifecycle just changed before the dialog opened, absorb the initial fresh refetch into the snapshot.
-    if (open && syncingInitial.current && view && !view.operation && view.eligible && !deleteWorkspace && !mutation.isPending) {
+    if (open && syncingInitial.current && view && !isBlockingAgentDeletionOperation(view.operation) && view.eligible && !deleteWorkspace && !mutation.isPending) {
       setConfirmation(view);
     }
   }, [open, view, deleteWorkspace, mutation.isPending]);
@@ -234,6 +272,14 @@ export function AgentDeletionDialog({
                   {l(
                     "该助手当前正在运行。确认后系统将先自动停止运行中的任务，再执行永久删除，无需先手动停用。",
                     "This assistant is currently running. Confirming will automatically stop running tasks first and then permanently delete it.",
+                  )}
+                </div>
+              )}
+              {activeScope?.has_pending_config && (
+                <div className="im-agent-delete-callout" data-testid="agent-delete-pending-config-note">
+                  {l(
+                    "确认删除后，将一并取消或清理尚未确认的设置更改，无需先修好配置。",
+                    "Confirming will also cancel or clear unconfirmed configuration changes without requiring repairs first.",
                   )}
                 </div>
               )}
@@ -323,15 +369,16 @@ export function AgentDeletionCard({
   const zh = i18n.language.startsWith("zh");
   const l = (zhText: string, enText: string) => zh ? zhText : enText;
   const view = deletion.query.data;
-  const deleting = Boolean(view?.operation);
+  const operation = view?.operation;
   const reason = deletionUnavailableReason(view, online, zh, deletion.query.isError);
-  const disabled = deleting || !view?.eligible || !online || deletion.query.isError;
-  const label = l("删除助手", "Delete assistant");
+  const disabled = Boolean(operation) || !view?.eligible || !online || deletion.query.isError;
+
+  if (operation) return null;
 
   return (
     <section className="im-agent-card im-agent-delete-card" tabIndex={-1} data-group="delete">
       <div className="im-agent-delete-card-copy">
-        <h3 className="im-agent-card-title">{label}</h3>
+        <h3 className="im-agent-card-title">{l("删除助手", "Delete assistant")}</h3>
         <p>
           {personal
             ? l(
@@ -354,7 +401,7 @@ export function AgentDeletionCard({
         disabled={disabled}
         onClick={onOpenDelete}
       >
-        {label}
+        {l("删除助手", "Delete assistant")}
       </button>
     </section>
   );
