@@ -570,7 +570,18 @@ export class HandoffHistory {
           targets.push(target);
         }
       }
+      // Only a single direct human trigger has an unambiguous current speaker.
+      // Use the same host mapping as historical messages, never a name or quoted approval.
+      const current = cfg.mode === 'single_thread' && triggers.length === 1 ? triggers[0] : undefined;
+      const sender =
+        current?.metadata.conversation_type === 'direct' &&
+        !current.message.pa_agent_id &&
+        !current.message.sender?.represents &&
+        !current.conversation_id.startsWith('external:')
+          ? current.message.sender_user_id
+          : undefined;
       const content = renderHandoff(groups, {
+        currentSender: sender ? refs.userRef(root.agentId, sender) : undefined,
         budget,
         mode: attached ? 'attached' : cfg.mode === 'global' ? 'inbox' : 'direct',
         tool: !cfg.mainRuntime?.startsWith('acp:'),

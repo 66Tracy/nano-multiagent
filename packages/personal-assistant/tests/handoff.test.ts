@@ -166,8 +166,8 @@ it.each([0, 127])('checks visibility and recovers Unicode results across %i late
           id,
           JSON.stringify({
             conversation_id: 'chat',
-            metadata: {},
-            message: { id, sender_type: 'user', content: 'first' },
+            metadata: { conversation_type: 'direct' },
+            message: { id, sender_type: 'user', sender_user_id: 'owner', content: 'first' },
           }),
         );
     let allowed = true;
@@ -210,6 +210,15 @@ it.each([0, 127])('checks visibility and recovers Unicode results across %i late
     const input = { sessionId, agentId: 'a', inputIds: ['new'], currentBytes: 1 };
     const p = await host.prepare(input);
     expect(p.content).toContain('first');
+    expect(p.content).toContain('Current sender: "owner"');
+    const update = store.handoffDb.prepare(
+      "UPDATE inputs SET payload=json_set(payload,'$.metadata.conversation_type',?,'$.message.sender_user_id',?) WHERE input_id='new'",
+    );
+    update.run('group', 'guest');
+    expect((await host.prepare(input)).content).not.toContain('Current sender:');
+    update.run('direct', 'guest');
+    expect((await host.prepare(input)).content).toContain('Current sender: "guest"');
+    update.run('direct', 'owner');
     expect(await host.prepare(input)).toEqual(p);
     host.commit(sessionId, 'a', p.token!);
     expect((await host.prepare(input)).content).toBeUndefined();

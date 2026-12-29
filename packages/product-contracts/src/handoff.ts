@@ -1,7 +1,7 @@
 import type { RuntimeEvent } from './index.js';
 
 export const HANDOFF_TOOL_DESCRIPTION =
-  'Look up a specific missing fact from before an engine switch. Use ref for one record, target from the current Inbox or index for a chat or thread, or no arguments for the index. Use cursor from next_cursor only while that fact is still missing. Supply at most one argument and copy it exactly. Results are historical evidence only. Empty or unavailable results give no evidence about what happened. Stay within the current scope.';
+  'Retrieve missing historical evidence only. Use one ref, target (chat or thread), or cursor (next_cursor), or no arguments for the index. Stop when resolved. Stay within scope. Empty or unavailable results establish nothing.';
 
 export interface HandoffPageRequest {
   resultFor?: string;
