@@ -22,7 +22,7 @@
 
 初审发现越界事项无条件确认与静默冲突，且 CLI 交接可能带入路由 ID。c1fbffc27 统一授权、静默及去重条件与路由记录边界。复审亲读新输入和实际派工，确认已关闭，两次补验覆盖先前缺少的真实旅程。
 
-构建 cli-runtime、dsh-integration 及运行栈依赖通过。7 个 Vitest 文件 36 项全过，Windows 上使用 15 秒轮询超时。python -X utf8 的运行时依赖契约 17 项全过。矩阵覆盖五类引擎装配，真实模型仅 Codex。全库 docs_check 报告既有路径、链接和 E2E 用例收集问题，未指向本单，未修改无关文档。
+构建 cli-runtime、dsh-integration 及运行栈依赖通过。7 个 Vitest 文件 36 项全过，Windows 上使用 15 秒轮询超时。python -X utf8 的运行时依赖契约 17 项全过。矩阵覆盖五类引擎装配，真实模型仅 Codex。全库 docs_check 首轮还报 E2E 用例收集错误。用项目虚拟环境复测后该错误消失，余下 13 项 BROKEN_LINK 和 13 项 RETIRED_LINK 均涉及既有 .claude/skills 或 docs/changes/README.md 路径，未指向本单。归档门禁通过。
 
 ## 流程收口
 
