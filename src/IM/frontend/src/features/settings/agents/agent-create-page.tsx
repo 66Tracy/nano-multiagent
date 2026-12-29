@@ -1,5 +1,6 @@
 import { ExecutionModeField } from "./execution-mode-field";
 import { selectMainRuntime } from "@nano/product-contracts/worker-runtimes";
+import { isAbsoluteWorkspacePath, type WorkspacePathPlatform } from "@nano/product-contracts/workspace-path";
 import { useAuthStore } from "../../auth/auth-store";
 import { randomUuid } from "../../../random-uuid";
 import { AgentCover } from "./agent-cover";
@@ -313,6 +314,13 @@ export function AgentCreatePage() {
   const modelOptions = capabilities?.model_options ?? [];
   const platformDefaultModel = capabilities?.platform_default_model ?? null;
   const mainRuntimes = capabilities?.main_runtimes ?? capabilities?.worker_runtimes ?? [];
+  const workspacePathPlatform: WorkspacePathPlatform =
+    capabilities?.desktop_permissions?.platform === "win32"
+      ? "win32"
+      : capabilities?.desktop_permissions?.platform === "darwin" ||
+        capabilities?.desktop_permissions?.platform === "linux"
+      ? "posix"
+      : "any";
   const isExternalCli = (draft.main_runtime ?? "dsh") !== "dsh";
   const isLocalDesktopNode = isDesktopClient() && Boolean(selectedNodeId) && selectedNodeId === localNodeId;
   const canUseLocalFolderPicker =
@@ -516,6 +524,7 @@ export function AgentCreatePage() {
         return;
       }
       const workspaceMessages: Record<string, string> = {
+        workspace_path_invalid: t("agents.form.workspaceCreate.pathAbsolute"),
         workspace_parent_missing: t("agents.form.workspaceCreate.parentMissing", { node: nodeLabel }),
         workspace_parent_unusable: t("agents.form.workspaceCreate.parentUnusable", { node: nodeLabel }),
         workspace_target_not_directory: t("agents.form.workspaceCreate.targetNotDirectory"),
@@ -761,6 +770,12 @@ export function AgentCreatePage() {
           const workspaceRoot = normalizedDraft.workspace_root;
           if (!workspaceRoot) {
             setWorkspaceError(t("agents.form.workspaceCreate.pathRequired"));
+            event.currentTarget.querySelector<HTMLElement>("#workspace-create-root")?.focus();
+            return;
+          }
+          if (!isAbsoluteWorkspacePath(workspaceRoot, workspacePathPlatform)) {
+            setWorkspaceError(t("agents.form.workspaceCreate.pathAbsolute"));
+            event.currentTarget.querySelector<HTMLElement>("#workspace-create-root")?.focus();
             return;
           }
           if (existingConfirmationRequired && !existingConfirmed) {
