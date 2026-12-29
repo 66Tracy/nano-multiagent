@@ -19,7 +19,7 @@
 
 | 场景/端 | 判断 | 测试 | 理由 |
 |---|---|---|---|
-| people/iOS | retained | src/IM/ios/Tests/PeopleProfileTests.swift | 本单元仅修改 Agent 配置/删除错误恢复与能力开关队列，共享契约文件 `packages/product-contracts/` 与 `NanoIMApp.swift` 变动未改变人员目录、资料页与联系人隐私展示逻辑，沿用既有回归保护 |
+| people/iOS | retained | src/IM/ios/UITests/LocalFirstLaunchUITests.swift | 本单元仅修改 Agent 配置/删除错误恢复与能力开关队列，共享契约文件 `packages/product-contracts/` 与 `NanoIMApp.swift` 变动未改变人员目录、资料页与联系人隐私展示逻辑，沿用既有回归保护 |
 | creation/Web | retained | src/IM/frontend/src/features/settings/agents/cli-main-runtime.test.tsx | 本单元仅扩展既有 Agent 配置保存、删除围栏恢复与能力开关队列，未修改 Web 创建向导表单与创建提交入口；相关 `gateway_applied` 迁移恢复在 IM 后端 `feat-1247-config-recovery-and-deletion.test.ts` 独立覆盖 |
 | creation/iOS | retained | src/IM/ios/Tests/AssistantCreationRecoveryTests.swift | 本单元未修改 iOS 助手创建流程及 `AgentCreateView.swift` 表单交互，新增 `knownRuntimeRecoveryReason` 保持向后兼容，创建恢复测试保持有效 |
 | account/Web | retained | src/IM/frontend/src/features/settings/account/account-page.test.tsx | 共享路由表 `im-http-routes.ts` 仅在 `/im/v1/agents/:agent_id/deletion` 新增 `DELETE` 方法，不涉及账号设置页逻辑或接口变更 |
