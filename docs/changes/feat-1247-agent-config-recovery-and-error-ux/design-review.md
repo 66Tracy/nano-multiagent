@@ -166,3 +166,97 @@ Round 1 无历史问题。
 - **`R1-W5`**: `accepted` — 在 `design.md` §关键决策 #5 补齐诊断折叠、删除阻断跳转与非阻断失败横幅/底部删除卡共存交互；在 §接口与数据流与 M1 补齐 `apps/im-server/src/db.ts` 存量库迁移与 `failure_stage` 列持久化。
 - **`R1-R1`**: `accepted` — 采纳抽取跨 OS 共享路径归一化与祖先 `realpath` 回溯辅助，避免三处重复漂移。
 - **`R1-R2`**: `accepted` — 采纳同步扩展 `packages/dsh-integration/src/fs-retry.ts` 重试窗口及在 `finalize()` 前幂等关闭 Agent 目录句柄。
+
+
+---
+
+## Round 2
+
+### Metadata
+
+- **Reviewer**: Independent Gate 2 Design Reviewer (`change-design-reviewer`, subagent `e9f318fe-bf71-4caf-ae0d-9e09e1580c30`)
+- **Target**: `docs/changes/feat-1247-agent-config-recovery-and-error-ux/design.md` (aligned to `spec.md` v1), branch `unit/feat-1247-agent-config-recovery-and-error-ux`, frozen commit `f59a1540a`
+- **review_mode**: `delta`
+- **mode_reason**: 本轮基于 Round 1 全部 10 项问题与 2 项建议的修订（`f0e81f935..f59a1540a`）逐项核实历史问题关闭情况，并重点审查修订新增的共享契约、依赖边界（`@nano/dsh-integration/client`）、生命周期状态枚举与冷缓存能力基线波及范围；未受影响的现状与需求对齐项沿用 Round 1 证据。
+- **started_at**: `2026-12-29T14:53:41+09:00`
+- **completed_at**: `2026-12-29T14:54:46+09:00`
+- **duration**: `1m 5s`
+
+### Verdict
+
+**Issues Found** (`2 CRITICAL`, `1 WARNING`, `1 Recommendation`)
+
+Round 1 的绝大部分核心缺陷（`R1-C3`、`R1-C4`、`R1-C5`、`R1-W2`、`R1-W3`、`R1-W4`、`R1-W5` 及 `R1-C1`/`R1-C2` 主体架构）均已高质量收口；但本轮修订在落地细节上新引入两处会直接撞红线/契约失败的阻断项与一处枚举字面量错误：
+1. `reconcileDormantDeletionOwners` 放在 `@nano/dsh-integration`（`src/index.ts`）供 `apps/node` 调用，直接违反 `AGENTS.md` 与 `test_runtime_dependency_contract.py`；
+2. 冷缓存 + `pendingOperation` 回退 `agent_settings_snapshots` 作 `live_capabilities` 与该表真实数据形态及 `docs/specs/im/agents-nodes.md` 契约矛盾；
+3. `auto_stopped` 恢复 `agent_lifecycle` 写入的 `observed = 'starting'` 不在 `AGENT_LIFECYCLE_OBSERVED_STATES` 合法枚举中（应为 `'enabling'`）。
+
+修订这三处局部精确点后即可闭环。
+
+### Coverage 与证据
+
+- **本轮增量与波及范围核查**：
+  - 依赖边界核查：`tests/contract/test_runtime_dependency_contract.py:181-211`、`packages/dsh-integration/package.json:6-20`、`packages/dsh-integration/src/client.ts:1-60`（确认 `apps/node` 仅允许 import `@nano/dsh-integration/client`，禁止 import `@nano/dsh-integration` 根入口；`packages/product-contracts` 根入口在 `apps/node`、`apps/im-server`、`packages/dsh-integration` 均已放行，适合承载 `normalizeWorkspacePathForMatch`）。
+  - 生命周期状态枚举核查：`packages/product-contracts/src/agent-lifecycle.ts:5-11` 与 `apps/im-server/src/agent-lifecycle.ts:100`（`AGENT_LIFECYCLE_OBSERVED_STATES = ['enabling','enabled','stopping','disabled','stop_unconfirmed']`，无 `'starting'`）。
+  - 冷缓存能力快照核查：`apps/im-server/src/agent-settings.ts:57-146`、`apps/im-server/src/catalog-reads.ts:1-140`、`docs/specs/im/agents-nodes.md:402`（确认 `agent_settings_snapshots` 仅存 `configurationDisplay` 展示摘要而非 `AgentCapabilities`，且规范明确“IM 不在本地持久化该能力目录，有限展示信息不作为当前候选目录、保存校验或能力操作许可”）。
+- **未受影响项**：`retained_from: Round 1` — 需求完整性与 `spec.md` v1 场景对齐、随包内置 Skills 不受影响判定（免 `agent-context-review`）、原型边界（无需额外 `prototype.html`）、`feat-1216`/`feat-1135`/`bugfix-1217` 历史基线均未变化。
+
+### 历史问题闭环
+
+| 原 Issue ID | Author Resolution | 本轮核实证据 | 状态 |
+|---|---|---|---|
+| `R1-C1` | `accepted` | `design.md` §关键决策 #2 与 §接口与数据流已补齐 `auto_stopped`/`failure_stage`/`purged`、`hasBlockingAgentDeletion` 覆盖全仓 18+ 处、`DELETE /deletion`（`settingsHttp.dismissDeletion`）、收窄 Web/iOS `deleting` 锁及 `POST /deletion/retry` 两分支协议（但新引入的 `observed = 'starting'` 枚举错误另记为 `R2-W1`） | `closed` |
+| `R1-C2` | `accepted` | `design.md` §关键决策 #2/#3 已将孤儿对账前移至 `runtime.start()` 前、补齐目录、为 DSH `owners` 持久化 `purged`、`orphan_incomplete` 补全 `workspace?` 且 `purged=1` 重试跳过 `stopping`（但新引入的 `reconcileDormantDeletionOwners` 导出位置违背依赖红线，另记为 `R2-C1`） | `closed` |
+| `R1-C3` | `accepted` | `design.md` §关键决策 #1 明确 IM `existing` + 认证连接拥有归属权威、跨 OS 路径语法归一、`workspace_is_default == null` 兼容以及仅 `markCommitted()` + 清 `registration_seed`/`pending_create_operation_id` 防倒灌旧快照 | `closed` |
+| `R1-C4` | `accepted` | `design.md` §关键决策 #4 已将待确认直删纳入 `ConfigOperations.serialized`、覆盖 `registration_seed === 1` 与 `create`/`restore`、强制 `agent.deletion.preview` 并在未动数据删除失败后经实时配置收敛防分叉 | `closed` |
+| `R1-C5` | `accepted` | `design.md` §本次审查安排（组 2）与 §Runbook for Reviewer 已明确 `./scripts/e2e-up.sh` 隔离真实栈为 `product-journey-review` 与 `frontend-experience-review` 必选环境，无孤立 Vite/mock 退化口子 | `closed` |
+| `R1-W1` | `accepted` | 同 `targetKey` 晚到失败静默丢弃、UI 状态槽聚合与 Web `cron-enabled-toggle`/iOS 对应开关已闭环；但冷缓存 + `pendingOperation` 回退 `agent_settings_snapshots` 方案与真实数据结构及规范冲突，升级并入 `R2-C2` | `still-open`（转 `R2-C2`） |
+| `R1-W2` | `accepted` | `src/IM/ios/NanoIM/App/NanoIMApp.swift` 已纳入 §现状分析、§关键决策 #5、§五端对齐矩阵、§契约层增量与 M3 | `closed` |
+| `R1-W3` | `accepted` | §本次审查安排「关键旅程录屏」已安排在隔离真实栈 Playwright 录制 1–2 段精简 MP4（保存至 `~/.cache/nano-evidence/journeys/feat-1247/`） | `closed` |
+| `R1-W4` | `accepted` | §契约层增量已精确锚定 `docs/specs/im/agents-nodes.md`、`docs/specs/gateway/service-lifecycle.md` 与 `docs/specs/im/ios-client.md` 的既有 canonical Requirement 标题并用 `MODIFIED` 收口冲突条款（随 `R2-C2` 修订冷缓存条款措辞即可） | `closed` |
+| `R1-W5` | `accepted` | §关键决策 #5 已定稿 Web/iOS 诊断折叠、删除阻断跳转与两阶段横幅/底部删除卡共存交互；§接口与数据流与 M1 已补齐 `apps/im-server/src/db.ts` 存量库迁移与 `failure_stage` 列持久化 | `closed` |
+| `R1-R1` | `accepted` | 已在 `packages/product-contracts` 规划跨 OS `normalizeWorkspacePathForMatch` 与祖先 `realpath` 回溯共享辅助 | `closed` |
+| `R1-R2` | `accepted` | 已将 `packages/dsh-integration/src/fs-retry.ts` 与 `finalize()` 句柄释放纳入设计与 M1 | `closed` |
+
+### Issues
+
+#### `R2-C1` [CRITICAL]：`apps/node` 直接调用 `@nano/dsh-integration`（`src/index.ts`）导出的 `reconcileDormantDeletionOwners` 违反架构红线与 CI 依赖契约
+
+- **具体位置**：`design.md` §现状分析（DSH 删除集成）、§关键决策 #3、§Milestones `M1`。
+- **证据**：
+  - `AGENTS.md` 架构红线明确规定：“`apps/node` 仅通过 `@nano/dsh-integration/client` 管理执行子进程”。
+  - `tests/contract/test_runtime_dependency_contract.py:210` 的 `ALLOWED["apps/node"]` 仅包含 `"@nano/dsh-integration/client"`，不包含 `"@nano/dsh-integration"`；且 `packages/dsh-integration/src/index.ts` 顶层 import 大量 `@deepseek-ai/*` Cordis/DSH 运行时模块，绝不能被 Node 父进程直接加载。
+  - `design.md` 将 `reconcileDormantDeletionOwners` 放在 `packages/dsh-integration/src/index.ts` 并让 `apps/node/src/relay-session.ts` 从 `@nano/dsh-integration` 调用。
+- **未修后果**：M1 实施立即在 `test_runtime_dependency_contract.py` 失败，并把 DSH 运行时依赖链错误引入 Node 宿主进程。
+- **修订要求**：将 `reconcileDormantDeletionOwners` 实现为不依赖 `@deepseek-ai/*` 运行时的纯文件模块（直接操作 `${dshHome}/storages/nano_agent_deletion/owners` 的 `per-record` 记录），并经 **`@nano/dsh-integration/client`**（`packages/dsh-integration/src/client.ts`）导出供 `apps/node` 调用（同步更新 §现状分析、§关键决策 #3 与 M1 范围）。
+
+#### `R2-C2` [CRITICAL]：冷缓存 + `pendingOperation` 回退 `agent_settings_snapshots` 充当能力基线与真实表结构及现行规范直接冲突
+
+- **具体位置**：`design.md` §关键决策 #5（Feature 开关冷缓存）、§契约层增量（`MODIFIED 已保存配置的首次展示不等待节点能力检查`）、§Milestones `M2`。
+- **证据**：
+  1. `apps/im-server/src/agent-settings.ts:57-146` 表明 `agent_settings_snapshots`（`section='configuration'`）仅持久化 `configurationDisplay(profile, live)` 展示摘要（仅含已选模型/工具/技能名称），**不包含完整 `AgentCapabilities` / `live_capabilities`**（缺失全量 `tools` 目录、`fixed_tools`、`source_group: 'workspace'`、`features[].requires`/`available`/`missing_tools`、`desktop_permissions`、`worker_runtimes`、`main_runtimes`），既无法通过 `GET /settings` 的 `live_capabilities` 契约校验，也无法支撑前端 `changeCapability` / `sanitizeStaticToolAllowlist` 计算有效 `PATCH /config` 载荷。
+  2. `docs/specs/im/agents-nodes.md:402` 明确规定：“IM 不在本地持久化该能力目录……Agent 设置页可保留已成功取得的有限展示信息，供离线只读；这些信息带真实取得时间，不作为当前候选目录、保存校验或能力操作许可”。
+- **未修后果**：按 `design.md` 将 `agent_settings_snapshots` 作为 `pendingOperation` 期间的能力基线会在运行时触发 schema 校验失败或生成缺依赖/丢工具的损坏 PATCH，同时破坏既有安全契约。
+- **修订要求**：改为严格遵循「能力目录仅内存缓存、不落 IM 库」契约的冷缓存策略：
+  1. 在 `apps/im-server/src/catalog-reads.ts` 与 `control-routes.ts` 中，节点在线且存在 `pendingOperation` 时：若 `catalogs.peek(exactScope)` 未命中，优先复用**同一认证连接**下的内存能力缓存（允许忽略 `pendingOperation` 期间的 `profile_version` 漂移，或回退该连接 `node.register` 已预热的同连接节点级内存目录 `agent_id: null`）；
+  2. 若同连接内存完全冷启动（例如 IM 重启后首次打开且 `pendingOperation` 存在），直接触发一次只读 `readAgentCatalog(profile)`（只读检视不等待 `waiting_idle` 写入队列，且带既有超时上限）以实时拉回 `live_capabilities`（前端在首屏探测尚未返回前仅对尚无 `live_capabilities` 的能力块展示轻提示，探测返回即立即可拨，不借 `agent_settings_snapshots` 伪造能力目录）；
+  3. 同步修正 `§契约层增量` 中 `已保存配置的首次展示不等待节点能力检查` 的 delta 描述。
+
+#### `R2-W1` [WARNING]：未动数据失败恢复 `agent_lifecycle` 使用了非法枚举值 `observed = 'starting'`
+
+- **具体位置**：`design.md` §关键决策 #2（生命周期恢复段落）。
+- **证据**：`packages/product-contracts/src/agent-lifecycle.ts:5-11` 定义 `AGENT_LIFECYCLE_OBSERVED_STATES = ['enabling', 'enabled', 'stopping', 'disabled', 'stop_unconfirmed']`；`apps/im-server/src/agent-lifecycle.ts:100` 启用过渡态明确写入 `observed = 'enabling'`。`design.md` 写成了 `observed = 'starting'`。
+- **未修后果**：写入 `'starting'` 会直接触发 `settingsHttp.lifecycle` 与 `nodeNotices['agent.lifecycle.apply']` 的 Zod 枚举校验失败及 iOS `AgentLifecycleObservedContract` 解码失败。
+- **修订要求**：将 `observed = 'starting'` 修正为 `observed = 'enabling'`（并保持 `disabled_through_revision` 不回退）。
+
+### Recommendations
+
+- **`R2-R1`**：`design.md` §Runbook for Reviewer 中健康检查注明“端口从 `.e2e-state.json` 读取”，建议核对 `./scripts/e2e-up.sh` 实际产物路径（`docs/development/journey-recording.md` 标注为 `.e2e-ports.env` 中的 `IM_URL`），统一写为实际文件名，避免审查者查找端口走弯路。
+
+
+### Author Resolutions (Round 2)
+
+- **`R2-C1`**: `accepted` — 将无 `@deepseek-ai/*` 运行时依赖的纯文件级休眠孤儿对账辅助拆至 `packages/dsh-integration/src/dormant-deletion-owners.ts` 并从 `@nano/dsh-integration/client`（`src/client.ts`）导出，同步更新 `design.md` §现状分析、§既有约束、§关键决策 #3、§五端对齐矩阵与 M1，满足 `AGENTS.md` 与 `test_runtime_dependency_contract.py` 边界。
+- **`R2-C2`**: `accepted` — 移除以 `agent_settings_snapshots` 充当能力目录的设计；在 `design.md` §关键决策 #5、§契约层增量与 M2 改为：在线存在 `pendingOperation` 时优先复用同连接实时能力目录，真正冷缓存时直接触发只读 `readAgentCatalog(profile)` 获取真实 `live_capabilities`，仅离线或读取失败时保留只读展示摘要，严格遵守 `docs/specs/im/agents-nodes.md` 展示快照不授予写许可的边界。
+- **`R2-W1`**: `accepted` — 在 `design.md` §关键决策 #2 与 M1 将 `auto_stopped` 恢复 `agent_lifecycle` 的状态修正为合法枚举值 `observed = 'enabling'`。
+- **`R2-R1`**: `accepted` — 在 `design.md` §Runbook for Reviewer 将健康检查命令统一为 `source .e2e-ports.env && curl -sf "$IM_URL/im/v1/health"`。
