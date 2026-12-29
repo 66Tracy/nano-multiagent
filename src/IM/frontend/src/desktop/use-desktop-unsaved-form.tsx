@@ -12,10 +12,6 @@ import { DesktopLinkContextMenu, type DesktopExternalLinkMenuState } from "./des
 import { openDesktopWebLink } from "./desktop-link-router";
 import { DesktopNetworkProxyHost } from "./desktop-network-proxy-dialog";
 import { useDesktopDisplayZoom } from "./desktop-display-zoom";
-import {
-  hasAnyVolatileComposerUploads,
-  subscribeVolatileComposerUploads,
-} from "../features/chat/components/composer-draft-store";
 import { protectedResourceUrl } from "../features/chat/components/message-image";
 import {
   resolveDesktopExternalFallbackUrl,
@@ -233,17 +229,8 @@ function subscribe(listener: () => void): () => void {
   };
 }
 
-function subscribeAggregateUnsaved(listener: () => void): () => void {
-  const unsubForms = subscribe(listener);
-  const unsubUploads = subscribeVolatileComposerUploads(listener);
-  return () => {
-    unsubForms();
-    unsubUploads();
-  };
-}
-
-function getAggregateUnsavedSnapshot(): boolean {
-  return dirtySources.size > 0 || hasAnyVolatileComposerUploads();
+function getUnsavedFormSnapshot(): boolean {
+  return dirtySources.size > 0;
 }
 
 /** Register an editable form's unsaved dirty state so Desktop background auto-updates never reload over unsaved edits.
@@ -265,9 +252,9 @@ export function useDesktopUnsavedForm(isDirty: boolean): void {
   }, [isDirty]);
 }
 
-/** Subscribe to aggregate unsaved-form and volatile-upload state across mounted Desktop pages. */
+/** Subscribe to aggregate unsaved-form state across mounted Desktop pages. */
 export function useHasDesktopUnsavedForm(): boolean {
-  return useSyncExternalStore(subscribeAggregateUnsaved, getAggregateUnsavedSnapshot, () => false);
+  return useSyncExternalStore(subscribe, getUnsavedFormSnapshot, () => false);
 }
 
 /** Synchronize active route (`pathname + search`) and aggregate `has_unsaved_form` to the Desktop loopback host across all routes (including `/onboarding`, `/login`, `/register`, and `/bind/confirm` outside `AppShell`) using a single-flight reconciler with retry backoff. */

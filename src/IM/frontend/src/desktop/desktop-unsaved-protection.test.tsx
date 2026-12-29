@@ -2,13 +2,11 @@ import "fake-indexeddb/auto";
 import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
-import { useNavigate } from "react-router-dom";
 import { describe, expect, it, vi } from "vitest";
 import { desktopWindowEvents } from "@nano/product-contracts/window-bridge";
 import {
   composerStoreFor,
   EMPTY_COMPOSER_SNAPSHOT,
-  hasAnyVolatileComposerUploads,
   threadDraftKey,
   writeComposerSnapshot,
 } from "../features/chat/components/composer-draft-store";
@@ -38,8 +36,7 @@ function makeProxySnapshot(overrides: Partial<DesktopNetworkProxySnapshot> = {})
 describe("Desktop updater unsaved-form & attention reconciler protection", () => {
   registerUpdaterEnvironment();
 
-  it("blocks silent reload for queued, uploading, and failed composer uploads across route switches until cleared", async () => {
-    const user = userEvent.setup();
+  it("does not let queued, uploading, or failed composer uploads block background auto-update (D2)", async () => {
     setDesktopBootContextForTest({ imOrigin: "https://im.crewden.work", contextEpoch: 2, platform: "win32-x64" });
     const attentionPayloads: Array<Record<string, unknown>> = [];
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -51,17 +48,10 @@ describe("Desktop updater unsaved-form & attention reconciler protection", () =>
       return Response.json(url === "/desktop/v1/network-proxy" ? makeProxySnapshot() : { ok: true });
     }) as typeof fetch;
 
-    const NavProbe = () => {
-      const navigate = useNavigate();
-      return <button type="button" onClick={() => navigate("/settings/account")}>go-settings</button>;
-    };
     renderRouter({
       routes: [{
         element: <DesktopRouteAttentionLayout />,
-        children: [
-          { path: "/chat/c1", element: <NavProbe /> },
-          { path: "/settings/account", element: <div>settings</div> },
-        ],
+        children: [{ path: "/chat/c1", element: <div>chat</div> }],
       }],
       initialEntries: ["/chat/c1"],
     });
@@ -75,27 +65,10 @@ describe("Desktop updater unsaved-form & attention reconciler protection", () =>
           ...EMPTY_COMPOSER_SNAPSHOT, uploads: [{ id: `up-${status}`, file, status }],
         });
       });
-      expect(hasAnyVolatileComposerUploads()).toBe(true);
-      await waitFor(() => expect(attentionPayloads.at(-1)).toMatchObject({ current_route: "/chat/c1", has_unsaved_form: true }));
     }
 
-    await user.click(screen.getByRole("button", { name: "go-settings" }));
-    await waitFor(() => expect(attentionPayloads.at(-1)).toMatchObject({ current_route: "/settings/account", has_unsaved_form: true }));
-
-    // Once upload completes ("ready"), protection clears back to false.
-    act(() => {
-      writeComposerSnapshot(store, threadDraftKey("c1", "root-1"), {
-        ...EMPTY_COMPOSER_SNAPSHOT,
-        uploads: [{ id: "up-failed", file, status: "ready" }],
-      });
-    });
-    expect(hasAnyVolatileComposerUploads()).toBe(false);
-    await waitFor(() =>
-      expect(attentionPayloads.at(-1)).toMatchObject({
-        current_route: "/settings/account",
-        has_unsaved_form: false,
-      }),
-    );
+    await new Promise((r) => setTimeout(r, 20));
+    expect(attentionPayloads.every((p) => p.has_unsaved_form === false)).toBe(true);
   });
 
   it("registers DesktopNetworkProxyEditor dirty edits and clears after save or reset", async () => {

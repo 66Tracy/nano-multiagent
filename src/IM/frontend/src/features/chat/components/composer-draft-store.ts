@@ -110,40 +110,7 @@ const sessionStorageKeys = new WeakMap<Map<string, ComposerSnapshot>, string>();
 const localStorageKeys = new WeakMap<Map<string, ComposerSnapshot>, string>();
 const dirtyScopes = new WeakMap<DraftStore, Set<string>>();
 const clearedPrefixes = new WeakMap<DraftStore, Set<string>>();
-const volatileUploadListeners = new Set<() => void>();
-let lastVolatileUploadState = false;
 let storageSyncRegistered = false;
-
-function isVolatileUploadStatus(status: ComposerUpload["status"]): boolean {
-  return status === "queued" || status === "uploading" || status === "failed";
-}
-
-/** Return whether any composer draft (main chat or thread across conversations) holds volatile local file uploads (`queued`, `uploading`, or `failed`) that cannot survive WebView reload. */
-export function hasAnyVolatileComposerUploads(): boolean {
-  for (const store of stores.values()) {
-    for (const snap of store.values()) {
-      if (snap.uploads?.some((upload) => isVolatileUploadStatus(upload.status))) {
-        return true;
-      }
-    }
-  }
-  return false;
-}
-
-function notifyVolatileUploadListeners(): void {
-  const next = hasAnyVolatileComposerUploads();
-  if (next === lastVolatileUploadState) return;
-  lastVolatileUploadState = next;
-  volatileUploadListeners.forEach((listener) => listener());
-}
-
-/** Subscribe to changes in whether any composer entry across conversations holds volatile local uploads. */
-export function subscribeVolatileComposerUploads(listener: () => void): () => void {
-  volatileUploadListeners.add(listener);
-  return () => {
-    volatileUploadListeners.delete(listener);
-  };
-}
 
 type PersistedComposerEntry = Omit<ComposerSnapshot, "uploads">;
 
@@ -275,7 +242,6 @@ function syncStoreFromExternalStorage(store: DraftStore, incomingRaw: string | n
   }
   if (changedKeys.length > 0) {
     bumpStoreVersion(store);
-    notifyVolatileUploadListeners();
     const storeListeners = listeners.get(store);
     if (storeListeners) {
       for (const cid of changedKeys) {
@@ -545,7 +511,6 @@ export function writeComposerSnapshot(
   store.set(conversationId, cloneComposerSnapshot(snapshot));
   markScopeDirty(store, conversationId);
   bumpStoreVersion(store);
-  notifyVolatileUploadListeners();
   persistDesktopComposerDrafts(store);
   listeners.get(store)?.forEach((listener) => listener(conversationId));
 }
@@ -647,7 +612,6 @@ export function useComposerDraftPreviews(
 export function resetComposerStores(): void {
   stores.clear();
   readingStores.clear();
-  notifyVolatileUploadListeners();
   clearDesktopComposerDraftStorage();
   clearWebComposerDraftStorage();
   cleanupHooks.forEach(hooks => hooks.onReset?.());
@@ -700,7 +664,6 @@ export function clearComposerConversationDraft(
   markScopeDirty(store, conversationId);
   markPrefixCleared(store, threadPrefix);
   bumpStoreVersion(store);
-  notifyVolatileUploadListeners();
   persistDesktopComposerDrafts(store);
   const storeListeners = listeners.get(store);
   if (storeListeners) {
@@ -731,7 +694,6 @@ export function forgetComposerConversation(store: Map<string, ComposerSnapshot>,
   markScopeDirty(store, conversationId);
   markPrefixCleared(store, threadPrefix);
   bumpStoreVersion(store);
-  notifyVolatileUploadListeners();
   persistDesktopComposerDrafts(store);
   listeners.get(store)?.forEach(listener => listener(conversationId));
 }
@@ -754,7 +716,6 @@ export function forgetComposerUser(userId: string): void {
       stores.delete(k);
     }
   }
-  notifyVolatileUploadListeners();
 }
 
 /** Topic drafts share the account store and membership lifetime with the parent chat. */
