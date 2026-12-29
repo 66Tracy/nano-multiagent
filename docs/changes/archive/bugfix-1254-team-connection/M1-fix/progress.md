@@ -23,3 +23,5 @@
 ## 审查修订
 
 4bba656da 结合桥接 PID 对应的生命周期快照确认就绪，再读实时连接。cargo test --manifest-path apps/desktop/Cargo.toml --offline --locked --lib workspace_node 通过，cargo build 成功。独立复核与 Windows 隔离实测见 [审查记录](../review.md)。
+
+393bca66c 在实机复现后台保活开启后弹窗停留于启动前快照，新增用例首先失败。加入有界复查后，11 个前端文件 88 项通过，npm run build 通过。Windows 专用 DesktopGatewayHost 的开发构建复测通过，独立审查关闭 R2-C1。
