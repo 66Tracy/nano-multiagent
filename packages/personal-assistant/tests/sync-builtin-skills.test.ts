@@ -39,7 +39,9 @@ it('syncs builtin skills into isolated root, shared, computer, single-thread, an
     // Check the installed tree: it includes personal skills and generated platform guidance.
     for (const file of await readdir(dest, { recursive: true })) {
       if (file.endsWith('.md')) {
-        expect(await readFile(join(dest, file), 'utf8'), file).not.toMatch(/\bNano\b/);
+        const content = await readFile(join(dest, file), 'utf8');
+        expect(content, file).not.toMatch(/\bNano\b/);
+        expect(content, file).not.toMatch(/~\/\.nanoassistant\/(?:agents|builtin-skills|tools)\//);
       }
     }
     for (const platform of ['darwin', 'win32', 'linux'] as const) {

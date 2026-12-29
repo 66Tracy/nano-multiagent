@@ -78,7 +78,9 @@ macOS 默认使用当前用户的 LaunchAgent，登录后启动并在异常退�
 
 ### 4. 绑定并聊天
 
+当前连接的节点数据根（`<nodeDataRoot>`）由配置 `gateway.environment.NANO_OWNER_CONFIG_ROOT` 指定，其次取同名环境变量，均未设置时才回退到 `~/.nanoassistant/`。新建连接通常使用该连接的配置目录。Agent Home（`<agentHome>`）位于 `<nodeDataRoot>/agents/<agentId>/`，核对路径时优先使用宿主提供的实际值。
+
 - 首次连接未绑定节点时，按终端显示的链接打开绑定页，并在本机终端确认设备及 Agent 移交。
-- 节点已绑定且 online 后，若是空节点，先按引导连接模型服务或选择已就绪的外部引擎并创建助手。打开 `/chat` 发送消息；首次与 PA 或全局助手私聊时，可在对话中顺便商定长期职责（保存于 `~/.nanoassistant/agents/<agentId>/ROLE.md`），也可先直接交办第一件具体任务。
+- 节点已绑定且 online 后，若是空节点，先按引导连接模型服务或选择已就绪的外部引擎并创建助手。打开 `/chat` 发送消息；首次与 PA 或全局助手私聊时，可在对话中顺便商定长期职责（保存于 `<agentHome>/ROLE.md`），也可先直接交办第一件具体任务。
 - 输入区显示 `Chat unavailable` 时，按卡片提示先完成绑定或恢复 Gateway online。
 - 发送瞬间节点失效时，客户端保留草稿并显示失败，不要求重新输入。

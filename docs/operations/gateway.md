@@ -25,7 +25,7 @@ Windows 安装中断后可以从原网页重新点击连接；下载的同版本
 
 ## 持久配置
 
-默认 config 是 `~/.nanoassistant/config.yaml`。它属于本机运行配置，可能包含上游地址和登录凭据，不提交仓库。使用其他 config 时，start、stop 和 restart 都应传同一绝对路径。
+启动已有配置时默认读取 `~/.nanoassistant/config.yaml`。通过 `setup` 或 `pair` 新建连接通常使用 `~/.nanoassistant/connections/<origin-hash>/config.yaml`。节点数据根 `<nodeDataRoot>` 按[当前连接](../specs/gateway/service-lifecycle.md)解析。它属于本机运行配置，可能包含上游地址和登录凭据，不提交仓库。使用其他 config 时，start、stop 和 restart 都应传同一绝对路径。
 
 下面是结构示例；把尖括号内容替换成本机实际值：
 
@@ -70,7 +70,7 @@ llm:
 - 修改 `llm.tool_approval_model` 后需要重启 Gateway；运行中的进程不会热加载该字段。
 - 手工 provider 配置应明确匹配上游接口协议；网页设置保存独立 provider 名称、协议和模型，凭据由本机 DSH credentials 持有。
 - Web relay 是节点与 IM 的固定产品通路；`channels` 用于外部通道配置，不需要额外开关 Web relay。
-- `agents[].workspace_root` 省略时，Gateway 在 `~/.nanoassistant/workspaces/<agent-id>/` 创建默认 workspace；需要固定位置时显式填写绝对路径。
+- `agents[].workspace_root` 省略时，Gateway 在 `node.workspace_base` 下按 Agent ID 创建工作区，未设基目录时使用 `<nodeDataRoot>/workspaces/<agent-id>/`；需要固定位置时显式填写绝对路径。
 - `im_service.username` / `password` 可用于 Gateway 隔离自动化首次设备绑定登录；已绑定运行使用设备 runtime token。
 - `gateway.autostart` 默认 `true`。macOS 默认安装当前用户的 LaunchAgent，登录后启动并在异常退出时恢复；设为 `false` 后，下一次有效启动改用普通后台进程并删除持久定义。其他平台始终使用普通后台进程。
 - `gateway.environment` 只接受操作系统环境可用的字符串键值，作为普通后台和登录自启共同使用的稳定环境。配置值覆盖同名继承环境；本次显式 CLI 控制仍有最高优先级。macOS 登录服务默认可发现系统目录和 Homebrew 常用目录；工具位于其他目录时，在这里显式设置 `PATH`。

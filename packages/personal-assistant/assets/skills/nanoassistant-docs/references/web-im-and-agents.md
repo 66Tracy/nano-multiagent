@@ -62,7 +62,7 @@ Web IM 是默认浏览器入口；macOS / Windows Desktop 客户端复用同一�
   - `global`（默认，PA 固定为此模式）：一个跨聊天持续演进的主上下文，通过 Inbox 接收所有授权聊天并显式选择发言目标。
   - **执行架构**：新建 Global 和 PA 默认 Native，由主 Agent 直接做，引擎可按需使用子 Agent。存量默认 Super，可把事项交给后台 Worker。点击执行架构旁的圆形问号看图解。架构按助手保存，只有 Super 显示后台引擎设置。切换前请等待当前工作完成并收回已移交的话题。切换开启新上下文，保留聊天、正式记忆与工作历史。
   - `single_thread`：每个会话独立上下文，回复直接回到原会话。
-- **角色约定（`ROLE.md`）**：存放于 `~/.nanoassistant/agents/<agentId>/ROLE.md`，已替代旧版 `system/custom prompt`（PA 明确不提供 `custom_prompt`），上限 2,000 UTF-16 码元。用户可在配置页直接编辑（即使多个 Agent 共用同一代码仓也各自独立可编辑），或在私聊中与主 Agent 确认后保存（遵循 `nano-role-agreement` Skill）。`ROLE.md` 同时服务于主 Agent 的长期分工判断、主动筹划与 Dreaming 记忆整理。
+- **角色约定（`ROLE.md`）**：保存在当前连接的 Agent Home 中，已替代旧版 `system/custom prompt`（PA 明确不提供 `custom_prompt`），上限 2,000 UTF-16 码元。用户可在配置页直接编辑（即使多个 Agent 共用同一代码仓也各自独立可编辑），或在私聊中与主 Agent 确认后保存（遵循 `nano-role-agreement` Skill）。`ROLE.md` 同时服务于主 Agent 的长期分工判断、主动筹划与 Dreaming 记忆整理。
 
 ### 修改、停用与删除 Agent
 

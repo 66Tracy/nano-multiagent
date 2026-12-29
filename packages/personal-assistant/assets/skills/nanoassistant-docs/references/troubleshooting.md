@@ -23,7 +23,7 @@
 | 看不到 `proactive_planning` 或 `nano-proactive-care` | 检查该 Agent 工作模式是否为 `global`；`single_thread` 模式刻意隐藏这两项能力。 |
 | 看不到 `nano-computer-use` 或无法关闭 `computer_use` 工具 | `nano-computer-use` 与「电脑操作」（`computer_use`）Feature 强绑定：关闭该 Feature 时会自动隐藏 Skill；若需单独关闭 `computer_use` 工具或 `nano-computer-use`，请先在 Features 中关闭「电脑操作」。 |
 | 无法关闭 `cron_scheduling` 或相关定时工具 | 检查是否仍开启 `task_graph`（含依赖它的 `proactive_planning`），或存在未完成的 active 定时安排；先处理依赖或安排再关闭。 |
-| 提示 `ROLE.md` 超限或读取失败 | `~/.nanoassistant/agents/<agentId>/ROLE.md` 上限为 2,000 UTF-16 码元；检查文件权限与长度，缩减后经维护者确认保存或在配置页更新。 |
+| 提示 `ROLE.md` 超限或读取失败 | 当前连接的 Agent Home 下的 `ROLE.md` 上限为 2,000 UTF-16 码元；检查文件权限与长度，缩减后经维护者确认保存或在配置页更新。 |
 | 刚说“记住/忘掉”但长期记忆未立刻改动 | 文档记忆采用前台只读 + Dreaming 落盘机制；当轮会先遵守，可查 `memory_maintenance(action="status")` 的 `maintenance.backlog`（注意 `sourcesPending: false` 不代表无积压）或按主人要求运行 `memory_maintenance(action="run")`；若自动或手动整理失败/被阻断，Global/PA 助手可在既有 Work Dreaming 记录中直接查看失败原因。 |
 | 看不到 `/workflows`、`/deep-research` 或 `ultracode` | 先确认主引擎为 `dsh`，且该 Agent 已在工具选择中启用 `workflow` 并成功保存，再在下一轮新回复打开 slash 面板；`ultracode` 还要求当前有效模型支持 `xhigh`。 |
 | 工作区无法访问 | 确认运行节点、实际工作目录、磁盘挂载及运行账号权限。已有助手的工作区创建后固定，勿删除配置项以切换路径。 |
