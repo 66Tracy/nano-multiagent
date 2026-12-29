@@ -4,8 +4,8 @@
 
 - 问题与修复记录：[fix.md](fix.md)
 - executed_base：`origin/develop`（`4b4e800b0`）
-- Reviewed HEAD：`d0c5fea24`
-- Validated At：`d0c5fea24`
+- Reviewed HEAD：`c95c48b66`
+- Validated At：`c95c48b66`
 - 整体结论：`Approved`
 
 ## 审查结果
@@ -19,6 +19,7 @@
 
 ## Findings 与关闭
 
+- **已关闭（独立代码审查 Round 1 WARNING）**：`src/IM/frontend/src/desktop/desktop-display-zoom.ts` 中 `writeDisplayZoomCache` 原先在 `next === cachedZoomPercent` 时仍递增 `zoomStateVersion`，导致前一次变更 M1 的延迟原生 `WINDOW_ZOOM` 回显会误丢弃在途变更 M2 的 HTTP 响应。已在 `c95c48b66` 中改为仅在 `changed === true` 时递增 `zoomStateVersion`，并在 `desktop-display-zoom-ordering.test.tsx` 补充同值延迟原生回显回归测试验证通过。
 - 当前存活 Findings：无。
 
 ## 流程收口
