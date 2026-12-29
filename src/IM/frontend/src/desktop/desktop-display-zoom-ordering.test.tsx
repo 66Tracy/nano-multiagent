@@ -291,4 +291,28 @@ describe("desktop-display-zoom FIFO ordering and stale-response protection", () 
     await expect(p2).resolves.toBe(125);
     expect(getDesktopDisplayZoomPercent()).toBe(125);
   });
+
+  it("does not let a delayed native echo of mutation 1 discard mutation 2 HTTP reply", async () => {
+    const m1 = createDeferred<{ zoom_percent: number }>();
+    const m2 = createDeferred<{ zoom_percent: number }>();
+    updateDesktopDisplayPrefsMock
+      .mockReturnValueOnce(m1.promise)
+      .mockReturnValueOnce(m2.promise);
+
+    const p1 = setDesktopDisplayZoomPercent(110);
+    const p2 = setDesktopDisplayZoomPercent(125);
+
+    m1.resolve({ zoom_percent: 110 });
+    await expect(p1).resolves.toBe(110);
+    await waitFor(() => expect(updateDesktopDisplayPrefsMock).toHaveBeenCalledTimes(2));
+
+    // Delayed native WINDOW_ZOOM(110) from M1 arrives while M2(125) is in flight.
+    window.dispatchEvent(
+      new CustomEvent(desktopWindowEvents.zoom, { detail: { zoom_percent: 110 } }),
+    );
+
+    m2.resolve({ zoom_percent: 125 });
+    await expect(p2).resolves.toBe(125);
+    expect(getDesktopDisplayZoomPercent()).toBe(125);
+  });
 });

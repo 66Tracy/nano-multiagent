@@ -57,7 +57,9 @@ function writeDisplayZoomCache(nextRaw: number): number {
   const next = clampDesktopDisplayZoomPercent(nextRaw);
   const changed = cachedZoomPercent !== next;
   cachedZoomPercent = next;
-  zoomStateVersion += 1;
+  if (changed) {
+    zoomStateVersion += 1;
+  }
   if (typeof window !== "undefined") {
     (window as DisplayZoomWindow).__CREWDEN_DISPLAY_ZOOM__ = next;
   }
