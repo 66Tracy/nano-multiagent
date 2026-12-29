@@ -19,3 +19,7 @@
 - src/IM/frontend 中 tsc -b 通过。Vitest 运行 src/realtime/user-stream/ 通过 54 项，覆盖未准入、宽限期、恢复、同一用户换团队、登出及跟随者。运行 desktop-multiworkspace-switcher、desktop-client、desktop-solo-switch 和 desktop-network-proxy 通过 33 项，覆盖节点与团队反向组合、旧响应、认证页、双语切换。
 - cargo test --manifest-path apps/desktop/Cargo.toml --lib -- workspace_node_status workspace_bridge stop_requires_confirmation multiworkspace_manage_remove 通过 4 项。首次沙箱禁止回环 HTTP（10013），沙箱外重跑通过。隔离宿主使用真实命名管道和 HTTP，桥接对端与生命周期 CLI 使用测试实现，覆盖快照缺失、损坏、PID 仍存活但旧连接不可用、实时状态、拒绝伪停机及后台停止。
 - 真实双团队 WebView 操作与 macOS 实机未由实施者验证，交由独立审查记录。
+
+## 审查修订
+
+4bba656da 结合桥接 PID 对应的生命周期快照确认就绪，再读实时连接。cargo test --manifest-path apps/desktop/Cargo.toml --offline --locked --lib workspace_node 通过，cargo build 成功。独立复核与 Windows 隔离实测见 [审查记录](../review.md)。
