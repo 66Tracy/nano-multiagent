@@ -376,7 +376,7 @@ export function NodeRuntimeSettingsSection({
 
   const approvalOutOfCatalog = Boolean(approvalModel) && !models.some((m) => m.name === approvalModel);
   const busy = saveMutation.isPending || upsertAcpMutation.isPending || deleteAcpMutation.isPending;
-  useDesktopUnsavedForm(dirty || busy);
+  useDesktopUnsavedForm(busy);
   const effectiveReturnTo = returnTo ?? `/settings/nodes/${encodeURIComponent(nodeId)}`;
 
   return (

@@ -1,6 +1,6 @@
 # IM - Agents and Nodes Specification
 
-> 对齐: feat-1218, feat-1207
+> 对齐: feat-1207
 > 上级: [IM Specification](spec.md)
 
 ## Purpose
