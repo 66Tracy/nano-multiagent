@@ -305,7 +305,7 @@ extension IMHTTPRoute {
         .init("/im/v1/agents/:agent_id/capability-usage", ["GET": .none, "HEAD": .none]),
         .init("/im/v1/agents/:agent_id/channels", ["GET": .none, "HEAD": .none, "POST": .json]),
         .init("/im/v1/agents/:agent_id/config", ["GET": .none, "HEAD": .none, "PATCH": .json]),
-        .init("/im/v1/agents/:agent_id/deletion", ["GET": .none, "HEAD": .none, "POST": .json]),
+        .init("/im/v1/agents/:agent_id/deletion", ["GET": .none, "HEAD": .none, "POST": .json, "DELETE": .none]),
         .init("/im/v1/agents/:agent_id/event-sources", ["GET": .none, "HEAD": .none, "POST": .json]),
         .init("/im/v1/event-source-proposals/:proposal_id/confirm", ["POST": .json]),
         .init("/im/v1/event-source-proposals/:proposal_id/cancel", ["POST": .json]),
@@ -643,6 +643,7 @@ extension IMNativeOperation {
     static let settingsDeletion = Self("settings.deletion", "GET", "/im/v1/agents/:agent_id/deletion")
     static let settingsDeleteAgent = Self("settings.deleteAgent", "POST", "/im/v1/agents/:agent_id/deletion")
     static let settingsRetryDeletion = Self("settings.retryDeletion", "POST", "/im/v1/agents/:agent_id/deletion/retry")
+    static let settingsDismissDeletion = Self("settings.dismissDeletion", "DELETE", "/im/v1/agents/:agent_id/deletion")
     static let nodeUpdateBegin = Self("nodeUpdate.begin", "POST", "/im/v1/nodes/:node_id/update")
     static let nodeUpdateCancel = Self("nodeUpdate.cancel", "POST", "/im/v1/nodes/:node_id/update/cancel")
     static let tasksFocus = Self("tasks.focus", "GET", "/im/v1/task-graphs/focus")

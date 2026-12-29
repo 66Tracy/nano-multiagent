@@ -87,6 +87,15 @@ export function openDatabase(path: string, options: { soloMode?: boolean; regist
     migrate("stable-browser-sessions-v1", () => {
       addColumn("auth_sessions", "browser_session", "INTEGER NOT NULL DEFAULT 0");
     });
+    migrate("agent-deletion-two-stage-v1", () => {
+      addColumn("agent_deletions", "purged", "INTEGER NOT NULL DEFAULT 0");
+      addColumn("agent_deletions", "failure_stage", "TEXT");
+      addColumn("agent_deletions", "auto_stopped", "INTEGER NOT NULL DEFAULT 0");
+      // Conservatively mark historical deleting/deleted/failed rows as purged so legacy partial cleanups are never restored.
+      db.exec(
+        "UPDATE agent_deletions SET purged=1, failure_stage=CASE WHEN state='failed' THEN COALESCE(failure_stage,'cleanup') ELSE failure_stage END WHERE state IN ('deleting','deleted','failed')",
+      );
+    });
     migrate("interactive-replies-v1", () => {
       addColumn("interaction_drafts", "updated_at", "TEXT");
       addColumn("messages", "interaction_reply_json", "TEXT");
