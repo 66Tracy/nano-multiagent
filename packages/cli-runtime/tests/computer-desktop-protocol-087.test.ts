@@ -211,7 +211,13 @@ describe('feat-1218: DesktopBackend 0.87.0 extended actions, safety boundaries, 
     const appsRes = await (await backend.prepare('list_apps', {}, signal)).run(signal);
     const appsPayload = JSON.parse(appsRes[0]!.type === 'text' ? appsRes[0]!.text : '{}');
     expect(appsPayload.apps.map((a: { app: string }) => a.app)).toEqual(['notepad.exe', 'notepad.exe']);
-    expect(openMcp).toHaveBeenCalledWith(sysExe, ['mcp', '--legacy-mcp']);
+    expect(openMcp).toHaveBeenCalledWith(
+      sysExe,
+      ['mcp', '--legacy-mcp'],
+      undefined,
+      undefined,
+      expect.objectContaining({ onClose: expect.any(Function) }),
+    );
 
     // launch_app rejects urls and browsers.
     await expect(backend.prepare('launch_app', { app: 'notepad.exe', urls: ['https://example.com'] }, signal)).rejects.toThrow();
