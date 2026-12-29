@@ -23,6 +23,13 @@
 2. **已修复（Medium）**：`src/IM/frontend/src/features/settings/remote-access/remote-access-page.tsx` 的 1 秒倒计时 `setInterval` 在 `activePairing` 过期或地址失效后仍持续触发重渲染。已在 `82bed9c05` 中改为在 `isPairingInvalid` 为真时立即停止定时器并卸载监听。
 3. **已修复（Low）**：`apps/desktop/src/host_server/solo_export.rs` 在向子进程 `stdin` 写 JSON 失败早退前未 `kill/wait` 回收子进程；`solo-docker-export-dialog.tsx` 的 `handleReveal` 未校验 `exportRunIdRef` 代际。均已在 `82bed9c05` 中补齐防护。
 
+## 桌面原生验收表
+
+| 桌面操作 | 客户端 | 验收 | 受审提交 | 系统输入 | 最终观察 | 证据或原因 |
+|---|---|---|---|---|---|---|
+| 外链与协议 | macOS WKWebView | 缺口 | `82bed9c05` | 在远程访问页复制/触发 `crewden-desktop://` 配对深链并在 IP 变更或过期后拦阻复制 | 尚未在 macOS 原生桌面壳真机实测系统协议唤起；已在共享前端单测覆盖深链复制守卫与过期失效 | 本单仅在前端 `remote-access-page.tsx` 增加 `desktop_deep_link` 的过期/IP 失效复制拦截，未改动原生协议注册；前端 15/15 回归测试通过，macOS 真机协议唤期待跨机安装版验收 |
+| 外链与协议 | Windows WebView2 | 缺口 | `82bed9c05` | 在远程访问页复制/触发 `crewden-desktop://` 配对深链并在 IP 变更或过期后拦阻复制 | 尚未在 Windows 双机安装版真机实测协议唤起与第二台 PC 绑定恢复；已在前端与 Rust 宿主单测完整验证 | 本单未改动原生 `crewden-desktop://` 注册逻辑，前端 15/15 + Rust `solo_export` 1/1 + 后端 6/6 全绿；双 PC 真机配对恢复待安装版验收补齐 |
+
 ## 流程收口
 
 - 总评: Approved
