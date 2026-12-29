@@ -318,7 +318,8 @@ export function createChatComposerExtensions({
     UndoRedo,
     Placeholder.configure({
       placeholder: () => getPlaceholder(),
-      showOnlyCurrent: false,
+      showOnlyCurrent: true,
+      showOnlyWhenEditable: false,
       includeChildren: false,
     }),
   ];

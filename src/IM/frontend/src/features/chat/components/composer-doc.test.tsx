@@ -223,4 +223,26 @@ describe("composer-doc schema, paste sanitization, CRLF & legacy round-trip", ()
     });
     expect(readComposerSnapshot(textbox).draft).toBe("hello\nworld");
   });
+
+  it("shows placeholder decoration on empty mount and restores it immediately after clearing draft", () => {
+    const { rerender } = render(
+      <ChatComposer {...makeBaseProps({ placeholder: "发到日常协作…", draft: "" })} />,
+    );
+    const textbox = screen.getByRole("textbox");
+    expect(textbox.querySelector("p.is-editor-empty")?.getAttribute("data-placeholder")).toBe(
+      "发到日常协作…",
+    );
+
+    rerender(
+      <ChatComposer {...makeBaseProps({ placeholder: "发到日常协作…", draft: "hello" })} />,
+    );
+    expect(textbox.querySelector("p.is-editor-empty")).toBeNull();
+
+    rerender(
+      <ChatComposer {...makeBaseProps({ placeholder: "发到日常协作…", draft: "" })} />,
+    );
+    expect(textbox.querySelector("p.is-editor-empty")?.getAttribute("data-placeholder")).toBe(
+      "发到日常协作…",
+    );
+  });
 });

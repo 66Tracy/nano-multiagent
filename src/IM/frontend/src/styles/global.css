@@ -2266,7 +2266,7 @@ body {
   content: attr(data-placeholder);
   float: left;
   height: 0;
-  color: var(--im-text-sub);
+  color: var(--im-text-muted);
   pointer-events: none;
 }
 
