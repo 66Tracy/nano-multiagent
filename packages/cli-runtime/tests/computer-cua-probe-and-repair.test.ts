@@ -217,7 +217,13 @@ describe('bugfix-1244: Windows CUA fail-closed doctor, bundled fallback, and rep
     const backend = new DesktopBackend(undefined, { platform: 'win32' });
     const prepared = await backend.prepare('list_apps', {}, signal);
     await prepared.run(signal);
-    expect(openMcp).toHaveBeenCalledWith(bundled.exe, ['mcp', '--legacy-mcp']);
+    expect(openMcp).toHaveBeenCalledWith(
+      bundled.exe,
+      ['mcp', '--legacy-mcp'],
+      undefined,
+      undefined,
+      expect.objectContaining({ onClose: expect.any(Function) }),
+    );
   });
 
   it('extracts bundled 0.87.0 on ensure when old system binary fails doctor, while preserving Session 0 errors', async () => {
