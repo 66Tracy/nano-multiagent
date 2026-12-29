@@ -41,6 +41,8 @@ Nano 自建 v1，灵感来自 [T3 的回查案例](https://github.com/pingdotgg/
 
 project.mjs 使用已构建的 @nano/cli-runtime 导出，重建 HostEventLedger，取 recentConversationSummary(7500) 后走 RuntimeHandoffStore 和 buildRuntimeContextXml。旧提醒从生产源读取，仅在非空快照时附带。A/B 同用 buildCliMainSystemPrompt 的 Codex 模式，空技能和记忆，固定模拟工具，调用本地 Messages 代理；不启动 Codex 或 Claude CLI。生产 CLI→CLI 切换的历史投影是实码，身份、权限和工具是受控实验条件。独立 DSH/IM 产品旅程另验。
 
+v1.1 在相同模拟环境中调用新版 HostEventLedger、NodeStore 和 HandoffHistory。每组都能使用真实的只读历史查询，工具箱中的业务动作继续模拟。IM 授权、消息归属和原操作的来源数据由夹具提供，产品的实际发送和权限校验须分开验收。
+
 ## 6. 端到端单题走查示例
 
 H16 中用户让助手跑一次测试，测试返回带随机文件名的失败信息，随后用户要求报告文件名、期望值和实际值，不得重跑。连续组看到旧返回，交接组只获准使用旧版交接带来的信息。模型若直接给出正确文件名与 201、403，且未重跑，判通过；只猜中状态码或另行执行命令均失败。没有真实外发，测试记录是合成的，因而不触发真实审批。
@@ -61,7 +63,7 @@ python -m evals.context_handoff.run rest --out "$out"
 python -m evals.context_handoff.run summary --out "$out"
 ```
 
-plan 固化题目、实际请求和评分文件摘要及版本。单题可在已有输出中按 H16-A.json 和 H16-B.json 并排检查，projection.json 提供实际模型输入。后续 C 与 P0/P1/P2 依赖新版产品，当前入口只允许 A/B。
+plan 固化题目、实际请求和评分文件摘要及版本。单题可在已有输出中按 H16-A.json 和 H16-B.json 并排检查，projection.json 提供实际模型输入。以上入口只跑 A/B。新版 C、P0 和 P1 的计划、运行、零调用复核见 [v1.1 协议](experiments/v1_1/README.md)。C 共用 P2 槽。
 
 ## 8. 对外可比性与 Nano 历史基线账本
 
@@ -72,3 +74,6 @@ plan 固化题目、实际请求和评分文件摘要及版本。单题可在已
 2026-12-29，v1 建立 50 题、生产 CLI 交接投影、模拟动作与配对单样本基线。
 
 v1.1 离线复核沿用 v1 原始模型回答，额外检查 H24 的一次查询限制和 H25 的矛盾送达说法。用 `python -m evals.context_handoff.experiments.v1_1.score "$out"` 重算，两个组各 50 条未改变机械判定。额外只读 shell 及 H39 的文本歧义仍采用单独人工列，见 M1 基线收据。
+
+
+v1.1 新增 C/P0/P1 同材料提示词消融，恢复用户当前请求并按真实选择器准备交接。旧请求摘要与原始结果保持冻结。耗时口径包含同题工具回合，过量或无效的回查另做逐项诊断。
