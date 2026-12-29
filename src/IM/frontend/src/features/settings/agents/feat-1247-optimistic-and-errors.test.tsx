@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useAuthStore } from "../../auth/auth-store";
+import { setLanguage } from "../../../i18n";
 import { createTestQueryClient, withMemoryDataRouter } from "../../../test/query-providers";
 import { TEST_ACCESS_TOKEN, TEST_AUTH_USER } from "../../../test/render-router";
 import { useAgentCapabilityQueueStore, projectOptimisticCapabilityConfig } from "./agent-capability-queue-store";
@@ -363,5 +364,33 @@ describe("feat-1247 optimistic switches, structured errors, toast priority, and 
     });
     expect(legacyFence.summary).toContain("正在删除中");
     expect(legacyFence.recoveryAction).toBe("view_deletion");
+  });
+
+  it("localizes orphan cleanup English details in Chinese deletion banner without leaking raw text", async () => {
+    setLanguage("zh");
+    try {
+      fetchMock.mockResolvedValue(json({
+        agent_id: "ag-orphan",
+        eligible: false,
+        revision: 2,
+        profile_version: 3,
+        operation: {
+          operation_id: "op-orphan",
+          state: "failed",
+          failure_stage: "cleanup",
+          purged: true,
+          delete_workspace: false,
+          error_detail: "Previous agent deletion cleanup did not finish on this computer.",
+        },
+      }));
+      const user = userEvent.setup();
+      render(withMemoryDataRouter(createTestQueryClient(), <DeletionUxHarness agentId="ag-orphan" />));
+      expect(await screen.findByText("删除未完成，助手已无法使用")).toBeVisible();
+      expect(screen.queryByText(/Previous agent deletion cleanup/)).toBeNull();
+      await user.click(screen.getByRole("button", { name: "查看技术详情" }));
+      expect(screen.getByText(/Previous agent deletion cleanup did not finish/)).toBeVisible();
+    } finally {
+      setLanguage("en");
+    }
   });
 });

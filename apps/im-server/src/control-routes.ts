@@ -379,11 +379,13 @@ export function registerControlRoutes(app: FastifyInstance, ctx: ImContext) {
         pendingOperation && parsedQuery.refresh !== '1'
           ? catalogs.peek(catalogScope(profile))
           : undefined;
-      if (cachedDuringPending) {
-        // Return cached live capabilities immediately while pending so clients keep
-        // the full Tools/Skills/Features catalog without blocking on a node RPC.
-        live = agentCapabilities(profile, cachedDuringPending.capabilities);
-        liveModels = projectLiveModels(live) ?? liveModels;
+      if (pendingOperation && parsedQuery.refresh !== '1' && (cachedDuringPending || pendingOperation.reason !== 'waiting_idle')) {
+        // Return cached live capabilities immediately while pending, and never block recovering
+        // unconfirmed operations behind an extra node catalog RPC.
+        if (cachedDuringPending) {
+          live = agentCapabilities(profile, cachedDuringPending.capabilities);
+          liveModels = projectLiveModels(live) ?? liveModels;
+        }
       } else {
         const before = profile;
         let catalog: CatalogRead | undefined;

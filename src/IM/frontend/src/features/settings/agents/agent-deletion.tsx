@@ -114,7 +114,7 @@ function formatDeletionFailureDetail(
           ),
         };
   }
-  const looksTechnical = /(?:EPERM|EBUSY|ENOENT|EACCES|Error:|Historical|Pre-delete|workspace|session|conflict|timeout|failed|not permitted|not confirmed)/i.test(trimmed)
+  const looksTechnical = /(?:EPERM|EBUSY|ENOENT|EACCES|Error:|Historical|Pre-delete|workspace|session|conflict|timeout|failed|not permitted|not confirmed|not be confirmed|did not finish|deletion cleanup)/i.test(trimmed)
     && !/[\u4e00-\u9fff]/.test(trimmed);
   if (!zh || !looksTechnical) {
     return { summary: trimmed };
@@ -127,7 +127,7 @@ function formatDeletionFailureDetail(
       diagnostic: trimmed,
     };
   }
-  if (failureStage === "stop" || /stop/i.test(trimmed)) {
+  if (isPrePurgeFailure && (failureStage === "stop" || /stop/i.test(trimmed))) {
     return {
       summary: "助手未能及时停止，已取消本次删除，可稍后重试。",
       diagnostic: trimmed,

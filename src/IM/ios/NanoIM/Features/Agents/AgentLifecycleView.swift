@@ -976,7 +976,8 @@ private struct AgentDeletionControl: View {
                 || lower.contains("error:") || lower.contains("historical") || lower.contains("pre-delete")
                 || lower.contains("workspace") || lower.contains("session") || lower.contains("conflict")
                 || lower.contains("timeout") || lower.contains("failed") || lower.contains("not permitted")
-                || lower.contains("not confirmed")
+                || lower.contains("not confirmed") || lower.contains("not be confirmed")
+                || lower.contains("did not finish") || lower.contains("deletion cleanup")
         )
         if !looksTechnical {
             return (trimmed, nil)
@@ -990,7 +991,7 @@ private struct AgentDeletionControl: View {
                 trimmed
             )
         }
-        if operation.failure_stage == "stop" || lower.contains("stop") {
+        if operation.isPrePurgeFailure && (operation.failure_stage == "stop" || lower.contains("stop")) {
             return (L("助手未能及时停止，已取消本次删除，可稍后重试。", "The assistant did not stop in time. Deletion was cancelled; try again later."), trimmed)
         }
         if operation.isPrePurgeFailure {
