@@ -177,7 +177,12 @@
       "success": "Your password has been updated. Sign in with your new password."
     },
     "oauth": {
-      "completing": "Completing sign-in…"
+      "completing": "Completing sign-in…",
+      "desktopWaiting": "{{provider}} authorization opened in your browser. Complete sign-in there to continue.",
+      "desktopReopen": "Reopen",
+      "desktopCancel": "Cancel",
+      "desktopOpenFailed": "Could not open your system browser. Try again or sign in with password.",
+      "desktopUnsupported": "This team server or desktop app version does not support desktop third-party sign-in yet. Use password sign-in or update to the latest version."
     }
   },
   "shell": {
@@ -460,6 +465,7 @@
         "unlinkAction": "Disconnect",
         "oauthLinkedFeedback": "{{provider}} account connected.",
         "oauthUnlinkedFeedback": "{{provider}} account disconnected.",
+        "oauthDesktopUnsupported": "This team server or desktop app version does not support linking third-party accounts in Desktop yet. Update to the latest version or link from the web app.",
         "lastMethodHint": "Keep at least one sign-in method active."
       }
     },
@@ -1171,7 +1177,7 @@
         "pathPlaceholder": "/Users/me/projects/research-agent",
         "pathHelp": "Enter the full folder path on the selected node. For an existing project, use its project folder.",
         "pathRequired": "Enter an absolute path on the target node.",
-        "pathAbsolute": "Workspace Root must be an absolute path or start with ~/.",
+        "pathAbsolute": "Enter a full absolute path on the target node (for example, C:\\reports or \\\\server\\share\\dir on Windows, or /path/to/dir on macOS/Linux).",
         "parentMissing": "The parent directory does not exist on {{node}}.",
         "parentUnusable": "The parent directory is not usable on {{node}}.",
         "targetNotDirectory": "The target exists but is not a directory.",
@@ -1513,10 +1519,11 @@
       "itemFailed": "Not applied",
       "itemFailedHint": "Change did not take effect. Retry or cancel.",
       "needsPermission": "Permission needed",
+      "needsRecovery": "Needs recovery",
       "desktopPermissionsTitle": "Mac permissions needed",
       "desktopPermissionsStartingTitle": "Preparing desktop control",
       "desktopPermissionsRecoveryTitle": "Desktop control not started",
-      "desktopPermissionsReady": "Mac desktop control permissions are ready",
+      "desktopPermissionsReady": "Desktop control is ready",
       "desktopPermissionsNeedBothLocal": "{{agent}} can control web pages. To see windows and control Mac apps, enable Screen Recording and Accessibility.",
       "desktopPermissionsNeedBothRemote": "{{agent}} can control web pages. To see windows and control Mac apps, enable Screen Recording and Accessibility on {{computer}}.",
       "desktopPermissionsNeedScreenLocal": "{{agent}} can control web pages. To see Mac app windows, enable Screen Recording.",
@@ -1525,7 +1532,7 @@
       "desktopPermissionsNeedAccessibilityRemote": "{{agent}} can control web pages. To control Mac apps, enable Accessibility on {{computer}}.",
       "desktopPermissionsCheckHintLocal": "Enable \"{{appName}}\" in System Settings. Status updates automatically when you return to Crewden.",
       "desktopPermissionsCheckHintRemote": "Open System Settings → Privacy & Security on {{computer}} and enable \"{{appName}}\".",
-      "desktopPermissionsStarting": "{{agent}} can control web pages. Preparing Mac desktop control…",
+      "desktopPermissionsStarting": "{{agent}} can control web pages. Preparing desktop control…",
       "desktopPermissionsUnavailable": "{{agent}} can control web pages. Desktop control on {{computer}} hasn't started yet. Retry to recover.",
       "desktopPermissionsOpenSettings": "Open System Settings",
       "desktopPermissionsOpening": "Opening…",

@@ -31,7 +31,8 @@ pub(crate) use platform::{
 pub use publication::{verify_ready_ui_version_root, verify_ready_version_bundle_deep};
 pub(crate) use publication::{
     clear_stale_pending_update_state, lock_versions, publication_expired, publish_seed_directory,
-    publish_version, PublicationLock,
+    publish_version, reclaim_expired_publication_lock, PublicationLock,
+    PUBLICATION_LEASE_STALE_SECS,
 };
 pub(crate) use seed::prepare_installer_seed;
 pub use desktop_driver::{
@@ -42,7 +43,10 @@ pub use seed::{ensure_seed_bundle_installed, reconcile_ready_seed_bundle};
 use serde_json::{json, Value};
 #[cfg(target_os = "windows")]
 pub(crate) use shell::{open_or_reveal_windows_path, shell_execute_windows_sta};
-pub use shell::{open_external_scheme_url, open_external_url, open_or_reveal_workspace_path};
+pub use shell::{
+    open_external_scheme_url, open_external_url, open_external_url_redacted,
+    open_or_reveal_workspace_path,
+};
 use std::fs;
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -424,6 +428,16 @@ pub struct LocalAdminResult {
     pub body: Value,
 }
 
+/// Optional diagnostic scopes for `local-admin inspect` and direct `local.inspect` IPC.
+/// `None` preserves full default backward-compatible behavior.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct LocalInspectOptions {
+    pub include_logs: Option<bool>,
+    pub include_browser: Option<bool>,
+    pub probe_chrome: Option<bool>,
+    pub include_workers: Option<bool>,
+}
+
 fn local_admin_runtime_timeout_for_os(subcommand: LocalAdminCommand, is_windows: bool) -> std::time::Duration {
     match subcommand {
         // Connect (up to 45s bindDevice + Gateway cold start), Lifecycle (120s Win / 60s macOS
@@ -452,6 +466,53 @@ pub fn run_local_admin_sync(
     subcommand: LocalAdminCommand,
     owner_id: Option<&str>,
     log_query: Option<&str>,
+    stdin_payload: Option<&Value>,
+    storage_key: Option<&str>,
+) -> Result<LocalAdminResult, String> {
+    run_local_admin_with_inspect_options_sync(
+        paths,
+        bundle,
+        im_origin,
+        subcommand,
+        owner_id,
+        log_query,
+        LocalInspectOptions::default(),
+        stdin_payload,
+        storage_key,
+    )
+}
+
+/// Invoke `apps/node/lib/cli.js local-admin inspect` with optional scoped diagnostic flags.
+pub fn run_local_admin_inspect_sync(
+    paths: &DesktopPaths,
+    bundle: &ActiveBundlePaths,
+    im_origin: &str,
+    owner_id: Option<&str>,
+    log_query: Option<&str>,
+    inspect_options: LocalInspectOptions,
+    storage_key: Option<&str>,
+) -> Result<LocalAdminResult, String> {
+    run_local_admin_with_inspect_options_sync(
+        paths,
+        bundle,
+        im_origin,
+        LocalAdminCommand::Inspect,
+        owner_id,
+        log_query,
+        inspect_options,
+        None,
+        storage_key,
+    )
+}
+
+fn run_local_admin_with_inspect_options_sync(
+    paths: &DesktopPaths,
+    bundle: &ActiveBundlePaths,
+    im_origin: &str,
+    subcommand: LocalAdminCommand,
+    owner_id: Option<&str>,
+    log_query: Option<&str>,
+    inspect_options: LocalInspectOptions,
     stdin_payload: Option<&Value>,
     storage_key: Option<&str>,
 ) -> Result<LocalAdminResult, String> {
@@ -499,6 +560,20 @@ pub fn run_local_admin_sync(
     if let Some(q) = log_query {
         if !q.trim().is_empty() {
             cmd.arg("--log-query").arg(q);
+        }
+    }
+    if matches!(subcommand, LocalAdminCommand::Inspect) {
+        if inspect_options.include_logs == Some(false) {
+            cmd.arg("--no-logs");
+        }
+        if inspect_options.include_browser == Some(false) {
+            cmd.arg("--no-browser");
+        }
+        if inspect_options.probe_chrome == Some(false) {
+            cmd.arg("--no-chrome-probe");
+        }
+        if inspect_options.include_workers == Some(false) {
+            cmd.arg("--no-workers");
         }
     }
     cmd.env("CREWDEN_DESKTOP_HOME", &paths.desktop_home)
@@ -635,6 +710,8 @@ pub fn run_local_admin_sync(
 }
 
 
+#[cfg(test)]
+mod inspect_tests;
 #[cfg(test)]
 mod installer_tests;
 #[cfg(test)]

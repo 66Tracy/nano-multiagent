@@ -188,8 +188,8 @@ def test_desktop_shell_protocol_versions() -> None:
     )
     mac_proto = spec["platforms"]["desktop-darwin-arm64"]["shell_protocol"]
     win_proto = spec["platforms"]["desktop-win32-x64"]["shell_protocol"]
-    assert mac_proto == 11
-    assert win_proto == 12
+    assert mac_proto == 15
+    assert win_proto == 16
     assert (
         builder.PLATFORM_CONFIG["desktop-darwin-arm64"]["shell_protocol"] == mac_proto
     )
@@ -642,3 +642,33 @@ def test_desktop_layout_verify_enforces_private_git_for_desktop_only(
         check=False,
     )
     assert ok.returncode == 0, ok.stderr + ok.stdout
+
+
+def test_cua_driver_087_macos_and_windows_bundling_contracts(tmp_path: Path) -> None:
+    bda = _load_module("build_desktop_archives", "scripts/build-desktop-archives.py")
+    assert bda.CUA_DRIVER_VERSION == "0.87.0"
+    assert len(bda.CUA_DRIVER_DARWIN_ARM64_SHA256) == 64
+    assert len(bda.CUA_DRIVER_WIN32_X64_SHA256) == 64
+    assert bda.CUA_DRIVER_WIN32_X64_ARCHIVE == "desktop-cua-driver-win32-x64.zip"
+    assert bda.CUA_DRIVER_WIN32_X64_DESCRIPTOR == "desktop-cua-driver-win32-x64.json"
+
+    fake_zip = tmp_path / "cua-win.zip"
+    fake_zip.write_bytes(b"PK\x03\x04fixture")
+    resolved, sha = bda.ensure_official_cua_driver(
+        tmp_path / "cache", explicit_archive=fake_zip, platform="desktop-win32-x64"
+    )
+    assert resolved == fake_zip.resolve()
+    assert len(sha) == 64
+
+    iss = (ROOT / "packaging/desktop/windows/CrewdenDesktop.iss").read_text(
+        encoding="utf-8"
+    )
+    assert "desktop-cua-driver-win32-x64.json" in iss
+    assert (
+        'desktop-cua-driver-win32-x64.zip"; DestDir: "{app}\\seed-archives"; Flags: ignoreversion nocompression skipifsourcedoesntexist'
+        in iss
+    )
+
+    ps1 = (ROOT / "scripts/build-desktop-windows.ps1").read_text(encoding="utf-8")
+    assert "desktop-cua-driver-win32-x64.zip" in ps1
+    assert "desktop-cua-driver-win32-x64.json" in ps1

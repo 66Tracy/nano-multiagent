@@ -44,13 +44,24 @@ export async function protectConnectionDirectory(configPath: string, origin: str
   if (managed || create) await ensurePrivateDirectory(dirname(configPath), {repairManagedDirectory: managed});
 }
 
+export interface LocalInspectDeps {
+  probeDesktopWorkers?: typeof import('./local-admin.js').probeDesktopWorkers;
+  inspectDailyBrowserStatus?: typeof import('./browser-pairing.js').inspectDailyBrowserStatus;
+  readLogTail?: typeof import('./local-admin.js').readLogTail;
+}
+
 export interface LocalInspectInput {
   origin: string;
   ownerId?: string;
   configPath?: string;
   logQuery?: string;
+  includeLogs?: boolean;
+  includeBrowser?: boolean;
+  probeChrome?: boolean;
+  includeWorkers?: boolean;
   supervisionOnly?: boolean;
   browserDeps?: BrowserPairingDeps;
+  inspectDeps?: LocalInspectDeps;
 }
 
 /** Check an unbound Desktop before importing the configured Gateway's management dependencies. */

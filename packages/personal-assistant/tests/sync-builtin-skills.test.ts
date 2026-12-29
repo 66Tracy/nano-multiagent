@@ -124,6 +124,40 @@ it('syncs builtin skills into isolated root, shared, computer, single-thread, an
   }
 });
 
+it('renders platform-specific nano-computer-use frontmatter and body for darwin, win32, and linux', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'nano-sync-cu-platforms-'));
+  try {
+    const macDest = join(dir, 'mac');
+    await syncBuiltinSkills(macDest, { platform: 'darwin' });
+    const macSkill = await readFile(join(macDest, 'computer', 'nano-computer-use', 'SKILL.md'), 'utf8');
+    expect(macSkill).toMatch(/description:.*macOS desktop app windows/);
+    expect(macSkill).toContain('Accessibility / Screen Recording');
+    expect(macSkill).toContain('list_apps');
+    expect(macSkill).toContain('run_steps');
+    expect(macSkill).not.toContain('Windows UIPI');
+
+    const winDest = join(dir, 'win');
+    await syncBuiltinSkills(winDest, { platform: 'win32' });
+    const winSkill = await readFile(join(winDest, 'computer', 'nano-computer-use', 'SKILL.md'), 'utf8');
+    expect(winSkill).toMatch(/description:.*Windows desktop app windows/);
+    expect(winSkill).toContain('Windows UIPI');
+    expect(winSkill).toContain('background_unavailable');
+    expect(winSkill).toContain('delivery_mode: "foreground"');
+    expect(winSkill).toContain('list_apps');
+    expect(winSkill).not.toContain('macOS System Settings');
+    expect(winSkill).not.toContain('bundle_id');
+
+    const linuxDest = join(dir, 'linux');
+    await syncBuiltinSkills(linuxDest, { platform: 'linux' });
+    const linuxSkill = await readFile(join(linuxDest, 'computer', 'nano-computer-use', 'SKILL.md'), 'utf8');
+    expect(linuxSkill).toContain('Native desktop window control is not supported');
+    expect(linuxSkill).not.toContain('macOS desktop app windows');
+    expect(linuxSkill).not.toContain('Windows desktop app windows');
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 it('retries transient Windows EPERM/EBUSY/ENOTEMPTY directory rename errors up to 8 times', async () => {
   const codes = ['EPERM', 'EBUSY', 'ENOTEMPTY'];
   let attempts = 0;

@@ -161,8 +161,8 @@ export type MacDistribution = typeof macDistributions[number];
  * (enforced by `scripts/contract-inventory/desktop-shell-protocol.ts`).
  */
 export const DESKTOP_SHELL_PROTOCOL: Readonly<Record<DesktopPlatform, number>> = {
-  'desktop-darwin-arm64': 11,
-  'desktop-win32-x64': 12,
+  'desktop-darwin-arm64': 15,
+  'desktop-win32-x64': 16,
 };
 
 export type ReleaseManifest = ReleaseMetadata & (

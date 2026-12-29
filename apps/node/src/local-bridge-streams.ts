@@ -8,6 +8,13 @@ import type { PartitionRuntime } from './runtime-partitions.js';
 
 const toJsonValue = (value: unknown): unknown => JSON.parse(JSON.stringify(value));
 
+/** Transient live events that can be safely skipped under connection soft backpressure because durable snapshots/journal carry authoritative state. */
+function isTransientWorkEvent(event: unknown): boolean {
+  if (!event || typeof event !== 'object') return false;
+  const kind = (event as { kind?: unknown }).kind;
+  return kind === 'stream' || kind === 'progress';
+}
+
 export interface LocalBridgeWorkProvider {
   check(agentId: string, ownerId: string): { available: boolean; node_id: string; main_session_id?: string | null };
   snapshot(agentId: string, ownerId: string): WorkView | null;
@@ -41,6 +48,7 @@ export interface LocalBridgeStreamContext {
   activeWorkObservers: Map<string, LocalBridgeWorkObserverEntry>;
   sendFrame: (frame: unknown) => Promise<void>;
   sendChunked: (frame: unknown) => Promise<void>;
+  isBackpressured: () => boolean;
   rpcId?: string;
 }
 
@@ -269,6 +277,7 @@ export async function handleWorkPrepare(
     ctx.activeWorkObservers.delete(observerId);
   }
   const unsubscribe = ctx.work.subscribe(observerId, agentId, event => {
+    if (ctx.isBackpressured() && isTransientWorkEvent(event)) return;
     void ctx.sendChunked(localBridgeReply('workEvent', { type: 'work_event', observerId, event: toJsonValue(event) }));
   });
   ctx.activeWorkObservers.set(observerId, { agentId, ownerId, unsubscribe });

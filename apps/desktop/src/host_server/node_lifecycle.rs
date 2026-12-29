@@ -1,8 +1,8 @@
 use super::identity::local_node_caller;
 use super::local_bridge::{
     apply_desktop_autostart_flag, desktop_active_file_for_config, inspect_local_bridge,
-    is_bridge_fallback_code, resolve_workspace_config_path, update_runtime_settings_local_bridge,
-    LocalBridgeCallOutcome,
+    is_bridge_fallback_code, resolve_workspace_config_path, runtime_settings_converged,
+    update_runtime_settings_local_bridge, LocalBridgeCallOutcome,
 };
 use super::node_admin::local_admin_task;
 use super::*;
@@ -460,6 +460,7 @@ pub(super) async fn handle_local_config(
                                     &endpoint,
                                     &owner_id,
                                     None,
+                                    crate::local_node::LocalInspectOptions::default(),
                                     Duration::from_secs(5),
                                 ))
                             {
@@ -512,6 +513,41 @@ pub(super) async fn handle_local_config(
                                 body: json!({
                                     "code": "runtime_settings_bridge_timeout",
                                     "detail": "本机节点热更新设置超时，未重启本机服务，请稍候刷新状态或重试",
+                                }),
+                            });
+                        }
+                        LocalBridgeCallOutcome::ReceiptLost => {
+                            if let LocalBridgeCallOutcome::Ok(mut inspect_body) = runtime_handle
+                                .block_on(inspect_local_bridge(
+                                    &endpoint,
+                                    &owner_id,
+                                    None,
+                                    crate::local_node::LocalInspectOptions::default(),
+                                    Duration::from_secs(5),
+                                ))
+                            {
+                                if LocalAdminCommand::Inspect.valid_output(&inspect_body)
+                                    && runtime_settings_converged(&body, &inspect_body)
+                                {
+                                    apply_desktop_autostart_flag(
+                                        &state.paths,
+                                        &config_path,
+                                        &mut inspect_body,
+                                    );
+                                    inspect_body["restarted"] = json!(false);
+                                    return Ok::<_, String>(LocalAdminResult {
+                                        status: StatusCode::OK.as_u16(),
+                                        ok: true,
+                                        body: inspect_body,
+                                    });
+                                }
+                            }
+                            return Ok(LocalAdminResult {
+                                status: StatusCode::SERVICE_UNAVAILABLE.as_u16(),
+                                ok: false,
+                                body: json!({
+                                    "code": "runtime_settings_bridge_receipt_lost",
+                                    "detail": "本机节点热更新回执中断，未能确认设置是否已生效，未重启本机服务，请刷新状态后确认或重试",
                                 }),
                             });
                         }

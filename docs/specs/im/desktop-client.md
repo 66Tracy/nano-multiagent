@@ -1,6 +1,6 @@
 # IM - Desktop Client Specification
 
-> 对齐: feat-1221
+> 对齐: feat-1218
 > 上级: [IM Specification](spec.md)
 
 ## Purpose
@@ -143,6 +143,15 @@ Crewden Desktop（macOS Apple Silicon 与 Windows 10/11 x64）SHALL 支持系统
 - **AND** 遇到短暂或较长时间断网、refresh 响应在途丢失/超时、后台通知重连遇到网络错误或 5xx、或服务/代理中介返回非 401 的 403 时，保留已确认界面内容、本地持久化会话与可用访问凭据，并以低打扰顶部状态条展示重连状态（数秒闪断静默自愈、普通断网不放误导性重新登录入口），不退回登录页；后台通知流仅在明确收到 401 或尚无访问凭据时才触发会话续期；仅当服务端明确返回 401 拒绝凭据或账号停用时才清除内容与本地缓存并要求重新登录，同时在宿主日志中记录不含凭据的脱敏原因
 - **AND** 已登录态在断网或服务不可达时冷启动或重载 Desktop 主窗口，直接以宿主持久化（零令牌）与本地缓存呈现完整主界面、上次缓存的会话列表及个人助手入口，仅在顶部展示轻量离线重连条并后台自动恢复；点击未缓存历史消息的会话保持在主界面内诚实提示离线而不伪装为空会话，恢复联网后无缝校正并移除已失权会话
 - **AND** 未登录状态下断网或服务不可达时打开 Desktop 主窗口，呈现完整 Crewden 视觉框架的连接恢复页（含明显可点击的重试按钮、联网自动恢复、当前连接服务地址与直接「切换服务」入口），绝不出现无样式裸文本白屏
+
+#### Scenario: Desktop 通过系统浏览器与受校验深链完成第三方 OAuth 登录、注册与账号绑定，并在旧版服务端/旧壳下优雅降级
+- **GIVEN** Crewden Desktop（macOS / Windows）连接已声明 `desktop_oauth_supported: true` 且启用 Google / GitHub 登录的远端 IM 团队服务器
+- **WHEN** 用户在登录页、注册页（含受邀链接或表内选填邀请码）或「设置 → 账号」安全卡片点击 Google / GitHub 登录或绑定
+- **THEN** Desktop 宿主签发高熵单次 `desktop_nonce` 并绑定 `(im_origin, context_epoch, purpose, provider, expected_user_id?, 10分钟TTL)` 后通过脱敏外链接口拉起系统默认浏览器（`open-actions.jsonl` 仅记录剥离 query/fragment 后的安全前缀，绝不落盘 `desktop_nonce`、`invite_code` 或 `state`），主窗口原地显示紧凑的外部浏览器等待条及「重新打开」/「取消」入口
+- **WHEN** 浏览器完成授权并经 `crewden-desktop://auth/callback` 或 `crewden-desktop://auth/link`（兼容 Windows 大写协议转发与后台托盘/最小化唤起）回跳 Desktop
+- **THEN** 宿主原子消费匹配的 `desktop_nonce` 并强校验来源 `origin`、`context_epoch`、流程意图与（绑定场景）当前登录 `user_id` 后前置主窗口并导航至 `/auth/oauth/complete#code=...` 或 `/settings/account?oauth_linked=...`（且送达后立即单次消费 `pending_route`，不因后续路由上报重放短码）；宿主拦截 `POST /im/v1/auth/oauth/exchange { client: "desktop" }` 持久化 `refresh_token` 至私有 `sessions.json` 并从返回 WebView 的响应中剥离 `refresh_token`
+- **AND** 任何未发起、超时、重复使用、用户取消后到达、切服/LAN 迁移/退出/换号后到达、跨服务、跨意图或冷启动传入的 `crewden-desktop://auth/*` 深链一律 fail-closed 拒绝并记录脱敏日志，不修改当前服务地址或会话
+- **AND** 连接尚未声明 `desktop_oauth_supported: true` 的旧版 IM 服务端或运行在未声明 `capabilities.externalOAuth: true` 的旧版桌面壳上时，登录/注册/账号安全页优雅降级提示使用密码或升级版本，不呈现触发 302/403/404 的坏按钮；Solo 模式不展示第三方登录入口
 
 #### Scenario: 聊天附件传输中断与大文本预览
 - **WHEN** 用户在桌面聊天中下载受保护附件，或预览超过 512 KiB 的文本附件，或预览 `.html`/`.htm` 附件并点击其中的外部链接
@@ -553,6 +562,8 @@ Crewden Desktop（macOS 与 Windows）右侧工作台 SHALL 支持多标签本�
 - **WHEN** 用户切换标签、收起面板或切到会话 B 再切回；分别尝试关闭含活跃子进程的终端与处于空闲提示符的终端；在终端执行 `exit` 使 shell 自行退出；以及退出客户端并重启
 - **THEN** 切换标签/面板/会话期间终端保持运行不中断且会话 B 不可见会话 A 的终端；关闭空闲终端直接释放，关闭仍有活跃子进程的终端弹出轻量确认（取消保留运行、确认后终止并关闭）
 - **AND** shell 自行退出后保留历史输出并显示退出码与「重新启动 / 关闭」操作；关闭标签、退登、切号、会话失权与退出客户端时优雅终止全部本机终端进程不留孤儿，重启后不自动重跑旧终端
+- **AND** 持续高速输出时前后端按高/低水位背压（`pause` / `resume`）节流并分片写入，连接断开自动释放背压不卡死后台子进程；若仍发生流追赶或前端队列溢出跳步，客户端在终端正文流内写入一行暗色系统分隔提示而不静默丢日志、不增加顶部横幅占位
+- **AND** 同标签并发建连由宿主按标签单飞串行化并区分 `reattached` 复用与新建会话，重启通过 `force_new: true` 原子替换旧会话且受卸载/标签切换保护；切服、退登、会话失权或 teardown 期间迟到的创建请求在复查上下文与代次后返回 `409 desktop_session_changed` 拒绝复活孤儿 PTY
 
 ### Requirement: Desktop 侧边栏网页具备发声可控、无遮挡原生协同、有界保活、重启惰性恢复与账号安全隔离
 
@@ -586,13 +597,13 @@ Crewden Desktop 侧边栏原生网页标签 SHALL 按会话严格隔离，在同
 - **WHEN** 其他配置的进程仍在运行，或切换用户、工作区、进程或无法核验诊断
 - **THEN** 冲突时可重新检查，不停止其他进程。旧诊断不可见，已有授权与生命周期控制条件保持不变。
 
-### Requirement: macOS 桌面端随包分发桌面控制组件与安全系统设置直达
-#### Scenario: 随包种子分发与已有系统授权复用
-- **WHEN** 构建 macOS `arm64` 安装包并在目标 Mac 启动 Crewden Desktop
-- **THEN** 经 SHA-256 校验的官方签名公证 `CuaDriver.app` 以压缩包形态随 `Contents/Resources/seed-archives/` 分发，避免 `codesign --deep` 破坏其公证签名；启动时在已有 `/Applications/CuaDriver.app` 的设备上直接复用原有授权不解包副本，在全新 Mac 上以非阻塞方式加跨进程锁校验并解压至 `<desktop_home>/helpers/CuaDriver.app`（不主动清除 `com.apple.quarantine`，尊重 macOS Gatekeeper 校验边界），同时向受管 Node 传递种子与 helpers 目录环境变量。
+### Requirement: macOS 与 Windows 桌面端随包分发桌面控制组件与安全系统设置直达
+#### Scenario: 双平台随包种子分发与已有本机安装复用
+- **WHEN** 构建 macOS `arm64` 或 Windows 10/11 `x64` 安装包并在目标电脑启动 Crewden Desktop
+- **THEN** 经 SHA-256 校验的官方桌面控制组件压缩包随 `seed-archives/` 分发（macOS 为签名公证 `CuaDriver.app` 压缩包，避免 `codesign --deep` 破坏公证签名；Windows 为精简 CLI `cua-driver.exe` 压缩包，由 `CrewdenDesktop.exe` 在非安装器子进程上下文执行解压以遵守 Windows `RedirectionGuard` 约束）；启动时在已有本机安装的电脑上优先复用原有安装不解包副本（macOS 为 `/Applications/CuaDriver.app`，Windows 为本机已装 `cua-driver.exe`），在全新电脑上以非阻塞方式加跨进程锁校验并解压至 `<desktop_home>/helpers/`（macOS 保留 Gatekeeper 扩展属性不清除 `com.apple.quarantine`），同时向受管 Node 传递种子与 helpers 目录环境变量。
 #### Scenario: 本机系统设置隐私面板白名单直达
 - **WHEN** 本机 macOS Desktop WebView 调用 `POST /desktop/v1/system/open-desktop-permissions`
-- **THEN** 宿主校验 capability guard 后仅允许打开 `Privacy_ScreenCapture`、`Privacy_Accessibility`、`Privacy` 三个静态白名单深链，并按需静默确保桌面组件已就绪；非 macOS 平台返回确定性 `unsupported_platform` 错误。
+- **THEN** 宿主校验 capability guard 后仅允许打开 `Privacy_ScreenCapture`、`Privacy_Accessibility`、`Privacy` 三个静态白名单深链，并按需静默确保桌面组件已就绪；Windows 与其他非 macOS 平台返回确定性 `unsupported_platform` 错误。
 
 ### Requirement: Desktop 支持主聊天与话题图片的独立原生看图窗口及会话隔离生命周期
 

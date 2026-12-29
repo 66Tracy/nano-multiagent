@@ -88,7 +88,7 @@ export class InboxStore {
       CREATE TABLE IF NOT EXISTS inbox_checks(session_id TEXT,call_id TEXT,agent_id TEXT,seqs TEXT,body TEXT,PRIMARY KEY(session_id,call_id));
       CREATE TABLE IF NOT EXISTS scope_revisions(agent_id TEXT,session_id TEXT,key TEXT,edit TEXT,coverage TEXT,settled INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(agent_id,session_id,key));
       CREATE TABLE IF NOT EXISTS scope_cancelled(agent_id TEXT,message_id TEXT,PRIMARY KEY(agent_id,message_id));
-      CREATE TABLE IF NOT EXISTS journal(seq INTEGER PRIMARY KEY,event_id TEXT UNIQUE,event TEXT);
+      CREATE TABLE IF NOT EXISTS journal(seq INTEGER PRIMARY KEY,event_id TEXT UNIQUE,event TEXT,observed_at TEXT);
       CREATE INDEX IF NOT EXISTS journal_root_agent ON journal(json_extract(event,'$.root_agent_id'));
       CREATE TABLE IF NOT EXISTS work_journal_quarantine(
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -136,6 +136,17 @@ export class InboxStore {
     const publicationColumns = (this.db.prepare('PRAGMA table_info(publications)').all() as {name:string}[]).map(column => column.name);
     if (!publicationColumns.includes('agent_id')) this.db.exec('ALTER TABLE publications ADD COLUMN agent_id TEXT');
     if (!publicationColumns.includes('source')) this.db.exec('ALTER TABLE publications ADD COLUMN source TEXT');
+    const journalColumns = (this.db.prepare('PRAGMA table_info(journal)').all() as {name:string}[]).map(column => column.name);
+    if (!journalColumns.includes('observed_at')) {
+      this.db.exec('ALTER TABLE journal ADD COLUMN observed_at TEXT');
+      // One-time backfill for pre-existing databases; skip invalid JSON without throwing.
+      this.db.exec(`UPDATE journal
+        SET observed_at = CASE
+          WHEN json_valid(event) AND json_type(event, '$.observed_at') = 'text' THEN json_extract(event, '$.observed_at')
+          ELSE NULL
+        END
+        WHERE observed_at IS NULL`);
+    }
     this.db.prepare('INSERT OR IGNORE INTO metadata VALUES(?,?)').run('journal', randomUUID());
     this.journalId = (this.db.prepare('SELECT value FROM metadata WHERE key=?').get('journal') as { value: string }).value;
     this.workStore = new NodeWorkStore(this.db, () => this.clockNow());
@@ -361,7 +372,7 @@ export class InboxStore {
         this.db.prepare('DELETE FROM publications WHERE agent_id IS NULL AND substr(id,1,?)=?').run(sessionId.length + 1, `${sessionId}:`);
       }
       this.db.prepare(`UPDATE journal SET event=json_object('seq',seq,'event_id',event_id,'root_agent_id',?,
-        'session_id','redacted','type',?,'payload',json('{}')) WHERE json_extract(event,'$.root_agent_id')=?
+        'session_id','redacted','type',?,'payload',json('{}')), observed_at=NULL WHERE json_extract(event,'$.root_agent_id')=?
         AND json_extract(event,'$.type')!=?`).run(agentId, workRedactedType, agentId, workRedactedType);
       this.db.prepare(`DELETE FROM work_journal_quarantine
         WHERE json_valid(raw_event)=1 AND json_extract(raw_event,'$.root_agent_id')=?`).run(agentId);
@@ -1841,7 +1852,12 @@ export class InboxStore {
       const seq = this.journalSeq + 1;
       const body = JSON.stringify({ ...bounded, seq });
       const decoded = decodeWorkEvent(JSON.parse(body));
-      this.db.prepare('INSERT INTO journal VALUES(?,?,?)').run(seq, event.event_id, body);
+      this.db.prepare('INSERT INTO journal(seq,event_id,event,observed_at) VALUES(?,?,?,?)').run(
+        seq,
+        event.event_id,
+        body,
+        decoded.event.observed_at ?? null,
+      );
       this.db
         .prepare('INSERT INTO metadata VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=max(CAST(metadata.value AS INTEGER),CAST(excluded.value AS INTEGER))')
         .run('journal_seq', String(seq));
@@ -2067,7 +2083,7 @@ export class InboxStore {
     );
     const sessions = this.workStore.allRegisteredSessions();
     let seq = 0;
-    const insertJournal = this.db.prepare('INSERT INTO journal VALUES(?,?,?)');
+    const insertJournal = this.db.prepare('INSERT INTO journal(seq,event_id,event,observed_at) VALUES(?,?,?,?)');
     for (const s of sessions) {
       if (this.deletedAgent(s.root_agent_id)) continue;
       // Avoid re-seeding a registration that IM already rejected permanently with 403 scope_not_allowed.
@@ -2094,7 +2110,7 @@ export class InboxStore {
       try {
         const body = JSON.stringify(ev);
         decodeWorkEvent(JSON.parse(body));
-        insertJournal.run(nextSeq, ev.event_id, body);
+        insertJournal.run(nextSeq, ev.event_id, body, ev.observed_at ?? null);
         seq = nextSeq;
       } catch {
         // Never poison a fresh journal with corrupted historical session metadata.
@@ -2106,7 +2122,7 @@ export class InboxStore {
       const renumbered: WorkJournalEvent = { ...ev, seq: nextSeq };
       const body = JSON.stringify(renumbered);
       decodeWorkEvent(JSON.parse(body));
-      insertJournal.run(nextSeq, renumbered.event_id, body);
+      insertJournal.run(nextSeq, renumbered.event_id, body, renumbered.observed_at ?? null);
       seq = nextSeq;
     }
     if (seq > 0) {

@@ -78,6 +78,7 @@ fn lru_eviction_prefers_oldest_non_audible_before_audible() {
                 url: "https://example.com".into(),
                 title: id.into(),
                 favicon_url: None,
+                creation_gen: idx as u64,
                 last_used_seq: idx as u64,
                 visible: false,
                 is_playing_audio: audible,
@@ -124,7 +125,7 @@ fn failed_navigation_suppresses_passive_nav_state_and_retry_re_enters_loading() 
         height: 600.0,
     };
 
-    mgr.open_or_activate_tab("sk", "u1", "c1", "tab-fail", url.clone(), bounds)
+    mgr.open_or_activate_tab("sk", "u1", "c1", "tab-fail", url.clone(), bounds, false)
         .unwrap();
     mgr.record_nav_failure(
         "tab-fail",
@@ -151,7 +152,7 @@ fn failed_navigation_suppresses_passive_nav_state_and_retry_re_enters_loading() 
     assert!(rx.try_recv().is_err(), "passive nav_state must be suppressed while failed");
 
     // Retrying via open_or_activate_tab clears failure and emits is_loading = true (not false).
-    mgr.open_or_activate_tab("sk", "u1", "c1", "tab-fail", url, bounds)
+    mgr.open_or_activate_tab("sk", "u1", "c1", "tab-fail", url, bounds, true)
         .unwrap();
     let retry_ev = rx.try_recv().unwrap();
     assert_eq!(retry_ev["type"], "nav_state");
@@ -193,36 +194,36 @@ fn rollback_pending_tab_removes_failed_entry_without_clobbering_newer_seq() {
         height: 600.0,
     };
 
-    mgr.open_or_activate_tab("sk", "u1", "c1", "tab-1", url.clone(), bounds)
+    mgr.open_or_activate_tab("sk", "u1", "c1", "tab-1", url.clone(), bounds, false)
         .unwrap();
-    let first_seq = mgr
+    let first_gen = mgr
         .inner
         .lock()
         .unwrap()
         .live_tabs
         .get("tab-1")
         .unwrap()
-        .last_used_seq;
+        .creation_gen;
 
-    // Matching seq rolls back the entry cleanly.
-    mgr.rollback_pending_tab("tab-1", first_seq);
-    assert!(!mgr.is_tab_live_with_seq("tab-1", first_seq));
+    // Matching creation_gen rolls back the entry cleanly.
+    mgr.rollback_pending_tab("tab-1", first_gen);
+    assert!(!mgr.is_tab_live_with_creation_gen("tab-1", first_gen));
     assert!(mgr.tab_url("tab-1").is_none());
 
-    // Re-opening allocates a newer seq; rolling back the old seq does NOT remove the new entry.
-    mgr.open_or_activate_tab("sk", "u1", "c1", "tab-1", url, bounds)
+    // Re-opening allocates a newer creation_gen; rolling back the old gen does NOT remove the new entry.
+    mgr.open_or_activate_tab("sk", "u1", "c1", "tab-1", url, bounds, false)
         .unwrap();
-    let second_seq = mgr
+    let second_gen = mgr
         .inner
         .lock()
         .unwrap()
         .live_tabs
         .get("tab-1")
         .unwrap()
-        .last_used_seq;
-    assert_ne!(first_seq, second_seq);
-    mgr.rollback_pending_tab("tab-1", first_seq);
-    assert!(mgr.is_tab_live_with_seq("tab-1", second_seq));
+        .creation_gen;
+    assert_ne!(first_gen, second_gen);
+    mgr.rollback_pending_tab("tab-1", first_gen);
+    assert!(mgr.is_tab_live_with_creation_gen("tab-1", second_gen));
 }
 
 #[test]
