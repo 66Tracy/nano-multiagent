@@ -285,9 +285,11 @@ describe('LocalNodeBridge & updateLocalNodeConfig zero-restart hot-apply', () =>
       await rm(endpoint, { force: true }).catch(() => {});
     }
 
-    // 3. Prematurely closing bridge socket -> immediate unreachable (does not wait for timeoutMs)
+    // 3. Prematurely closing bridge socket after receiving request -> immediate receipt_lost (does not wait for timeoutMs)
     const closingServer = net.createServer(sock => {
-      sock.destroy();
+      sock.once('data', () => {
+        sock.destroy();
+      });
     });
     await new Promise<void>((resolveListen, rejectListen) => {
       closingServer.once('error', rejectListen);
@@ -301,7 +303,7 @@ describe('LocalNodeBridge & updateLocalNodeConfig zero-restart hot-apply', () =>
         { tool_approval_model: 'deepseek:chat' },
         5_000,
       );
-      expect(closed).toEqual({ kind: 'unreachable' });
+      expect(closed.kind).toBe('receipt_lost');
       expect(Date.now() - closeStart).toBeLessThan(2_000);
     } finally {
       await new Promise<void>(r => closingServer.close(() => r()));

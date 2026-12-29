@@ -1,3 +1,4 @@
+use super::dismiss::{DeliveredNotificationMeta, DismissFilter};
 use std::path::PathBuf;
 use std::sync::{Mutex, RwLock};
 use tokio::sync::oneshot;
@@ -25,8 +26,15 @@ pub trait DesktopUiBridge: Send + Sync {
         self.update_unread_badge(0);
     }
     /// Request platform taskbar attention (Windows taskbar highlight / tray dot) and record a
-    /// pending alert route when `is_zero_unread_alert` is true.
-    fn request_taskbar_attention(&self, _target_route: Option<&str>, _is_zero_unread_alert: bool) {}
+    /// zero-unread alert entry when `is_zero_unread_alert` is true.
+    fn request_taskbar_attention(
+        &self,
+        _target_route: Option<&str>,
+        _is_zero_unread_alert: bool,
+        _meta: Option<&DeliveredNotificationMeta>,
+    ) {}
+    /// Dismiss matching zero-unread alert entries from taskbar highlight and tray click routing.
+    fn dismiss_taskbar_attention(&self, _filter: &DismissFilter) {}
     fn activate_route(&self, target_route: &str);
     fn clear_session_navigation(&self) {}
     fn focus_window(&self) {}
@@ -64,6 +72,8 @@ pub struct NoopUiBridge {
     pub latest_unread_route: Mutex<Option<String>>,
     pub taskbar_attention_count: Mutex<u64>,
     pub last_attention_route: Mutex<Option<String>>,
+    pub last_attention_meta: Mutex<Option<DeliveredNotificationMeta>>,
+    pub dismissed_attention_filters: Mutex<Vec<DismissFilter>>,
     pub activated_routes: Mutex<Vec<String>>,
     pub focus_count: Mutex<u64>,
     pub context_update_count: Mutex<u64>,
@@ -120,9 +130,22 @@ impl DesktopUiBridge for NoopUiBridge {
         *self.latest_unread_route.lock().unwrap() = latest_route.map(str::to_string);
     }
 
-    fn request_taskbar_attention(&self, target_route: Option<&str>, _is_zero_unread_alert: bool) {
+    fn request_taskbar_attention(
+        &self,
+        target_route: Option<&str>,
+        _is_zero_unread_alert: bool,
+        meta: Option<&DeliveredNotificationMeta>,
+    ) {
         *self.taskbar_attention_count.lock().unwrap() += 1;
         *self.last_attention_route.lock().unwrap() = target_route.map(str::to_string);
+        *self.last_attention_meta.lock().unwrap() = meta.cloned();
+    }
+
+    fn dismiss_taskbar_attention(&self, filter: &DismissFilter) {
+        self.dismissed_attention_filters
+            .lock()
+            .unwrap()
+            .push(filter.clone());
     }
 
     fn activate_route(&self, target_route: &str) {

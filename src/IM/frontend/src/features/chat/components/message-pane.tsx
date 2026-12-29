@@ -225,7 +225,7 @@ export function MessagePane({
   const composerBusy = Boolean(conversation.can_write === false || conversation.dissolved_at);
 
   const {
-    composerBlocksCooperationStart, editDraft, insertMention, commit, sendSticker, retrySend,
+    composerBlocksCooperationStart, attachmentError, clearAttachmentError, editDraft, insertMention, commit, sendSticker, retrySend,
     handleReeditOptimistic, pendingReeditKey, confirmReeditOptimistic, cancelReeditOptimistic,
     handleAdd, removeUpload, retryUpload
   } = useMainComposer({
@@ -693,6 +693,8 @@ export function MessagePane({
           onSubmit={onlyText => void commit(onlyText)}
           onSendSticker={sendSticker}
           onPickerOpenChange={setMainPickerOpen}
+          attachmentError={attachmentError}
+          onClearAttachmentError={clearAttachmentError}
         />
       )}
 

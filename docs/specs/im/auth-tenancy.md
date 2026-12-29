@@ -311,7 +311,7 @@ Web 原 `/settings/policies` 路由不再渲染 6 个不生效的占位策略预
 
 ### Requirement: 实例能力发现驱动多端认证与找回入口
 
-IM SHALL 提供公开的认证能力发现入口（`GET /im/v1/auth/config`），向 Web 与原生客户端声明团队名称（`team_name`）、团队欢迎简介（`team_welcome_note`，可由管理员在团队设置中自定义或由非 Solo 中心服环境变量 `IM_TEAM_WELCOME_NOTE` 预设）、是否开启公开申请（`public_application_enabled`）、当前有效准入模式（`admission_mode`: `invite_only | approval_required | open_instant`）、是否已触发开放加入容量降级（`open_join_capacity_reached`）、已启用第三方登录列表、邮箱验证开关、找回密码模式与是否需要首次管理员初始化（`setup_required`）；普通用户界面 SHALL NOT 暴露服务器运维命令，且不向未登录访客暴露精确成员数或成员列表。
+IM SHALL 提供公开的认证能力发现入口（`GET /im/v1/auth/config`），向 Web 与原生客户端声明团队名称（`team_name`）、团队欢迎简介（`team_welcome_note`，可由管理员在团队设置中自定义或由非 Solo 中心服环境变量 `IM_TEAM_WELCOME_NOTE` 预设）、是否开启公开申请（`public_application_enabled`）、当前有效准入模式（`admission_mode`: `invite_only | approval_required | open_instant`）、是否已触发开放加入容量降级（`open_join_capacity_reached`）、已启用第三方登录列表、是否支持桌面端外部浏览器 OAuth 中继（`desktop_oauth_supported: true`，`GET /im/v1/me/security` 亦同步声明）、邮箱验证开关、找回密码模式与是否需要首次管理员初始化（`setup_required`）；普通用户界面 SHALL NOT 暴露服务器运维命令，且不向未登录访客暴露精确成员数或成员列表。
 
 #### Scenario: 完整托管实例与零配置自部署实例返回准确能力
 - **WHEN** 客户端读取 `GET /im/v1/auth/config`
@@ -325,13 +325,14 @@ IM SHALL 提供公开的认证能力发现入口（`GET /im/v1/auth/config`）�
 
 ### Requirement: Google 与 GitHub 第三方登录及已验证邮箱安全关联
 
-当实例启用 Google 或 GitHub 登录时，IM SHALL 通过服务端中转 OAuth 流程与限时一次性短码交换支持 Web 与原生 iPhone 登录，严格校验客户端模式绑定，并以双方已验证邮箱为自动关联前提。
+当实例启用 Google 或 GitHub 登录时，IM SHALL 通过服务端中转 OAuth 流程与限时一次性短码交换支持 Web、原生 iPhone 与 Desktop（macOS / Windows 外部浏览器中继）登录及账号绑定，严格校验客户端模式绑定，并以双方已验证邮箱为自动关联前提。
 
 #### Scenario: 新老用户通过 Google / GitHub 登录并经一次性短码换取会话
 - **GIVEN** 实例已启用 Google 或 GitHub 登录
-- **WHEN** 用户在 Web 或原生 iPhone 发起授权并在提供商确认
-- **THEN** 服务端校验一次性 state（Web 同时校验端口隔离的短时同站 nonce Cookie）后生成 30 秒单次有效短码并回跳客户端；客户端经 `POST /im/v1/auth/oauth/exchange` 换取会话（Web 端强制浏览器模式并写稳定 HttpOnly Cookie，iOS 端强制非浏览器模式得 JSON 令牌对），长效令牌不出现在 URL 中
-- **AND** 新用户按团队加入方式自动创建账号（含可用用户名与显示名；携带有效邀请时直接成为有效成员，团队开启公开申请时成为待审批申请人，否则拒绝且不建号），老用户直接回到原账号；重复使用、跨端混用或过期的短码被拒绝
+- **WHEN** 用户在 Web、原生 iPhone 或 Desktop（经系统浏览器携带 `client=desktop` 与 16–128 位 URL 安全 `desktop_nonce`）发起授权并在提供商确认
+- **THEN** 服务端校验一次性 state（Web 同时校验端口隔离的短时同站 nonce Cookie；Desktop 强校验并原样回传 `desktop_nonce` 且不写 Cookie）后生成 30 秒单次有效短码并回跳客户端（Web 落至 `/auth/oauth/complete#code=...`，iOS 回跳 `crewden://auth/callback?code=...`，Desktop 回跳 `crewden-desktop://auth/callback?code=...&origin=<public_origin>&desktop_nonce=<nonce>`）；客户端经 `POST /im/v1/auth/oauth/exchange` 换取会话（Web 端强制浏览器模式并写稳定 HttpOnly Cookie，iOS 与 Desktop 端强制非浏览器模式得程序 JSON 令牌对 `{ access_token, refresh_token, user, is_new_user, return_to, lan_im_id? }`），长效令牌不出现在 URL 中
+- **AND** 已登录用户通过 `POST /im/v1/me/oauth/:provider/start` 发起账号绑定时，`client="web"` 要求浏览器模式，`client="ios"` 与 `client="desktop"`（需携带有效 `desktop_nonce`）仅需 Bearer 鉴权且禁止 `X-IM-Session: browser`；Desktop 绑定回调重定向至 `crewden-desktop://auth/link?provider=...&status=linked|error&origin=...&desktop_nonce=...`
+- **AND** 新用户按团队加入方式自动创建账号（含可用用户名与显示名；携带有效邀请时直接成为有效成员，团队开启公开申请时成为待审批申请人，否则拒绝且不建号），老用户直接回到原账号；重复使用、跨端混用或过期的短码被拒绝；若 `desktop` 状态行缺失有效 `desktop_nonce`，防御性回退至 Web 错误页而不构造空 nonce 深链
 
 #### Scenario: 仅对双方已验证邮箱自动关联，拒绝静默合并未验证邮箱与缺失已验证邮箱
 - **GIVEN** 站内已有账号绑定了邮箱 `alice@example.com`

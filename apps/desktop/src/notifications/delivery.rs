@@ -1,4 +1,4 @@
-use super::dismiss::DismissFilter;
+use super::dismiss::{permission_toast_tag, DeliveredNotificationMeta, DismissFilter};
 use super::DesktopNotificationRecord;
 use crate::config::{sha256_hex, DesktopPaths, StoredSessionEntry};
 #[cfg(target_os = "macos")]
@@ -94,6 +94,26 @@ pub(crate) fn clear_stale_notifications(paths: &DesktopPaths, current: Option<&A
     }
 }
 
+fn delivered_notification_meta(
+    active: &ActiveDaemonSession,
+    item: &DesktopNotificationRecord,
+) -> DeliveredNotificationMeta {
+    let request_id = item
+        .request_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    let permission_tag = request_id.as_deref().map(permission_toast_tag);
+    DeliveredNotificationMeta {
+        scope: active.notification_scope(),
+        route: item.target_route.clone(),
+        kind: (!item.kind.trim().is_empty()).then(|| item.kind.clone()),
+        request_id,
+        permission_tag,
+    }
+}
+
 pub(super) fn deliver_os_notification(
     host: &crate::host_server::HostSharedState,
     active: &ActiveDaemonSession,
@@ -104,9 +124,13 @@ pub(super) fn deliver_os_notification(
     let is_zero_unread_alert = !host
         .notification_center
         .has_unread_for_route(&item.target_route);
+    let meta = delivered_notification_meta(active, item);
     host.with_notification_session(active, || {
-        host.ui_bridge
-            .request_taskbar_attention(Some(item.target_route.as_str()), is_zero_unread_alert);
+        host.ui_bridge.request_taskbar_attention(
+            Some(item.target_route.as_str()),
+            is_zero_unread_alert,
+            Some(&meta),
+        );
     });
     if !os_notification_center_allowed(&host.paths, true) {
         return;
@@ -141,6 +165,9 @@ pub(super) fn dismiss_notifications(
 ) {
     #[cfg(test)]
     host.notification_center.record_dismiss_filter(filter.clone());
+    host.with_notification_session(active, || {
+        host.ui_bridge.dismiss_taskbar_attention(&filter);
+    });
     if !os_notification_center_allowed(&host.paths, true) {
         return;
     }

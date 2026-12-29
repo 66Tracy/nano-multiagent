@@ -42,6 +42,8 @@ export function MessagePaneComposerHost({
   onSubmit,
   onSendSticker,
   onPickerOpenChange,
+  attachmentError,
+  onClearAttachmentError,
 }: {
   composerSnapshots: Map<string, ComposerSnapshot>;
   conversationId: string;
@@ -69,6 +71,8 @@ export function MessagePaneComposerHost({
   onSubmit: (onlyText?: boolean) => void;
   onSendSticker: (sticker: MessageSticker) => void;
   onPickerOpenChange: (open: boolean) => void;
+  attachmentError?: string | null;
+  onClearAttachmentError?: () => void;
 }) {
   const { snapshot } = useComposerDraft(composerSnapshots, conversationId);
   const {
@@ -85,7 +89,13 @@ export function MessagePaneComposerHost({
   const retryClock = useUploadRetryClock(uploads);
 
   return (
-    <ChatComposer
+    <>
+      {attachmentError && (
+        <p role="alert" className="tasks-notice">
+          {attachmentError}
+        </p>
+      )}
+      <ChatComposer
       draftScopeKey={conversationId}
       userId={selfUserId}
       isGroup={isGroup}
@@ -116,12 +126,16 @@ export function MessagePaneComposerHost({
       renderReplyPreview={reply => replyPreview(reply, conversationParticipants, zh, directory)}
       onDraftPatch={onDraftPatch}
       onAddFiles={onAddFiles}
-      onRemovePending={url => onDraftPatch({ pending: pending.filter(value => value.url !== url) })}
+      onRemovePending={url => {
+        onClearAttachmentError?.();
+        onDraftPatch({ pending: pending.filter(value => value.url !== url) });
+      }}
       onRemoveUpload={onRemoveUpload}
       onRetryUpload={onRetryUpload}
       onSubmit={onSubmit}
       onSendSticker={onSendSticker}
       onPickerOpenChange={onPickerOpenChange}
     />
+    </>
   );
 }

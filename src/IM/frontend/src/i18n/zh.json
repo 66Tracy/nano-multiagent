@@ -177,7 +177,12 @@
       "success": "密码已更新，请使用新密码重新登录。"
     },
     "oauth": {
-      "completing": "正在完成登录…"
+      "completing": "正在完成登录…",
+      "desktopWaiting": "已在外部浏览器打开 {{provider}} 授权，请在浏览器中完成确认。",
+      "desktopReopen": "重新打开",
+      "desktopCancel": "取消",
+      "desktopOpenFailed": "无法打开系统浏览器，请重试或改用账号密码登录。",
+      "desktopUnsupported": "当前团队服务器或桌面端版本暂不支持第三方登录，请使用账号密码登录或升级至最新版本。"
     }
   },
   "shell": {
@@ -460,6 +465,7 @@
         "unlinkAction": "解绑",
         "oauthLinkedFeedback": "已成功绑定 {{provider}} 账号。",
         "oauthUnlinkedFeedback": "已解绑 {{provider}} 账号。",
+        "oauthDesktopUnsupported": "当前团队服务器或桌面端版本暂不支持在桌面端绑定第三方账号，请升级至最新版本或改用网页端操作。",
         "lastMethodHint": "请至少保留一种可用的登录方式。"
       }
     },
@@ -1170,7 +1176,7 @@
         "pathPlaceholder": "/Users/me/projects/research-agent",
         "pathHelp": "填写文件夹在所选节点上的完整路径。要处理已有项目，请填项目所在的文件夹。",
         "pathRequired": "请输入目标节点上的绝对路径。",
-        "pathAbsolute": "Workspace Root 必须是绝对路径或以 ~/ 开头。",
+        "pathAbsolute": "请输入目标节点上的完整绝对路径（Windows 如 C:\\reports 或 \\\\server\\share\\dir，macOS/Linux 如 /path/to/dir）。",
         "parentMissing": "{{node}} 上的父目录不存在。",
         "parentUnusable": "{{node}} 上的父目录不可用。",
         "targetNotDirectory": "目标已存在，但不是目录。",

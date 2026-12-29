@@ -2,10 +2,17 @@ import React from "react";
 import type { MessageSticker } from "@nano/product-contracts/default-emojis";
 import { randomUuid } from "../../../random-uuid";
 import { summarizeBatchAnnotations } from "./forward-message-modal";
-import { useCallback, useEffect, useRef, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useTranslation } from "../../../i18n";
 import { useOptionalArtifactWorkspace } from "../artifacts/artifact-context";
-import { AttachmentUploadError, uploadOneAttachment } from "../attachments/use-attachment-upload";
+import {
+  patchComposerUpload,
+  prepareAttachmentUploadBatch,
+  resolveAttachmentUploadError,
+  sharedAttachmentUploadScheduler,
+  validateAttachmentFileBeforeUpload,
+} from "../attachments/attachment-upload-queue";
+import { uploadOneAttachment } from "../attachments/use-attachment-upload";
 import type { Message } from "../chat-types";
 import { reconstructWireContent, resolveMentionSpans, trimDraftWithEntities } from "./mention-parser";
 import { resolveTaskLinkSpans } from "./composer-task-links";
@@ -50,8 +57,13 @@ export function useMainComposer({
   onDraftSeedConsumed, optimisticOwner, composerSnapshots, onSendRef, composerRef,
   threadInputRef, forceScrollToBottomRef, composerBusy, mainMessagesById
 }: MainComposerOptions) {
-  const { i18n } = useTranslation();
+  const { t, i18n } = useTranslation();
   const zh = i18n.language.startsWith("zh");
+  const [attachmentError, setAttachmentError] = useState<string | null>(null);
+  useEffect(() => {
+    setAttachmentError(null);
+  }, [conversation.id]);
+  const clearAttachmentError = useCallback(() => setAttachmentError(null), []);
   const artifactWorkspace = useOptionalArtifactWorkspace();
   const readDraft = useCallback(
     () => composerSnapshots.get(conversation.id) ?? EMPTY_COMPOSER_SNAPSHOT,
@@ -188,6 +200,7 @@ export function useMainComposer({
       customSend,
     });
     // 0ms composer release: keep only unsubmitted failed-upload items when sending text only.
+    setAttachmentError(null);
     writeComposerSnapshot(composerSnapshots, sourceConversationId, {
       ...submittedDraft,
       replyTo: undefined,
@@ -267,35 +280,50 @@ export function useMainComposer({
     focusInput: focusMainComposer,
   });
 
-  async function uploadFiles(items: ComposerUpload[]) {
+  function enqueueUploadItems(items: ComposerUpload[]) {
+    // Capture account, store, and chat so late callbacks never cross-leak after navigation.
+    const store = composerSnapshots;
+    const targetConversationId = conversation.id;
+    const ownerUserId = selfUserId ?? "anon";
+    const uploadFn = uploadAttachment;
+    const patchItem = (uploadId: string, patch: Partial<ComposerUpload>) => {
+      const current = store.get(targetConversationId) ?? EMPTY_COMPOSER_SNAPSHOT;
+      const next = patchComposerUpload(current, uploadId, patch);
+      if (!next) return;
+      editComposerDraft(store, targetConversationId, next);
+    };
     for (const item of items) {
-      // This closure belongs to the original account and chat even after navigation.
-      const update = (patch: Partial<ComposerUpload>) => {
-        const { uploads = [], pending } = readDraft();
-        if (!uploads.some(file => file.id === item.id)) return;
-        const next = uploads.map(file => file.id === item.id ? { ...file, ...patch } : file);
-        if (!patch.attachment) return editDraft({ uploads: next });
-        // Completed batches can race; project ready attachments in visible card order.
-        const localUrls = new Set(uploads.map(file => file.attachment?.url));
-        editDraft({ uploads: next, pending: [...pending.filter(file => !localUrls.has(file.url)),
-          ...next.flatMap(file => file.attachment ? [file.attachment] : [])] });
-      };
-      if (!readDraft().uploads?.some(file => file.id === item.id)) continue;
-      update({ status: "uploading", code: undefined, retryAt: undefined });
-      try {
-        update({ status: "ready", attachment: await (uploadAttachment ? uploadAttachment(item.file) : uploadOneAttachment(item.file, conversation.id)) });
-      } catch (error) {
-        update({ status: "failed", code: error instanceof AttachmentUploadError ? error.code : "network",
-          retryAt: error instanceof AttachmentUploadError ? error.retryAt : 0 });
-      }
+      sharedAttachmentUploadScheduler.enqueue({
+        uploadId: item.id,
+        userId: ownerUserId,
+        conversationId: targetConversationId,
+        scopeKey: targetConversationId,
+        run: (signal) =>
+          uploadFn
+            ? uploadFn(item.file, { signal })
+            : uploadOneAttachment(item.file, targetConversationId, { signal }),
+        onStart: () => patchItem(item.id, { status: "uploading", code: undefined, retryAt: undefined }),
+        onSuccess: (attachment) => patchItem(item.id, { status: "ready", attachment }),
+        onError: (error) => {
+          const mapped = resolveAttachmentUploadError(error);
+          patchItem(item.id, { status: "failed", code: mapped.code, retryAt: mapped.retryAt });
+        },
+      });
     }
   }
 
   function handleAdd(files: File[]) {
     if (composerBusy || !files.length) return;
-    const items: ComposerUpload[] = files.map(file => ({ id: randomUuid(), file, status: "queued" }));
-    editDraft({ uploads: [...(readDraft().uploads ?? []), ...items] });
-    void uploadFiles(items);
+    const current = readDraft();
+    const currentUploads = current.uploads ?? EMPTY_UPLOADS;
+    const prepared = prepareAttachmentUploadBatch(files, currentUploads, current.pending, randomUuid);
+    if (!prepared.ok) {
+      setAttachmentError(t("chat.messagePane.threadFileLimit"));
+      return;
+    }
+    setAttachmentError(null);
+    editDraft({ uploads: [...currentUploads, ...prepared.items] });
+    enqueueUploadItems(prepared.uploadable);
   }
   const handleAddRef = useRef(handleAdd);
   handleAddRef.current = handleAdd;
@@ -338,6 +366,8 @@ export function useMainComposer({
 
   const removeUpload = useCallback((item: ComposerUpload) => {
     if (conversation.can_write === false || conversation.dissolved_at) return;
+    sharedAttachmentUploadScheduler.cancel(item.id);
+    setAttachmentError(null);
     const current = readDraftRef.current();
     const currentUploads = current.uploads ?? EMPTY_UPLOADS;
     editDraft({
@@ -347,11 +377,19 @@ export function useMainComposer({
   }, [conversation.can_write, conversation.dissolved_at, editDraft]);
 
   function retryUpload(item: ComposerUpload) {
-    void uploadFiles([item]);
+    const check = validateAttachmentFileBeforeUpload(item.file);
+    if (!check.ok) {
+      const next = patchComposerUpload(readDraft(), item.id, { status: "failed", code: check.code, retryAt: 0 });
+      if (next) editDraft(next);
+      return;
+    }
+    const next = patchComposerUpload(readDraft(), item.id, { status: "queued", code: undefined, retryAt: undefined });
+    if (next) editDraft(next);
+    enqueueUploadItems([item]);
   }
 
   return {
-    composerBlocksCooperationStart, editDraft, insertMention, commit, sendSticker,
+    composerBlocksCooperationStart, attachmentError, clearAttachmentError, editDraft, insertMention, commit, sendSticker,
     retrySend, handleReeditOptimistic, pendingReeditKey, confirmReeditOptimistic,
     cancelReeditOptimistic, handleAdd, removeUpload, retryUpload
   };

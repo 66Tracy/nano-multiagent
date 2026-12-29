@@ -785,3 +785,37 @@ it("exports online Solo DB via stdin CLI without mutating source DB, writes uid=
     await rm(root, { recursive: true, force: true });
   }
 }, 30_000); // Includes the compiled CLI, native permission check, extraction, second server and real login.
+
+it("generates unique collision-safe archive filenames for concurrent same-second exports", async () => {
+  const root = await mkdtemp(join(tmpdir(), "im-mig-concurrent-"));
+  const seeded = await seedSoloWorkspace(root);
+  try {
+    const outDir = join(root, "exports");
+    const [first, second] = await Promise.all([
+      exportDockerMigrationArchive({
+        sourceDbPath: seeded.dbPath,
+        outputDir: outDir,
+        adminUsername: "founder",
+        adminPassword: "StrongPassword123!",
+        publicUrl: "https://im.team.example.com",
+      }),
+      exportDockerMigrationArchive({
+        sourceDbPath: seeded.dbPath,
+        outputDir: outDir,
+        adminUsername: "founder",
+        adminPassword: "StrongPassword123!",
+        publicUrl: "https://im.team.example.com",
+      }),
+    ]);
+
+    expect(first.file_name).not.toBe(second.file_name);
+    expect(existsSync(first.archive_path)).toBe(true);
+    expect(existsSync(second.archive_path)).toBe(true);
+    expect((await readdir(outDir)).filter((f) => f.endsWith(".tar.gz")).sort()).toEqual(
+      [first.file_name, second.file_name].sort(),
+    );
+  } finally {
+    seeded.db.close();
+    await rm(root, { recursive: true, force: true });
+  }
+}, 30_000);
