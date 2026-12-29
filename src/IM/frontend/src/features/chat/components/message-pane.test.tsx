@@ -2335,7 +2335,7 @@ describe("MessagePane", () => {
       expect(event.defaultPrevented).toBe(true);
       expect(await screen.findByRole("img", { name: "fallback.png" })).toBeInTheDocument();
       expect(uploadAttachment).toHaveBeenCalledTimes(1);
-      expect(uploadAttachment).toHaveBeenCalledWith(fallbackImage);
+      expect(uploadAttachment).toHaveBeenCalledWith(fallbackImage, { signal: expect.any(AbortSignal) });
     });
 
     it("uploads regular pasted files like PDFs into the pending queue once", async () => {
@@ -2354,8 +2354,9 @@ describe("MessagePane", () => {
       });
 
       expect(event.defaultPrevented).toBe(true);
+      expect(await screen.findByRole("link", { name: "notes.pdf" })).toBeInTheDocument();
       expect(uploadAttachment).toHaveBeenCalledTimes(1);
-      expect(uploadAttachment).toHaveBeenCalledWith(pdf);
+      expect(uploadAttachment).toHaveBeenCalledWith(pdf, { signal: expect.any(AbortSignal) });
     });
 
     it.each([
