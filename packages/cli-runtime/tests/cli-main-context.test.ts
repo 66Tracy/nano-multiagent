@@ -38,6 +38,7 @@ describe('external main instructions', () => {
         expect(prompt).toContain('Answer explicit status questions');
         expect(prompt).toContain('not delivery of the requested result');
         expect(prompt).toContain('concrete blocker');
+        expect(prompt.includes('Preserve every requested stage')).toBe(!native);
         expect(prompt.includes('Direct thread delegation')).toBe(!native);
         expect(prompt.includes('Keep IM conversation, user and message IDs in your own routing records')).toBe(!native);
         expect(prompt.includes('sole owner')).toBe(personal);
