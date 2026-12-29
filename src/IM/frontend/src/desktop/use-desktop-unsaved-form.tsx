@@ -285,6 +285,8 @@ export function useDesktopAttentionReporter(): void {
     return () => {
       attentionMountedCount = Math.max(0, attentionMountedCount - 1);
       if (attentionMountedCount === 0) {
+        attentionReconcilerEpoch += 1;
+        attentionInFlight = false;
         clearAttentionRetryTimer();
         detachAttentionListeners();
         activeNavigate = null;

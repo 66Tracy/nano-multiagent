@@ -18,7 +18,7 @@ import type { DesktopNetworkProxySnapshot } from "./desktop-api";
 import { setDesktopBootContextForTest } from "./desktop-context";
 import { DesktopNetworkProxyEditor } from "./desktop-network-proxy-dialog";
 import { makeSnapshot, registerUpdaterEnvironment } from "./desktop-updater-test-fixture";
-import { DesktopRouteAttentionLayout, useDesktopUnsavedForm } from "./use-desktop-unsaved-form";
+import { DesktopRouteAttentionLayout, useDesktopAttentionReporter, useDesktopUnsavedForm } from "./use-desktop-unsaved-form";
 
 function makeProxySnapshot(
   overrides: Partial<DesktopNetworkProxySnapshot> = {},
@@ -374,5 +374,69 @@ describe("Desktop updater unsaved-form & attention reconciler protection", () =>
     await waitFor(() =>
       expect(attentionPayloads.at(-1)).toMatchObject({ has_unsaved_form: true }),
     );
+  });
+
+  it("ref-counts dual reporters (AppShell + layout) and never deadlocks after unmount during in-flight POST", async () => {
+    setDesktopBootContextForTest({
+      imOrigin: "https://im.crewden.work",
+      contextEpoch: 4,
+      platform: "win32-x64",
+    });
+
+    const posted: Array<Record<string, unknown>> = [];
+    let stallFirst = true;
+    globalThis.fetch = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === "/desktop/v1/attention" && init?.method === "POST") {
+        const body = JSON.parse(String(init.body ?? "{}")) as Record<string, unknown>;
+        posted.push(body);
+        if (stallFirst) {
+          stallFirst = false;
+          // Intentionally never settles while first tree unmounts.
+          return new Promise<Response>(() => {});
+        }
+        return Promise.resolve(Response.json({ ok: true }));
+      }
+      if (url === "/desktop/v1/network-proxy") {
+        return Promise.resolve(Response.json(makeProxySnapshot()));
+      }
+      return Promise.resolve(Response.json({ ok: true }));
+    }) as typeof fetch;
+
+    function InnerShellReporter() {
+      useDesktopAttentionReporter();
+      return <div data-testid="inner-shell">shell</div>;
+    }
+
+    // 1. Unmount while first POST is stalled -> remount must NOT deadlock on stale attentionInFlight.
+    const firstRender = renderRouter({
+      routes: [{ element: <DesktopRouteAttentionLayout />, children: [{ path: "/chat/c1", element: <InnerShellReporter /> }] }],
+      initialEntries: ["/chat/c1"],
+    });
+    expect(posted).toHaveLength(1);
+    firstRender.unmount();
+
+    // 2. Remount with nested reporter + partial unmount keeps listeners active for remaining reporter.
+    function ToggleShell() {
+      const [showShell, setShowShell] = useState(true);
+      const [dirty, setDirty] = useState(false);
+      useDesktopUnsavedForm(dirty);
+      return (
+        <>
+          {showShell && <InnerShellReporter />}
+          <button type="button" onClick={() => setShowShell(false)}>drop-shell</button>
+          <button type="button" onClick={() => setDirty(true)}>edit-after-drop</button>
+        </>
+      );
+    }
+
+    renderRouter({
+      routes: [{ element: <DesktopRouteAttentionLayout />, children: [{ path: "/chat/c1", element: <ToggleShell /> }] }],
+      initialEntries: ["/chat/c1"],
+    });
+    await waitFor(() => expect(posted).toHaveLength(2));
+    fireEvent.click(screen.getByRole("button", { name: "drop-shell" }));
+    fireEvent.click(screen.getByRole("button", { name: "edit-after-drop" }));
+    await waitFor(() => expect(posted.at(-1)).toMatchObject({ current_route: "/chat/c1", has_unsaved_form: true }));
   });
 });
