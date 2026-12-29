@@ -260,3 +260,46 @@ Round 1 的绝大部分核心缺陷（`R1-C3`、`R1-C4`、`R1-C5`、`R1-W2`、`R
 - **`R2-C2`**: `accepted` — 移除以 `agent_settings_snapshots` 充当能力目录的设计；在 `design.md` §关键决策 #5、§契约层增量与 M2 改为：在线存在 `pendingOperation` 时优先复用同连接实时能力目录，真正冷缓存时直接触发只读 `readAgentCatalog(profile)` 获取真实 `live_capabilities`，仅离线或读取失败时保留只读展示摘要，严格遵守 `docs/specs/im/agents-nodes.md` 展示快照不授予写许可的边界。
 - **`R2-W1`**: `accepted` — 在 `design.md` §关键决策 #2 与 M1 将 `auto_stopped` 恢复 `agent_lifecycle` 的状态修正为合法枚举值 `observed = 'enabling'`。
 - **`R2-R1`**: `accepted` — 在 `design.md` §Runbook for Reviewer 将健康检查命令统一为 `source .e2e-ports.env && curl -sf "$IM_URL/im/v1/health"`。
+
+
+---
+
+## Round 3
+
+### Metadata
+
+- **Reviewer**: Independent Gate 2 Design Reviewer (`change-design-reviewer`, subagent `e9f318fe-bf71-4caf-ae0d-9e09e1580c30`)
+- **Target**: `docs/changes/feat-1247-agent-config-recovery-and-error-ux/design.md` (aligned to `spec.md` v1), branch `unit/feat-1247-agent-config-recovery-and-error-ux`, frozen commit `2d35fcf6b`
+- **review_mode**: `closure`
+- **mode_reason**: 本轮修订（`f59a1540a..2d35fcf6b`）精准聚焦于关闭 Round 2 的 `R2-C1`、`R2-C2`、`R2-W1` 与 `R2-R1` 四项有界修订，无需求、架构或 Milestone 结构的额外变动；采用 `closure` 模式逐项核实闭环并复查波及点，其余部分沿用 Round 1 与 Round 2 证据。
+- **started_at**: `2026-12-29T14:56:28+09:00`
+- **completed_at**: `2026-12-29T14:56:43+09:00`
+- **duration**: `15s`
+
+### Verdict
+
+**Approved** (`0 CRITICAL`, `0 WARNING`, `0 Recommendations`)
+
+Round 1 与 Round 2 的全部阻断项、警告项与建议项均已准确落实且跨章节一致，无残余架构红线冲突、状态机缺口、契约错位或验收降级风险，方案已满足 Gate 2 退出标准，可进入 M1–M3 实施。
+
+### Coverage 与证据
+
+- **本轮闭环核实**：对照 `git diff f59a1540a..2d35fcf6b -- docs/changes/feat-1247-agent-config-recovery-and-error-ux/design.md` 逐行复核全部 9 处改动，并全文检索确认无残留旧表述（`observed = 'starting'`、持久化能力快照、`.e2e-state.json` 或 `apps/node` 误 import `@nano/dsh-integration` 根入口）。
+- **未受影响项**：`retained_from: Round 1, Round 2` — 需求覆盖、两阶段删除状态机与共享阻断查询、防倒灌迁移收敛、`ConfigOperations.serialized` 串行安全直删、五端对齐（含 `NanoIMApp.swift`）、隔离真实栈验收与关键旅程 MP4 录屏安排、delta-spec 规范锚点及 Milestones 退出标准均已由 Round 1 与 Round 2 完整覆盖。
+
+### 历史问题闭环
+
+| 原 Issue ID | Author Resolution | 本轮核实证据 | 状态 |
+|---|---|---|---|
+| `R2-C1` | `accepted` | `design.md` §现状分析、§既有约束、§关键决策 #3、§五端对齐矩阵与 M1 均已将 `reconcileDormantDeletionOwners()` 拆入无 `@deepseek-ai/*` 运行时依赖的 `packages/dsh-integration/src/dormant-deletion-owners.ts` 并经 `@nano/dsh-integration/client`（`src/client.ts`）导出，完全符合 `AGENTS.md` 红线与 `tests/contract/test_runtime_dependency_contract.py:210` | `closed` |
+| `R2-C2`（含原 `R1-W1` 冷缓存项） | `accepted` | `design.md` §关键决策 #5、§契约层增量（`MODIFIED 已保存配置的首次展示不等待节点能力检查`）与 M2 均已移除 `agent_settings_snapshots` 充当能力目录的方案，明确严守 `docs/specs/im/agents-nodes.md:402` 展示快照不授予能力写许可边界，改为优先复用同连接实时内存能力目录、真正冷缓存时触发只读 `readAgentCatalog(profile)` 拉取真实 `live_capabilities` | `closed` |
+| `R2-W1` | `accepted` | `design.md` §关键决策 #2 与 M1 均已将 `auto_stopped` 恢复 `agent_lifecycle` 修正为 `observed = 'enabling'`，与 `packages/product-contracts/src/agent-lifecycle.ts:5-11` 及 `apps/im-server/src/agent-lifecycle.ts:100` 一致 | `closed` |
+| `R2-R1` | `accepted` | `design.md` §Runbook for Reviewer 健康检查命令已统一为 `source .e2e-ports.env && curl -sf "$IM_URL/im/v1/health"` | `closed` |
+
+### Issues
+
+无。
+
+### Recommendations
+
+无。
