@@ -7,7 +7,7 @@
 #### Scenario: 未定制的新建与存量 Global / PA Agent 动态跟随节点开放引擎
 - **GIVEN** 某 Global / PA Agent 未单独定制执行引擎策略（`worker_policy` 为 `null`）
 - **WHEN** 所属节点后续新勾选开放了额外的执行引擎
-- **THEN** 该 Agent 自动获得新开放的执行引擎且首选已开放且兼容的同款主引擎，否则按节点默认顺序，IM 与 Node 双端共享同一规范化逻辑，存量 Agent 的配置 fingerprint 不因升级发生破坏性变化
+- **THEN** 该 Agent 自动获得新开放且兼容的执行引擎且首选已开放且兼容的同款主引擎，否则按节点默认顺序，IM 与 Node 双端共享同一规范化逻辑，存量 Agent 的配置 fingerprint 不因升级发生破坏性变化
 
 #### Scenario: 显式定制 Agent 引擎子集、默认首选与单引擎模型策略并严格校验
 - **GIVEN** 用户为某 Global / PA Agent 提交显式 `worker_policy`

@@ -109,17 +109,24 @@ describe('LocalCliWorkers warm retention, drift rebuild, graceful idle exit, and
     try {
       const started = await dispatch();
       expect(drivers[0]!.options).toMatchObject({ runtime: 'codex', model: 'allowed' });
-      await expect(dispatch({model: 'other'})).rejects.toThrow(/allowed/);
+      expect(started).toMatchObject({ runtime: 'codex', model: 'allowed' });
+      expect(await dispatch({model: 'other'})).toMatchObject({
+        ok: false, code: 'worker_model_not_allowed', message: expect.stringMatching(/allowed/),
+        available_workers: [{ runtime: 'codex', is_default: true, models: ['allowed'] }],
+      });
+      expect(await dispatch({runtime: 'dsh'})).toMatchObject({
+        ok: false, code: 'worker_runtime_not_allowed', available_workers: [{ runtime: 'codex' }],
+      });
       row.enabled = false;
-      await expect(dispatch()).rejects.toThrow(/disabled/);
+      expect(await dispatch()).toMatchObject({ ok: false, code: 'worker_runtime_not_allowed', available_workers: [] });
       await drivers[0]!.options.onEnd('turn', 'completed', 'done', 1);
       await workers.delegate({ action: 'send', worker_id: started.worker_id, prompt: 'continue' }, 'follow', new AbortController().signal);
       expect(drivers[0]!.sendCalls.at(-1)).toContain('continue');
       catalog = [];
       configRef.current.workerPolicy = null;
-      await expect(dispatch({ runtime: 'codex' })).rejects.toThrow(/disabled/);
-      await expect(dispatch({runtime: 'claude'})).rejects.toThrow(/disabled/);
-      await expect(dispatch()).rejects.toThrow(/No external/);
+      expect(await dispatch({ runtime: 'codex' })).toMatchObject({ ok: false, code: 'worker_runtime_not_allowed', available_workers: [] });
+      expect(await dispatch({runtime: 'claude'})).toMatchObject({ ok: false, code: 'worker_runtime_not_allowed', available_workers: [] });
+      expect(await dispatch()).toMatchObject({ ok: false, code: 'worker_runtime_not_allowed', available_workers: [] });
       expect(drivers).toHaveLength(1);
       await drivers[0]!.options.onEnd('turn', 'completed', 'done', 1);
     } finally {

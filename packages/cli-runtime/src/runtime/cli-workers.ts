@@ -424,11 +424,13 @@ export class LocalCliWorkers {
     const config = this.options.getConfig();
     const requestedModel = typeof args.model === 'string' ? args.model.trim() || undefined : undefined;
     const requestedReasoningEffort = typeof args.reasoning_effort === 'string' ? args.reasoning_effort.trim() || undefined : undefined;
-    const { runtime } = resolveCliWorkerSelection(config, this.options.getWorkerCatalog?.(), {
+    const decision = resolveCliWorkerSelection(config, this.options.getWorkerCatalog?.(), {
       runtime: typeof args.runtime === 'string' ? args.runtime : undefined,
       model: requestedModel,
       reasoningEffort: requestedReasoningEffort,
     });
+    if (!decision.ok) return { ...decision };
+    const { runtime } = decision;
     const label = typeof args.label === 'string' && args.label.trim() ? args.label.trim() : `${runtime}-worker`;
     const prompt = String(args.prompt ?? '');
     if (!prompt.trim()) throw new Error('prompt is required to start a delegated worker.');
@@ -473,8 +475,12 @@ export class LocalCliWorkers {
       throw error;
     }
 
+    const { resolvedModel, reasoningEffort } = handle.runtimeFingerprint ?? {};
     return {
       worker_id: workerId, label, runtime, state: handle.state,
+      ...(handle.runtimeDisplayName ? { runtime_display_name: handle.runtimeDisplayName } : {}),
+      ...(resolvedModel ? { model: resolvedModel } : {}),
+      ...(reasoningEffort ? { reasoning_effort: reasoningEffort } : {}),
       ...(handle.thread ? { thread_target: handle.thread.target } : {}),
     };
   }
