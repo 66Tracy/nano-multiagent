@@ -171,3 +171,43 @@ R1-C1、R1-C2、R1-C3、R1-W1、R1-W2 均沿用 Round 2 的 Author Resolutions �
 ### Author Resolutions
 
 R4 无新问题。已核对 §7.1 与 §7.3 的实际文案、示例引用和话题选择，接受本轮结论。真实模型输入与动作仍待实施后验收。
+
+## Round 5
+
+### Metadata
+
+- reviewer: Codex /root/review1251，独立 Gate 2，结合 agent-context-review 设计模式和 product-journey-review 的真实旅程边界。
+- target: 67ceaf1c8355607517e2a43073588f00ce6b572b，产品基线 fe55f589a27eaf6eb3e480c3fef5b7e63d5ce4ef。
+- review_mode: full
+- mode_reason: 用户新增先跑评测基线再改产品的要求，原单个产品 milestone 改为两个有序阶段，且代码基线更新。复核全部需求、产品路径、评测对照、契约、阶段边界和取证方法。
+- started_at: 2026-12-29T20:00:51+09:00
+- completed_at: 2026-12-29T20:01:52+09:00
+- duration: 61 s
+
+### Verdict
+
+**Approved**，0 CRITICAL / 0 WARNING。
+
+### Coverage 与证据
+
+- **用户要求与顺序**。spec 的交付顺序、design:48、189–196、248–249 一致。M1-baseline 只含评测、测试、索引及证据，先做零调用机制验证和判分器反例，再进行真实模型 A/B。5 对冒烟不能替代全量基线。没有授权或必要资源只能完成独立准备。M2-harness-handoff 明确依赖 M1 完成，无并行改产品入口。两个目录均只含 .gitkeep。已确认 fe55f589a 是受审版本祖先，基线至 HEAD 仅变更本 unit 文档和骨架。
+- **未改产品的可执行路径**。packages/cli-runtime/src/index.ts 已导出 HostEventLedger、RuntimeHandoffStore、buildRuntimeContextXml 和 buildCliMainSystemPrompt，评测可用隔离目录复用。对照 apps/node/src/agent-configuration-service.ts:531–541、packages/cli-runtime/src/runtime/cli-main-runtime.ts:647–649、1361–1378、2054–2116，旧版使用 7,500 字节摘要、按会话存取、上下文区和旧提醒。M1 的 B 可以测这一 CLI 交接投影，无需先写新版读接口。A 使用相同获准事实的连续历史，Global/PA 仍按实际角色区分提醒、读消息和发言，不能把授权答案提前放进当前输入。
+- **评测质量**。50 题十类覆盖原委托与短对话、修正、长活动及早期结果、发言与未知动作、身份隔离和无关历史。使用相同数据与种子、隔离会话、模拟工具只记行为、控制材料分离，判分同时查事实、工具顺序、参数、写入次数和最终状态。失败保留计划分母，严重错误独立阻断 C。P0/P1/P2 固定 C 的数据和工具，仅变化额外交接指导。evals/eval_common.py:24–29 和 evals/README.md 有统一模型与强度、九节说明、版本协议和运行报告约定。长期题集与 unit 过程证据分开合理。
+- **产品与契约**。复核 0e13530f9..fe55f589a，配置解析增加删除保护，DSH 增加删除回滚，CLI 与 PA 的既有交接路径未改。前任边由 Store 持久化，PA 核权选材，Node 路由旧根，两端按 §6–7 提交。沿用 R2–R4 对身份、撤权、未知结果、工具注册与 Prompt 的核验。再次逐段对比两个 Gateway delta 与当前条款，4 个 MODIFIED 保留原 18 个场景及顺序。新增评测不改变产品契约，无部署迁移或新界面决定。
+- **实施验证**。模拟工具轨迹与真实产品旅程分表。design:194、202、Runbook 1–4 和 M2 仍要求从真实入口观察不切换和跨引擎对话、实际模型输入、工具回查、动作及录屏，不能凭回放成绩替代。此轮确认方案可实施，尚未物化题集、调用模型或取得基线结果。
+
+### 历史问题闭环
+
+R1-C1、R1-C2、R1-C3、R1-W1、R1-W2 沿用 Round 2 核验，R3-W1 及两项建议沿用 Round 4 核验，均 closed。R4 无新增问题，Author Resolutions 已确认。旧基线到新基线的产品差异未改变这些判断。
+
+### Issues
+
+无。
+
+### Recommendations
+
+- **R5-R1**。M1 冻结实验协议时，记录 B 每条样本实际传给摘要函数的参数、是否产生交接块及随附旧提醒。旧路径只有命中快照或同引擎重建才加泛化提醒，空历史对照可借此与生产行为核对。另在配对结果标出双方都有效的槽位，避免把基础设施错误恢复计作模型能力改善。
+
+### Author Resolutions
+
+R5 无新问题。接受先评测再实施的顺序。用户本轮选择「先跑 50 题 × A/B 各一次，检查分布后再定」，首 5 对计入正式分母，不额外重复采样。评测后先对齐分布和诊断，本轮不进入 M2。
