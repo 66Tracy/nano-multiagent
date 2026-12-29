@@ -245,4 +245,65 @@ describe("composer-doc schema, paste sanitization, CRLF & legacy round-trip", ()
       "发到日常协作…",
     );
   });
+
+  it("preserves internal MentionNode across copy/paste when WKWebView omits text/html, without bypassing external HTML sanitization", () => {
+    const { rerender } = render(
+      <ChatComposer
+        {...makeBaseProps({
+          draftScopeKey: "wk-copy-1",
+          draft: "@禅 剪贴板测试",
+          draftMentions: [
+            { target_id: "agent-zen", label: "@禅", type: "agent", start: 0, end: 2 },
+          ],
+        })}
+      />,
+    );
+
+    const textbox = screen.getByRole("textbox");
+    const editor = requireComposerEditor(textbox);
+    act(() => {
+      editor.commands.selectAll();
+      fireEvent.copy(textbox);
+    });
+
+    // Clear and paste with plain text only (simulating macOS WKWebView stripping public.html)
+    rerender(<ChatComposer {...makeBaseProps({ draftScopeKey: "wk-copy-2", draft: "" })} />);
+    act(() => {
+      fireEvent.paste(textbox, {
+        clipboardData: {
+          files: [],
+          items: [],
+          types: ["text/plain"],
+          getData: (type: string) => (type === "text/plain" ? "@禅 剪贴板测试" : ""),
+        },
+      });
+    });
+
+    const pastedInternal = readComposerSnapshot(textbox);
+    expect(pastedInternal.draft).toBe("@禅 剪贴板测试");
+    expect(pastedInternal.draftMentions).toEqual([
+      { target_id: "agent-zen", label: "@禅", type: "agent", start: 0, end: 2 },
+    ]);
+
+    // External HTML with the exact same plain text must NOT trigger the internal fallback
+    rerender(<ChatComposer {...makeBaseProps({ draftScopeKey: "wk-copy-3", draft: "" })} />);
+    act(() => {
+      fireEvent.paste(textbox, {
+        clipboardData: {
+          files: [],
+          items: [],
+          types: ["text/html", "text/plain"],
+          getData: (type: string) => {
+            if (type === "text/html") return "<b>@禅 剪贴板测试</b>";
+            if (type === "text/plain") return "@禅 剪贴板测试";
+            return "";
+          },
+        },
+      });
+    });
+
+    const pastedExternal = readComposerSnapshot(textbox);
+    expect(pastedExternal.draft).toBe("@禅 剪贴板测试");
+    expect(pastedExternal.draftMentions).toEqual([]);
+  });
 });

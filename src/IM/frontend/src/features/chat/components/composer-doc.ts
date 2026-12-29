@@ -1,5 +1,5 @@
 import type { Editor, JSONContent } from "@tiptap/core";
-import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
+import type { Node as ProseMirrorNode, Slice } from "@tiptap/pm/model";
 import type { EditorState } from "@tiptap/pm/state";
 import {
   findInlineEmojiById,
@@ -626,6 +626,80 @@ export function parseCrewdenClipboardHtml(html: string): JSONContent[] | null {
 
   for (const child of Array.from(doc.body.childNodes)) {
     walk(child);
+  }
+
+  return paragraphs.map((inlineNodes) =>
+    inlineNodes.length > 0 ? { type: "paragraph", content: inlineNodes } : { type: "paragraph" },
+  );
+}
+
+/**
+ * Serialize a ProseMirror selection `Slice` into canonical `paragraph[]` JSONContent preserving
+ * inline atom nodes (`mention`, `taskLink`, `inlineEmoji`) for same-app paste fallback when
+ * macOS WKWebView omits `text/html` from NSPasteboard.
+ */
+export function serializeSliceToParagraphs(slice: Slice): JSONContent[] {
+  const paragraphs: JSONContent[][] = [];
+
+  const collectInline = (parent: { forEach: (f: (node: ProseMirrorNode) => void) => void }, target: JSONContent[]) => {
+    parent.forEach((child) => {
+      if (child.isText) {
+        if (child.text) {
+          target.push({ type: "text", text: child.text });
+        }
+        return;
+      }
+      if (child.type.name === "mention") {
+        target.push({
+          type: "mention",
+          attrs: {
+            targetId: String(child.attrs.targetId ?? ""),
+            label: String(child.attrs.label ?? ""),
+            mentionType: child.attrs.mentionType === "agent" ? "agent" : "user",
+          },
+        });
+        return;
+      }
+      if (child.type.name === "taskLink") {
+        target.push({
+          type: "taskLink",
+          attrs: {
+            url: String(child.attrs.url ?? ""),
+            label: String(child.attrs.label ?? ""),
+            title: String(child.attrs.title ?? ""),
+          },
+        });
+        return;
+      }
+      if (child.type.name === "inlineEmoji") {
+        target.push({
+          type: "inlineEmoji",
+          attrs: {
+            id: String(child.attrs.id ?? ""),
+            token: String(child.attrs.token ?? ""),
+          },
+        });
+      }
+    });
+  };
+
+  let looseInline: JSONContent[] | null = null;
+  slice.content.forEach((node) => {
+    if (node.type.name === "paragraph") {
+      if (looseInline) {
+        paragraphs.push(looseInline);
+        looseInline = null;
+      }
+      const line: JSONContent[] = [];
+      collectInline(node, line);
+      paragraphs.push(line);
+    } else {
+      if (!looseInline) looseInline = [];
+      collectInline({ forEach: (fn) => fn(node) }, looseInline);
+    }
+  });
+  if (looseInline) {
+    paragraphs.push(looseInline);
   }
 
   return paragraphs.map((inlineNodes) =>

@@ -12,7 +12,7 @@ import React, {
 } from "react";
 import { useInRouterContext, useNavigate } from "react-router-dom";
 import { EditorContent, useEditor } from "@tiptap/react";
-import type { Editor } from "@tiptap/core";
+import type { Editor, JSONContent } from "@tiptap/core";
 import type { Slice } from "@tiptap/pm/model";
 import { TextSelection } from "@tiptap/pm/state";
 import type { EditorView } from "@tiptap/pm/view";
@@ -40,6 +40,7 @@ import {
   insertSlashAtTrigger,
   parseCrewdenClipboardHtml,
   serializeDocToSnapshot,
+  serializeSliceToParagraphs,
   type EditorMentionTrigger,
   type EditorSlashTrigger,
 } from "./composer-doc";
@@ -68,6 +69,17 @@ import { SlashPicker } from "./slash-picker";
 
 const EMPTY_TASK_LINKS: readonly DraftTaskLink[] = [];
 const EMPTY_DRAFT_EMOJIS: readonly DraftEmoji[] = [];
+let lastInternalCopy: { plainText: string; paragraphs: JSONContent[] } | null = null;
+
+function rememberInternalCopySlice(view: EditorView): void {
+  if (view.state.selection.empty) return;
+  const slice = view.state.selection.content();
+  const plainText = serializeSliceToPlainText(slice).replace(/\r\n?/g, "\n");
+  const paragraphs = serializeSliceToParagraphs(slice);
+  if (plainText && paragraphs.length > 0) {
+    lastInternalCopy = { plainText, paragraphs };
+  }
+}
 
 function RoutedTaskLinkBridge({ onBind }: { onBind: (fn: ((url: string) => void) | null) => void }) {
   const navigate = useNavigate();
@@ -444,6 +456,14 @@ export function ChatComposer({
           }
           return false;
         },
+        copy: (view: EditorView) => {
+          rememberInternalCopySlice(view);
+          return false;
+        },
+        cut: (view: EditorView) => {
+          rememberInternalCopySlice(view);
+          return false;
+        },
         paste: (view: EditorView, event: ClipboardEvent) => {
           const cur = latestRef.current;
           if (cur.disabled) {
@@ -462,9 +482,18 @@ export function ChatComposer({
           const rawHtml = clipboardData.getData("text/html") ?? "";
           const internalParagraphs = rawHtml ? parseCrewdenClipboardHtml(rawHtml) : null;
           const rawPlain = clipboardData.getData("text/plain") ?? "";
+          const normalizedPlain = rawPlain.replace(/\r\n?/g, "\n");
+          // macOS WKWebView may expose only `text/plain` on NSPasteboard after Cmd+C; restore
+          // internal atoms only when there is no external HTML and the plain text matches exactly.
+          const wkWebViewInternalFallback =
+            !rawHtml && lastInternalCopy && normalizedPlain === lastInternalCopy.plainText
+              ? lastInternalCopy.paragraphs
+              : null;
 
           const paragraphs =
-            internalParagraphs ?? (rawPlain ? buildHydratedPastedContent(rawPlain) : null);
+            internalParagraphs ??
+            wkWebViewInternalFallback ??
+            (rawPlain ? buildHydratedPastedContent(rawPlain) : null);
           if (!paragraphs || paragraphs.length === 0) {
             return false;
           }
