@@ -192,10 +192,13 @@ async fn workspace_node_status_requires_live_ipc_and_never_replays_a_stale_snaps
         let stage = current.load(Ordering::SeqCst);
         Some(json!({"id": req["id"], "ok": true, "result": {
             "node_id": "node", "owner_id": "owner", "node_epoch": null,
-            "ready": stage >= 1, "connected": stage >= 2, "pid": 1, "active_tasks": 0,
+            "ready": true, "connected": stage >= 2, "pid": 1, "active_tasks": 0,
         }}))
     });
-    for (index, expected) in ["not_ready", "disconnected", "online"].iter().enumerate() {
+    // A serving bridge with an unrelated snapshot cannot establish readiness.
+    assert_eq!(workspace().await["node_state"], "unknown");
+    for (index, expected) in ["not_ready", "disconnected", "online", "not_ready"].iter().enumerate() {
+        fs::write(&snapshot, json!({"pid": 1, "ready": index == 1 || index == 2}).to_string()).unwrap();
         phase.store(index, Ordering::SeqCst);
         let item = workspace().await;
         assert_eq!(item["node_state"], *expected);

@@ -37,7 +37,19 @@ async fn probe_workspace_node(state: &HostSharedState, storage_key: &str) -> Opt
     let endpoint = local_node_bridge_endpoint(&config);
     if let Some(ping) = ping_local_bridge_with_timeout(&endpoint, Duration::from_millis(80)).await {
         stop_receipts::forget(&config);
-        return Some(bridge_state(&ping));
+        // Ping confirms the bridge is serving, not that the execution runtime is ready.
+        // Only trust readiness published by the process that just answered this probe.
+        let snapshot = fs::read(conn_dir.join(".gateway-state.json"))
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok());
+        let Some(state) = snapshot.filter(|s| s["pid"] == ping["pid"]) else {
+            return Some(WorkspaceNodeState::Unknown);
+        };
+        return Some(match state["ready"].as_bool() {
+            Some(false) => WorkspaceNodeState::NotReady,
+            Some(true) => bridge_state(&ping),
+            None => WorkspaceNodeState::Unknown,
+        });
     }
     // Snapshot flags survive crashes and PID reuse. Even a corrupt or unreadable snapshot
     // conflicts with the clean shutdown expected after an acknowledged stop.

@@ -36,7 +36,7 @@ apps/desktop/src/host_server/workspaces.rs 的探测只返回 managed/online。d
 
 ## 契约层增量 (delta-spec)
 
-见 specs/im/spec.md，对应 im/desktop-client.md 的团队切换。无模型可见信息及随包技能变化。
+见 specs/im/desktop-client.md，对应 im/desktop-client.md 的团队切换。无模型可见信息及随包技能变化。
 
 ## 风险与回退
 
