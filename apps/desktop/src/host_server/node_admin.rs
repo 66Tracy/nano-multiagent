@@ -245,7 +245,7 @@ pub(super) async fn handle_local_refresh_workers(
                         body: json!({ "code": "local_node_bridge_timeout", "detail": "本机节点刷新执行引擎超时，请稍后重试" }),
                     });
                 }
-                LocalBridgeCallOutcome::Unreachable => {}
+                LocalBridgeCallOutcome::ReceiptLost | LocalBridgeCallOutcome::Unreachable => {}
             }
         }
     }
@@ -284,7 +284,7 @@ pub(super) async fn handle_local_probe_acp_worker(
                         body: json!({ "code": "acp_worker_bridge_timeout", "detail": "本机节点探测自定义 ACP 引擎超时，请稍后重试" }),
                     });
                 }
-                LocalBridgeCallOutcome::Unreachable => {}
+                LocalBridgeCallOutcome::ReceiptLost | LocalBridgeCallOutcome::Unreachable => {}
             }
         }
     }
@@ -334,6 +334,16 @@ pub(super) async fn handle_local_upsert_acp_worker(
                         body: json!({ "code": "acp_worker_bridge_timeout", "detail": "本机节点保存并探测自定义 ACP 引擎超时，请稍后重试" }),
                     });
                 }
+                LocalBridgeCallOutcome::ReceiptLost => {
+                    return Ok(LocalAdminResult {
+                        status: StatusCode::SERVICE_UNAVAILABLE.as_u16(),
+                        ok: false,
+                        body: json!({
+                            "code": "acp_worker_bridge_receipt_lost",
+                            "detail": "本机节点保存自定义 ACP 引擎回执中断，未能确认是否已生效，未重复写入，请刷新状态后确认或重试",
+                        }),
+                    });
+                }
                 LocalBridgeCallOutcome::Unreachable => {}
             }
         }
@@ -381,6 +391,16 @@ pub(super) async fn handle_local_delete_acp_worker(
                         status: StatusCode::GATEWAY_TIMEOUT.as_u16(),
                         ok: false,
                         body: json!({ "code": "acp_worker_bridge_timeout", "detail": "本机节点删除自定义 ACP 引擎超时，请稍后重试" }),
+                    });
+                }
+                LocalBridgeCallOutcome::ReceiptLost => {
+                    return Ok(LocalAdminResult {
+                        status: StatusCode::SERVICE_UNAVAILABLE.as_u16(),
+                        ok: false,
+                        body: json!({
+                            "code": "acp_worker_bridge_receipt_lost",
+                            "detail": "本机节点删除自定义 ACP 引擎回执中断，未能确认是否已生效，未重复修改配置，请刷新状态后确认或重试",
+                        }),
                     });
                 }
                 LocalBridgeCallOutcome::Unreachable => {}
