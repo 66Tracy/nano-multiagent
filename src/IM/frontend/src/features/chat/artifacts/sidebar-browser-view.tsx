@@ -170,6 +170,11 @@ export function SidebarBrowserView({
   const findInputRef = useRef<HTMLInputElement | null>(null);
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const liveInitializedTabRef = useRef<string | null>(null);
+  const liveReadyTabRef = useRef<string | null>(null);
+  const navSeqRef = useRef(0);
+  const activeTabIdRef = useRef(tabId);
+  activeTabIdRef.current = tabId;
+  const mountedRef = useRef(true);
   const prevFocusNonceRef = useRef(focusAddressNonce);
   const prevFindNonceRef = useRef(toggleFindNonce);
   const prevReloadNonceRef = useRef(reloadNonce);
@@ -196,8 +201,18 @@ export function SidebarBrowserView({
     });
   }, []);
 
-  // Reset local error only when switching tabs (never wipe rejection banners when staying on a blank/lazy tab).
   useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      navSeqRef.current += 1;
+    };
+  }, []);
+
+  // Reset local error and invalidate stale in-flight navigations when switching tabs
+  // (never wipe rejection banners when staying on a blank/lazy tab).
+  useEffect(() => {
+    navSeqRef.current += 1;
     setLocalError(null);
   }, [tabId]);
 
@@ -256,15 +271,23 @@ export function SidebarBrowserView({
     onUnoccluded: syncBoundsNow,
   });
 
+  const isCurrentNavRequest = useCallback(
+    (reqSeq: number, reqTabId: string) =>
+      mountedRef.current && navSeqRef.current === reqSeq && activeTabIdRef.current === reqTabId,
+    [],
+  );
+
   const openOrNavigateUrl = useCallback(
     async (targetUrl: string, forceCreate = false) => {
       if (!tabId) return;
+      const reqTabId = tabId;
+      const reqSeq = ++navSeqRef.current;
       const cb = callbacksRef.current;
       setLocalError(null);
       setEditingAddress(false);
       cb.onDismissNotice();
       const bounds = measureViewportBounds();
-      const shouldOpen = forceCreate || !isLive || liveInitializedTabRef.current !== tabId;
+      const shouldOpen = forceCreate || !isLive || liveReadyTabRef.current !== reqTabId;
 
       const applyLiveTabState = (postAwait = false) => {
         cb.onUpdateTab(prev => {
@@ -293,29 +316,34 @@ export function SidebarBrowserView({
       try {
         if (shouldOpen) {
           const optimisticPreOpen = !isBlank && forceCreate;
-          liveInitializedTabRef.current = tabId;
+          liveInitializedTabRef.current = reqTabId;
           // Retries/restores enter live+loading before awaiting HTTP so fast WS failures are never clobbered.
           if (optimisticPreOpen) applyLiveTabState(false);
           const reply = await openDesktopSidebarBrowser({
-            tab_id: tabId,
+            tab_id: reqTabId,
             conversation_id: conversationId,
             url: targetUrl,
             bounds,
+            force_navigate: true,
           });
-          if (!optimisticPreOpen) applyLiveTabState(true);
-          cb.eventsClient?.clearCachedBounds(tabId);
-          window.requestAnimationFrame(syncBoundsNow);
-          if (reply.evicted_tab_ids.length > 0) {
+          if (mountedRef.current && reply.evicted_tab_ids.length > 0) {
             cb.onEvictedTabs(reply.evicted_tab_ids);
           }
+          if (!isCurrentNavRequest(reqSeq, reqTabId)) return;
+          liveReadyTabRef.current = reqTabId;
+          if (!optimisticPreOpen) applyLiveTabState(true);
+          cb.eventsClient?.clearCachedBounds(reqTabId);
+          window.requestAnimationFrame(syncBoundsNow);
         } else {
           await actOnDesktopSidebarBrowser({
-            tab_id: tabId,
+            tab_id: reqTabId,
             action: "navigate",
             url: targetUrl,
           });
+          if (!isCurrentNavRequest(reqSeq, reqTabId)) return;
         }
       } catch (err) {
+        if (!isCurrentNavRequest(reqSeq, reqTabId)) return;
         const msg =
           err instanceof DesktopApiError
             ? err.message
@@ -336,10 +364,12 @@ export function SidebarBrowserView({
           setLocalError(localizedMsg);
           if (shouldOpen) {
             liveInitializedTabRef.current = null;
+            liveReadyTabRef.current = null;
           }
         } else {
           if (shouldOpen) {
             liveInitializedTabRef.current = null;
+            liveReadyTabRef.current = null;
           }
           cb.onUpdateTab(prev => {
             if (prev.source.kind !== "browser") return prev;
@@ -358,7 +388,7 @@ export function SidebarBrowserView({
         }
       }
     },
-    [conversationId, isBlank, isLive, measureViewportBounds, syncBoundsNow, tabId],
+    [conversationId, isBlank, isCurrentNavRequest, isLive, measureViewportBounds, syncBoundsNow, tabId],
   );
 
   // Mount/activate live native WebView ONCE per `(tabId, runtimeState)` transition (never re-open on callback re-renders).
@@ -380,24 +410,28 @@ export function SidebarBrowserView({
         void actOnDesktopSidebarBrowser({ tab_id: tabId, action: "show" }).catch(() => {});
         return;
       }
-      liveInitializedTabRef.current = tabId;
+      const reqTabId = tabId;
+      const reqSeq = ++navSeqRef.current;
+      liveInitializedTabRef.current = reqTabId;
       const bounds = measureViewportBounds();
       try {
         const reply = await openDesktopSidebarBrowser({
-          tab_id: tabId,
+          tab_id: reqTabId,
           conversation_id: conversationId,
           url: initialUrl,
           bounds,
         });
-        if (disposed) return;
-        callbacksRef.current.eventsClient?.clearCachedBounds(tabId);
-        window.requestAnimationFrame(syncBoundsNow);
-        if (reply.evicted_tab_ids.length > 0) {
+        if (mountedRef.current && reply.evicted_tab_ids.length > 0) {
           callbacksRef.current.onEvictedTabs(reply.evicted_tab_ids);
         }
+        if (disposed || !isCurrentNavRequest(reqSeq, reqTabId)) return;
+        liveReadyTabRef.current = reqTabId;
+        callbacksRef.current.eventsClient?.clearCachedBounds(reqTabId);
+        window.requestAnimationFrame(syncBoundsNow);
       } catch (err) {
-        if (disposed) return;
+        if (disposed || !isCurrentNavRequest(reqSeq, reqTabId)) return;
         liveInitializedTabRef.current = null;
+        liveReadyTabRef.current = null;
         const msg = err instanceof Error ? err.message : callbacksRef.current.zh ? "无法打开网页" : "Unable to open page";
         callbacksRef.current.onUpdateTab(prev => {
           if (prev.source.kind !== "browser") return prev;
@@ -420,7 +454,7 @@ export function SidebarBrowserView({
       disposed = true;
       void actOnDesktopSidebarBrowser({ tab_id: tabId, action: "hide" }).catch(() => {});
     };
-  }, [conversationId, measureViewportBounds, openOrNavigateUrl, runtimeState, syncBoundsNow, tabId]);
+  }, [conversationId, isCurrentNavRequest, measureViewportBounds, openOrNavigateUrl, runtimeState, syncBoundsNow, tabId]);
 
   // Keep native child WebView bounds aligned with `.sidebar-browser-viewport` during layout changes.
   useEffect(() => {

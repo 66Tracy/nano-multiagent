@@ -1,4 +1,5 @@
 import net from 'node:net';
+import type { Duplex } from 'node:stream';
 import {
   type DesktopLocalInspectResponse,
   type DesktopWorkerProbeItem,
@@ -10,7 +11,6 @@ import {
 import { chmod, rm } from 'node:fs/promises';
 import { createInterface } from 'node:readline';
 import {
-  encodeTrajectoryValue,
   type CustomAcpWorkerProbeInput,
   type CustomAcpWorkerProbeResult,
   type CustomAcpWorkerRuntime,
@@ -32,11 +32,27 @@ import {
   type LocalBridgeWorkObserverEntry,
   type LocalBridgeWorkProvider,
 } from './local-bridge-streams.js';
+import {
+  createBridgeFrameWriter,
+  DEFAULT_BRIDGE_MAX_PENDING_BYTES,
+  DEFAULT_BRIDGE_MAX_PENDING_FRAMES,
+  type BridgeFrameWriter,
+  type LocalBridgeBackpressureOptions,
+} from './local-bridge-writer.js';
 import { localNodeBridgeEndpoint } from './platform-io.js';
 import type { PartitionRuntime } from './runtime-partitions.js';
 
-export { localNodeBridgeEndpoint };
-export type { LocalBridgeWorkProvider };
+export {
+  createBridgeFrameWriter,
+  DEFAULT_BRIDGE_MAX_PENDING_BYTES,
+  DEFAULT_BRIDGE_MAX_PENDING_FRAMES,
+  localNodeBridgeEndpoint,
+};
+export type {
+  BridgeFrameWriter,
+  LocalBridgeBackpressureOptions,
+  LocalBridgeWorkProvider,
+};
 
 export interface LocalNodeBridgeOptions {
   configPath: string;
@@ -50,7 +66,13 @@ export interface LocalNodeBridgeOptions {
   activeTasks?: () => number;
   holdLanMove?: () => Promise<(() => void) | undefined>;
   diagnostics?: () => HostDiagnostics;
-  inspect?: (input: { logQuery?: string }) => Promise<DesktopLocalInspectResponse>;
+  inspect?: (input: {
+    logQuery?: string;
+    includeLogs?: boolean;
+    includeBrowser?: boolean;
+    probeChrome?: boolean;
+    includeWorkers?: boolean;
+  }) => Promise<DesktopLocalInspectResponse>;
   workerSnapshot?: () => Promise<WorkerRuntimeCatalogItem[]>;
   refreshWorkers?: () => Promise<
     WorkerRuntimeCatalogItem[] | { worker_runtimes: WorkerRuntimeCatalogItem[]; workers?: DesktopWorkerProbeItem[] }
@@ -90,13 +112,14 @@ export interface LocalNodeBridgeOptions {
     runtimeId: CustomAcpWorkerRuntime,
   ) => Promise<{ worker_runtimes: WorkerRuntimeCatalogItem[]; workers?: DesktopWorkerProbeItem[] }>;
   work?: LocalBridgeWorkProvider;
+  backpressure?: LocalBridgeBackpressureOptions;
 }
 
 /** Same-user local IPC server for Crewden Desktop trajectory streaming and live status reads. */
 export class LocalNodeBridge {
   private server?: net.Server;
   private readonly endpoint: string;
-  private readonly connections = new Set<net.Socket>();
+  private readonly connections = new Set<Duplex>();
 
   constructor(private readonly options: LocalNodeBridgeOptions) {
     this.endpoint = localNodeBridgeEndpoint(options.configPath);
@@ -110,7 +133,7 @@ export class LocalNodeBridge {
     if (process.platform !== 'win32') {
       await rm(this.endpoint, { force: true });
     }
-    const server = net.createServer(socket => this.handleConnection(socket));
+    const server = net.createServer(socket => this.attachSocket(socket));
     await new Promise<void>((resolve, reject) => {
       server.once('error', reject);
       server.listen(this.endpoint, () => {
@@ -140,46 +163,18 @@ export class LocalNodeBridge {
     }
   }
 
-  private handleConnection(socket: net.Socket): void {
+  /** Attach a local IPC stream (accepted `net.Socket` or test `Duplex`) to this bridge with bounded write backpressure. */
+  attachSocket(socket: Duplex): void {
     this.connections.add(socket);
     const activeObservers = new Set<string>();
     const activeWorkObservers = new Map<string, LocalBridgeWorkObserverEntry>();
-    let writeChain = Promise.resolve();
-    const sendFrame = (frame: unknown): Promise<void> => {
-      writeChain = writeChain.then(
-        () =>
-          new Promise<void>((resolve, reject) => {
-            if (socket.destroyed || !socket.writable) {
-              resolve();
-              return;
-            }
-            socket.write(JSON.stringify(frame) + '\n', error => (error ? reject(error) : resolve()));
-          }),
-      ).catch(() => {});
-      return writeChain;
-    };
-
-    const sendChunked = async (frame: unknown): Promise<void> => {
-      for (const part of encodeTrajectoryValue(frame)) {
-        if (socket.destroyed || !socket.writable) return;
-        await sendFrame(part);
-      }
-    };
+    let cleanedUp = false;
 
     const rl = createInterface({ input: socket, crlfDelay: Infinity });
-    // readline forwards socket errors to its own emitter, including a peer closing during a write.
-    rl.on('error', () => socket.destroy());
-    rl.on('line', line => {
-      if (!line.trim()) return;
-      void this.dispatchLine(line, socket, activeObservers, activeWorkObservers, sendFrame, sendChunked).catch(error => {
-        void sendFrame(localBridgeReply('transportError', {
-          type: 'bridge_error',
-          message: error instanceof Error ? error.message : String(error),
-        }));
-      });
-    });
-
     const cleanup = () => {
+      if (cleanedUp) return;
+      cleanedUp = true;
+      writer.clear();
       this.connections.delete(socket);
       rl.close();
       for (const observerId of activeObservers) {
@@ -191,17 +186,39 @@ export class LocalNodeBridge {
       }
       activeWorkObservers.clear();
     };
+
+    const writer = createBridgeFrameWriter(socket, {
+      ...this.options.backpressure,
+      onOverflow: cleanup,
+    });
+    const sendFrame = (frame: unknown) => writer.sendFrame(frame);
+    const sendChunked = (frame: unknown) => writer.sendChunked(frame);
+    const isBackpressured = () => writer.isBackpressured();
+
+    // readline forwards socket errors to its own emitter, including a peer closing during a write.
+    rl.on('error', () => socket.destroy());
+    rl.on('line', line => {
+      if (!line.trim()) return;
+      void this.dispatchLine(line, socket, activeObservers, activeWorkObservers, sendFrame, sendChunked, isBackpressured).catch(error => {
+        void sendFrame(localBridgeReply('transportError', {
+          type: 'bridge_error',
+          message: error instanceof Error ? error.message : String(error),
+        }));
+      });
+    });
+
     socket.once('close', cleanup);
     socket.on('error', () => {});
   }
 
   private async dispatchLine(
     line: string,
-    socket: net.Socket,
+    socket: Duplex,
     activeObservers: Set<string>,
     activeWorkObservers: Map<string, LocalBridgeWorkObserverEntry>,
     sendFrame: (frame: unknown) => Promise<void>,
     sendChunked: (frame: unknown) => Promise<void>,
+    isBackpressured: () => boolean,
   ): Promise<void> {
     const raw = JSON.parse(line);
     const rpcId = typeof raw?.id === 'string' ? raw.id : undefined;
@@ -268,6 +285,10 @@ export class LocalNodeBridge {
       try {
         const result = await this.options.inspect({
           ...(msg.logQuery !== undefined ? { logQuery: msg.logQuery } : {}),
+          ...(msg.includeLogs !== undefined ? { includeLogs: msg.includeLogs } : {}),
+          ...(msg.includeBrowser !== undefined ? { includeBrowser: msg.includeBrowser } : {}),
+          ...(msg.probeChrome !== undefined ? { probeChrome: msg.probeChrome } : {}),
+          ...(msg.includeWorkers !== undefined ? { includeWorkers: msg.includeWorkers } : {}),
         });
         await sendFrame(localBridgeReply('inspect', { id: rpcId, ok: true, result }));
       } catch (error) {
@@ -561,6 +582,7 @@ export class LocalNodeBridge {
       activeWorkObservers,
       sendFrame,
       sendChunked,
+      isBackpressured,
       rpcId,
     };
 

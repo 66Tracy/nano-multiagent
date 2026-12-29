@@ -118,6 +118,7 @@ export async function createServiceHarness(
     withDesktopActive?: boolean;
     gatewayPid?: number;
     gatewayConfigPath?: string;
+    inspectDeps?: Parameters<typeof createLocalNodeService>[0]['inspectDeps'];
   },
 ) {
   const dir = await mkdtemp(join(tmpdir(), 'nano-bridge-fast-'));
@@ -226,6 +227,7 @@ export async function createServiceHarness(
     resumeChange: async () => {},
     reportError: () => {},
     activeProductTasks: () => 2,
+    ...(opts?.inspectDeps ? { inspectDeps: opts.inspectDeps } : {}),
   });
 
   await service.start();

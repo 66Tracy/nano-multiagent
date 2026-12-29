@@ -142,7 +142,7 @@ export function createHostSchedule(options: ScheduleOptions): HostSchedule {
     isForegroundBusy: (agentId) => options.hosts.cliMainRuntime?.isAgentForegroundBusy(agentId) ?? false,
     getLastActivityAt: (agentId) =>
       Math.max(
-        options.hosts.cliMainRuntime?.getLastActivityAtForAgent(agentId) ?? 0,
+        options.hosts.cliMainRuntime?.getLiveLastActivityAtForAgent(agentId) ?? 0,
         store.proactiveState(agentId).lastActivityAt ?? 0,
       ) || undefined,
     refreshSources: async (agentId) => {

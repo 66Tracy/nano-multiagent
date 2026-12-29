@@ -53,6 +53,8 @@ Source: "..\..\..\dist\desktop-windows-build\seed-archives\desktop-defaults.json
 Source: "..\..\..\dist\desktop-windows-build\seed-archives\desktop-defaults.json"; DestDir: "{code:DesktopHome}"; Flags: ignoreversion skipifsourcedoesntexist
 Source: "..\..\..\dist\desktop-windows-build\seed-archives\desktop-runtime-win32-x64.tar.gz"; DestDir: "{app}\seed-archives"; Flags: ignoreversion nocompression
 Source: "..\..\..\dist\desktop-windows-build\seed-archives\desktop-app-win32-x64.tar.gz"; DestDir: "{app}\seed-archives"; Flags: ignoreversion nocompression
+Source: "..\..\..\dist\desktop-windows-build\seed-archives\desktop-cua-driver-win32-x64.json"; DestDir: "{app}\seed-archives"; Flags: ignoreversion skipifsourcedoesntexist
+Source: "..\..\..\dist\desktop-windows-build\seed-archives\desktop-cua-driver-win32-x64.zip"; DestDir: "{app}\seed-archives"; Flags: ignoreversion nocompression skipifsourcedoesntexist
 Source: "..\..\..\dist\desktop-windows-build\MicrosoftEdgeWebView2Setup.exe"; Flags: dontcopy
 
 [Icons]

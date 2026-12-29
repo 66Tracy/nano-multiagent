@@ -1,10 +1,11 @@
 /** Transient capability reads do not wait behind execution or lifecycle recovery. */
-import {inspectionTimeouts, type WorkerRuntimeCatalogItem} from '@nano/product-contracts';
+import {inspectionTimeouts, isAbsoluteWorkspacePath, workspacePathPlatformForRuntime, type WorkerRuntimeCatalogItem} from '@nano/product-contracts';
 import type {DesktopPermissions, NodeParams,NodeReply,NodeRequestContext} from '@nano/product-contracts/node-rpc';
 import {mkdir} from 'node:fs/promises';
+import {resolve as resolvePath} from 'node:path';
 import {ConfigurationInspector, InspectionError, RpcError} from '@nano/dsh-integration/client';
 import type {AgentConfiguration} from '@nano/product-contracts';
-import {CliCatalogInspector, desktopStatus, ensureDesktopDriverRunning} from '@nano/cli-runtime';
+import {CliCatalogInspector, desktopStatus, ensureDesktopDriverRunning, isSupportedDesktopPlatform} from '@nano/cli-runtime';
 import {NodeConfiguration} from './configuration.js';
 import {projectCapabilities, projectModelCatalog} from './capabilities.js';
 import {providerProfiles, type RuntimeModelReasoningFallback} from './providers.js';
@@ -82,7 +83,14 @@ export class CapabilityRequests {
     const configuration = this.options.configuration, config = configuration.value;
     const agent = config.agents.find(agent=>agent.agent_id===payload.agent_id);
     if (payload.agent_id && !agent) throw new Error('Unknown Agent');
-    const workspace = agent?.workspace_root || payload.workspace_root || configuration.defaultWorkspace(payload.agent_id_hint ?? 'preview');
+    const explicitWorkspace = payload.workspace_root?.trim();
+    if (!agent && explicitWorkspace && !isAbsoluteWorkspacePath(explicitWorkspace, workspacePathPlatformForRuntime(process.platform))) {
+      throw Object.assign(
+        new Error(`Workspace path must be an absolute path on this node: ${explicitWorkspace}`),
+        { error_code: 'workspace_path_invalid' },
+      );
+    }
+    const workspace = agent?.workspace_root || (explicitWorkspace ? resolvePath(explicitWorkspace) : configuration.defaultWorkspace(payload.agent_id_hint ?? 'preview'));
     return {config,agent,workspace};
   }
 
@@ -117,7 +125,7 @@ export class CapabilityRequests {
           process.platform === 'darwin' || process.platform === 'win32' || process.platform === 'linux'
             ? process.platform
             : 'other';
-        if (platform !== 'darwin') return { platform, available: false, state: 'unsupported' };
+        if (!isSupportedDesktopPlatform(platform)) return { platform, available: false, state: 'unsupported' };
         const shouldAutoEnsure = Boolean(
           agent && agent.features?.computer_use === true && !this.options.isAgentDisabled?.(agent.agent_id),
         );
@@ -271,9 +279,18 @@ export class CapabilityRequests {
         finish?.(result && typeof result === 'object' && 'error_code' in result ? result.error_code : undefined);
       } catch (error) {
         const failure = controller.signal.aborted ? controller.signal.reason : error;
-        finish?.(diagnosticCode(failure) ?? 'catalog_failed');
+        const explicitCode =
+          failure && typeof failure === 'object' && 'error_code' in failure && typeof (failure as { error_code?: unknown }).error_code === 'string'
+            ? (failure as { error_code: string }).error_code
+            : undefined;
+        finish?.(explicitCode ?? diagnosticCode(failure) ?? 'catalog_failed');
         if (failure instanceof InspectionError && failure.code === 'catalog_cancelled') return;
-        result = {error_code:failure instanceof InspectionError?failure.code:'catalog_failed',message:'Capability inspection could not be completed. Retry shortly.'};
+        if (explicitCode === 'workspace_path_invalid') {
+          const message = failure instanceof Error ? failure.message : 'Workspace path must be an absolute path on this node.';
+          result = { error: { code: explicitCode, detail: message }, error_code: explicitCode, message } as Failure;
+        } else {
+          result = {error_code:failure instanceof InspectionError?failure.code:'catalog_failed',message:'Capability inspection could not be completed. Retry shortly.'};
+        }
       }
       await reply(result);
     } finally {

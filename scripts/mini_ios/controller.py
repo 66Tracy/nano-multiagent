@@ -146,8 +146,8 @@ def recover(root):
         lease.unlink()
 
 
-def ready(root):
-    stamp = read_signal("ready", root)
+def ready(root, signal="ready"):
+    stamp = read_signal(signal, root)
     marker = root / "draining"
     if not stamp.isdigit() or not 0 <= time.time() - int(stamp) <= 15:
         return False
@@ -783,7 +783,10 @@ class Dispatcher:
                 self.release_request = None
             elif (
                 not active
-                and all(ready(self.guard.roots[t]) for t in TASKS)
+                and all(
+                    ready(r) or (lane == "archive" and ready(r, "idle"))
+                    for lane, r in self.guard.roots.items()
+                )
                 and not any(
                     (r / "draining").exists() and not ready(r)
                     for r in self.guard.roots.values()

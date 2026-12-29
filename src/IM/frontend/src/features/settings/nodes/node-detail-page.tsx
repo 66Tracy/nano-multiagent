@@ -40,7 +40,7 @@ export function NodeDetailPage() {
   });
 
   const nodes = query.data ?? [];
-  const local = useDesktopLocalNode(nodes);
+  const local = useDesktopLocalNode(nodes, { scope: "detail" });
   const decodedId = (() => {
     try {
       return decodeURIComponent(nodeId);

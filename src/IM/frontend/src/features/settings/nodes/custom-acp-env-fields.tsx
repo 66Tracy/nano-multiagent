@@ -113,6 +113,45 @@ export interface NewEnvRow {
   value: string;
 }
 
+/** Return whether the custom ACP worker modal has unsaved user edits or an in-flight probe/save. */
+export function hasCustomAcpModalUnsavedState(input: {
+  open: boolean;
+  isEdit: boolean;
+  submitting: boolean;
+  probing: boolean;
+  launchDirty: boolean;
+  envHasChanges: boolean;
+  displayName: string;
+  initialDisplayName: string;
+  slug: string;
+  command: string;
+  argsText: string;
+  mode: string;
+  initialMode: string;
+  createStep: 1 | 2;
+  hasProbeResult: boolean;
+}): boolean {
+  if (!input.open) return false;
+  if (input.submitting || input.probing) return true;
+  if (input.isEdit) {
+    return (
+      input.launchDirty ||
+      input.displayName !== input.initialDisplayName ||
+      input.mode.trim() !== input.initialMode.trim()
+    );
+  }
+  return (
+    input.createStep === 2 ||
+    input.hasProbeResult ||
+    input.envHasChanges ||
+    input.displayName.trim().length > 0 ||
+    input.slug.trim().length > 0 ||
+    input.command.trim().length > 0 ||
+    input.argsText.length > 0 ||
+    input.mode.trim().length > 0
+  );
+}
+
 function probeFailureHeadline(
   outcome: CustomAcpWorkerProbeResult["outcome"],
   text: (cn: string, en: string) => string,

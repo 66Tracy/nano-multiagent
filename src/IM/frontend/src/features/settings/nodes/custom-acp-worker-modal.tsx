@@ -8,6 +8,7 @@ import type {
   WorkerRuntimeCatalogItem,
 } from "@nano/product-contracts/worker-runtimes";
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from "react";
+import { useDesktopUnsavedForm } from "../../../desktop/use-desktop-unsaved-form";
 import { useTranslation } from "../../../i18n";
 import { isImeComposing } from "../../chat/ime-guard";
 import {
@@ -23,6 +24,7 @@ import {
   AcpEnvSection,
   AcpLaunchFields,
   AcpTopBanners,
+  hasCustomAcpModalUnsavedState,
   validateAcpConnectionFields,
   type ExistingEnvRow,
   type NewEnvRow,
@@ -224,6 +226,12 @@ export function CustomAcpWorkerModal({
     (command.trim() !== initialLaunchSnapshot.command.trim() ||
       argsText !== initialLaunchSnapshot.argsText ||
       envHasChanges);
+
+  useDesktopUnsavedForm(hasCustomAcpModalUnsavedState({
+    open, isEdit, submitting, probing, launchDirty, envHasChanges, displayName,
+    initialDisplayName: editingItem ? (editingItem.display_name ?? (editingItem.runtime.startsWith("acp:") ? editingItem.runtime.slice(4) : editingItem.runtime)) : "",
+    slug, command, argsText, mode, initialMode: editingItem?.acp?.mode ?? "", createStep, hasProbeResult: Boolean(probeResult),
+  }));
 
   if (!open) return null;
 

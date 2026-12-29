@@ -2,7 +2,7 @@
 
 use serde_json::Value;
 
-pub const CURRENT_DESKTOP_SHELL_PROTOCOL: u64 = if cfg!(target_os = "windows") { 12 } else { 11 };
+pub const CURRENT_DESKTOP_SHELL_PROTOCOL: u64 = if cfg!(target_os = "windows") { 16 } else { 15 };
 
 pub(crate) const DESKTOP_BOOT_GLOBAL: &str = "__CREWDEN_DESKTOP__";
 
@@ -199,7 +199,8 @@ pub(crate) fn valid_desktop_boot(v: &Value) -> bool {
         && obj.get("shellProtocol").is_none_or(|v| v.as_i64().is_some_and(|n| n >= 1 && n <= 9007199254740991))
         && obj.get("capabilities").is_none_or(|v| v.as_object().is_some_and(|obj|
         obj.get("imageViewer").is_none_or(|v| v.is_boolean())
-        && obj.get("directoryPicker").is_none_or(|v| v.is_boolean())))
+        && obj.get("directoryPicker").is_none_or(|v| v.is_boolean())
+        && obj.get("externalOAuth").is_none_or(|v| v.is_boolean())))
         && obj.get("seedReady").is_none_or(|v| v.is_boolean())
         && obj.get("seedError").is_none_or(|v| v.is_string() || v.is_null())
         && obj.get("hostLogPath").is_none_or(|v| v.is_string())
@@ -900,7 +901,11 @@ fn ipc_inspect(v: &Value) -> bool {
         obj.get("method").is_some_and(|v| v.as_str() == Some("local.inspect"))
         && obj.get("id").is_none_or(|v| v.is_string())
         && obj.get("ownerId").is_some_and(|v| v.as_str().is_some_and(|s| !s.is_empty()))
-        && obj.get("logQuery").is_none_or(|v| v.is_string()))
+        && obj.get("logQuery").is_none_or(|v| v.is_string())
+        && obj.get("includeLogs").is_none_or(|v| v.is_boolean())
+        && obj.get("includeBrowser").is_none_or(|v| v.is_boolean())
+        && obj.get("probeChrome").is_none_or(|v| v.is_boolean())
+        && obj.get("includeWorkers").is_none_or(|v| v.is_boolean()))
 }
 
 fn ipc_hold_lan_move(v: &Value) -> bool {

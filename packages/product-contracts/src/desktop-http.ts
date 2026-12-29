@@ -18,7 +18,7 @@ import type { DesktopBrowserActionInput, DesktopLocalConfigInput, DesktopUpdater
 import type { CustomAcpWorkerProbeInput, CustomAcpWorkerRuntime, CustomAcpWorkerUpsertInput } from './worker-runtimes.js';
 import { usageHttp } from './im-usage-http.js';
 import { imHttpRequestBody, imHttpRoutes, type ImHttpRouteTemplate } from './im-http-routes.js';
-import { identityHttp, type LoginInput, type PairRedeemInput, type RegisterInput, type SetupInput } from './im-identity-http.js';
+import { identityHttp, type LoginInput, type OAuthProviderName, type PairRedeemInput, type RegisterInput, type SetupInput } from './im-identity-http.js';
 
 type Method = 'GET' | 'POST' | 'PUT' | 'ANY';
 type BodyMode = 'none' | 'json' | 'optional-json' | 'proxy';
@@ -38,6 +38,7 @@ function rawRoute<const M extends Method, const P extends `/desktop/v1/${string}
   return {method, path, body, raw: true} as const;
 }
 const ok = z.object({ok: z.literal(true)});
+const oauthFlowReply = ok.extend({flow_id: z.string().min(1)});
 const usagePreference = z.object({
   available:z.boolean(), receiver:z.string(), decision:z.enum(['undecided','accepted','declined']), suspended:z.boolean(),
 });
@@ -369,6 +370,7 @@ const sidebarTerminalCreateReply = z.object({
   cwd: z.string(),
   cwd_label: z.string(),
   shell_name: z.string(),
+  reattached: z.boolean().optional(),
 });
 const sidebarTerminalStatusReply = z.object({
   running: z.boolean(),
@@ -514,10 +516,14 @@ export const desktopHttp = {
   sidebarTerminalSocket: route('GET', '/desktop/ws/terminal', 'none'),
   sidebarTerminalStatus: jsonRoute('GET', '/desktop/v1/sidebar/terminal/status', 'none', sidebarTerminalStatusReply),
   sidebarTerminalClose: jsonRoute('POST', '/desktop/v1/sidebar/terminal/close', 'json', ok),
+  authOAuthStart: jsonRoute('POST', '/desktop/v1/auth/oauth/start', 'json', oauthFlowReply),
+  authOAuthLink: jsonRoute('POST', '/desktop/v1/auth/oauth/link', 'json', oauthFlowReply),
+  authOAuthCancel: jsonRoute('POST', '/desktop/v1/auth/oauth/cancel', 'json', ok),
   authLogin: authRoute(identityHttp.login.route.method, identityHttp.login.route.url, 'json', 'bootstrap'),
   authRegister: authRoute(identityHttp.register.route.method, identityHttp.register.route.url, 'json', 'bootstrap'),
   authSetup: authRoute(identityHttp.setup.route.method, identityHttp.setup.route.url, 'json', 'bootstrap'),
   authPairRedeem: authRoute(identityHttp.pairRedeem.route.method, identityHttp.pairRedeem.route.url, 'json', 'bootstrap'),
+  authOAuthExchange: authRoute(identityHttp.oauthExchange.route.method, identityHttp.oauthExchange.route.url, 'json', 'bootstrap'),
   authRefresh: authRoute(identityHttp.refresh.route.method, identityHttp.refresh.route.url, 'optional-json', 'fast_api'),
   authLogout: authRoute(identityHttp.logout.route.method, identityHttp.logout.route.url, 'optional-json', 'logout'),
   imWebSocketProxy: route('GET', '/im/ws/*path', 'none'),
@@ -528,7 +534,7 @@ export const desktopHttp = {
 /** All local query consumers; wildcard proxies forward the IM request unchanged. */
 export const desktopQueries = {
   bootstrap: {required:['nonce'], optional:['next','_cb']},
-  localInspect: {required:[], optional:['log_query']},
+  localInspect: {required:[], optional:['log_query','include_logs','include_browser','probe_chrome','include_workers']},
   imageViewerState: {required:['viewer'], optional:[]},
   workspaceHtmlPreview: {required:['preview_token'], optional:['bridge_nonce','bridge_parent_origin']},
   trajectorySocket: {required:['ticket','agent_id','session_id'], optional:[]},
@@ -564,6 +570,7 @@ export const desktopUpstreamHttp = {
   soloBootstrap: upstream(identityHttp.soloBootstrap.route.url, identityHttp.soloBootstrap.route.method, 'sync'),
   lanIdentity: upstream(identityHttp.lanIdentity.route.url, identityHttp.lanIdentity.route.method, 'lan'),
   soloAccessPolicy: upstream(identityHttp.soloAccessPolicy.route.url, identityHttp.soloAccessPolicy.route.method, 'fast_api'),
+  startOAuthLink: upstream(identityHttp.startOAuthLink.route.url, identityHttp.startOAuthLink.route.method, 'fast_api'),
   imMe: upstream(identityHttp.me.route.url, identityHttp.me.route.method, 'fast_api'),
   teamMembers: upstream(identityHttp.members.route.url, identityHttp.members.route.method, 'fast_api'),
   workspaceAuthorize: upstream(trajectoryHttp.workspace.route.url, trajectoryHttp.workspace.route.method, 'fast_api'),
@@ -648,18 +655,22 @@ interface Bodies {
   workPrepare: {agent_id: string};
   sidebarUpdatePrefs: {link_open_mode?: DesktopSidebarLinkOpenMode; search_engine?: DesktopSidebarSearchEngine};
   sidebarEventsPrepare: {context_epoch: number};
-  sidebarBrowserOpen: {context_epoch: number; tab_id: string; conversation_id: string; url: string; bounds: DesktopSidebarBounds};
+  sidebarBrowserOpen: {context_epoch: number; tab_id: string; conversation_id: string; url: string; bounds: DesktopSidebarBounds; force_navigate?: boolean};
   sidebarBrowserAction: {context_epoch: number; tab_id: string; action: DesktopSidebarBrowserActionKind; url?: string; muted?: boolean; zoom_percent?: number; query?: string};
   sidebarBrowserSnapshot: {context_epoch: number; tab_id: string; hide_after: boolean};
   sidebarBrowserDownloadAction: {context_epoch: number; download_id: string; action: 'reveal' | 'cancel' | 'retry'};
   sidebarRecentDelete: {context_epoch: number; url: string};
   sidebarConversationClose: {context_epoch: number; conversation_id: string; reason: 'revoked' | 'closed'};
-  sidebarTerminalCreate: {context_epoch: number; tab_id: string; conversation_id: string; agent_id?: string; cols: number; rows: number};
+  sidebarTerminalCreate: {context_epoch: number; tab_id: string; conversation_id: string; agent_id?: string; cols: number; rows: number; force_new?: boolean};
   sidebarTerminalClose: {context_epoch: number; session_id: string};
+  authOAuthStart: {context_epoch: number; provider: OAuthProviderName; return_to?: string; invite_code?: string; locale?: string};
+  authOAuthLink: {context_epoch: number; provider: OAuthProviderName; return_to?: string};
+  authOAuthCancel: {flow_id?: string};
   authLogin: LoginInput;
   authRegister: RegisterInput;
   authSetup: SetupInput;
   authPairRedeem: PairRedeemInput;
+  authOAuthExchange: {code: string; client: 'desktop'};
   authRefresh: EmptyAction;
   authLogout: EmptyAction;
 }

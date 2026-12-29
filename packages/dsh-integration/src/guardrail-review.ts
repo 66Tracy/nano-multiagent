@@ -4,6 +4,7 @@ import type { AgentHandle } from '@deepseek-ai/dsh-agent';
 import { BlockAssembler, createUserMessage, type ReasoningEffortId } from '@deepseek-ai/dsh-llm';
 import { SessionId } from '@deepseek-ai/dsh-session';
 import { setApprovalPolicy } from '@deepseek-ai/dsh-user-approval';
+import { isForegroundComputerCall } from '@nano/cli-runtime';
 import { approvalDefaults, type AgentConfiguration } from '@nano/product-contracts';
 import type { ControlInput, ControlResult } from '@nano/product-contracts/runtime-rpc';
 import { inputEvidence } from './input-evidence.js';
@@ -399,6 +400,7 @@ export async function reviewGuardrailComputerUse(
       incomplete: Boolean(params.retainedIncomplete),
       isPersonal: params.personal,
     };
+    const isForeground = isForegroundComputerCall(params.action.action, params.action.input);
     const actionPayload = {
       name: 'computer_use',
       arguments: {
@@ -406,7 +408,8 @@ export async function reviewGuardrailComputerUse(
         action: params.action.action,
         input: params.action.input,
         host_observation: {
-          access: 'review',
+          access: isForeground ? 'foreground' : 'review',
+          ...(isForeground ? { foreground_takeover: true } : {}),
           evidence: params.action.host_observation,
         },
       },

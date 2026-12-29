@@ -10,6 +10,7 @@ import {
 } from "@nano/product-contracts/worker-runtimes";
 import { RefreshCw } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
+import { useDesktopUnsavedForm } from "../../../desktop/use-desktop-unsaved-form";
 import { useTranslation } from "../../../i18n";
 import {
   AgentConfigRequestError,
@@ -375,6 +376,7 @@ export function NodeRuntimeSettingsSection({
 
   const approvalOutOfCatalog = Boolean(approvalModel) && !models.some((m) => m.name === approvalModel);
   const busy = saveMutation.isPending || upsertAcpMutation.isPending || deleteAcpMutation.isPending;
+  useDesktopUnsavedForm(dirty || busy);
   const effectiveReturnTo = returnTo ?? `/settings/nodes/${encodeURIComponent(nodeId)}`;
 
   return (

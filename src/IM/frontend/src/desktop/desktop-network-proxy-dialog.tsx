@@ -15,6 +15,7 @@ import {
   type DesktopNetworkProxyUpdateInput,
 } from './desktop-api';
 import { isDesktopClient } from './desktop-context';
+import { useDesktopUnsavedForm } from './use-desktop-unsaved-form';
 import {
   buildProxyConfigPayload,
   DesktopProxyFields,
@@ -231,6 +232,7 @@ export function DesktopNetworkProxyEditor({
   );
   const modeChanged = Boolean(baseline && mode !== baseline.mode);
   const isDirty = modeChanged || manualChanged || sysAuthChanged;
+  useDesktopUnsavedForm(isDirty || saving);
 
   useEffect(() => {
     if (!snapshot) return;

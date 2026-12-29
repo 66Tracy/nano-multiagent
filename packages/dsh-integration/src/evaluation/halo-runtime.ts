@@ -68,6 +68,10 @@ export interface HaloRuntimeConfig {
   haloStateDir?: string;
   saveRawRequests?: boolean;
   disableScheduleTools?: boolean;
+  /** Opt-in allowance for `computer_use` inside the evaluation sandbox guard (default false). */
+  enableComputerUse?: boolean;
+  /** Opt-in allowance for `bash` inside the evaluation sandbox guard (default false). */
+  enableBash?: boolean;
 }
 
 export type { EvaluationAppServer as HaloAppServerSpec } from './mcp-apps.js';
@@ -298,6 +302,8 @@ export function apply(ctx: Context, config: HaloRuntimeConfig) {
     'delegate_worker',
     'read_worker',
     'subagent',
+    ...(config.enableComputerUse ? ['computer_use'] : []),
+    ...(config.enableBash ? ['bash'] : []),
   ]);
 
   ctx.tools.guard(execution => {

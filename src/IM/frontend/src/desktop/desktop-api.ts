@@ -119,7 +119,7 @@ export class DesktopApiError extends Error {
 
 type HostRequest<Result> = {path: string; init: RequestInit; response: {parse(value: unknown): Result}};
 
-async function hostFetchJson<Result>({path, init, response}: HostRequest<Result>, options?: Pick<RequestInit, "cache">): Promise<Result> {
+export async function hostFetchJson<Result>({path, init, response}: HostRequest<Result>, options?: Pick<RequestInit, "cache" | "keepalive">): Promise<Result> {
   const headers = new Headers(init.headers);
   if (init.body && !headers.has("Content-Type")) {
     headers.set("Content-Type", "application/json");
@@ -137,7 +137,7 @@ async function hostFetchJson<Result>({path, init, response}: HostRequest<Result>
   return response.parse(await res.json());
 }
 
-async function authedDesktopJson<Result>(
+export async function authedDesktopJson<Result>(
   {path, init, response}: HostRequest<Result>,
   signal?: AbortSignal,
 ): Promise<Result> {
@@ -153,6 +153,19 @@ async function authedDesktopJson<Result>(
 }
 
 import { getDesktopBootContext, updateDesktopBootContext } from "./desktop-context";
+import {
+  buildLocalInspectQuery,
+  type InspectDesktopLocalNodeOptions,
+  type ScopedDesktopLocalInspect,
+} from "./desktop-local-inspect";
+export {
+  DETAIL_LOCAL_INSPECT_OPTIONS,
+  LOGS_ONLY_LOCAL_INSPECT_OPTIONS,
+  mergeDesktopLocalInspect,
+  STATUS_ONLY_LOCAL_INSPECT_OPTIONS,
+  type InspectDesktopLocalNodeOptions,
+  type ScopedDesktopLocalInspect,
+} from "./desktop-local-inspect";
 
 /** Read current loopback host context (`im_origin`, `context_epoch`, `workspace_mode`, `storage_key`, `platform`). */
 export function getDesktopContext(): Promise<DesktopHostContextResponse> {
@@ -389,10 +402,15 @@ export function localInspectionScope() {
 }
 
 /** Inspect local node ownership, live status, proxy/env config, workers, and logs. */
-export async function inspectDesktopLocalNode(logQuery?: string): Promise<DesktopReply<'localInspect'> & {inspectionScope?: string}> {
+export async function inspectDesktopLocalNode(
+  input?: string | InspectDesktopLocalNodeOptions,
+): Promise<ScopedDesktopLocalInspect> {
   const inspectionScope = localInspectionScope();
   const request = desktopRequest('localInspect');
-  const result = await authedDesktopJson({ ...request, path: desktopQueryPath("localInspect", {log_query: logQuery?.trim() || undefined}) });
+  const result = await authedDesktopJson({
+    ...request,
+    path: desktopQueryPath("localInspect", buildLocalInspectQuery(input)),
+  });
   return { ...result, inspectionScope };
 }
 
@@ -525,12 +543,15 @@ async function optionalAuthDesktopJson<Result>(request: HostRequest<Result>): Pr
 }
 
 /** Report active route and unsaved form dirty state to the Desktop loopback host. */
-export function reportDesktopAttention(input: {
-  loaded_ui_sha?: string;
-  current_route: string;
-  has_unsaved_form: boolean;
-}) {
-  return hostFetchJson(desktopRequest('attention', input));
+export function reportDesktopAttention(
+  input: {
+    loaded_ui_sha?: string;
+    current_route: string;
+    has_unsaved_form: boolean;
+  },
+  options?: Pick<RequestInit, "keepalive">,
+) {
+  return hostFetchJson(desktopRequest('attention', input), options);
 }
 
 /** Read current Crewden Desktop updater state, preferences, and active bundle metadata. */
@@ -658,6 +679,7 @@ export async function openDesktopSidebarBrowser(input: {
   conversation_id: string;
   url: string;
   bounds: DesktopSidebarBounds;
+  force_navigate?: boolean;
 }): Promise<DesktopSidebarBrowserOpenResponse> {
   const context_epoch = await systemActionEpoch();
   return hostFetchJson(desktopRequest("sidebarBrowserOpen", { ...input, context_epoch }));
@@ -721,9 +743,19 @@ export async function createDesktopSidebarTerminal(input: {
   agent_id?: string;
   cols: number;
   rows: number;
+  force_new?: boolean;
 }): Promise<DesktopSidebarTerminalCreateResponse> {
   const context_epoch = await systemActionEpoch();
-  return authedDesktopJson(desktopRequest("sidebarTerminalCreate", { ...input, context_epoch }));
+  const payload = {
+    tab_id: input.tab_id,
+    conversation_id: input.conversation_id,
+    ...(input.agent_id !== undefined ? { agent_id: input.agent_id } : {}),
+    cols: input.cols,
+    rows: input.rows,
+    ...(input.force_new !== undefined ? { force_new: input.force_new } : {}),
+    context_epoch,
+  };
+  return authedDesktopJson(desktopRequest("sidebarTerminalCreate", payload));
 }
 
 /** Build the loopback WebSocket path for a Desktop local terminal PTY stream. */

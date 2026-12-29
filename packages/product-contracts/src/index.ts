@@ -111,7 +111,11 @@ export type DeliveryState = 'prepared' | 'sending' | 'completing' | 'confirmed' 
 export interface MessageApprovalContext {
   target: string;
   sender: { type: 'agent'; agent_id: string };
-  recipient: { kind: 'owner' | 'user' | 'agent' | 'group' | 'unknown' };
+  recipient: {
+    kind: 'owner' | 'user' | 'agent' | 'group' | 'unknown';
+    name?: string;
+    includes_owner?: boolean;
+  };
   channel?: string;
 }
 
@@ -227,5 +231,12 @@ export { intelligentUICatalog, interactiveTools } from './intelligent-ui-catalog
 export { definitionsForRole, effectiveFeatures, normalizeLegacyScheduleTools } from './capabilities.js';
 export {normalizeKnowledge, DEFAULT_DREAMING_SCHEDULE, type KnowledgeConfiguration} from './knowledge.js';
 export {normalizeSkillDenylist, normalizeSkillDenylistName} from './configuration.js';
+export {
+  isAbsoluteWorkspacePath,
+  isPosixAbsoluteWorkspacePath,
+  isWindowsAbsoluteWorkspacePath,
+  workspacePathPlatformForRuntime,
+  type WorkspacePathPlatform,
+} from './workspace-path.js';
 
 export type * from './memory-evaluation.js';
