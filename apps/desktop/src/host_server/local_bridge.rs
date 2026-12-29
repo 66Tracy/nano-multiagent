@@ -75,6 +75,7 @@ pub(super) enum LocalBridgeCallOutcome {
     Ok(Value),
     Error { status: u16, code: String, message: String },
     Timeout,
+    ReceiptLost,
     Unreachable,
 }
 
@@ -169,14 +170,14 @@ async fn read_local_bridge_rpc_reply(
     let mut lines = BufReader::new(reader).lines();
     let line = match tokio::time::timeout_at(deadline, lines.next_line()).await {
         Ok(Ok(Some(line))) => line,
-        Ok(Ok(None)) | Ok(Err(_)) => return LocalBridgeCallOutcome::Unreachable,
+        Ok(Ok(None)) | Ok(Err(_)) => return LocalBridgeCallOutcome::ReceiptLost,
         Err(_) => return LocalBridgeCallOutcome::Timeout,
     };
     let Ok(parsed) = serde_json::from_str::<Value>(&line) else {
-        return LocalBridgeCallOutcome::Unreachable;
+        return LocalBridgeCallOutcome::ReceiptLost;
     };
     if parsed["id"].as_str() != Some(expected_id) {
-        return LocalBridgeCallOutcome::Unreachable;
+        return LocalBridgeCallOutcome::ReceiptLost;
     }
     if expected_reply.valid(&parsed) {
         return LocalBridgeCallOutcome::Ok(parsed["result"].clone());
@@ -196,7 +197,101 @@ async fn read_local_bridge_rpc_reply(
             message,
         };
     }
-    LocalBridgeCallOutcome::Unreachable
+    LocalBridgeCallOutcome::ReceiptLost
+}
+
+async fn call_local_bridge_rpc(
+    endpoint: &str,
+    method: LocalBridgeMethod,
+    expected_id: &str,
+    expected_reply: LocalBridgeReply,
+    fields: Value,
+    timeout_dur: Duration,
+) -> LocalBridgeCallOutcome {
+    let deadline = tokio::time::Instant::now() + timeout_dur;
+    let (reader, mut writer) = match connect_bridge_for_rpc(endpoint, deadline).await {
+        Ok(streams) => streams,
+        Err(outcome) => return outcome,
+    };
+    match tokio::time::timeout_at(deadline, write_local_bridge(&mut writer, method, fields)).await {
+        Ok(Ok(())) => {}
+        Ok(Err(err)) if err.kind() == std::io::ErrorKind::InvalidInput => {
+            return LocalBridgeCallOutcome::Unreachable;
+        }
+        Ok(Err(_)) => return LocalBridgeCallOutcome::ReceiptLost,
+        Err(_) => return LocalBridgeCallOutcome::Timeout,
+    }
+    read_local_bridge_rpc_reply(reader, expected_id, expected_reply, deadline).await
+}
+
+/// Verify via read-only `local.inspect` readback whether a hot runtime-settings patch already converged.
+pub(super) fn runtime_settings_converged(requested_body: &Value, inspect_body: &Value) -> bool {
+    let parse_runtimes = |val: Option<&Value>| -> Option<std::collections::BTreeSet<String>> {
+        let arr = val?.as_array()?;
+        let mut set = std::collections::BTreeSet::new();
+        for item in arr {
+            let rt = item.as_str()?.trim();
+            if rt.is_empty() {
+                return None;
+            }
+            set.insert(rt.to_string());
+        }
+        (!set.is_empty()).then_some(set)
+    };
+    let Some(req_runtimes) = parse_runtimes(requested_body.get("worker_runtimes")) else {
+        return false;
+    };
+    let Some(actual_runtimes) = parse_runtimes(inspect_body.get("worker_runtimes")) else {
+        return false;
+    };
+    if req_runtimes != actual_runtimes {
+        return false;
+    }
+
+    let normalize_model = |val: Option<&Value>| -> Option<Option<String>> {
+        match val {
+            None | Some(Value::Null) => Some(None),
+            Some(Value::String(s)) => {
+                let trimmed = s.trim();
+                if trimmed.is_empty() {
+                    Some(None)
+                } else {
+                    Some(Some(trimmed.to_string()))
+                }
+            }
+            _ => None,
+        }
+    };
+    let Some(req_model) = normalize_model(requested_body.get("tool_approval_model")) else {
+        return false;
+    };
+    let Some(actual_model) = normalize_model(inspect_body.get("tool_approval_model")) else {
+        return false;
+    };
+    if req_model != actual_model {
+        return false;
+    }
+
+    let parse_env = |val: Option<&Value>| -> Option<std::collections::BTreeMap<String, String>> {
+        let arr = val?.as_array()?;
+        let mut map = std::collections::BTreeMap::new();
+        for entry in arr {
+            let key = entry.get("key")?.as_str()?.trim();
+            let value = entry.get("value")?.as_str()?;
+            if key.is_empty() || map.contains_key(key) {
+                return None;
+            }
+            map.insert(key.to_string(), value.to_string());
+        }
+        Some(map)
+    };
+    let Some(req_env) = parse_env(requested_body.get("environment")) else {
+        return false;
+    };
+    let Some(actual_env) = parse_env(inspect_body.get("environment")) else {
+        return false;
+    };
+    req_env == actual_env
 }
 
 pub(super) async fn inspect_local_bridge(
@@ -206,11 +301,6 @@ pub(super) async fn inspect_local_bridge(
     inspect_options: crate::local_node::LocalInspectOptions,
     timeout_dur: Duration,
 ) -> LocalBridgeCallOutcome {
-    let deadline = tokio::time::Instant::now() + timeout_dur;
-    let (reader, mut writer) = match connect_bridge_for_rpc(endpoint, deadline).await {
-        Ok(streams) => streams,
-        Err(outcome) => return outcome,
-    };
     let mut fields = json!({ "id": "inspect", "ownerId": owner_id });
     if let Some(q) = log_query.filter(|s| !s.trim().is_empty()) {
         fields["logQuery"] = json!(q);
@@ -227,12 +317,15 @@ pub(super) async fn inspect_local_bridge(
     if let Some(v) = inspect_options.include_workers {
         fields["includeWorkers"] = json!(v);
     }
-    match tokio::time::timeout_at(deadline, write_local_bridge(&mut writer, LocalBridgeMethod::Inspect, fields)).await {
-        Ok(Ok(())) => {}
-        Ok(Err(_)) => return LocalBridgeCallOutcome::Unreachable,
-        Err(_) => return LocalBridgeCallOutcome::Timeout,
-    }
-    read_local_bridge_rpc_reply(reader, "inspect", LocalBridgeReply::Inspect, deadline).await
+    call_local_bridge_rpc(
+        endpoint,
+        LocalBridgeMethod::Inspect,
+        "inspect",
+        LocalBridgeReply::Inspect,
+        fields,
+        timeout_dur,
+    )
+    .await
 }
 
 pub(super) async fn update_runtime_settings_local_bridge(
@@ -243,11 +336,6 @@ pub(super) async fn update_runtime_settings_local_bridge(
     environment: Value,
     timeout_dur: Duration,
 ) -> LocalBridgeCallOutcome {
-    let deadline = tokio::time::Instant::now() + timeout_dur;
-    let (reader, mut writer) = match connect_bridge_for_rpc(endpoint, deadline).await {
-        Ok(streams) => streams,
-        Err(outcome) => return outcome,
-    };
     let fields = json!({
         "id": "update-runtime-settings",
         "ownerId": owner_id,
@@ -255,21 +343,13 @@ pub(super) async fn update_runtime_settings_local_bridge(
         "tool_approval_model": tool_approval_model,
         "environment": environment,
     });
-    match tokio::time::timeout_at(
-        deadline,
-        write_local_bridge(&mut writer, LocalBridgeMethod::UpdateRuntimeSettings, fields),
-    )
-    .await
-    {
-        Ok(Ok(())) => {}
-        Ok(Err(_)) => return LocalBridgeCallOutcome::Unreachable,
-        Err(_) => return LocalBridgeCallOutcome::Timeout,
-    }
-    read_local_bridge_rpc_reply(
-        reader,
+    call_local_bridge_rpc(
+        endpoint,
+        LocalBridgeMethod::UpdateRuntimeSettings,
         "update-runtime-settings",
         LocalBridgeReply::UpdateRuntimeSettings,
-        deadline,
+        fields,
+        timeout_dur,
     )
     .await
 }
@@ -279,27 +359,14 @@ pub(super) async fn refresh_workers_local_bridge(
     owner_id: &str,
     timeout_dur: Duration,
 ) -> LocalBridgeCallOutcome {
-    let deadline = tokio::time::Instant::now() + timeout_dur;
-    let (reader, mut writer) = match connect_bridge_for_rpc(endpoint, deadline).await {
-        Ok(streams) => streams,
-        Err(outcome) => return outcome,
-    };
     let fields = json!({ "id": "refresh-workers", "ownerId": owner_id });
-    match tokio::time::timeout_at(
-        deadline,
-        write_local_bridge(&mut writer, LocalBridgeMethod::RefreshWorkers, fields),
-    )
-    .await
-    {
-        Ok(Ok(())) => {}
-        Ok(Err(_)) => return LocalBridgeCallOutcome::Unreachable,
-        Err(_) => return LocalBridgeCallOutcome::Timeout,
-    }
-    read_local_bridge_rpc_reply(
-        reader,
+    call_local_bridge_rpc(
+        endpoint,
+        LocalBridgeMethod::RefreshWorkers,
         "refresh-workers",
         LocalBridgeReply::RefreshWorkers,
-        deadline,
+        fields,
+        timeout_dur,
     )
     .await
 }
@@ -310,31 +377,18 @@ pub(super) async fn probe_acp_worker_local_bridge(
     body: &Value,
     timeout_dur: Duration,
 ) -> LocalBridgeCallOutcome {
-    let deadline = tokio::time::Instant::now() + timeout_dur;
-    let (reader, mut writer) = match connect_bridge_for_rpc(endpoint, deadline).await {
-        Ok(streams) => streams,
-        Err(outcome) => return outcome,
-    };
     let mut fields = body.clone();
     if let Some(obj) = fields.as_object_mut() {
         obj.insert("id".to_string(), json!("probe-acp-worker"));
         obj.insert("ownerId".to_string(), json!(owner_id));
     }
-    match tokio::time::timeout_at(
-        deadline,
-        write_local_bridge(&mut writer, LocalBridgeMethod::ProbeAcpWorker, fields),
-    )
-    .await
-    {
-        Ok(Ok(())) => {}
-        Ok(Err(_)) => return LocalBridgeCallOutcome::Unreachable,
-        Err(_) => return LocalBridgeCallOutcome::Timeout,
-    }
-    read_local_bridge_rpc_reply(
-        reader,
+    call_local_bridge_rpc(
+        endpoint,
+        LocalBridgeMethod::ProbeAcpWorker,
         "probe-acp-worker",
         LocalBridgeReply::ProbeAcpWorker,
-        deadline,
+        fields,
+        timeout_dur,
     )
     .await
 }
@@ -345,31 +399,18 @@ pub(super) async fn upsert_acp_worker_local_bridge(
     body: &Value,
     timeout_dur: Duration,
 ) -> LocalBridgeCallOutcome {
-    let deadline = tokio::time::Instant::now() + timeout_dur;
-    let (reader, mut writer) = match connect_bridge_for_rpc(endpoint, deadline).await {
-        Ok(streams) => streams,
-        Err(outcome) => return outcome,
-    };
     let mut fields = body.clone();
     if let Some(obj) = fields.as_object_mut() {
         obj.insert("id".to_string(), json!("upsert-acp-worker"));
         obj.insert("ownerId".to_string(), json!(owner_id));
     }
-    match tokio::time::timeout_at(
-        deadline,
-        write_local_bridge(&mut writer, LocalBridgeMethod::UpsertAcpWorker, fields),
-    )
-    .await
-    {
-        Ok(Ok(())) => {}
-        Ok(Err(_)) => return LocalBridgeCallOutcome::Unreachable,
-        Err(_) => return LocalBridgeCallOutcome::Timeout,
-    }
-    read_local_bridge_rpc_reply(
-        reader,
+    call_local_bridge_rpc(
+        endpoint,
+        LocalBridgeMethod::UpsertAcpWorker,
         "upsert-acp-worker",
         LocalBridgeReply::UpsertAcpWorker,
-        deadline,
+        fields,
+        timeout_dur,
     )
     .await
 }
@@ -380,31 +421,18 @@ pub(super) async fn delete_acp_worker_local_bridge(
     body: &Value,
     timeout_dur: Duration,
 ) -> LocalBridgeCallOutcome {
-    let deadline = tokio::time::Instant::now() + timeout_dur;
-    let (reader, mut writer) = match connect_bridge_for_rpc(endpoint, deadline).await {
-        Ok(streams) => streams,
-        Err(outcome) => return outcome,
-    };
     let mut fields = body.clone();
     if let Some(obj) = fields.as_object_mut() {
         obj.insert("id".to_string(), json!("delete-acp-worker"));
         obj.insert("ownerId".to_string(), json!(owner_id));
     }
-    match tokio::time::timeout_at(
-        deadline,
-        write_local_bridge(&mut writer, LocalBridgeMethod::DeleteAcpWorker, fields),
-    )
-    .await
-    {
-        Ok(Ok(())) => {}
-        Ok(Err(_)) => return LocalBridgeCallOutcome::Unreachable,
-        Err(_) => return LocalBridgeCallOutcome::Timeout,
-    }
-    read_local_bridge_rpc_reply(
-        reader,
+    call_local_bridge_rpc(
+        endpoint,
+        LocalBridgeMethod::DeleteAcpWorker,
         "delete-acp-worker",
         LocalBridgeReply::DeleteAcpWorker,
-        deadline,
+        fields,
+        timeout_dur,
     )
     .await
 }

@@ -40,9 +40,9 @@ import {
   desktopActiveFilePath,
   requestBridgeImportModels,
   requestBridgeSyncAgentKnowledge,
-  requestBridgeUpdateRuntimeSettings,
   upsertLocalNodeAcpWorker,
 } from './local-admin.js';
+import { applyTeamWorkerRuntimesViaBridge } from './local-admin-bridge.js';
 import { connectionConfigPathForOrigin, LocalAdminHttpError } from './local-connection.js';
 import type { ModelConfiguration, ModelDefinition, ModelProtocol, ModelProvider } from './model-types.js';
 import { isPathWithinRoot } from './platform-io.js';
@@ -1494,29 +1494,7 @@ export async function prepareSoloAgentClone(
       [...enabledRuntimes, ...missingClis],
       teamConfig.allowedCustomRuntimeIds(),
     );
-    const bridged = await requestBridgeUpdateRuntimeSettings(teamConfig.path, opts.ownerId!, {
-      worker_runtimes: unionRuntimes,
-    });
-    if (bridged.kind === 'error') {
-      throw new LocalAdminHttpError(bridged.status, bridged.code, bridged.message);
-    }
-    if (bridged.kind === 'timeout') {
-      throw new LocalAdminHttpError(
-        504,
-        'runtime_settings_bridge_timeout',
-        '本机节点热更新设置超时，未覆盖磁盘配置，请稍后重试',
-      );
-    }
-    if (bridged.kind === 'unreachable') {
-      await teamConfig.persistNodeSettings({
-        ...teamConfig.value,
-        gateway: {
-          ...(teamConfig.value.gateway ?? {}),
-          worker_runtimes: unionRuntimes,
-          worker_runtime: unionRuntimes[0],
-        },
-      });
-    }
+    await applyTeamWorkerRuntimesViaBridge(teamConfig, opts.ownerId!, unionRuntimes);
   }
 
   const canonical = canonicalAgentConfiguration({
