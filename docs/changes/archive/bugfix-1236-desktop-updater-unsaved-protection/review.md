@@ -1,9 +1,10 @@
-# bugfix-1236 代码与验证审查记录
+# bugfix-1236 独立代码与验证审查记录
 
 ## 范围与版本
 
-- Reviewed HEAD: `e386704976447a95c5647ee92e7961bbd7ee9602`
-- Validated At: `e386704976447a95c5647ee92e7961bbd7ee9602`
+- Reviewer: Independent Code Reviewer (Adversarial Review, fresh context)
+- Reviewed HEAD: `f6d5cc75103ddb4ad9db4b65960e0a481c83aca0`
+- Validated At: `f6d5cc75103ddb4ad9db4b65960e0a481c83aca0`
 - Base: `origin/develop` (`4b4e800b0`)
 - 范围见 [spec.md](spec.md) 与 [design.md](design.md)，覆盖审计项 R3-08、R3-19 及产品决策 D2。
 
@@ -11,17 +12,17 @@
 
 | 问题 / 要求 | 能力、执行者与模式 | 判断 | 决定性证据与限制 |
 |---|---|---|---|
-| R3-08 + D2：全量易失性本地附件（`queued` / `uploading` / `failed`）跨路由阻断后台重载 | change-code-review，定向全量核查 | pass | `composer-draft-store.ts` 导出 `hasAnyVolatileComposerUploads` / `subscribeVolatileComposerUploads` 并在 6 处变更入口触发通知；`use-desktop-unsaved-form.tsx` 将其聚合到 `useHasDesktopUnsavedForm`。`desktop-unsaved-protection.test.tsx` 验证话题与主会话 3 种易失状态在切换路由后仍保持 `has_unsaved_form: true`，转 `ready` 后恢复 `false`。 |
-| R3-08：补齐 6 处未注册设置/任务表单保护且不持久化代理密码 | change-code-review，定向全量核查 | pass | 已在 `DesktopNetworkProxyEditor`、`NodeRuntimeSettingsSection`、`CustomAcpWorkerModal`、`ChannelDialog`、`TaskEditor`、`AccountSecurityCard`（仅邮箱/密码内联表单，未触碰 OAuth）注册 `useDesktopUnsavedForm`。`desktop-unsaved-protection.test.tsx` 与 9 份相关 vitest 套件（56/56 用例）全部通过。 |
-| R3-19：单飞期望态/确认态注意力协调器、退避重试、事件重同步与隐藏 `keepalive` | change-code-review，定向全量核查 | pass | `use-desktop-unsaved-form.tsx` 实现模块级单飞协调器、`[300, 600, 1200, 2400, 5000]` ms 退避、事件重同步与 `hidden`/`pagehide` 尽力而为 `keepalive: true` POST；`desktop-api.ts` 仅扩展客户端 `keepalive` 选项保持 HTTP 契约兼容。`desktop-unsaved-protection.test.tsx` 验证并发上限为 1、旧 `false` 延迟返回后立即补发 `true`、退避重试与隐藏 `keepalive` 均通过。 |
-| 静态类型、全量 Desktop 套件与工程门禁（源码行数/多端对齐） | change-code-review，自动门禁核查 | pass | `src/IM/frontend` 下 `npx tsc -b --noEmit` 0 错误；全量 `src/desktop/` 25 份测试套件（155/155 用例，含 `desktop-solo.test.tsx` 复跑）全部通过；`custom-acp-worker-modal.tsx` 保持 798 行（<= 800 行），`desktop-unsaved-protection.test.tsx` 378 行（<= 400 行）；`check_source_size.py` 阻断 0 份。 |
+| R3-08 + D2：全量易失性本地附件（`queued` / `uploading` / `failed`）跨路由阻断后台重载 | Independent Code Reviewer，逐行核查与复测 | pass | 核实 `composer-draft-store.ts` 全部 7 条变更/清理路径均触发 `notifyVolatileUploadListeners()`，且退出登录 `forgetComposerUser` 会清空并恢复 `false`；`useHasDesktopUnsavedForm` 聚合表单脏源与易失上传，跨路由切换保持保护直至进入 `ready` 或清理。 |
+| R3-08：6 处设置/任务表单保护与关闭无泄漏校验 | Independent Code Reviewer，逐行核查与复测 | pass | 逐一核实 `DesktopNetworkProxyDialog`（关闭时卸载编辑器）、`CustomAcpWorkerModal`（`if (!input.open) return false`）、`ChannelDialog`（条件挂载卸载）、`TaskEditor`（按 `target` 卸载且 `expiresDirty` 覆盖清空操作）、`NodeRuntimeSettingsSection` 与 `AccountSecurityCard`（按内联表单显隐条件关闭）均无关闭后 `useDesktopUnsavedForm(true)` 泄漏，且不持久化任何代理密码。 |
+| R3-19：单飞注意力协调器、引用计数、退避重试与隐藏 `keepalive` | Independent Code Reviewer，对抗审查并修复 | pass | 核实 `DesktopRouteAttentionLayout` 与 `AppShell` 共用 `attentionMountedCount` 引用计数、单飞有序性及隐藏 `keepalive` 与在途请求竞态安全；独立审查发现并在 `f6d5cc751` 中修复最后实例卸载时若存在悬空在途请求会导致重挂载死锁的边界问题，并补齐双挂载/部分卸载/在途卸载重挂载回归用例。 |
+| 静态类型、前端回归与工程门禁 | Independent Code Reviewer，自动门禁核验 | pass | `src/IM/frontend` `tsc -b --noEmit` 0 错误；`desktop-unsaved-protection.test.tsx`、`desktop-updater.test.tsx`、`desktop-network-proxy-dialog.test.tsx` 全部通过；`check_source_size.py` 0 阻断，`check_change_unit_archived.py` 与 `check_platform_parity.py` 通过。 |
 
 ## Findings 与关闭
 
-实施与复核期间未遗留开放缺陷；`desktop-unsaved-protection.test.tsx` 初始测试夹具缺少 `effective.protocol` 且超出 400 行已即时修正并通过 `tsc -b --noEmit` 与行数复核。
+1. **已修复（Medium）**：`src/IM/frontend/src/desktop/use-desktop-unsaved-form.tsx` 中 `useDesktopAttentionReporter` 在 `attentionMountedCount` 归零时未递增 `attentionReconcilerEpoch` 并重置 `attentionInFlight = false`，若旧挂载树卸载时存在未决的 `/desktop/v1/attention` 请求，后续重挂载会被遗留的 `attentionInFlight = true` 阻塞。已在 `f6d5cc751` 中于归零清理路径同步推进 epoch 与重置在途标记，并在 `desktop-unsaved-protection.test.tsx` 新增双挂载/部分卸载与悬空卸载重挂载回归测试通过。
 
 ## 流程收口
 
 - 总评: Approved
 - 开放问题: 无
-- 归档状态: 已按 Full Change Unit 补齐 `spec.md`、`design.md`、`design-review.md`、`review.md`。
+- 归档状态: 已完成独立对抗代码审查与门禁核验，`spec.md`、`design.md`、`design-review.md`、`review.md` 齐全。
