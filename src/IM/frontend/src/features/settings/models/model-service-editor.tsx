@@ -516,8 +516,7 @@ export function ModelServiceEditor({
         {draft.credential_stored
           ? text('已保存 · 留空保留，输入新密钥则替换。', 'Key saved · leave blank to keep it, or enter a replacement.')
           : text('免密服务可留空。','Leave blank for keyless services.')}
-        {protection==='sealed' && text(' 密钥会在此设备加密，再转交所选节点。',' Your device encrypts the key for the selected node.')}
-        {protection==='legacy' && text(' 旧版连接会经团队服务转发密钥，升级后自动加密。',' The legacy connection passes the key through the team service. Encryption starts automatically after upgrade.')}
+        {protection === 'legacy' && text(' 使用旧版连接，团队服务可读取密钥。', ' The team service can read the key on this legacy connection.')}
       </small>
     </div>
     {!firstRun && <>

@@ -462,11 +462,11 @@ function ChannelDialog({
   const context = useRef<WeChatSetupContext>({nodeId,credentialRevision:editing?.credential_revision});
   const protection = useCredentialProtection(step === "credentials" && !readOnly ? nodeId : null,isWeChatSetup ? "wechat" : "channel");
   const zh = i18n.language.startsWith("zh");
-  const notice = protection === "unknown" ? null : <p className="im-agent-field-help">
-    {protection === "sealed"
-      ? (zh ? "凭据在此设备或节点加密，团队服务只转交密文。局域网 HTTP 无法验证网页来源。" : "Credentials are encrypted on this device or node. HTTP cannot verify the source of this page.")
-      : (zh ? "当前使用旧版连接，密钥会经过团队服务。升级后将自动启用加密。" : "This legacy connection sends credentials through the team server. Encryption starts automatically after upgrade.")}
-  </p>;
+  const notice = protection === "legacy" && (
+    <p className="im-agent-field-help">
+      {zh ? "使用旧版连接，团队服务可读取凭据。" : "The team service can read credentials on this legacy connection."}
+    </p>
+  );
   const [wechatSession, setWechatSession] = useState<WeChatSession>({id: null, state: "loading"});
   const {id: wechatSetupId, state: wechatState, qr: wechatQrSvg, error: wechatFatalError} = wechatSession;
   const [wechatPin, setWechatPin] = useState("");

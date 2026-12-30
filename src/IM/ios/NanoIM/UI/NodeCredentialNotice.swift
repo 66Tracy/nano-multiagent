@@ -1,24 +1,27 @@
 import SwiftUI
 
-/// Preview only. Each actual submission negotiates again with a fresh challenge.
-struct NodeCredentialNotice: View {
+/// Attach the preview to the existing field so a silent result needs no placeholder.
+struct NodeCredentialNotice: ViewModifier {
     let client: IMClient
-    let nodeID: String
+    let nodeID: String?
     let purpose: NodeCredentialPurpose
     @State private var protection = NodeCredentialProtection.checking
     @Environment(\.scenePhase) private var phase
 
-    var body: some View {
-        Text(protection.message)
-            .font(.caption)
-            .foregroundStyle(protection == .sealed || protection == .checking ? NanoTheme.muted : Color.orange)
-            .fixedSize(horizontal: false, vertical: true)
-            .padding(.horizontal, 14).padding(.bottom, 10)
-            .task(id: phase) {
-                guard phase == .active else { return }
-                protection = .checking
-                let next = await client.credentialProtection(nodeID: nodeID, purpose: purpose)
-                if !Task.isCancelled { protection = next }
-            }
+    func body(content: Content) -> some View {
+        content.task(id: phase == .active ? nodeID : nil) {
+            protection = .checking
+            guard phase == .active, let nodeID else { return }
+            let next = await client.credentialProtection(nodeID: nodeID, purpose: purpose)
+            if !Task.isCancelled { protection = next }
+        }
+        if nodeID != nil, let warning = protection.warning {
+            Text(warning)
+                .font(.caption)
+                .foregroundStyle(.orange)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 14).padding(.bottom, 10)
+                .accessibilityIdentifier("node-credential-warning")
+        }
     }
 }

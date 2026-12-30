@@ -44,6 +44,13 @@ private actor CredentialTransport: HTTPTransport {
 }
 
 struct NodeCredentialTests {
+    @Test func onlyLegacyAndUnavailableConnectionsShowWarnings() {
+        #expect(NodeCredentialProtection.checking.warning == nil)
+        #expect(NodeCredentialProtection.sealed.warning == nil)
+        #expect(NodeCredentialProtection.legacy.warning?.isEmpty == false)
+        #expect(NodeCredentialProtection.unavailable.warning == NodeCredentialError.hint)
+    }
+
     private let origin = URL(string: "https://\(UUID().uuidString).example.test")!
     private let transport = CredentialTransport()
     private let discover = ModelServiceSetupInput(action: .discover, protocolName: "openai-responses", base_url: "https://example.test/v1", api_key: "marker")

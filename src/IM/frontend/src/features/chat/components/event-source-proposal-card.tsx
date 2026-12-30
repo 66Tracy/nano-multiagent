@@ -154,8 +154,8 @@ export function EventSourceProposalCard({
         {t("agents.eventSources.proposal.securityBoundary")}
       </p>
 
-      {gmail && protection !== "unknown" ? <p className="mt-2 text-xs text-slate-600">
-        {t(protection === "legacy" ? "agents.eventSources.modal.legacy" : "agents.eventSources.modal.gmailProtected")}
+      {gmail && protection === "legacy" ? <p className="mt-2 text-xs text-slate-600">
+        {t("agents.eventSources.modal.gmailLegacy")}
       </p> : null}
 
       {error ? (

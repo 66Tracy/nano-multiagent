@@ -695,7 +695,7 @@
         "token": "Token: {{preview}}",
         "rejected": "Rejected {{count}} invalid requests",
         "cwd": "Working dir: {{cwd}}",
-        "secretConfigured": "Encrypted environment secrets configured",
+        "secretConfigured": "Environment secrets configured",
         "lastActivity": "Last activity: {{time}}"
       },
       "actions": {
@@ -754,9 +754,8 @@
         "pluginCwdPlaceholder": "e.g. ~/.nano/event-plugins/my-watcher",
         "secretModeLabel": "Environment secrets",
         "secretKeep": "Keep existing secrets",
-        "protected": "This device encrypts secrets before the team service forwards them to the selected node.",
-        "gmailProtected": "The selected node obtains Gmail tokens directly.",
-        "legacy": "This older connection sends secrets through the team service. Encryption will start automatically after upgrade.",
+        "legacy": "The team service can read environment values on this legacy connection.",
+        "gmailLegacy": "The team service receives the Gmail authorization token on this legacy connection.",
         "secretReplace": "Replace or clear secrets",
         "secretLabel": "Environment secrets (optional, KEY=VALUE per line)",
         "defaultGmailName": "Personal Gmail",

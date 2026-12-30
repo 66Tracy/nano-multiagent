@@ -477,7 +477,9 @@ export function CustomAcpWorkerModal({
   function renderEnvSection() {
     return (
       <>
-      {protection==='legacy' && <p>{text('旧版连接会经团队服务转发环境变量值。','Legacy connection passes environment values through the team service.')}</p>}
+      {protection === "legacy" && (newEnvRows.length > 0 || existingEnvRows.length > 0) && (
+        <p className="text-xs text-slate-600">{text("使用旧版连接，团队服务可读取环境变量值。", "The team service can read environment values on this legacy connection.")}</p>
+      )}
       <AcpEnvSection
         existingEnvRows={existingEnvRows}
         newEnvRows={newEnvRows}

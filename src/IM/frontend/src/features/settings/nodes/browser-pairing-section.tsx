@@ -320,7 +320,7 @@ function BrowserConnection({
                       <ExternalLink size={14} aria-hidden />
                     </button>
                   </div>
-                  {installed && protection==='legacy' && <small>{text('旧版连接会经团队服务转发 Token。','Legacy connection passes the token through the team service.')}</small>}
+                  {installed && protection==='legacy' && <small>{text('使用旧版连接，团队服务可读取连接密钥。', 'The team service can read the token on this legacy connection.')}</small>}
                   {installed && <label className="chrome-field" htmlFor={fieldId}>
                     {text("连接密钥","Connection key")}
                     <input ref={tokenInputRef} id={fieldId} type="password" autoComplete="off" spellCheck={false}

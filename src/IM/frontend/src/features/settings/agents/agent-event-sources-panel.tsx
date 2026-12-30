@@ -760,16 +760,16 @@ export function AgentEventSourcesPanel({
                       value={modal.secretText}
                       onChange={e => setModal(prev => (prev ? { ...prev, secretText: e.target.value } : prev))}
                     />
+                    {pluginProtection === "legacy" && (
+                      <p className="m-0 text-xs text-slate-600">{t("agents.eventSources.modal.legacy")}</p>
+                    )}
                   </div>
                 ) : null}
               </>
             ) : null}
 
-            {modal.sourceType === "local_plugin" && pluginProtection !== "unknown" ? (
-              <p className="m-0 text-xs text-slate-600">{t(pluginProtection === "sealed" ? "agents.eventSources.modal.protected" : "agents.eventSources.modal.legacy")}</p>
-            ) : null}
-            {modal.sourceType === "gmail" && gmailProtection !== "unknown" ? (
-              <p className="m-0 text-xs text-slate-600">{t(gmailProtection === "sealed" ? "agents.eventSources.modal.gmailProtected" : "agents.eventSources.modal.legacy")}</p>
+            {modal.sourceType === "gmail" && modal.mode === "create" && gmailOAuthConfigured && gmailProtection === "legacy" ? (
+              <p className="m-0 text-xs text-slate-600">{t("agents.eventSources.modal.gmailLegacy")}</p>
             ) : null}
             {modalError ? (
               <p role="alert" className="m-0 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-[12px] text-rose-700">
@@ -1151,8 +1151,8 @@ export function AgentEventSourcesPanel({
                           : t("agents.eventSources.banner.runtimeError")}
                       </span>
                       <div className="flex items-center gap-2">
-                        {needsGmailAuth && gmailProtection !== "unknown" ? (
-                          <span>{t(gmailProtection === "sealed" ? "agents.eventSources.modal.gmailProtected" : "agents.eventSources.modal.legacy")}</span>
+                        {needsGmailAuth && gmailProtection === "legacy" ? (
+                          <span>{t("agents.eventSources.modal.gmailLegacy")}</span>
                         ) : null}
                         {needsGmailAuth ? (
                           <button

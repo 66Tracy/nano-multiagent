@@ -403,9 +403,7 @@ struct AgentChannelEditor: View {
                 if needsSecret {
                     CrewdenDivider()
                     CrewdenFieldRow(label: "App Secret", prompt: L("输入飞书 App Secret", "Enter Feishu App Secret"), text: $secret, secure: true)
-                    if let onlineNodeID, onlineNodeID == editorNodeID {
-                        NodeCredentialNotice(client: client, nodeID: onlineNodeID, purpose: .channel)
-                    }
+                        .modifier(NodeCredentialNotice(client: client, nodeID: onlineNodeID == editorNodeID ? onlineNodeID : nil, purpose: .channel))
                 }
             }
 

@@ -62,8 +62,9 @@ final class LocalFirstLaunchUITests: XCTestCase {
         tap(app.buttons["Model services"], "model services")
         tap(app.buttons.matching(NSPredicate(format: "label CONTAINS 'Journey Mac'")).firstMatch, "computer")
         tap(app.buttons["Edit service"], "edit")
-        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'This device encrypts'")).firstMatch.waitForExistence(timeout: 10))
-        capture("encrypted-node-key")
+        let warning = app.staticTexts["node-credential-warning"]
+        XCTAssertFalse(warning.exists)
+        capture("model-key-field")
         let field = app.secureTextFields.firstMatch
         enter("synthetic1252", in: field, stage: "replacement")
         field.typeText("\n")
@@ -71,6 +72,7 @@ final class LocalFirstLaunchUITests: XCTestCase {
         XCTAssertTrue(discover.waitForExistence(timeout: 8))
         discover.tap()
         tap(app.buttons["Update list"], "choose")
+        XCTAssertFalse(warning.exists)
         let save = app.navigationBars.buttons["Save changes"].firstMatch
         tap(save, "verify")
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'Authentication failed'")).firstMatch.waitForExistence(timeout: 10))

@@ -6,19 +6,21 @@ enum NodeCredentialPurpose: String, Sendable { case model, channel }
 enum NodeCredentialProtection: Sendable {
     case checking, sealed, legacy, unavailable
 
-    var message: String {
+    var warning: String? {
         switch self {
-        case .checking: return L("正在检查节点加密能力…", "Checking node encryption…")
-        case .sealed: return L("密钥会在此设备加密，经团队服务转交所选节点。节点会用它连接你填写的服务。", "This device encrypts the key for your node. The team service forwards it, and the node uses it to connect to the service.")
-        case .legacy: return L("当前使用旧版连接，密钥会经过团队服务。升级后将自动启用加密。", "This legacy connection sends the key through the team service. Encryption will activate automatically after upgrade.")
-        case .unavailable: return L("无法确认节点加密能力。请检查团队服务和所选电脑是否在线并已更新，再重试。", "Unable to confirm encryption. Check that the team service and selected computer are online and up to date, then retry.")
+        case .checking, .sealed: return nil
+        case .legacy: return L("使用旧版连接，团队服务可读取密钥。", "The team service can read the key on this legacy connection.")
+        case .unavailable: return NodeCredentialError.hint
         }
     }
 }
 
 struct NodeCredentialError: LocalizedError {
     let nodeID: String
-    var errorDescription: String? { "\(nodeID) · \(NodeCredentialProtection.unavailable.message)" }
+    static var hint: String {
+        L("无法确认节点加密能力。请检查团队服务和所选电脑是否在线并已更新，再重试。", "Unable to confirm encryption. Check that the team service and selected computer are online and up to date, then retry.")
+    }
+    var errorDescription: String? { "\(nodeID) · \(Self.hint)" }
 }
 
 struct NodeCredentialTarget: Decodable, Sendable {

@@ -2,9 +2,10 @@ import { renderAgentChannels } from "./agent-channels-test-fixture";
 import { withQueryClient } from "../../../test/query-providers";
 import { QueryClient } from "@tanstack/react-query";
 import userEvent from "@testing-library/user-event";
-import { act, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import * as nodeSecrets from "../../node-secrets";
 import { setLanguage } from "../../../i18n";
 
 const apiMocks = vi.hoisted(() => ({
@@ -69,6 +70,24 @@ beforeEach(() => {
 afterEach(() => setLanguage("en"));
 
 describe("AgentChannelsPanel", () => {
+  it.each(["sealed", "legacy"] as const)("only warns about a legacy connection when replacing a secret (%s)", async mode => {
+    const protection = vi.spyOn(nodeSecrets, "useCredentialProtection").mockReturnValue(mode);
+    try {
+      const user = userEvent.setup();
+      apiMocks.listAgentChannels.mockResolvedValue([channel()]);
+      renderAgentChannels();
+      await user.click(await screen.findByRole("button", { name: "编辑" }));
+      expect(screen.queryByText(/旧版连接/)).toBeNull();
+      await user.click(screen.getByRole("radio", { name: /替换密钥/ }));
+      expect(screen.getByLabelText("App Secret")).toBeVisible();
+      expect(screen.queryByText(/团队服务只转交密文|局域网 HTTP/)).toBeNull();
+      expect(Boolean(screen.queryByText(/旧版连接/))).toBe(mode === "legacy");
+    } finally {
+      cleanup();
+      protection.mockRestore();
+    }
+  });
+
   it("renders the generic empty state and validates the short Feishu wizard", async () => {
     const user = userEvent.setup();
     apiMocks.listAgentChannels.mockResolvedValue([]);

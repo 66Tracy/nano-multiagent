@@ -8,10 +8,11 @@ import {
   type DesktopNetworkProxySnapshot,
 } from '../../../desktop/desktop-api';
 import { createTestQueryClient, withDataRouter } from "../../../test/query-providers";
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { createMemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import * as nodeSecrets from '../../node-secrets';
 import { useAuthStore } from '../../auth/auth-store';
 import { TEST_AUTH_USER } from '../../../test/render-router';
 import { setLanguage } from '../../../i18n';
@@ -53,6 +54,20 @@ beforeEach(() => {
   vi.mocked(getOnboarding).mockResolvedValue({ nodes: [computer], agents: [], install });
   vi.mocked(setupNode).mockResolvedValue(snapshot);
 });
+it.each(['unknown', 'sealed', 'legacy'] as const)('keeps key help visible and only warns for legacy connections (%s)', async mode => {
+  const protection = vi.spyOn(nodeSecrets, 'useCredentialProtection').mockReturnValue(mode);
+  try {
+    mount();
+    await userEvent.click(await screen.findByRole('button', {name: 'Edit Team service'}));
+    expect(screen.getByText(/leave blank to keep it/i)).toBeVisible();
+    expect(screen.queryByText(/encrypt|checking/i)).toBeNull();
+    expect(Boolean(screen.queryByText(/legacy connection/i))).toBe(mode === 'legacy');
+  } finally {
+    cleanup();
+    protection.mockRestore();
+  }
+});
+
 it('shows the configured model count and keeps full IDs available on demand', async () => {
   vi.mocked(setupNode).mockResolvedValue({ ...snapshot, services: [{ ...service, models: [
     ...service.models, { name: 'custom-team/route:second', id: 'route:second' },

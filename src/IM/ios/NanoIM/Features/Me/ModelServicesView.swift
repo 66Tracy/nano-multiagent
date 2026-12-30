@@ -591,7 +591,7 @@ private struct ModelServiceEditorFields: View {
                 text: $draft.api_key,
                 secure: true
             )
-            NodeCredentialNotice(client: client, nodeID: nodeID, purpose: .model)
+            .modifier(NodeCredentialNotice(client: client, nodeID: nodeID, purpose: .model))
             Text(
                 draft.credential_stored
                     ? L("已保存 · 留空保留，输入新密钥则替换。", "Key saved · leave blank to keep it, or enter a replacement.")
