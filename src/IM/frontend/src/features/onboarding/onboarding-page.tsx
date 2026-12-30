@@ -252,7 +252,7 @@ export function OnboardingPage() {
   const pendingEnv = useRef<CustomAcpWorkerUpsertInput['env_updates']>(undefined);
   const saveAcpWorker = useMutation({
     mutationFn: ({ runtimeId, payload }: { runtimeId: CustomAcpWorkerRuntime; payload: CustomAcpWorkerUpsertInput }) =>
-      upsertNodeAcpWorker(currentNodeId!, runtimeId, {...payload,env_updates:pendingEnv.current}),
+      upsertNodeAcpWorker(currentNodeId!, runtimeId, payload.env_updates ? { ...payload, env_updates: pendingEnv.current } : payload),
     onSuccess: async (result, { runtimeId }) => {
       setCliFailure(null);
       setAcpModalError(null);
@@ -1087,12 +1087,16 @@ export function OnboardingPage() {
         }}
         onProbe={async (payload, signal) => (await probeNodeAcpWorker(currentNodeId, payload, signal)).probe}
         onSubmit={async (runtimeId, payload) => {
-          pendingEnv.current=payload.env_updates;
+          pendingEnv.current = payload.env_updates;
           try {
-            const redacted=payload.env_updates?.map(({key})=>({key,value:null}));
-            const res = await saveAcpWorker.mutateAsync({runtimeId,payload:{...payload,env_updates:redacted}});
+            const redacted = payload.env_updates
+              ? { ...payload, env_updates: payload.env_updates.map(({ key }) => ({ key, value: null })) }
+              : payload;
+            const res = await saveAcpWorker.mutateAsync({ runtimeId, payload: redacted });
             return res.catalog_item;
-          } finally {pendingEnv.current=undefined;}
+          } finally {
+            pendingEnv.current = undefined;
+          }
         }}
       />
     )}
