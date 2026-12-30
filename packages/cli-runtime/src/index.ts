@@ -55,3 +55,5 @@ export * from './runtime/worker-warm-pool.js';
 export * from './runtime/cli-workers.js';
 export * from './runtime/cli-main-runtime.js';
 export * from './drivers/verify-reply.js';
+export * from './worker-inspection.js';
+export { readWorkerTool } from './worker-read-tool.js';

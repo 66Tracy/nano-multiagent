@@ -1,3 +1,4 @@
+import { CliWorkerInspection } from './cli-worker-inspection.js';
 import { threadInteraction, workerScope } from './global-interaction.js';
 import { randomUUID } from 'node:crypto';
 import {
@@ -116,6 +117,7 @@ export class LocalCliWorkers {
   private readonly threadConsumption = new ThreadConsumptionTracker();
   private readonly warmPool: WorkerWarmPool;
   private readonly workRecorder: CliWorkerWorkRecorder;
+  private readonly inspection: CliWorkerInspection<ManagedWorkerHandle>;
   private readonly persistence: CliWorkerPersistenceAdapter<ManagedWorkerHandle>;
 
   constructor(private readonly options: LocalCliWorkersOptions) {
@@ -135,6 +137,9 @@ export class LocalCliWorkers {
       ledger: options.ledger,
       nowMs: () => this.nowMs(),
     });
+    this.inspection = new CliWorkerInspection(
+      options.rootSessionId, this.workers, this.persistence, () => this.nowMs(), options.redact,
+    );
   }
 
   private nowMs(): number {
@@ -268,6 +273,7 @@ export class LocalCliWorkers {
     worker.state = state;
     const clean = this.options.redact ? this.options.redact(text) : text;
     worker.lastSummary = clean;
+    this.inspection.finish(worker, clean);
     const totalTokens = typeof usage === 'number' ? usage : (usage?.total_tokens ?? null);
     if (totalTokens !== null) worker.settledTokens = (worker.settledTokens ?? 0) + totalTokens;
     else worker.missingTokens = true;
@@ -379,6 +385,7 @@ export class LocalCliWorkers {
       const driver = await this.ensureWorkerDriver(worker, wasRunning);
       signal.throwIfAborted();
       this.threadStarts.get(workerId)?.controller.signal.throwIfAborted();
+      this.inspection.assignment(worker, prompt);
       await driver.send(instruction + prompt);
     } catch (error) {
       await this.closeWorkerRuntime(worker);
@@ -508,6 +515,7 @@ export class LocalCliWorkers {
         throw error;
       }
       handle.state = 'failed';
+      this.inspection.finish(handle, String(error));
       this.persistWorker(handle);
       this.emitWorkerChange(handle, callId);
       await this.closeWorkerRuntime(handle);
@@ -581,6 +589,7 @@ export class LocalCliWorkers {
     const bridge = await workerReportBridge(
       async (reportId, message) => {
         const clean = this.options.redact ? this.options.redact(message) : message;
+        this.inspection.report(handle, reportId, clean);
         this.persistence.recordReport(handle, reportId, clean);
         this.workRecorder.appendEvent(
           handle,
@@ -644,11 +653,13 @@ export class LocalCliWorkers {
           : undefined,
         onReport: async (reportId, message) => {
           const clean = this.options.redact ? this.options.redact(message) : message;
+          this.inspection.report(handle, reportId, clean);
           this.persistence.recordReport(handle, reportId, clean);
           this.options.onWorkChanged(this.options.rootSessionId);
         },
         onDetail: async (_id, detail: RuntimeWorkerDetail) => {
           if (isValidCliModelOutputDetail(detail)) this.flushThreadConsumed(handle);
+          this.inspection.detail(handle, detail);
           this.workRecorder.recordDetail(handle, detail, handle.activeCallId);
         },
         onEnd: async (_id, state, text, usage) => this.finish(handle, state, text, usage, driverRef, bridge),
@@ -669,6 +680,8 @@ export class LocalCliWorkers {
       handle.bridge = bridge;
       handle.driver = driver;
       handle.runtimeFingerprint = runtimeFingerprint;
+      handle.resolvedModel = runtimeFingerprint.resolvedModel;
+      handle.resolvedReasoningEffort = runtimeFingerprint.reasoningEffort;
       if (driver.sessionId) {
         handle.cliSessionId = driver.sessionId;
         this.persistWorker(handle);
@@ -689,6 +702,7 @@ export class LocalCliWorkers {
     handle.state = 'running';
     this.persistWorker(handle);
     this.emitWorkerChange(handle, handle.activeCallId);
+    this.inspection.assignment(handle, prompt);
     if (handle.thread) await driver.send(prompt);
     else void driver.send(prompt).catch(error => this.finish(handle, 'failed', String(error)));
   }
@@ -707,8 +721,7 @@ export class LocalCliWorkers {
 
   /** Handle `read_worker` MCP calls. */
   async read(args: Record<string, unknown>): Promise<Record<string, unknown>> {
-    const workerId = typeof args.worker_id === 'string' ? args.worker_id : undefined;
-    return this.persistence.read(this.workers, workerId);
+    return this.inspection.read(args);
   }
 
   /** Deliver a follow-up thread user message or fallback notice to a thread-bound worker. */
@@ -743,6 +756,7 @@ export class LocalCliWorkers {
       this.persistWorker(worker);
       const driver = await this.ensureWorkerDriver(worker, wasRunning);
       if (messageId && !wasRunning) this.threadConsumption.recordPending(worker.workerId, messageId);
+      this.inspection.assignment(worker, params.text);
       await driver.send(deliveryText);
       if (messageId && wasRunning) {
         this.threadConsumption.recordPending(worker.workerId, messageId, { queuedForNextTurn });

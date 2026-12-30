@@ -34,6 +34,7 @@ import {
   ThreadConsumptionTracker,
   WorkerWarmPool,
   type WorkerWarmEvictionReason,
+  inspectionSummary,
   type WorkerWarmPoolPolicy,
   type WorkerWarmTier,
 } from '@nano/cli-runtime';
@@ -1682,7 +1683,7 @@ export class LocalWorkers {
             }
           } else if (fact.type === 'tool_start') {
             const { call_id, tool_name, arguments: toolArgs, presentation } = fact.payload;
-            const summary = presentation?.summary ?? extractToolSummary(toolArgs) ?? tool_name;
+            const summary = inspectionSummary(toolArgs, presentation?.summary ?? extractToolSummary(toolArgs)) ?? tool_name;
             await this.upsertCliHistoryLocked(row.workerId, row.rootId, {
               dedupeKey: `tool:${detail.turnId}:${call_id}`,
               time: now,
@@ -1695,7 +1696,7 @@ export class LocalWorkers {
             });
           } else if (fact.type === 'tool_end') {
             const { call_id, tool_name, is_error, duration_ms, reason_code, arguments: toolArgs, presentation } = fact.payload;
-            const summary = presentation?.summary ?? extractToolSummary(toolArgs);
+            const summary = inspectionSummary(toolArgs, presentation?.summary ?? extractToolSummary(toolArgs));
             const rawOutput = (presentation?.detail as { content?: unknown } | undefined)?.content;
             await this.upsertCliHistoryLocked(row.workerId, row.rootId, {
               dedupeKey: `tool:${detail.turnId}:${call_id}`,

@@ -5,7 +5,10 @@
 - reviewer target 为 Codex /root/inspection_gate，独立审查 7ec885224 工作树中的 spec.md 与 design.md。
 - review_mode 为 full。mode_reason 为首次审查，覆盖 S1–S4、累计交付与 M1 全部范围。
 - started_at 2026-12-31T00:46:36+08:00，completed_at 2026-12-31T00:47:53+08:00，duration 77 秒。
-- Verdict **Approved**，0 CRITICAL / 0 WARNING。
+
+### Verdict
+
+**Approved**，0 CRITICAL / 0 WARNING。
 
 ### Coverage 与证据
 
