@@ -33,13 +33,25 @@ function buildModelLabelFormatter(options: readonly ModelOption[]): (model: Mode
     if (provider) providers.add(provider);
   }
   const showProviderByDefault = providers.size > 1;
-  return (model: ModelOption): string => {
+  const stageOne = (model: ModelOption): string => {
     const base = cleanModelBaseName(model);
     const provider = (model.provider_display_name || model.provider || "").trim();
     if (provider && (showProviderByDefault || (nameCounts.get(base) ?? 0) > 1)) {
       return `${base} · ${provider}`;
     }
     return base;
+  };
+  const stageOneCounts = new Map<string, number>();
+  for (const item of options) {
+    const label = stageOne(item);
+    stageOneCounts.set(label, (stageOneCounts.get(label) ?? 0) + 1);
+  }
+  return (model: ModelOption): string => {
+    const label = stageOne(model);
+    if ((stageOneCounts.get(label) ?? 0) > 1 && model.name.trim() && label !== model.name.trim()) {
+      return `${label} (${model.name.trim()})`;
+    }
+    return label;
   };
 }
 
