@@ -126,7 +126,7 @@ describe("WorkerPolicyField progressive disclosure & validation", () => {
 
   it("keeps disabled main engines out of inheritance and blocks known empty Super catalogs", async () => {
     const {rerender} = render(<Harness mainRuntime="claude" />);
-    expect(screen.getByText(/默认引擎：Codex CLI · 共 2 个引擎/)).toBeVisible();
+    expect(screen.getByText(/默认引擎：Codex · 共 2 个引擎/)).toBeVisible();
     await userEvent.click(screen.getByRole("button", { name: "自定义引擎与模型" }));
     expect(screen.queryByTestId("worker-row-claude")).toBeNull();
     rerender(<Harness mainRuntime="claude" catalog={SAMPLE_CATALOG.slice(0, 1)} />);
@@ -145,7 +145,7 @@ describe("WorkerPolicyField progressive disclosure & validation", () => {
     const cleanup = screen.getByRole("button", {name:"移除失效引擎"});
     expect(cleanup).toBeDisabled();
     expect(screen.getByTestId("validation-state")).not.toHaveTextContent("valid");
-    await userEvent.click(screen.getByRole("checkbox", {name:"Codex CLI"}));
+    await userEvent.click(screen.getByRole("checkbox", {name:"Codex"}));
     await userEvent.click(cleanup);
     expect(JSON.parse(screen.getByTestId("policy-json").textContent!)).toEqual({
       allowed_runtimes: ["codex"], default_runtime: "codex",
