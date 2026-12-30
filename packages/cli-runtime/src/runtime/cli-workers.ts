@@ -1,18 +1,15 @@
+import type { LocalCliWorkersOptions } from './cli-worker-options.js';
+export type { LocalCliWorkersOptions } from './cli-worker-options.js';
 import { CliWorkerInspection } from './cli-worker-inspection.js';
 import { threadInteraction, workerScope } from './global-interaction.js';
 import { randomUUID } from 'node:crypto';
 import {
   isCustomAcpWorkerRuntime,
-  type AgentConfiguration,
-  type WorkerRuntimeCatalogItem,
-  type ExternalCliMainRuntime,
-  type ResolvedAcpWorkerLaunchConfig,
   type RuntimeWorkerDetail,
   type RuntimeWorkCatalog,
   type RuntimeWorkPage,
   type WorkUsage,
 } from '@nano/product-contracts';
-import type { ProductCallMethod } from '@nano/product-contracts/runtime-rpc';
 import {
   PA_RECEIVER_REPRESENTATION_NOTE,
   PA_REPRESENTATION_RULE,
@@ -20,13 +17,8 @@ import {
 import { openCliWorker, type CliEndState } from '../drivers/drivers.js';
 import { workerReportBridge } from '../drivers/report-bridge.js';
 import { buildCliSkillContext } from '../drivers/cli-skills.js';
-import type { WorkerPermissionHandler } from '../drivers/worker-permissions.js';
-import type { HostEventLedger } from '../ledger/event-ledger.js';
 import { CliWorkerPersistenceAdapter, type PersistableWorkerHandle } from './cli-worker-persistence.js';
-import type { HostComputerExecutor } from '../mcp/host-gateway.js';
 import type { ActiveTurnContext } from '../mcp/security-gate.js';
-import type { HostComputerGateExecutor } from '../computer/computer-gate-executor.js';
-import type { NodeSurfaceLockCoordinator } from '../computer/surface-lock.js';
 import {
   createWorkerComputerCall,
   createWorkerThreadBridge,
@@ -42,7 +34,6 @@ import {
   workerRuntimeFingerprintsEqual,
   WorkerWarmPool,
   type WorkerRuntimeFingerprint,
-  type WorkerWarmPoolPolicy,
   type WorkerWarmTier,
 } from './worker-warm-pool.js';
 import {
@@ -60,44 +51,6 @@ interface ManagedWorkerHandle extends PersistableWorkerHandle {
   bridge?: Awaited<ReturnType<typeof workerReportBridge>>;
   runtimeFingerprint?: WorkerRuntimeFingerprint;
   configDirty?: boolean;
-}
-
-export interface LocalCliWorkersOptions {
-  agentId: string;
-  rootSessionId: string;
-  agentHome?: string;
-  getConfig: () => AgentConfiguration;
-  getWorkerCatalog?: () => readonly WorkerRuntimeCatalogItem[] | undefined;
-  ledger: HostEventLedger;
-  onWorkChanged: (sessionId: string) => void;
-  onProductCall: (
-    method: ProductCallMethod,
-    args: Record<string, unknown>,
-    callId: string,
-    signal: AbortSignal,
-  ) => Promise<unknown>;
-  onWorkerCallback: (workerId: string, label: string, state: CliEndState, text: string, handedBack?: boolean) => void;
-  onThreadTerminated: (event: { workerId: string; threadTarget: string; bindingCreatedAt?: number; state: 'failed' | 'interrupted'; reason: string }) => void;
-  onThreadConsumed?: (event: { workerId: string; threadTarget: string; bindingCreatedAt?: number; messageIds: string[] }) => void;
-  onPermission?: (
-    action: Parameters<WorkerPermissionHandler>[0],
-    signal: AbortSignal,
-    workerMeta?: { workerId: string; label: string; runtime: string; runtimeDisplayName?: string },
-  ) => ReturnType<WorkerPermissionHandler>;
-  getActiveTurn?: () => ActiveTurnContext | undefined;
-  computer?: HostComputerExecutor;
-  computerGate?: HostComputerGateExecutor;
-  surfaceLock?: NodeSurfaceLockCoordinator;
-  executableOverrides?: Partial<Record<ExternalCliMainRuntime, string>>;
-  resolveAcpLaunch?: (runtime: ExternalCliMainRuntime) => ResolvedAcpWorkerLaunchConfig | undefined;
-  redact?: (text: string) => string;
-  redactJson?: <T>(value: T) => T;
-  /** Optional shared warm pool across multiple session slots in the same runtime. */
-  warmPool?: WorkerWarmPool;
-  /** Optional warm pool policy override when constructing a standalone `LocalCliWorkers`. */
-  warmPoolPolicy?: Partial<WorkerWarmPoolPolicy>;
-  /** Optional clock provider for deterministic tests. */
-  nowMs?: () => number;
 }
 
 class ThreadStartCancelled extends Error {
@@ -756,7 +709,7 @@ export class LocalCliWorkers {
       this.persistWorker(worker);
       const driver = await this.ensureWorkerDriver(worker, wasRunning);
       if (messageId && !wasRunning) this.threadConsumption.recordPending(worker.workerId, messageId);
-      this.inspection.assignment(worker, params.text);
+      this.inspection.threadInput(worker, mode, params.text);
       await driver.send(deliveryText);
       if (messageId && wasRunning) {
         this.threadConsumption.recordPending(worker.workerId, messageId, { queuedForNextTurn });

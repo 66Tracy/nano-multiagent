@@ -42,7 +42,10 @@ it('preserves inspection IDs and model snapshots across restart without consumin
   const cold = reopen();
   expect(cold.getWorker('worker')).toMatchObject({ ...snapshot, headSeq: -1 });
   expect(cold.listWorkersForRoot('root')).toMatchObject([snapshot]);
-  cold.appendHistory('worker', { ...tool, time: 3, status: 'ok', text: 'file' });
+  cold.appendHistory('worker', { ...tool, time: 30, status: 'ok', text: 'file' });
+  expect(cold.getWorker('worker')?.updatedAt).toBe(30);
+  cold.appendHistory('worker', { ...tool, time: 50, status: 'ok', text: 'replay' });
+  expect(cold.getWorker('worker')?.updatedAt).toBe(30);
   cold.appendHistory('worker', { ...tool, dedupeKey: 'turn2:call', time: 4, status: 'error', text: 'failed' });
   const history = cold.readHistory('worker')!;
   expect(history.truncatedBefore).toBeUndefined();

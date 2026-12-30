@@ -26,6 +26,7 @@ export interface WorkerUsageSnapshot {
 export interface WorkerHistoryEntry {
   seq: number;
   redacted?: boolean;
+  storageTruncated?: boolean;
   dedupeKey: string;
   time: number;
   kind: 'message' | 'tool' | 'system';
@@ -51,6 +52,7 @@ export interface TraceItem {
   item_id: string;
   seq: number;
   redacted?: boolean;
+  storageTruncated?: boolean;
   time?: string;
   kind: 'message' | 'tool' | 'system';
   role?: 'parent' | 'worker';
@@ -237,6 +239,7 @@ function projectCliHistory(record: WorkerHistoryRecord | undefined): {
   const items: TraceItem[] = record.entries.map((entry) => ({
     item_id: `cli:${entry.seq}`,
     seq: entry.seq,
+    ...(entry.storageTruncated ? { storageTruncated: true } : {}),
     ...(entry.redacted ? { redacted: true } : {}),
     time: workerIsoTime(entry.time),
     kind: entry.kind,
@@ -550,6 +553,7 @@ export class WorkerInspection<Root extends { id: string }> {
         ...(target.time ? { time: target.time } : {}),
         text: slice,
         text_offset: offset,
+        ...(target.storageTruncated ? { storage_truncated: true } : {}),
         ...(nextOffset !== undefined ? { next_text_offset: nextOffset } : {}),
         total_chars: totalChars,
         ...(redacted || target.redacted ? { redacted: true } : {}),
@@ -615,6 +619,7 @@ export class WorkerInspection<Root extends { id: string }> {
         ...(raw.status ? { status: raw.status } : {}),
         ...(safeSummary ? { summary: singleLine(safeSummary.text, SUMMARY_ACTIVITY_CHARS) } : {}),
         text: shownText,
+        ...(raw.storageTruncated ? { storage_truncated: true } : {}),
         ...(raw.duration_ms !== undefined ? { duration_ms: raw.duration_ms } : {}),
         ...(raw.reason_code ? { reason_code: raw.reason_code } : {}),
         ...(truncated ? { truncated: true, next_text_offset: itemCap, total_chars: totalChars } : {}),

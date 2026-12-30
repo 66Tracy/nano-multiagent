@@ -21,6 +21,12 @@ function readHead(db: DatabaseSync, workerId: string): HistoryHead | undefined {
   `).get(workerId) as HistoryHead | undefined;
 }
 
+function retainedText(text: string) {
+  if (text.length <= MAX_STORED_ENTRY_CHARS) return { text };
+  const suffix = '… [storage limit reached]';
+  return { text: text.slice(0, MAX_STORED_ENTRY_CHARS - suffix.length) + suffix, storageTruncated: true };
+}
+
 function legacyText(text: string) {
   // Redact before applying the storage limit so a credential crossing the boundary is still recognizable.
   const clean = redactSecrets(sanitizeWorkerValue(text, Infinity));
@@ -111,12 +117,12 @@ function appendFact(db: DatabaseSync, workerId: string, entry: Fact, nextSeq: nu
     .get(workerId, entry.dedupeKey);
   if (!existing) {
     insertEntries(db, workerId, [{ ...entry, seq: nextSeq }], nextSeq);
-    return;
+    return true;
   }
   // A replay must neither duplicate a message nor reopen an already settled tool.
-  if (entry.kind !== 'tool' || entry.status === 'running') return;
+  if (entry.kind !== 'tool' || entry.status === 'running') return false;
   const prior = JSON.parse(String(existing.entry_json)) as WorkerHistoryEntry;
-  if (prior.kind !== 'tool' || prior.status !== 'running') return;
+  if (prior.kind !== 'tool' || prior.status !== 'running') return false;
   const updated: WorkerHistoryEntry = {
     ...prior, ...entry, seq: prior.seq, time: prior.time, summary: prior.summary ?? entry.summary,
     toolName: entry.toolName ?? prior.toolName, callId: entry.callId ?? prior.callId,
@@ -124,6 +130,7 @@ function appendFact(db: DatabaseSync, workerId: string, entry: Fact, nextSeq: nu
   };
   db.prepare('UPDATE cli_worker_history SET entry_json = ? WHERE worker_id = ? AND seq = ?')
     .run(JSON.stringify(updated), workerId, prior.seq);
+  return true;
 }
 
 function writeHistory(db: DatabaseSync, workerId: string, entry?: Fact) {
@@ -138,7 +145,11 @@ function writeHistory(db: DatabaseSync, workerId: string, entry?: Fact) {
       through = history.nextSeq - 1;
       insertEntries(db, workerId, history.entries, through);
     }
-    if (entry) appendFact(db, workerId, entry, through + 1);
+    if (entry && appendFact(db, workerId, entry, through + 1)) {
+      // Tools update the inspection order even though they emit no child Work message.
+      db.prepare('UPDATE cli_workers SET updated_at = MAX(updated_at, ?) WHERE worker_id = ?')
+        .run(entry.time, workerId);
+    }
     db.exec('COMMIT');
   } catch (error) {
     db.exec('ROLLBACK');
@@ -155,5 +166,5 @@ export function preserveLegacyHistory(db: DatabaseSync, workerId: string): void 
 
 /** Append one sanitized fact without advancing the child's independent Work stream. */
 export function appendHistory(db: DatabaseSync, workerId: string, entry: Fact): void {
-  writeHistory(db, workerId, { ...entry, text: entry.text.slice(0, MAX_STORED_ENTRY_CHARS) });
+  writeHistory(db, workerId, { ...entry, ...retainedText(entry.text) });
 }

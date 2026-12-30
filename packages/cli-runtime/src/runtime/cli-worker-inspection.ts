@@ -76,7 +76,7 @@ export class CliWorkerInspection<H extends PersistableWorkerHandle> {
     const summary = entry.summary && this.clean(entry.summary);
     const redacted = text !== entry.text || summary !== entry.summary || /\[REDACTED/i.test(text);
     this.persistence.store?.appendHistory(worker.workerId, {
-      ...entry, time: this.now(), text: text.slice(0, MAX_STORED_ENTRY_CHARS),
+      ...entry, time: this.now(), text,
       ...(summary ? { summary: summary.slice(0, 240) } : {}),
       ...(redacted ? { redacted: true } : {}),
     });
@@ -86,6 +86,15 @@ export class CliWorkerInspection<H extends PersistableWorkerHandle> {
   assignment(worker: H, prompt: string) {
     this.hasReply.delete(worker);
     this.append(worker, { kind: 'message', role: 'parent', dedupeKey: randomUUID(), text: prompt });
+  }
+
+  /** A host fallback is a system notice. Preserve the sender context of routed thread text. */
+  threadInput(worker: H, mode: 'user_message' | 'fallback_notice', text: string) {
+    this.hasReply.delete(worker);
+    this.append(worker, {
+      kind: mode === 'fallback_notice' ? 'system' : 'message',
+      dedupeKey: randomUUID(), text: mode === 'user_message' ? `[Thread message]\n${text}` : text,
+    });
   }
 
   report(worker: H, id: string, text: string) {

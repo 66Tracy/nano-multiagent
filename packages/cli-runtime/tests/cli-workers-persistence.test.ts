@@ -150,6 +150,46 @@ it.each(['codex', 'acp:demo'] as const)('inspects %s activity without replay, in
     expect(await summary()).toMatchObject({ latest_report: 'confirmed', turn_count: 2, tokens_partial: true });
     const latest = await read({ limit: 2 });
     expect(latest).toMatchObject({ items: [{ role: 'parent', text: 'confirm' }, { role: 'worker', text: 'confirmed' }] });
+    ledger.cliWorkers.appendHistory(worker_id, {
+      kind: 'message', role: 'worker', dedupeKey: 'large', time: Date.now(), text: 'a'.repeat(20_000),
+    });
+    const last = await read({ limit: 1 });
+    expect(last).toMatchObject({ items: [{ truncated: true, storage_truncated: true, total_chars: 16_000 }] });
+    const [{ item_id }] = last.items as Array<{ item_id: string }>;
+    const end = await read({ item_id, text_offset: 15_950 });
+    expect(end).toMatchObject({ storage_truncated: true, text: expect.stringContaining('storage limit') });
+    expect(end).not.toHaveProperty('next_text_offset');
+  } finally {
+    await workers.closeAll();
+    ledger.close();
+  }
+});
+
+it('distinguishes thread participants and fallback notices from the parent assignment', async () => {
+  setupWorkerMocks();
+  const home = makeTempDir('nano-worker-sources-');
+  const ledger = new HostEventLedger(home);
+  const workers = new LocalCliWorkers({
+    ledger, rootSessionId: 'root', agentId: 'agent',
+    getConfig: () => ({ agentId: 'agent', agentHome: home, workspace: home, mainRuntime: 'codex',
+      provider: 'codex', revision: 'one', model: 'original', mode: 'global', workerRuntimes: ['codex'] }),
+    onWorkChanged: vi.fn(), onWorkerCallback: vi.fn(), onThreadTerminated: vi.fn(),
+    onProductCall: async () => ({ ok: true, thread_target: 'chat:one', canonical_thread_target: 'canonical' }),
+  });
+  try {
+    const { worker_id } = await workers.delegate(
+      { action: 'start', thread_target: 'chat:one', prompt: 'handle' }, 'start', new AbortController().signal,
+    );
+    const target = { workerId: String(worker_id), threadTarget: 'canonical' };
+    await workers.deliverThread({ ...target, text: 'follow-up' });
+    await workers.deliverThread({ ...target, text: 'late', mode: 'fallback_notice' });
+    const { items } = await workers.read({ action: 'read', worker_id });
+    expect(items).toMatchObject([
+      { role: 'parent', text: 'handle' }, { kind: 'message', text: '[Thread message]\nfollow-up' },
+      { kind: 'system', text: 'late' },
+    ]);
+    expect((items as Array<{ role?: string }>).filter(item => item.role === 'parent')).toHaveLength(1);
+    expect(await workers.read({ action: 'summary', worker_id })).toMatchObject({ delegated_thread: { target: 'chat:one' } });
   } finally {
     await workers.closeAll();
     ledger.close();
