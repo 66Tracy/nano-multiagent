@@ -756,3 +756,27 @@ def test_develop_only_uses_spare_capacity(dispatch):
     d.route(run, job)
     d.pool.submit.assert_called_once()
     assert d.pool.submit.call_args.args[1:3] == (run, job)
+
+
+def test_completed_dispatch_can_only_continue_the_verified_lease(fixture):
+    run, pr, job = fixture
+    sha = pr["merge_commit_sha"]
+    job.update(
+        status="completed",
+        conclusion="success",
+        steps=[
+            dict(name=n, conclusion="success")
+            for n in (
+                "Wait for authenticated Mini result v3",
+                "Acknowledge asynchronous Mini dispatch",
+            )
+        ],
+    )
+    assert not c.matches(run, pr, job)
+    assert c.matches(run, pr, job, sha)
+    assert not c.matches(run, pr, job, "c" * 40)
+    run["status"] = "completed"
+    assert not c.matches(run, pr, job, sha)
+    run["status"] = "in_progress"
+    job["steps"][-1]["conclusion"] = "skipped"
+    assert not c.matches(run, pr, job, sha)

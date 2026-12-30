@@ -1,6 +1,6 @@
 # gateway (personal_assistant) - Agent Capabilities Specification
 
-> 对齐: feat-1222
+> 对齐: feat-1251
 > 上级: [gateway (personal_assistant) Specification](spec.md)
 >
 > 写法纪律见 [`../CONTRIBUTING.md`](../CONTRIBUTING.md)。本目录只收 Gateway **对外可观察的行为**:消费者是在外部 IM / 内置 Web IM 上收发消息的终端用户、与 Gateway 双向通信的 IM 服务、敲启停命令的运维者。
@@ -491,14 +491,20 @@ PA 为某 Agent 解析可选 Skill、prompt preview、下一轮新回复和 `ski
 
 #### Scenario: 新建全局 Agent 时保留正常执行能力
 - **WHEN** 用户新建全局 Agent
-- **THEN** 除读取收件箱、查阅聊天、显式发言、委派、Worker 只读观测及通用凭据/动态 MCP 的固定基础工具外，仍默认拥有现有创建流程提供的工具
+- **THEN** 除读取收件箱、查阅聊天、显式发言、委派、Worker 只读观测、跨引擎历史回查及通用凭据/动态 MCP 的固定基础工具外，仍默认拥有现有创建流程提供的工具
 - **AND** 不因选择全局模式变成只能统筹、不能正常查询或执行的空工具 Agent
+
+#### Scenario: 显式分叉保留前缀并拒绝回查
+- **WHEN** DSH 主根通过 `subagent_fork` 创建显式分叉
+- **THEN** 为保持前缀一致，分叉可以看到同名 `read_handoff` 声明，但执行必定在进入产品桥前拒绝，不得取得历史内容
+- **AND** 普通子会话、Worker 和 Dreaming 无回查权限
 
 #### Scenario: 固定基础工具与可配置工具区分
 - **GIVEN** 用户创建或编辑 Global（含 PA）或 `single_thread` 主 Agent
 - **WHEN** 查看和调整工具配置
 - **THEN** `external_credential` 与 `dynamic_mcp` 作为全部根主会话（Global / PA 与 `single_thread`）的固定基础设施工具不可关闭，且对所有子 Agent 与 Worker 不可见
 - **AND** Global 继续固定 `inbox`、`conversations`、`read_messages`、`search_messages`、`threads`、`send_message`、`download_attachment`、`delegate_worker`、`read_worker`（Personal Global 另外固定 `personal_sources` 与 `send_user_message`），Global / PA 根主 Agent 运行时隐藏原生 `subagent`、`list_agents` 与 `interrupt_agent`；其他工具继续按默认选择及依赖规则配置，`single_thread` 和子 Agent 仍不继承 Global 根会话专属协调固定项
+- **AND** 所有根主会话固定提供只读 `read_handoff`，没有前任时只能获得空历史；不授予独立子会话、Worker 或后台整理任务。外部原生助手共享工具身份时沿用同一根的受限范围，不能据此取得额外来源。
 
 ### Requirement: 恢复历史后台创建的 Skill 时保留既有会话提示词
 
@@ -903,11 +909,11 @@ Skill 维护 SHALL 保留受控的 `project`（`<workspace>/.agents/skills/`）�
 
 ### Requirement: Agent 工具集 SHALL 按工具选择兑现，Feature 保证完整依赖
 
-本条的静态工具选择规则适用于 `single_thread` 及 Global／PA 主会话的可配置工具；Global／PA 普通内部执行者遵循本 area 的分层工作能力条目，不套用主会话的普通工具名单。主 Agent 启用 `plugin_manager` 时，不与既有工具名冲突的已启用 workspace 自建工具按本 area 的“Agent 可在 workspace 自助安装原生工具”有限并入有效集合；不扩大业务工具或子任务的数据权限。当前根 Agent 已授权动态挂载的官方 MCP 工具自动并入该根 Agent 的有效工具集（卸载即移出），不扩大其他 Agent、子 Agent 或 Worker 的工具权限。默认上下文机制（`dsh-agent-context` 插件）启用时，所有 Agent（含子 Agent）固定保留 `notes/history/new_context/get_context_remaining` 四个仅管理当前执行会话的工具；停用该插件即从运行时撤销其注册并从 `fixed_tools` 与能力目录移除。根主 Agent 的有效集为配置集合、对应角色固定基础项（含全模式根固定项 `external_credential` 与 `dynamic_mcp`）及当前根 Agent 已授权动态 MCP 工具的并集；其他工具（含 `cordis_inspect_list` 与 `cordis_inspect_query`）仍按配置限制，能力特性联动规则不变。固定项及创建默认值以本 area 的“全局主 Agent 保留默认工具并具备固定基础能力”为准；子工具继续既有继承和角色限制，不因主工具固定或根动态 MCP 挂载而扩大数据权限。
+本条的静态工具选择规则适用于 `single_thread` 及 Global／PA 主会话的可配置工具；Global／PA 普通内部执行者遵循本 area 的分层工作能力条目，不套用主会话的普通工具名单。主 Agent 启用 `plugin_manager` 时，不与既有工具名冲突的已启用 workspace 自建工具按本 area 的“Agent 可在 workspace 自助安装原生工具”有限并入有效集合；不扩大业务工具或子任务的数据权限。当前根 Agent 已授权动态挂载的官方 MCP 工具自动并入该根 Agent 的有效工具集（卸载即移出），不扩大其他 Agent、子 Agent 或 Worker 的工具权限。默认上下文机制（`dsh-agent-context` 插件）启用时，所有 Agent（含子 Agent）固定保留 `notes/history/new_context/get_context_remaining` 四个仅管理当前执行会话的工具；停用该插件即从运行时撤销其注册并从 `fixed_tools` 与能力目录移除。根主 Agent 的有效集为配置集合、对应角色固定基础项（含全模式根固定项 `external_credential`、`dynamic_mcp`、`read_handoff`）及当前根 Agent 已授权动态 MCP 工具的并集；其他工具（含 `cordis_inspect_list` 与 `cordis_inspect_query`）仍按配置限制，能力特性联动规则不变。固定项及创建默认值以本 area 的“全局主 Agent 保留默认工具并具备固定基础能力”为准；子工具继续既有继承和角色限制，不因主工具固定或根动态 MCP 挂载而扩大数据权限。
 
 Feature 关闭不额外否决已选择工具，插件开发与管理、任务图、记忆、Skill 管理和定时工具均遵守同一规则。工具自己的操作、授权与必要服务保留；Feature 专属指导、主动注入、后台复盘或自动续跑不随单工具启用。
 
-Gateway 为上述主会话构建可配置工具集时，以该 Agent 配置的 `tool_allowlist` 为静态白名单单一来源（升级前未显式记录 `plugin_management` 且包含 `plugin_manager` 的存量配置按承接规则隐式包含 `cordis_inspect_list` 与 `cordis_inspect_query`）：除已启用上下文插件的四个内部工具、全模式根固定项 `external_credential`/`dynamic_mcp`、当前根 Agent 已授权动态挂载的官方 MCP 工具以及启用 `plugin_manager` 时的已启用 workspace 自建工具增量外，非空时 Agent 静态业务工具集**恰为**有效选中的这些（列表外的默认工具不提供，即默认文件/web/只读自省工具均可被用户禁用）；**显式为空时该 Agent 没有可选业务工具，但启用中的上下文内部工具、根固定基础设施工具 `external_credential`/`dynamic_mcp` 及已授权动态挂载的官方 MCP 工具仍可用**。会话执行层按同一有效集强制：名单外工具调用（含模型未按声明自由发挥的调用）被拒且不产生副作用，调用方收到含工具名与「未在本会话启用」语义的错误结果。能力特性启用时，完整 `requires` 中的工具经界面依赖展开已落在该 Agent 的 `tool_allowlist` 里，Gateway 不在运行时另行注入——业务工具集按配置侧存储的 `tool_allowlist` 兑现；四个上下文内部工具按插件启停状态挂载或卸载，预览、下发和实际执行保持一致。
+Gateway 为上述主会话构建可配置工具集时，以该 Agent 配置的 `tool_allowlist` 为静态白名单单一来源（升级前未显式记录 `plugin_management` 且包含 `plugin_manager` 的存量配置按承接规则隐式包含 `cordis_inspect_list` 与 `cordis_inspect_query`）：除已启用上下文插件的四个内部工具、全模式根固定项 `external_credential`、`dynamic_mcp`、`read_handoff`、当前根 Agent 已授权动态挂载的官方 MCP 工具以及启用 `plugin_manager` 时的已启用 workspace 自建工具增量外，非空时 Agent 静态业务工具集**恰为**有效选中的这些（列表外的默认工具不提供，即默认文件/web/只读自省工具均可被用户禁用）；**显式为空时该 Agent 没有可选业务工具，但启用中的上下文内部工具、根固定基础设施工具 `external_credential`、`dynamic_mcp`、`read_handoff` 及已授权动态挂载的官方 MCP 工具仍可用**。会话执行层按同一有效集强制：名单外工具调用（含模型未按声明自由发挥的调用）被拒且不产生副作用，调用方收到含工具名与「未在本会话启用」语义的错误结果。能力特性启用时，完整 `requires` 中的工具经界面依赖展开已落在该 Agent 的 `tool_allowlist` 里，Gateway 不在运行时另行注入——业务工具集按配置侧存储的 `tool_allowlist` 兑现；四个上下文内部工具按插件启停状态挂载或卸载，预览、下发和实际执行保持一致。
 
 #### Scenario: 用户禁用某默认工具后该工具不再提供
 - **GIVEN** 某 Agent 的合法 `tool_allowlist` 被设为不含某默认工具的非空显式集，且没有开启的 Feature 需要该工具
@@ -918,12 +924,12 @@ Gateway 为上述主会话构建可配置工具集时，以该 Agent 配置的 `
 - **GIVEN** single_thread Agent 的 `tool_allowlist` 显式为空，所有依赖业务工具的 Feature 均关闭
 - **WHEN** 用户与该 Agent 会话，模型尝试调用可选业务工具
 - **THEN** 可选业务工具不执行，用户在会话中看到含工具名与未启用语义的明确反馈
-- **AND** 已启用的上下文机制仍可调用四个内部工具（停用后它们也不可调用）；根固定工具 `external_credential` / `dynamic_mcp` 与当前根 Agent 已授权动态挂载的官方 MCP 工具仍可用
+- **AND** 已启用的上下文机制仍可调用四个内部工具（停用后它们也不可调用）；根固定工具 `external_credential`、`dynamic_mcp`、`read_handoff` 与当前根 Agent 已授权动态挂载的官方 MCP 工具仍可用
 
 #### Scenario: 显式工具白名单不被默认集合自动扩宽
 - **GIVEN** single_thread PA agent 已持久化显式记录了 `features.plugin_management` 的合法非空 `tool_allowlist`
 - **WHEN** Gateway 为该 agent 创建新 session
-- **THEN** session 的静态业务工具只启用该白名单列出的工具；除已启用上下文插件的四个内部工具、根固定工具 `external_credential`/`dynamic_mcp` 及当前根 Agent 已授权动态挂载的官方 MCP 工具外，仅在启用 `plugin_manager` 时按当前已启用 workspace 插件集合增加不冲突的自建工具名
+- **THEN** session 的静态业务工具只启用该白名单列出的工具；除已启用上下文插件的四个内部工具、根固定工具 `external_credential`、`dynamic_mcp`、`read_handoff` 及当前根 Agent 已授权动态挂载的官方 MCP 工具外，仅在启用 `plugin_manager` 时按当前已启用 workspace 插件集合增加不冲突的自建工具名
 - **AND** 若白名单不含 `skill`、`apply_patch` 或 `cordis_inspect_list`，session 不启用未列出的对应工具
 
 #### Scenario: 启用 Cron 能力提供允许的原生调度工具
@@ -1541,18 +1547,22 @@ Gateway 为上述主会话构建可配置工具集时，以该 Agent 配置的 `
 
 ### Requirement: Global / PA Agent 支持动态跟随或显式定制执行引擎与单引擎模型策略，SingleThread 不变
 
-以下后台策略生效和可用性检查限于 Super。Native 仅保留结构有效的策略，切回时重新校验。Global / PA Agent 配置支持可选的 `worker_policy`：缺省（`null`）表示动态跟随所属节点当前已开放的全部引擎（默认首选优先 DSH，否则取节点开放列表首项，各引擎默认沿用其默认模型且开放全部可用模型，且在双端共享规范化下保持存量配置 fingerprint 兼容）；显式定制时可缩减为节点开放集合的非空子集、指定默认首选，并按单个引擎覆盖默认模型或收紧允许模型白名单；实时节点边界校验由节点权威执行，SingleThread 模式不受影响。
+以下后台策略生效和可用性检查限于 Super。Native 仅保留结构有效的策略，切回时重新校验。Global / PA Agent 配置支持可选的 `worker_policy`：缺省（`null`）表示动态跟随所属节点当前已开放的全部引擎（只取兼容项，优先同款主引擎，否则按节点默认顺序，各引擎默认沿用其默认模型且开放全部可用模型，且在双端共享规范化下保持存量配置 fingerprint 兼容）；显式定制时可缩减为节点开放集合的非空子集、指定默认首选，并按单个引擎覆盖默认模型或收紧允许模型白名单；实时节点边界校验由节点权威执行，SingleThread 模式不受影响。
 
 #### Scenario: 未定制的新建与存量 Global / PA Agent 动态跟随节点开放引擎
 - **GIVEN** 某 Global / PA Agent 未单独定制执行引擎策略（`worker_policy` 为 `null`）
 - **WHEN** 所属节点后续新勾选开放了额外的执行引擎
-- **THEN** 该 Agent 自动获得新开放的执行引擎且默认首选优先保持为内置 DSH（未开放 DSH 时取节点开放列表首项），IM 与 Node 双端共享同一规范化逻辑，存量 Agent 的配置 fingerprint 不因升级发生破坏性变化
+- **THEN** 该 Agent 自动获得新开放且兼容的执行引擎且首选已开放且兼容的同款主引擎，否则按节点默认顺序，IM 与 Node 双端共享同一规范化逻辑，存量 Agent 的配置 fingerprint 不因升级发生破坏性变化
 
 #### Scenario: 显式定制 Agent 引擎子集、默认首选与单引擎模型策略并严格校验
 - **GIVEN** 用户为某 Global / PA Agent 提交显式 `worker_policy`
 - **WHEN** IM 执行静态语法/模式校验与在线门禁并由节点执行权威配置校验与持久化
 - **THEN** 节点验证 `allowed_runtimes` 非空且为节点当前已开放引擎的子集、`default_runtime` 属于 `allowed_runtimes`；当某引擎配置非空 `allowed_models` 白名单时，若 `default_model` 已设置则必须属于 `allowed_models`，若 `default_model` 留空则仅在该引擎已知默认模型明确属于 `allowed_models` 时放行，否则拒绝并要求显式指定属于白名单的默认模型；内置 DSH 指定的模型必须属于节点已注册模型；当配置了单引擎默认 `reasoning_effort` 且目标模型已声明支持的强度集合时须属于该集合
 - **AND** 节点随后新开放引擎不会自动扩大已显式定制 Agent 的允许集合；SingleThread 模式提交非空 `worker_policy` 被拒绝，原有聊天与子代理行为保持不变
+
+#### Scenario: 主引擎选择与后台开放范围独立
+- **WHEN** 新建或切换到 Super，或首次定制模型、白名单或推理强度
+- **THEN** 主引擎不自动加入后台开放范围，须至少有一个兼容开放项。首次定制模型沿用当前有效首选，失效的显式首选须修订，不静默替换。
 
 ### Requirement: 在线节点支持免重启热更新开放执行引擎集合与工具审批模型
 
@@ -1630,7 +1640,7 @@ Gateway 为上述主会话构建可配置工具集时，以该 Agent 配置的 `
 - **GIVEN** 一个已创建的 Global、PA 或参与多个私聊/群聊的 SingleThread Agent 已有历史聊天、未读收件箱、`ROLE.md`、`MEMORY.md`、TaskGraph、Cron 安排、受管凭据、已挂载动态 MCP 与历史工作记录
 - **WHEN** 管理者在配置中将该 Agent 的 `main_runtime` 在 `CLI/ACP ↔ CLI/ACP` 或 `DSH ↔ CLI/ACP` 之间切换并应用配置
 - **THEN** 若当前从 `dsh` 切出且该 Agent 仍有运行中的 DSH 专属后台子 Agent 或 Workflow，节点明确拒绝本次切换并提示待结束的活跃任务，原配置与运行态不变
-- **AND** 满足切换条件时，SingleThread 等待该 Agent 全部活跃会话空闲。Global 和 PA 按主引擎恢复约定先验证候选，再有界收束可中断主轮，混有后台工作时拒绝。随后刷齐历史 Work 同步（跨分区切换标记旧 `global_main` 为 `retired` 以便历史 DSH 会话仍可查看原生轨迹），并按 `(agent_id, conversation_id)` 独立生成有界热交接摘要（每会话 ≤ 8 KiB，SingleThread 各私聊/群聊严格隔离绝不串话），随后批量轮换目标分区会话绑定并自动将既有 DSH 专属配置字段规范化为目标引擎合法值
+- **AND** 满足切换条件时，SingleThread 等待该 Agent 全部活跃会话空闲。Global 和 PA 按主引擎恢复约定先验证候选，再有界收束可中断主轮，混有后台工作时拒绝。随后刷齐历史 Work 同步（跨分区切换标记旧 `global_main` 为 `retired` 以便历史 DSH 会话仍可查看原生轨迹），并为每个 Agent 的每个原会话独立保留有界历史交接依据（SingleThread 各私聊和群聊严格隔离），随后批量轮换目标分区会话绑定并自动将既有 DSH 专属配置字段规范化为目标引擎合法值
 - **AND** 切换前后原有 Agent 身份、IM 群聊/频道关系、未读消息、职责、正式记忆、任务图、外部事件源、共享宿主定时提醒、已授权外部凭据、已挂载动态 MCP 与历史工作记录全部延续保留；磁盘工作区内的 DSH 插件文件在 `DSH → CLI/ACP` 时完整保留不删，日后切回 `CLI/ACP → DSH` 时 `plugin_management` 与既有工作区插件恢复生效（`model_fallbacks` 回到干净默认值，`approval_mode` 固定为 Codex），崩溃重启按已持久化 `config.yaml` 幂等收敛
 
 ### Requirement: 外部 CLI 与自定义 ACP 主 Agent 通过隔离沙箱版 Dreaming 自动整理正式记忆
@@ -1710,3 +1720,22 @@ Gateway 为上述主会话构建可配置工具集时，以该 Agent 配置的 `
 #### Scenario: 节点重启自动恢复与单助手开关隔离
 - **WHEN** macOS 或 Windows 节点冷启动/重启后存在至少一个未停用且开启「电脑操作」的助手，或桌面工具在执行前发现组件未就绪，或收到 `node.desktop_control.ensure` 恢复指令
 - **THEN** 节点按单飞锁静默准备/拉起或修复组件；无启用助手（或全部已停用）时不自动启动；关闭单助手的「电脑操作」开关仅撤回该助手资格，不影响同机其他已允许助手；Linux 等不支持桌面控制的节点返回 `unsupported` 且不尝试拉起组件
+
+### Requirement: 主引擎切换后按当前委托接续工作
+
+#### Scenario: 新引擎收到下一条请求
+- **WHEN** 同一 Agent 在 DSH 与外部 CLI/ACP 之间双向切换或在不同外部引擎间切换，包括同时切换执行架构、连续切换或切回
+- **THEN** 在新上下文中保留本次新输入，交接按可用空间选择已获准的原始历史，不为选择或压缩历史调用模型。没有历史时正常处理新请求
+- **AND** 短对话保留完整的相关问答及其顺序。历史过长时优先保留当前事项可定位的原委托、最新真人修正、实际回复、最近变更及执行结果，自动提醒、无关事项和重复工具活动不挤掉这些依据
+
+#### Scenario: 历史包含对外操作与未确认结果
+- **WHEN** 用户询问旧引擎的进展或要求继续
+- **THEN** 区分已确认送出的内容、内部说明、失败及结果未知的操作。切换、重试和回查本身不触发旧工具、发送、审批、未读推进或任务恢复
+- **AND** 历史标明来源、身份和作用范围，不能新增授权。新指令、当前权限和任务状态优先，观察、代言与转述保留各自身份
+
+#### Scenario: 需要未带入的依据
+- **WHEN** 用户追问较早的错误、原话或执行结果
+- **THEN** 主 Agent 可按当前身份和会话范围查回仍留存且有权读取的原记录，能辨识省略、部分记录和不同时间的结果。切换不删除原始历史
+- **AND** 对已撤销、越权、无法关联或缺失的来源不返回受限内容，不虚构结论，必要时仅澄清缺失信息。不同 SingleThread 聊天不能相互取材，Global 和 PA 仍受当前来源、任务及对外披露规则约束
+- **AND** 外部引擎未使用宿主回查工具时，仍能在正常对话中按获准的历史引用或明确的失败线索找回原记录。只完成引擎握手不代表已取得历史。
+- **AND** 交付前撤权的材料不再交付，已送达的原生历史不承诺抹除，后续取用和恢复须重新核权。

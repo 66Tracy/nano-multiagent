@@ -684,3 +684,31 @@ it('allows LAN move prepareChange on dormant or partially offline partitions wit
   await gate.resumeChange('lan-move-busy-host');
   expect(gate.updating()).toBe(false);
 });
+
+it('delivers a returning DSH heartbeat subscription only after a successful engine switch', async () => {
+  const {runtime,ordinary,errors}=fixture();
+  const agentId='ordinary';
+  const home=runtime.forAgent(agentId);
+  await runtime.request('configuration.apply',{...config(agentId),mainRuntime:'codex'});
+  const seen:string[]=[];
+  runtime.onNotification(method=>seen.push(method));
+  runtime.scoped(home).onNotification(method=>seen.push('scoped:'+method));
+  const apply=ordinary.request.bind(ordinary);
+  ordinary.request=async (method,params)=>{
+    ordinary.emit('heartbeat.subscription',{agentId,enabled:true});
+    expect(runtime.forAgent(agentId).key).toBe('cli-main');
+    expect(seen).toEqual([]);
+    return apply(method,params);
+  };
+  ordinary.result['configuration.apply']={effective:false};
+  await runtime.request('configuration.apply',config(agentId));
+  expect(seen).toEqual([]);
+  ordinary.result['configuration.apply']={effective:true};
+  await runtime.request('configuration.apply',config(agentId));
+  expect(runtime.forAgent(agentId)).toBe(home);
+  expect(seen).toEqual(['heartbeat.subscription','scoped:heartbeat.subscription']);
+  expect(errors).toEqual([]);
+  ordinary.emit('heartbeat.subscription',{agentId:'pa',enabled:true});
+  expect(errors).toHaveLength(2);
+  expect(seen).toHaveLength(2);
+});

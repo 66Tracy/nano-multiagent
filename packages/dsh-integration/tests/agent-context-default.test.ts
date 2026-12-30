@@ -6,7 +6,7 @@ import { expect, it } from 'vitest';
 import { prepareProfile, RuntimeClient } from '../lib/client.js';
 import { registerNoopTaskHosts } from './helpers/noop-task-hosts.js';
 
-const contextTools = ['get_context_remaining', 'history', 'new_context', 'notes'];
+const contextTools = ['get_context_remaining', 'history', 'new_context', 'notes', 'read_handoff'];
 
 // One multi-workspace boot took 29s under Windows shard load. This test boots twice.
 it('defaults new and existing Agents to context management and persists explicit workspace opt-out', async () => {
@@ -53,7 +53,7 @@ it('defaults new and existing Agents to context management and persists explicit
       expect(await tools(id),id).not.toContain('pwsh');
       expect(await tools(id),id).not.toContain('plugin_manager');
     }
-    expect(await tools('disabled')).toEqual([]);
+    expect(await tools('disabled')).toEqual(['read_handoff']);
     expect((await view('fresh')).entries.find(entry => entry.name === 'dsh-agent-context')).toMatchObject({enabled:true,removable:false,state:'enabled'});
     expect(JSON.parse(await readFile(join(workspaces.old!,'.nanoassistant','plugins','package.json'),'utf8')).custom).toEqual({keep:'EXISTING_USER_FIELD'});
     await client!.rpc.request('plugins.manage',{agentId:'fresh',action:'remove_bundle',target:'dsh-agent-context'});
@@ -61,12 +61,12 @@ it('defaults new and existing Agents to context management and persists explicit
     expect((await view('fresh')).error).toContain('cannot be removed');
     expect(await tools('fresh')).toEqual(expect.arrayContaining(contextTools));
     await toggle(false);
-    expect(await tools('fresh')).toEqual([]); expect(await tools('peer')).toEqual([]);
+    expect(await tools('fresh')).toEqual(['read_handoff']); expect(await tools('peer')).toEqual(['read_handoff']);
     expect(await tools('old')).toEqual(expect.arrayContaining(contextTools));
     phase('restart and resume');
     await client!.shutdown(); client = undefined; await start(true);
-    expect(await tools('fresh')).toEqual([]); expect(await tools('peer')).toEqual([]);
-    expect(await tools('disabled')).toEqual([]);
+    expect(await tools('fresh')).toEqual(['read_handoff']); expect(await tools('peer')).toEqual(['read_handoff']);
+    expect(await tools('disabled')).toEqual(['read_handoff']);
     expect(await tools('old')).toEqual(expect.arrayContaining(contextTools));
     await toggle(true);
     expect((await tools('fresh')).sort()).toEqual(contextTools);

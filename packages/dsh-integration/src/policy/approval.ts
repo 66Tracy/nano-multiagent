@@ -311,7 +311,7 @@ export class NanoApproval extends Service {
       if (typeof message?.receipt_of === 'string') return finishComputerDecision(downstream);
       const allow = async (source: string) => { await this.record(exec, source, 'allow', '', policy); return { kind: 'allow' } as const; };
       // Session-local continuation must work with Auto off; downstream denials still win.
-      if (contextTools.has(exec.name)) return allow('internal_context');
+      if (exec.name === 'read_handoff' || contextTools.has(exec.name)) return allow('internal_context');
       if (policy.dangerouslySkipPermissions && exec.name !== 'computer_use') return allow('explicit_skip');
       // Source preferences use the original owner message and revision checked by the product host.
       if (config.personal && exec.name === 'personal_sources') return allow('owner_source_control');

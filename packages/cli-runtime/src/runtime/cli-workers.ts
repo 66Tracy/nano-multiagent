@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import {
   isCustomAcpWorkerRuntime,
   type AgentConfiguration,
+  type WorkerRuntimeCatalogItem,
   type ExternalCliMainRuntime,
   type ResolvedAcpWorkerLaunchConfig,
   type RuntimeWorkerDetail,
@@ -17,7 +18,6 @@ import {
 import { openCliWorker, type CliEndState } from '../drivers/drivers.js';
 import { workerReportBridge } from '../drivers/report-bridge.js';
 import { buildCliSkillContext } from '../drivers/cli-skills.js';
-import { resolveWorkerDispatch } from '../drivers/policy.js';
 import type { WorkerPermissionHandler } from '../drivers/worker-permissions.js';
 import type { HostEventLedger } from '../ledger/event-ledger.js';
 import { CliWorkerPersistenceAdapter, type PersistableWorkerHandle } from './cli-worker-persistence.js';
@@ -45,7 +45,7 @@ import {
 } from './worker-warm-pool.js';
 import {
   computeWorkerRuntimeFingerprint,
-  resolveAllowedWorkerRuntime,
+  resolveCliWorkerSelection,
   syncWorkerAcpLaunches,
 } from './cli-worker-policy.js';
 import { CliWorkerWorkRecorder } from './cli-worker-work.js';
@@ -65,6 +65,7 @@ export interface LocalCliWorkersOptions {
   rootSessionId: string;
   agentHome?: string;
   getConfig: () => AgentConfiguration;
+  getWorkerCatalog?: () => readonly WorkerRuntimeCatalogItem[] | undefined;
   ledger: HostEventLedger;
   onWorkChanged: (sessionId: string) => void;
   onProductCall: (
@@ -155,10 +156,6 @@ export class LocalCliWorkers {
     });
   }
 
-  private resolveAllowedRuntime(requested?: string): ExternalCliMainRuntime {
-    return resolveAllowedWorkerRuntime(this.options.getConfig(), requested);
-  }
-
   private async undelegate(worker: ManagedWorkerHandle, reason: string, callId: string, signal: AbortSignal) {
     const result = await this.options.onProductCall('thread_delegation.undelegate', {
       worker_id: worker.workerId, reason,
@@ -188,8 +185,10 @@ export class LocalCliWorkers {
     return short;
   }
 
-  private computeRuntimeFingerprint(worker: ManagedWorkerHandle): WorkerRuntimeFingerprint {
+  private computeRuntimeFingerprint(worker: ManagedWorkerHandle, isResume: boolean): WorkerRuntimeFingerprint {
     return computeWorkerRuntimeFingerprint({
+      catalog: this.options.getWorkerCatalog?.(),
+      isResume,
       config: this.options.getConfig(),
       worker: {
         runtime: worker.runtime,
@@ -337,7 +336,7 @@ export class LocalCliWorkers {
   ): Promise<Awaited<ReturnType<typeof openCliWorker>>> {
     this.warmPool.cancel(worker.workerId);
     if (worker.driver && !worker.driver.ended) {
-      if (wasRunning || workerRuntimeFingerprintsEqual(worker.runtimeFingerprint, this.computeRuntimeFingerprint(worker))) {
+      if (wasRunning || workerRuntimeFingerprintsEqual(worker.runtimeFingerprint, this.computeRuntimeFingerprint(worker, true))) {
         return worker.driver;
       }
     }
@@ -423,33 +422,19 @@ export class LocalCliWorkers {
 
     // action === 'start'
     const config = this.options.getConfig();
-    const runtime = this.resolveAllowedRuntime(typeof args.runtime === 'string' ? args.runtime : undefined);
+    const requestedModel = typeof args.model === 'string' ? args.model.trim() || undefined : undefined;
+    const requestedReasoningEffort = typeof args.reasoning_effort === 'string' ? args.reasoning_effort.trim() || undefined : undefined;
+    const decision = resolveCliWorkerSelection(config, this.options.getWorkerCatalog?.(), {
+      runtime: typeof args.runtime === 'string' ? args.runtime : undefined,
+      model: requestedModel,
+      reasoningEffort: requestedReasoningEffort,
+    });
+    if (!decision.ok) return { ...decision };
+    const { runtime } = decision;
     const label = typeof args.label === 'string' && args.label.trim() ? args.label.trim() : `${runtime}-worker`;
     const prompt = String(args.prompt ?? '');
     if (!prompt.trim()) throw new Error('prompt is required to start a delegated worker.');
     const cwd = typeof args.cwd === 'string' && args.cwd.trim() ? args.cwd.trim() : (config.workspace ?? process.cwd());
-
-    if (config.workerPolicy) {
-      const decision = resolveWorkerDispatch(
-        {
-          mode: config.mode,
-          provider: config.provider,
-          model: config.model,
-          reasoningEffort: config.reasoningEffort,
-          workerRuntime: runtime,
-          workerRuntimes: (config.workerRuntimes ?? [runtime]).filter(rt => rt !== 'dsh'),
-          workerPolicy: config.workerPolicy,
-        },
-        [],
-        [],
-        {
-          runtime,
-          model: typeof args.model === 'string' ? args.model : undefined,
-          reasoningEffort: typeof args.reasoning_effort === 'string' ? args.reasoning_effort : undefined,
-        },
-      );
-      if (!decision.ok) throw new Error(decision.message);
-    }
 
     const acpLaunch = isCustomAcpWorkerRuntime(runtime)
       ? this.options.resolveAcpLaunch?.(runtime)
@@ -457,10 +442,6 @@ export class LocalCliWorkers {
     if (isCustomAcpWorkerRuntime(runtime) && !acpLaunch) {
       throw new Error(`Custom ACP worker runtime "${runtime}" is not configured on this node.`);
     }
-
-    const requestedModel = typeof args.model === 'string' && args.model.trim() ? args.model.trim() : undefined;
-    const requestedReasoningEffort =
-      typeof args.reasoning_effort === 'string' && args.reasoning_effort.trim() ? args.reasoning_effort.trim() : undefined;
 
     const workerId = `w_${randomUUID().slice(0, 12)}`;
     const handle = this.persistence.create(
@@ -494,8 +475,12 @@ export class LocalCliWorkers {
       throw error;
     }
 
+    const { resolvedModel, reasoningEffort } = handle.runtimeFingerprint ?? {};
     return {
       worker_id: workerId, label, runtime, state: handle.state,
+      ...(handle.runtimeDisplayName ? { runtime_display_name: handle.runtimeDisplayName } : {}),
+      ...(resolvedModel ? { model: resolvedModel } : {}),
+      ...(reasoningEffort ? { reasoning_effort: reasoningEffort } : {}),
       ...(handle.thread ? { thread_target: handle.thread.target } : {}),
     };
   }
@@ -581,17 +566,8 @@ export class LocalCliWorkers {
         ? `You are a delegated thread worker (${label}) for Nano Agent ${this.options.agentId}. Use thread_read and thread_reply for your assigned thread and parent_report for internal updates. If direct follow-up still fits the matter and participants' intent, end your turn and wait without polling. Use thread_handback only when the parent should take over. All thread tools then remain inactive until an explicit reassignment.\n\n${threadRepresentationGuidance}${skillCtx.instructionsSuffix}`
         : `You are a delegated background worker (${label}) for Nano Agent ${this.options.agentId}. Report major milestones via send_message and return a concise final result when done.${skillCtx.instructionsSuffix}`;
 
-      const modelOverride =
-        handle.requestedModel ?? config.workerPolicy?.runtime_models?.[runtime]?.default_model ?? undefined;
-      const effortOverride =
-        handle.requestedReasoningEffort ?? config.workerPolicy?.runtime_models?.[runtime]?.reasoning_effort ?? undefined;
-      const runtimeFingerprint: WorkerRuntimeFingerprint = {
-        hasThread: Boolean(handle.thread),
-        hasComputer: Boolean(computerCall),
-        model: modelOverride,
-        reasoningEffort: effortOverride,
-        acpSignature: hashAcpLaunchSignature(acpLaunch, this.options.executableOverrides?.[runtime]),
-      };
+      const runtimeFingerprint = this.computeRuntimeFingerprint(handle, isResume);
+      const { model: modelOverride, reasoningEffort: effortOverride } = runtimeFingerprint;
       handle.configDirty = false;
       handle.runtimeFingerprint = runtimeFingerprint;
 

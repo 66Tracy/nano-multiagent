@@ -56,9 +56,7 @@ final class LocalFirstLaunchUITests: XCTestCase {
         let people = app.tabBars.buttons["People"]
         XCTAssertTrue(people.waitForExistence(timeout: 30),
                       "login form=\(app.buttons["Sign in"].exists) me=\(app.tabBars.buttons["Me"].exists) alert=\(app.alerts.firstMatch.exists)")
-        let passwordPrompt = app.sheets["Save Password?"]
-        if passwordPrompt.waitForExistence(timeout: 3) { passwordPrompt.buttons["Not Now"].tap() }
-        ready(people, "people")
+        waitForLoginTab(people)
         people.tap()
         let search = app.searchFields.firstMatch
         enter("Taylor", in: search, stage: "search")
@@ -158,6 +156,30 @@ final class LocalFirstLaunchUITests: XCTestCase {
         capture("execution-readback")
         app.navigationBars.buttons.element(boundBy: 0).tap()
         app.navigationBars.buttons.element(boundBy: 0).tap()
+    }
+
+    // Password AutoFill can present after the tab bar exists, in either process.
+    private func waitForLoginTab(_ tab: XCUIElement) {
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        let titles = NSPredicate(format: "label IN %@", ["Save Password?", "保存密码？"])
+        let dismiss = NSPredicate(format: "label IN %@", ["Not Now", "Later", "以后"])
+        let deadline = Date().addingTimeInterval(20)
+        repeat {
+            for host: XCUIApplication in [app, springboard] {
+                for dialogs in [host.sheets, host.alerts] {
+                    let button = dialogs.matching(titles).firstMatch.buttons.matching(dismiss).firstMatch
+                    if button.exists && button.isHittable {
+                        button.tap()
+                        XCTAssertTrue(button.waitForNonExistence(timeout: 5))
+                    }
+                }
+            }
+            if tab.isHittable || tab.wait(for: \.isHittable, toEqual: true, timeout: 1) {
+                XCTAssertTrue(tab.wait(for: \.isEnabled, toEqual: true, timeout: 10))
+                return
+            }
+        } while Date() < deadline
+        XCTFail("Login tab blocked: exists=\(tab.exists), foreground=\(app.state == .runningForeground), keyboard=\(app.keyboards.count), sheets=\(app.sheets.count), alerts=\(app.alerts.count), systemAlerts=\(springboard.alerts.count)")
     }
 
     private func openPreferences() {

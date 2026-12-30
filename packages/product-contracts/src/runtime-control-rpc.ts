@@ -38,7 +38,7 @@ const agentConfig = modelRoute.extend({...agent, revision:id,mainRuntime:workerR
   freshDefaultWorkspace:z.literal(true).optional(),modelRouteFrozen:bool.optional(),pinnedWorkerModel:bool.optional(),
   executionNode:z.object({id,name:text.optional()}).optional(),extensions:z.object({global:text.optional(),agent:text.optional(),workspace:text.optional()}).optional(),
 });
-const boundSession = z.object({...identity,ownerRef:id.optional(),cwd:id,revision:id});
+const boundSession = z.object({...identity,hasHandoff:bool.optional(),ownerRef:id.optional(),cwd:id,revision:id});
 const named = z.object({name:id});
 const resolvedReasoning = z.object({default:text.optional(),levels:ids});
 const catalog = z.object({tools:z.array(named),skills:z.array(named),workflows:z.array(named),
@@ -136,6 +136,8 @@ export const hostControl = {
   'agent.deletion.rollback':rpc(input({...agent,revision:count.optional(),forceUnpurged:bool.optional()}),z.object({rolledBack:bool})),
   'agent.disable':rpc(input({...agent,revision:count,historicalBindings:z.array(boundSession).optional()}),z.object({confirmed:bool})),
   'agent.enable':rpc(input({...agent,revision:count,disabledThroughRevision:count.optional(),blockedScheduleIds:ids.optional()}),z.object({enabled:z.literal(true)})),
+  'session.handoff.read':rpc(input({...agent,...session,limit:z.int().min(1).max(64),beforeSeq:count.optional(),resultFor:id.optional(),detailSeq:count.optional(),offset:count.optional()}),
+    z.object({events:z.array(z.object({seq:count,time:z.number(),type:id,data:dataObject})).max(64),beforeSeq:count.optional(),nextOffset:count.optional()})),
   'session.handoff.snapshot':rpc(input({...agent,...session,recover:bool.optional(),restart:bool.optional(),idleOnly:bool.optional(),deadlineAt:z.number().optional(),maxBytes:count.optional()}),z.object({busy:bool,busyReason:text.optional(),summary:text,interruptedTurn:z.object({turn:count,channel:id}).optional()})),
   'configuration.features':rpc(dataObject,z.never()),
   'schedule.enabled':rpc(dataObject,z.never()),
@@ -272,6 +274,10 @@ export const nodeControl = {
   'session.recovery.mark':rpc(input({...agent,...session}),z.object({marked:z.literal(true)})),
   'model.check':rpc(input({...session,turn:count,turns:z.array(count).optional()}),z.object({published:bool})),
   'knowledge.role.workspace':rpc(input(agent),z.object({workspace:text.nullable()})),
+  'product.handoff.prepare':rpc(input({...agent,...session,inputIds:ids,currentBytes:count,windowTokens:count.optional(),usedTokens:count.optional(),
+    images:count.optional(),files:count.optional(),inboxTarget:id.optional(),inboxMessageIds:ids.optional()}),
+    z.object({managed:bool,content:text.optional(),token:id.optional(),fromRuntime:id.optional()})),
+  'product.handoff.commit':rpc(input({...agent,...session,token:id}),ok),
   'product.task_context.prepare':rpc(input({...identity,evidenceReady:bool.optional()}),z.object({messages:z.array(message),revoked:ids,unavailable:bool.optional()})),
   'product.task_context.commit':rpc(input({...identity,evidence:z.array(evidence)}),z.object({confirmed:z.array(z.object({inputId:id,consumedSeq:count,status:z.enum(['consumed','discarded'])}))})),
   'product.task_execution.snapshot':rpc(input(identity),z.object({kind:z.enum(['quiescent','unavailable']),tasks:z.array(task),reason:text.optional()})),

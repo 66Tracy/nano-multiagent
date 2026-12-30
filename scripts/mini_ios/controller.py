@@ -80,6 +80,19 @@ def trusted(run):
     )
 
 
+def handed_off(job):
+    # A completed dispatcher can only continue an existing lease.
+    return (
+        job["status"] == "completed"
+        and job.get("conclusion") == "success"
+        and {
+            "Wait for authenticated Mini result v3",
+            "Acknowledge asynchronous Mini dispatch",
+        }
+        <= {s["name"] for s in job.get("steps", []) if s.get("conclusion") == "success"}
+    )
+
+
 def matches(run, pr, job, claimed_sha=None):
     # develop can advance while testing. A result belongs to the originally
     # verified merge tree, never to a replacement run or a new head.
@@ -111,7 +124,7 @@ def matches(run, pr, job, claimed_sha=None):
         and pr["base"]["ref"] == "develop"
         and job["run_id"] == run["id"]
         and job["run_attempt"] == run["run_attempt"]
-        and job["status"] == "in_progress"
+        and (job["status"] == "in_progress" or (claimed_sha == sha and handed_off(job)))
         and re.fullmatch(r"[0-9a-f]{40}", sha or "")
         and job["name"]
         in [
@@ -303,6 +316,9 @@ def send_receipt(run, job, message):
         context=f"Mini dispatch {run['id']}/{run['run_attempt']}/{sha}{suffix}",
         state="success",
         description=message,
+        # A link to this dispatch advertises support without changing the
+        # receipt read by older waiters and the hosted standby workflow.
+        target_url=f"https://github.com/{REPO}/actions/runs/{run['id']}/job/{job['id']}",
     )
     print(run["id"], run["run_attempt"], task_of(job), message, flush=True)
 
@@ -375,8 +391,10 @@ def execute(run, job, nonce, window, guard, lane=None):
                     if not current(run, job, sha):
                         return
                     recheck = time.monotonic() + 30
-                elif api(f"actions/jobs/{job['id']}")["status"] != "in_progress":
-                    return
+                else:
+                    parent = api(f"actions/jobs/{job['id']}")
+                    if parent["status"] != "in_progress" and not handed_off(parent):
+                        return
             except (OSError, ValueError, KeyError, subprocess.SubprocessError) as exc:
                 errors += 1
                 print(
@@ -608,17 +626,16 @@ class Dispatcher:
         task = task_of(job)
         elapsed = time.monotonic() - entry.started
         parent = api(f"actions/jobs/{job['id']}")
-        if (
-            parent["status"] != "in_progress"
-            or parent["run_attempt"] != run["run_attempt"]
-        ):
+        if (parent["status"] != "in_progress" and not handed_off(parent)) or parent[
+            "run_attempt"
+        ] != run["run_attempt"]:
             del self.waiting[key]
             if entry.child:
                 withdraw(entry.child)
             return
         # The PR waiter must have acknowledged standby. A delayed receipt
         # after its no-claim deadline must not race the ordinary hosted job.
-        armed = any(
+        armed = handed_off(parent) or any(
             s["name"] == "Resolve Mac standby" and s["status"] == "in_progress"
             for s in parent["steps"]
         )

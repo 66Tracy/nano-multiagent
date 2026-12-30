@@ -823,6 +823,7 @@ export class SingleThread {
     const current = () => eligible(binding) && recoveryGeneration?.(binding) === boot && store.lifecycle.allowed(agentId, revision);
     const task = store.lifecycle.run(agentId, revision, async () => {
       try {
+        if (binding.conversationId.startsWith('history:')) return this.recoverReceipts(binding);
         const localWork = store.hasRecoveryWork(sessionId);
         const probe = await runtime.request('session.recovery.probe', {sessionId, afterSeq: store.cursor(sessionId), localWork});
         if (!current()) return;
@@ -836,7 +837,20 @@ export class SingleThread {
     return task;
   }
 
+  // A retired root has no writable runtime identity. Only reconcile already
+  // settled local outcomes with IM, never submit old inputs or send again.
+  private async recoverReceipts({agentId, sessionId}: SessionBinding) {
+    const {store} = this.options;
+    for (const {turn, input} of store.deliveryInputs(sessionId, [])) {
+      if (turn === null || !store.lifecycle.allowed(agentId, input.lifecycle_revision ?? 1)) continue;
+      const state = store.delivery(sessionId, turn)?.state;
+      if (state === 'confirmed' || state === 'withheld') await this.receipt(input, 'completed');
+      if (state === 'failed' || state === 'unknown') await this.receipt(input, 'failed');
+    }
+  }
+
   private async restore(binding: SessionBinding, live: boolean, current?: () => boolean): Promise<void> {
+    if (binding.conversationId.startsWith('history:')) return this.recoverReceipts(binding);
     if (!live) await this.ensure(binding);
     if (current?.() === false) return;
     for (const input of this.options.store.pendingInputs(binding.sessionId)) {

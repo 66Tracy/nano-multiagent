@@ -11,6 +11,7 @@ import { canonicalAgentPath, resolveAgentHome } from './agent-home.js';
 import type { ConfigurationScopes } from './agent-config.js';
 import { cordisInspectTools } from './capabilities.js';
 import { registerCredentialAndMcpTools } from './credentials/tools.js';
+import { registerHandoffTool } from './harness-handoff.js';
 import * as Cron from './features/cron.js';
 import * as MemoryCuration from './features/memory-curation.js';
 import * as SkillCreation from './features/skill-creation.js';
@@ -371,6 +372,7 @@ export class ResidentToolTemplates {
           SkillCreation.registerTool(child);
           child.nanoKnowledge.documents.registerTool(child);
           child.nanoComputer.register(child);
+          registerHandoffTool(child);
         }).await();
 
         const probeId = `__resident_template_${randomUUID()}`;

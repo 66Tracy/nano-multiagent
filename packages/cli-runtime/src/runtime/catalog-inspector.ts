@@ -36,6 +36,7 @@ const GLOBAL_CLI_HOST_TOOLS = [
   'inbox',
   'conversations',
   'read_messages',
+  'read_handoff',
   'search_messages',
   'threads',
   'download_attachment',
@@ -67,6 +68,7 @@ const PERSONAL_ONLY_HOST_TOOLS = [
 
 const SINGLE_THREAD_CLI_HOST_TOOLS = [
   'read_messages',
+  'read_handoff',
   'search_messages',
   'download_attachment',
   'send_message',
@@ -88,6 +90,7 @@ const FIXED_GLOBAL_CLI_HOST_TOOLS = new Set<string>([
   'inbox',
   'conversations',
   'read_messages',
+  'read_handoff',
   'search_messages',
   'threads',
   'download_attachment',
@@ -110,6 +113,7 @@ const FIXED_PERSONAL_CLI_HOST_TOOLS = new Set<string>([
 
 const FIXED_SINGLE_THREAD_CLI_HOST_TOOLS = new Set<string>([
   'read_messages',
+  'read_handoff',
   'search_messages',
   'download_attachment',
   'send_message',

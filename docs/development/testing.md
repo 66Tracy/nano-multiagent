@@ -69,6 +69,8 @@ IM JSON 操作在现有领域定义方法、路径、编码、输入与返回分
 
 CI 由 [`scripts/ci_pr_diff.py`](../../scripts/ci_pr_diff.py)、[`scripts/ci_change_scope.py`](../../scripts/ci_change_scope.py) 与 [CI 工作流](../../.github/workflows/ci.yml) 按不可变变更影响面精准触发：PR 事件下先按事件固定的 `pull_request.base.sha` 与 `pull_request.head.sha` 生成共享变更清单（并记录实际被测提交 `github.sha`），归档门禁、CI 选路、Mac 选路、五端对齐、桌面原生验收与新增测试 400 行检查统一消费该清单，确保目标分支推进或 PR 合并后重跑时变更范围不失真；`Change unit is archived`（PR）与轻量 `Documentation, parity and Python tooling` 永不跳过；非运行资产 `.md` 文档（如 `docs/**`、`evals/**/runs/*.md`、各包 `README.md`，严格排除随包 `assets/**`、测试与评测夹具）及白名单纯 Python/数据评测仅运行轻量 `tooling`；非跨包共享的 `evals/` TypeScript/夹具改动复用 `backend-checks` 内联执行 `pnpm exec vitest run evals/`；全仓静态契约（`backend-checks`）与 6 分片 `backend-tests`、Web（带 Playwright 浏览器缓存）、Desktop、iOS（带 SwiftPM 源码缓存）按真实跨包依赖解耦触发，未知路径和基础设施变更全量兜底。共享契约源码（product-contracts/src、contract-inventory 下的 TS）保留全部测试、原生旅程和 iOS Release archive。src/IM/ios/NanoIM 下应用源码和资源均触发 archive。PR 存在未分类路径或差异不可用时还会构建全部三项候选包。内置 nanoassistant-docs 的 references 下现有 Markdown 原地编辑保留原生契约检查，单独不触发安装包，新增、删除、改名仍打包。
 
+纯测试和局部样式分流只允许额外携带 docs/changes 下的 Markdown。Web 单测、设置页 CSS 和样式作用域检查保留前端构建、浏览器测试与仓库契约。桌面局域网和代理面板的三份局部 CSS 还保留 Mac、Windows 原生契约和 Windows 安装包登录布局验证。只有 IM Server、Personal Assistant 或 Channels 下的独立 Vitest 用例变动时，保留全部后端分片、仓库契约与 Windows 冒烟。混入业务源码、安装器、构建配置或未分类路径时回到常规判定。只有 PR 影响分析成功且所有相关 Mac 范围均明确为空时，才跳过 Mac CI coverage 汇总。
+
 归档门禁成功后同一作业计算影响面。仅同仓、目标 develop、只涉及普通 iOS Tests Swift 文件和可选 docs/changes Markdown 的 PR，可复用 [类型检查成功记录](../../scripts/ci_typecheck.py)。必须匹配合并树其他全部条目及运行镜像、架构和工具版本，核验本仓 develop push 对应 CI 的类型检查步骤和作业成功。查不到时照常执行。构建、契约与适用测试仍在本次运行中执行。
 
 develop 在同一并发组串行验证，等待中的旧批次可由更新提交替代。[合入检查](../../scripts/ci_develop.py) 从当前提交沿第一父链回溯至上次成功的 develop push，逐项保留尚未通过的检查。取消固定每十次提交全量验证的规则。基线缺失、历史不连续或范围无法确定时执行全量检查。main 和 merge_group 仍全量。
@@ -163,10 +165,10 @@ TDD 过程里产生两种东西，去向不同：
 
 ### Mini iOS 测试
 
-仓库变量 `MINI_IOS_ENABLED=true` 仅为本人同仓 develop PR 开启接单。只改变测试地点，原有 regular 与按需 journey 要求不变。Mini dispatch 是调度通信，测试结论看 Actions 的 Mini iOS 或 iOS test。关闭变量后重新发起 CI 可恢复托管路径。
+仓库变量 `MINI_IOS_ENABLED=true` 仅为本人同仓 develop PR 开启接单。只改变测试地点，原有 regular 与按需 journey 要求不变。Mini dispatch 是调度通信，测试结论看 Mac CI coverage。关闭变量后重新发起 CI 可恢复托管路径。
 
-- 启用 v3 的可信 PR 由原来的 Ubuntu 检查汇总结果。Mini 空闲时直接执行。忙碌时，Mini 为 iOS 测试、Archive 或 Desktop 26 单独派发 [云端候补](../../.github/workflows/mini-standby.yml)，本地也保留候补。macOS 15、发行包构建和其他平台照常运行。首次执行因明确的资源或环境原因退出，可重新选路一次。不能接管旧工作流里已经排队的普通托管作业。
-- 控制器按父运行、attempt、合并 SHA、任务和测试选项绑定候补。收到 standby 后等 offer，只有父检查进入 Resolve Mac standby 步骤后才能分配执行权。若云端已经拿到机器，控制器只授权匹配的云端运行，父检查核实该运行和具体测试步骤成功后交付 remote。否则 Mini 有可用槽位就领取，同时撤回尚未获授权的候补。撤回失败也不允许候补开始测试。只有实际执行通过才能过门禁，真实失败和授权后失联都阻断。
+- 可信且满足 mini_safe 的 PR 收到 claimed、standby 或 offer 后释放派单运行器。后端契约检查结束或跳过后，Verify asynchronous Mini results 用一台 Ubuntu 并行核实全部异步回执。普通托管无需等待汇总。异步转云由 fallback-ios、fallback-desktop 或 fallback-archive 执行相同测试。仅重跑汇总且派单属于旧 attempt 时也必须跑托管测试。Mini 空闲时直接执行。忙碌时，Mini 为 iOS 测试、Archive 或 Desktop 26 单独派发 [云端候补](../../.github/workflows/mini-standby.yml)，本地也保留候补。macOS 15、发行包构建和其他平台照常运行。首次执行因明确的资源或环境原因退出，可重新选路一次。不能接管旧工作流里已经排队的普通托管作业。
+- 控制器按父运行、attempt、合并 SHA、任务和测试选项绑定候补。收到 standby 后等 offer，只有派单成功完成异步确认或原同步检查进入 Resolve Mac standby 步骤后才能分配执行权。若云端已经拿到机器，控制器只授权匹配的云端运行，父检查核实该运行和具体测试步骤成功后交付 remote。否则 Mini 有可用槽位就领取，同时撤回尚未获授权的候补。撤回失败也不允许候补开始测试。只有实际执行通过才能过门禁，真实失败和授权后失联都阻断。
 - 无人响应约 50 秒转普通托管。候补期间每 90 秒刷新一次，超过 210 秒无更新、派发失败、候补 30 分钟仍未获机时，授权前转普通托管。只有收到有效授权的云端作业能检出 PR。排障时查看 Mini dispatch 回执和 PR 检查摘要中的云端运行链接。旧版 busy 仍按原候补时限执行。
 - 升级顺序为先在 develop 注册独立候补工作流，再更新 PR 工作流和 Mini 的 failure_logs.py、controller.py 及 capacity_retry.py。切换时先排空已有任务。控制器依赖可返回运行 URL 的 gh 和当前维护者已有的 Actions 调度权限，构建账户不持有凭据。
 

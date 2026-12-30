@@ -132,7 +132,7 @@ python3 scripts/publish-private-release.py \
 
 只有用户明确要求“发包/发布安装包/创建 Release”时才执行以下步骤；合并、构建、部署、重启或“更新到最新代码”均不隐含发包授权。纯源码维护和服务重启沿用当前选定的整组安装清单。切换 checkout 时将整组清单带到新的 `IM_NODE_RELEASE_DIR`；缺失时保留“未发布”状态，不能为补齐清单自行发包。若服务变更与已发布安装包存在已确认的不兼容，报告差异并请求用户决定，不能自动发布。
 
-正式发行前，另行取得镜像发布授权。在 [Docker 工作流](../../.github/workflows/docker-im.yml) 选择指向目标提交的分支或标签，填写不含 v 的 `X.Y.Z` 作为 tag，关闭 validation_only，保持 publish_latest 关闭。确认运行的完整提交 SHA 与目标一致。仅验证时保持 validation_only 开启，不会推送镜像。不要依赖由 Release 创建的标签触发构建。
+正式发包授权包含发布同版 IM 镜像。先确认版本号和已通过 CI 的完整源码 SHA，检查 GHCR 同版镜像。已存在且校验匹配时复用，版本或源码不符时停止，不能覆盖。镜像缺失时，在 [Docker 工作流](../../.github/workflows/docker-im.yml) 选择指向目标提交的分支或标签，填写不含 v 的 `X.Y.Z` 作为 tag，关闭 validation_only，保持 publish_latest 关闭。确认运行的完整提交 SHA 与目标一致，等待镜像发布成功后再触发安装包工作流。仅验证时保持 validation_only 开启，不会推送镜像。不要依赖由 Release 创建的标签触发构建。
 
 安装包工作流用 skopeo 匿名读取官方 GHCR 版本索引，逐个核对 Linux amd64 和 arm64 配置中的版本、源码仓库和提交。缺失或不匹配时停止，检查镜像可见性、版本和实际构建提交。两端桌面归档与发行 Compose 固定相同索引摘要，Release 说明列出该引用。正式验证须从发行物核对摘要并完成全新安装与导出启动，PR 的本地镜像仅验证容器行为。
 
@@ -140,7 +140,9 @@ python3 scripts/publish-private-release.py \
 
 选择已通过 CI 的完整源码 SHA，在 [Publish Node installer](../../.github/workflows/node-release.yml) 工作流中显式填写 `commit` 与 `version`。版本采用 `X.Y.Z`（例如 `0.2.0`，不含 `v` 前缀）；版本未确定时先确认，不用 SHA 代替、不自动递增。工作流构建并测试固定源码，再发布标题 `Nano Node vX.Y.Z`、tag `vX.Y.Z` 及资产 `nano-node.tgz`。支持 Windows 的源码还会构建 `Crewden-Setup-x64.exe`、`windows-x64.json`、`windows-runtime-x64.zip` 和 `windows-app-x64.zip`。源码 SHA 保留在 Release 说明和清单的 `source_commit`，清单 `version` 为版本号。同一版本不能覆盖；现有 `node-<SHA>` Release 不改名、不删除，仍可由旧清单安装。
 
-从 develop 手动发布当前提交或已合入的历史提交时，工作流和 Mini 分别核对目标提交是派发提交本身或其祖先。构建和传输草稿固定使用目标 SHA，接单状态关联派发 SHA。开启 `/Users/Shared/nano-ios-live/release-enabled` 的 Mini 会优先等待正在执行的 PR 结束。发布构建进程在 Mini 的操作员 SSH 会话里启动，重启后运行 `ssh mini 'cd /Users/Shared/nano-ios-live && nohup /usr/bin/python3 -IB release_worker.py </dev/null >release-session.log 2>&1 &'`。调度器通过本机用户专用套接字只传任务编号。进程离线、两分钟内未接单或机器资源不足则使用云端。外盘发布要求系统盘剩余至少 20 GiB、NanoCI 超过 100 GiB，运行中系统盘低于 15 GiB 或 NanoCI 不超过 50 GiB 时停止。Archive 必须空闲，无需满足新接 Archive 的磁盘条件。接单后在 NanoCI 独立临时目录编译和打包，用未发布的草稿 `release-<run>-<attempt>-staging` 传输，按资产 ID 和 SHA-256 校验。macOS 15 对同一 DMG 做启动与生命周期验证。独立的 macOS 15 接口检查可复用 develop 最近一次手动触发的每日回归单项。要求实际运行步骤成功、运行器匹配、受测树与发布树除 docs/changes 外一致，并且 CI 工作流和检查脚本与派发版本一致。发布摘要提供证据链接。无法确认时仍执行完整接口检查。编译、测试或校验失败均阻止发布。确认工件已上传后可删除该次传输草稿。签名、公证和发布权限留在原工作流。单独获准同步 latest 时，选择安装包工作流的 `promote_latest`，在匿名校验后复制同一镜像摘要。
+从 develop 手动发布当前提交或已合入的历史提交时，工作流和 Mini 分别核对目标提交是派发提交本身或其祖先。构建和传输草稿固定使用目标 SHA，接单状态关联派发 SHA。开启 `/Users/Shared/nano-ios-live/release-enabled` 的 Mini 会优先等待正在执行的 PR 结束。发布构建进程在 Mini 的操作员 SSH 会话里启动，重启后运行 `ssh mini 'cd /Users/Shared/nano-ios-live && nohup /usr/bin/python3 -IB release_worker.py </dev/null >release-session.log 2>&1 &'`。调度器通过本机用户专用套接字只传任务编号。进程离线、两分钟内未接单或机器资源不足则使用云端。外盘发布要求系统盘剩余至少 20 GiB、NanoCI 超过 100 GiB，运行中系统盘低于 15 GiB 或 NanoCI 不超过 50 GiB 时停止。Archive 必须空闲，无需满足新接 Archive 的磁盘条件。接单后在 NanoCI 独立临时目录编译和打包，用未发布的草稿 `release-<run>-<attempt>-staging` 传输，按资产 ID 和 SHA-256 校验。macOS 15 对同一 DMG 做启动与生命周期验证。独立的 macOS 15 接口检查可复用 develop 最近一次手动触发的每日回归单项。要求实际运行步骤成功、运行器匹配、受测树与发布树除 docs/changes 外一致，并且 CI 工作流和检查脚本与派发版本一致。发布摘要提供证据链接。无法确认时仍执行完整接口检查。编译、测试或校验失败均阻止发布。确认工件已上传后可删除该次传输草稿。签名、公证和发布权限留在原工作流。
+
+正式发包默认在安装包工作流显式传入 `promote_latest=true`，用户明确要求保留原镜像标签时传入 `promote_latest=false`。发布成功后，`promote-latest` 作业将已校验的同一镜像摘要复制到 GHCR `latest` 并匿名回读校验。核对该作业结果，若同步失败，分别报告安装包和镜像状态。
 
 桌面发行须显式选择 `usage_distribution`。选择 `disabled` 不携带统计配置。选择 `enabled` 前，在 GitHub Actions 仓库变量配置 `CREWDEN_USAGE_RECEIVER_URL`（规范化 HTTPS 地址、小写主机、无默认端口、路径为 `/im/v1/usage/ingest`）与 `CREWDEN_USAGE_WRITE_TOKEN`（与接收 IM 一致的 1–512 位可打印非空白 ASCII）。该写入值随包公开，严禁复用业务凭据。Mac 与 Windows 官方渠道均为 `official`。PR 构建只用测试域名与测试值，单独手动候选默认关闭。
 
