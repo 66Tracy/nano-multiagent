@@ -47,7 +47,7 @@ struct NodeCredentialTests {
     @Test func onlyLegacyAndUnavailableConnectionsShowWarnings() {
         #expect(NodeCredentialProtection.checking.warning == nil)
         #expect(NodeCredentialProtection.sealed.warning == nil)
-        #expect(NodeCredentialProtection.legacy.warning?.isEmpty == false)
+        #expect(NodeCredentialProtection.legacy.warning == L("当前使用旧版连接，升级后将自动启用端到端加密。", "This connection uses an older version. End-to-end encryption will turn on automatically after the upgrade."))
         #expect(NodeCredentialProtection.unavailable.warning == NodeCredentialError.hint)
     }
 

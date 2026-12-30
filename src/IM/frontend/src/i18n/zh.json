@@ -1,5 +1,6 @@
 {
   "app": {
+    "legacyNodeConnection": "当前使用旧版连接，升级后将自动启用端到端加密。",
     "routeError": {
       "title": "页面遇到了一些问题",
       "descriptionReloadOnly": "当前页面加载或渲染失败，请刷新页面重试。",
@@ -754,8 +755,6 @@
         "pluginCwdPlaceholder": "例如 ~/.nano/event-plugins/my-watcher",
         "secretModeLabel": "环境变量凭据处理",
         "secretKeep": "保留现有凭据",
-        "legacy": "使用旧版连接，团队服务可读取环境变量值。",
-        "gmailLegacy": "使用旧版连接，团队服务会获取 Gmail 授权令牌。",
         "secretReplace": "替换或清空凭据",
         "secretLabel": "环境变量凭据（可选，每行 KEY=VALUE）",
         "defaultGmailName": "个人 Gmail 邮箱",

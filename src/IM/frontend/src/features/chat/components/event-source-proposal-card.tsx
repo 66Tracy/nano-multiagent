@@ -155,7 +155,7 @@ export function EventSourceProposalCard({
       </p>
 
       {gmail && protection === "legacy" ? <p className="mt-2 text-xs text-slate-600">
-        {t("agents.eventSources.modal.gmailLegacy")}
+        {t("app.legacyNodeConnection")}
       </p> : null}
 
       {error ? (

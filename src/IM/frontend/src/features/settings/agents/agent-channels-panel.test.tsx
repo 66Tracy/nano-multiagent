@@ -81,7 +81,7 @@ describe("AgentChannelsPanel", () => {
       await user.click(screen.getByRole("radio", { name: /替换密钥/ }));
       expect(screen.getByLabelText("App Secret")).toBeVisible();
       expect(screen.queryByText(/团队服务只转交密文|局域网 HTTP/)).toBeNull();
-      expect(Boolean(screen.queryByText(/旧版连接/))).toBe(mode === "legacy");
+      expect(Boolean(screen.queryByText("当前使用旧版连接，升级后将自动启用端到端加密。"))).toBe(mode === "legacy");
     } finally {
       cleanup();
       protection.mockRestore();

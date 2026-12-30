@@ -440,7 +440,7 @@ function ChannelDialog({
   onSave,
   onWeChatConfirmed,
 }: ChannelDialogProps) {
-  const { t, i18n } = useTranslation();
+  const { t } = useTranslation();
   const isMobile = useIsMobile();
   const titleId = useId();
   const fieldId = useId();
@@ -461,11 +461,8 @@ function ChannelDialog({
   // Interactive WeChat QR + numeric PIN setup state
   const context = useRef<WeChatSetupContext>({nodeId,credentialRevision:editing?.credential_revision});
   const protection = useCredentialProtection(step === "credentials" && !readOnly ? nodeId : null,isWeChatSetup ? "wechat" : "channel");
-  const zh = i18n.language.startsWith("zh");
   const notice = protection === "legacy" && (
-    <p className="im-agent-field-help">
-      {zh ? "使用旧版连接，团队服务可读取凭据。" : "The team service can read credentials on this legacy connection."}
-    </p>
+    <p className="im-agent-field-help">{t("app.legacyNodeConnection")}</p>
   );
   const [wechatSession, setWechatSession] = useState<WeChatSession>({id: null, state: "loading"});
   const {id: wechatSetupId, state: wechatState, qr: wechatQrSvg, error: wechatFatalError} = wechatSession;

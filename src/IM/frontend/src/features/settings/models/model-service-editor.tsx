@@ -373,10 +373,10 @@ function ModelCapabilitiesDetails({
 
 /** Render API fields shared by first-run setup and continuing model management. */
 export function ModelServiceEditor({
-  draft, catalog, disabled, onChange, text, firstRun = false, legacyConnection,
+  draft, catalog, disabled, onChange, text, firstRun = false, legacyHint,
   onDiscover, discovering = false, discoverError, proxyAction,
 }: {
-  legacyConnection: boolean; draft: ServiceDraft; catalog: CatalogProvider[]; disabled: boolean;
+  legacyHint: string | null; draft: ServiceDraft; catalog: CatalogProvider[]; disabled: boolean;
   onChange: (draft: ServiceDraft) => void; text: Text; firstRun?: boolean;
   onDiscover?: () => void; discovering?: boolean; discoverError?: ReactNode; proxyAction?: ReactNode;
 }) {
@@ -514,7 +514,7 @@ export function ModelServiceEditor({
         {draft.credential_stored
           ? text('已保存 · 留空保留，输入新密钥则替换。', 'Key saved · leave blank to keep it, or enter a replacement.')
           : text('免密服务可留空。','Leave blank for keyless services.')}
-        {legacyConnection && text(' 使用旧版连接，团队服务可读取密钥。', ' The team service can read the key on this legacy connection.')}
+        {legacyHint && <> {legacyHint}</>}
       </small>
     </div>
     {!firstRun && <>

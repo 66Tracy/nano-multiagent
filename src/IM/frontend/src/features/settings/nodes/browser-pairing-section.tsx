@@ -70,7 +70,7 @@ function BrowserConnection({
   localDesktopTransport = false,
   defaultExpanded = false,
 }: BrowserPairingSectionProps) {
-  const { i18n } = useTranslation();
+  const { t, i18n } = useTranslation();
   const zh = i18n.language.startsWith("zh");
   const text = (cn: string, en: string) => (zh ? cn : en);
   const userId = useAuthStore((s) => s.user?.id);
@@ -320,7 +320,7 @@ function BrowserConnection({
                       <ExternalLink size={14} aria-hidden />
                     </button>
                   </div>
-                  {installed && protection==='legacy' && <small>{text('使用旧版连接，团队服务可读取连接密钥。', 'The team service can read the token on this legacy connection.')}</small>}
+                  {installed && protection === "legacy" && <small className="text-slate-600">{t("app.legacyNodeConnection")}</small>}
                   {installed && <label className="chrome-field" htmlFor={fieldId}>
                     {text("连接密钥","Connection key")}
                     <input ref={tokenInputRef} id={fieldId} type="password" autoComplete="off" spellCheck={false}

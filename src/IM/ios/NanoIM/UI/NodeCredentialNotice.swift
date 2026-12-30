@@ -25,7 +25,7 @@ struct NodeCredentialNotice: ViewModifier {
         if nodeID != nil, let warning = protection.warning {
             Text(warning)
                 .font(.caption)
-                .foregroundStyle(.orange)
+                .foregroundStyle(protection == .legacy ? NanoTheme.muted : Color.orange)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.horizontal, 14).padding(.bottom, 10)
                 .accessibilityIdentifier("node-credential-warning")

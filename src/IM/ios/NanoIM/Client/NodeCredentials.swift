@@ -11,7 +11,7 @@ enum NodeCredentialProtection: Sendable {
     var warning: String? {
         switch self {
         case .checking, .sealed: return nil
-        case .legacy: return L("使用旧版连接，团队服务可读取密钥。", "The team service can read the key on this legacy connection.")
+        case .legacy: return L("当前使用旧版连接，升级后将自动启用端到端加密。", "This connection uses an older version. End-to-end encryption will turn on automatically after the upgrade.")
         case .unavailable: return NodeCredentialError.hint
         }
     }

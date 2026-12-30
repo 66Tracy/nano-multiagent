@@ -1,5 +1,6 @@
 {
   "app": {
+    "legacyNodeConnection": "This connection uses an older version. End-to-end encryption will turn on automatically after the upgrade.",
     "routeError": {
       "title": "Something went wrong",
       "descriptionReloadOnly": "This page could not be displayed. Reload the page to try again.",
@@ -754,8 +755,6 @@
         "pluginCwdPlaceholder": "e.g. ~/.nano/event-plugins/my-watcher",
         "secretModeLabel": "Environment secrets",
         "secretKeep": "Keep existing secrets",
-        "legacy": "The team service can read environment values on this legacy connection.",
-        "gmailLegacy": "The team service receives the Gmail authorization token on this legacy connection.",
         "secretReplace": "Replace or clear secrets",
         "secretLabel": "Environment secrets (optional, KEY=VALUE per line)",
         "defaultGmailName": "Personal Gmail",

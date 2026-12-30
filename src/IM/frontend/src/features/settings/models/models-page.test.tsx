@@ -56,14 +56,17 @@ beforeEach(() => {
 });
 it.each(['unknown', 'sealed', 'legacy'] as const)('keeps key help visible and only warns for legacy connections (%s)', async mode => {
   const protection = vi.spyOn(nodeSecrets, 'useCredentialProtection').mockReturnValue(mode);
+  const hint = 'This connection uses an older version. End-to-end encryption will turn on automatically after the upgrade.';
   try {
     mount();
     await userEvent.click(await screen.findByText('Sign in with ChatGPT subscription'));
-    expect(Boolean(screen.queryByText(/can read the sign-in code/i))).toBe(mode === 'legacy');
+    expect(Boolean(screen.queryByText(hint))).toBe(mode === 'legacy');
     await userEvent.click(screen.getByRole('button', {name: 'Edit Team service'}));
-    expect(screen.getByText(/leave blank to keep it/i)).toBeVisible();
-    expect(screen.queryByText(/encrypt|checking/i)).toBeNull();
-    expect(Boolean(screen.queryByText(/can read the key/i))).toBe(mode === 'legacy');
+    const help = screen.getByText(/leave blank to keep it/i);
+    expect(help).toBeVisible();
+    expect(help.textContent?.includes(hint)).toBe(mode === 'legacy');
+    expect(screen.queryByText(/team service can read|checking/i)).toBeNull();
+    if (mode !== 'legacy') expect(screen.queryByText(/encrypt/i)).toBeNull();
   } finally {
     cleanup();
     protection.mockRestore();

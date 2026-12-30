@@ -63,7 +63,7 @@ export function CustomAcpWorkerModal({
   onProbe,
   onSubmit,
 }: CustomAcpWorkerModalProps) {
-  const { i18n } = useTranslation();
+  const { t, i18n } = useTranslation();
   const zh = i18n.language.startsWith("zh");
   const text = (cn: string, en: string) => (zh ? cn : en);
   const protection=useCredentialProtection(open ? nodeId : undefined,'acp');
@@ -478,7 +478,7 @@ export function CustomAcpWorkerModal({
     return (
       <>
       {protection === "legacy" && (newEnvRows.length > 0 || existingEnvRows.length > 0) && (
-        <p className="text-xs text-slate-600">{text("使用旧版连接，团队服务可读取环境变量值。", "The team service can read environment values on this legacy connection.")}</p>
+        <p className="text-xs text-slate-600">{t("app.legacyNodeConnection")}</p>
       )}
       <AcpEnvSection
         existingEnvRows={existingEnvRows}

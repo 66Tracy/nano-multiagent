@@ -460,9 +460,9 @@ export function ModelServicesPanel({ node, initialAdd = false, proxyContainer, f
   const latestService = draft?.provider ? comparison?.services.find(s => s.provider === draft.provider) : undefined;
   const codex = data?.catalog.find(p => p.provider === 'openai-codex');
   const codexConnected = data?.services.some(s => s.provider === 'openai-codex');
-  const legacyConnection = useCredentialProtection(
+  const legacyHint = useCredentialProtection(
     node.status === 'online' && (draft || (codex && !codexConnected)) ? node.node_id : null, 'model',
-  ) === 'legacy';
+  ) === 'legacy' ? t('app.legacyNodeConnection') : null;
   const preferredChatGptModelId =
     PREFERRED_CHATGPT_MODEL_IDS.find(id => codex?.models.some(m => m.id === id))
     ?? codex?.models.at(-1)?.id
@@ -593,7 +593,7 @@ export function ModelServicesPanel({ node, initialAdd = false, proxyContainer, f
       </div>
       <div className="model-subscription-fields">
         <p className="model-hint">{text("登录后将验证所选模型能否回复，可能使用少量额度。","After sign-in, a test reply from the selected model may use a small amount of credit.")}</p>
-        {legacyConnection && <p className="model-hint">{text('使用旧版连接，团队服务可读取登录验证码。', 'The team service can read the sign-in code on this legacy connection.')}</p>}
+        {legacyHint && <p className="model-hint">{legacyHint}</p>}
         <button className="model-primary model-subscription-submit" disabled={!canWrite || !preferredChatGptModelId || (!firstConnection && conflict)} onClick={() => { setNotice(''); setError(null); setCodeCopied(false); setSubscriptionFeedback(true); mutation.mutate({ action: 'login', revision: data!.revision, provider: 'openai-codex', model: preferredChatGptModelId }); }}>{text('登录 ChatGPT 账号', 'Sign in with ChatGPT')}</button>
       </div>
     </div>}
@@ -623,7 +623,7 @@ export function ModelServicesPanel({ node, initialAdd = false, proxyContainer, f
       </>}
       {!catalog.length && <p className="model-hint">{text('服务商目录暂不可用。可继续使用自定义 API，或重新检查连接。', 'The provider catalog is unavailable. You can use a custom API or check the connection again.')}</p>}
       <ModelServiceEditor
-        legacyConnection={legacyConnection}
+        legacyHint={legacyHint}
         draft={draft}
         catalog={draft.provider ? catalog : availableCatalog}
         disabled={busy}
