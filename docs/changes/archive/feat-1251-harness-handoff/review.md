@@ -2,8 +2,13 @@
 
 ## 范围与版本
 
+- validated_at: f00bc1e2f
+- executed_base: e5c7f5e80
+- effective_base: e5c7f5e80
+- effective_through: f00bc1e2f
+
 - 对照 [spec](spec.md) 与 [design](design.md) 的 M1 基线、M2 主引擎接续、证据回查和消融评测。
-- 整单 **Approved**。validated_at = f00bc1e2f，executed_base = e5c7f5e80，effective_base = e5c7f5e80，effective_through = f00bc1e2f。m2_review 独立复核代码、上下文、真实旅程与最终契约。下文首轮记录只描述各自版本。
+- 整单 **Approved**。m2_review 独立复核代码、上下文、真实旅程与最终契约。下文首轮记录只描述各自版本。
 - 首轮基线 fe55f589a，增量至 1412b33b1。合入目标 e5c7f5e80 只修改发布手册和部署技能，未改变运行时、模型、权限或配置。acfd7bb3c 同步后复核双方差异。c00a050c8、78f182505 和 f00bc1e2f 补齐续页关联、生成校验器及 ACP 已选模型识别。
 - [最后一次隔离补验](M2-harness-handoff/evidence/closure.md)区分成功行为、上游配额和同步点测试。本地完整验证后按项目流程等待远端 CI。
 
