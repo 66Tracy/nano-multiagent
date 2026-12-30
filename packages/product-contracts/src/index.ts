@@ -91,6 +91,7 @@ export interface RelayInput {
     task_cards?: import('./task-graphs.js').TaskCardRef[];
   };
 }
+export * from './handoff.js';
 export interface RuntimeEvent {
   /** Model-context placement, not another execution of the original event. */
   surfaceOp?: 'append' | { op: 'replace'; startSeq: number; endSeq: number };

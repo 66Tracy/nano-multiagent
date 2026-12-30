@@ -84,7 +84,14 @@ def executed(job):
     if job["conclusion"] != "success" or not job["steps"]:
         return False
     name = job["name"]
-    if name.startswith("Mini "):
+    if name == "Verify asynchronous Mini results":
+        label, step = "ubuntu-latest", name
+    elif name == "Mac CI coverage":
+        label, step = (
+            "ubuntu-latest",
+            "Require completed checks for every selected Mac lane",
+        )
+    elif name.startswith("Mini "):
         label, step = "ubuntu-latest", "Wait for authenticated Mini result v3"
     elif name in PAYLOAD:
         label, step = PAYLOAD[name]
@@ -133,6 +140,18 @@ def successes(jobs, tested):
             ),
             None,
         )
+        # The short dispatch is green even if the collector or late cloud test fails.
+        if (
+            local
+            and any(
+                step["name"] == "Acknowledge asynchronous Mini dispatch"
+                and step["conclusion"] == "success"
+                for step in passed[local]["steps"]
+            )
+            and not {"Verify asynchronous Mini results", "Mac CI coverage"}
+            <= passed.keys()
+        ):
+            continue
         if name in passed or (name in skipped and local):
             done.add(key)
             if lane == "iOS" and (

@@ -159,6 +159,44 @@ describe('LocalCliWorkers warm retention, drift rebuild, graceful idle exit, and
     expect(releases).toHaveBeenCalledTimes(scenario === 'send failure' ? 1 : 0);
   });
 
+  it('pins an inherited allowlisted model and respects live grants independently of the main runtime', async () => {
+    const { drivers } = setupMocks();
+    const row = { runtime: 'codex' as const, available: true, enabled: true, detail: '', resolved_path: null,
+      model_probe_status: 'ready' as const, models: [{ id: 'allowed' }], default_model: 'allowed', checked_at: null };
+    let catalog = [row];
+    const { workers, configRef } = makeWorkers({ getWorkerCatalog: () => catalog });
+    configRef.current.mainRuntime = 'claude';
+    configRef.current.workerPolicy = { default_runtime: 'codex', allowed_runtimes: ['codex'],
+      runtime_models: { codex: { allowed_models: ['allowed'] } } };
+    const dispatch = (options = {}) => workers.delegate({ action: 'start', prompt: 'work', ...options }, 'call', new AbortController().signal);
+    try {
+      const started = await dispatch();
+      expect(drivers[0]!.options).toMatchObject({ runtime: 'codex', model: 'allowed' });
+      expect(started).toMatchObject({ runtime: 'codex', model: 'allowed' });
+      expect(await dispatch({model: 'other'})).toMatchObject({
+        ok: false, code: 'worker_model_not_allowed', message: expect.stringMatching(/allowed/),
+        available_workers: [{ runtime: 'codex', is_default: true, models: ['allowed'] }],
+      });
+      expect(await dispatch({runtime: 'dsh'})).toMatchObject({
+        ok: false, code: 'worker_runtime_not_allowed', available_workers: [{ runtime: 'codex' }],
+      });
+      row.enabled = false;
+      expect(await dispatch()).toMatchObject({ ok: false, code: 'worker_runtime_not_allowed', available_workers: [] });
+      await drivers[0]!.options.onEnd('turn', 'completed', 'done', 1);
+      await workers.delegate({ action: 'send', worker_id: started.worker_id, prompt: 'continue' }, 'follow', new AbortController().signal);
+      expect(drivers[0]!.sendCalls.at(-1)).toContain('continue');
+      catalog = [];
+      configRef.current.workerPolicy = null;
+      expect(await dispatch({ runtime: 'codex' })).toMatchObject({ ok: false, code: 'worker_runtime_not_allowed', available_workers: [] });
+      expect(await dispatch({runtime: 'claude'})).toMatchObject({ ok: false, code: 'worker_runtime_not_allowed', available_workers: [] });
+      expect(await dispatch()).toMatchObject({ ok: false, code: 'worker_runtime_not_allowed', available_workers: [] });
+      expect(drivers).toHaveLength(1);
+      await drivers[0]!.options.onEnd('turn', 'completed', 'done', 1);
+    } finally {
+      await workers.closeAll();
+    }
+  });
+
   it('reuses warm thread worker across turns, rebuilds on idle ACP/computer/model drift, and handles spontaneous idle exit', async () => {
     const { drivers, bridgeCloseSpies } = setupMocks();
     const acpRef: { current: ResolvedAcpWorkerLaunchConfig } = {
@@ -258,6 +296,10 @@ describe('LocalCliWorkers warm retention, drift rebuild, graceful idle exit, and
       },
       configRef,
     );
+    configRef.current = { ...configRef.current, workerPolicy: {
+      default_runtime: 'codex', allowed_runtimes: ['codex'],
+      runtime_models: { codex: { default_model: 'gpt-5', allowed_models: ['gpt-5'], reasoning_effort: 'low' } },
+    } };
     const bg = await bgWithComputer.workers.delegate(
       { action: 'start', runtime: 'codex', prompt: 'bg 1' },
       'call-bg-1',
@@ -278,7 +320,8 @@ describe('LocalCliWorkers warm retention, drift rebuild, graceful idle exit, and
       toolAllowlist: ['computer_use'],
       workerPolicy: {
         allowed_runtimes: ['codex', 'antigravity', 'acp:custom'],
-        runtime_models: { codex: { default_model: 'gpt-5-turbo', reasoning_effort: 'high' } },
+        default_runtime: 'codex',
+        runtime_models: { codex: { default_model: 'gpt-5-turbo', allowed_models: ['gpt-5-turbo'], reasoning_effort: 'high' } },
       },
     };
     await bgWithComputer.workers.delegate(

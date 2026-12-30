@@ -125,3 +125,12 @@ it('keeps a Feishu group trigger and its IM shadow separate from both Worker car
     expect(shadowBodies.join(' ')).not.toContain('chmod');
   } finally { await external.stop(); }
 });
+
+it('keeps the requesting worker identity independent of the main ACP display name', () => {
+  const {request, notify, relay} = fixture();
+  notify('approval.request', {...request, runtimeDisplayName: 'Custom Main'});
+  expect(relay.mock.calls[0]![1].worker).toEqual(request.worker);
+  const worker = {...request.worker, runtime: 'acp:second', runtimeDisplayName: 'Custom Worker'};
+  notify('approval.request', {...request, requestId: 'second', runtimeDisplayName: 'Custom Main', worker});
+  expect(relay.mock.calls[1]![1].worker).toMatchObject({runtime_display_name: 'Custom Worker'});
+});

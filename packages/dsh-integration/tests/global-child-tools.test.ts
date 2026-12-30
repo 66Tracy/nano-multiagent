@@ -65,6 +65,7 @@ ctx.on('llm/stream',async function*(o){
     const root = before.find(row => row.id === 'root');
     const rootNames = root.schemas.map((tool: any) => tool.name);
     expect(rootNames).toEqual(expect.arrayContaining([...(superMode?['inbox','delegate_worker','read_worker']:[]), 'conversations', 'download_attachment', 'read_messages', 'search_messages', 'threads', 'send_message', ...(personal ? ['send_user_message'] : [])]));
+    expect(rootNames).toContain('read_handoff');
     if (superMode) {
       expect(rootNames).not.toContain('list_agents');
       expect(rootNames).not.toContain('interrupt_agent');
@@ -122,6 +123,7 @@ ctx.on('llm/stream',async function*(o){
       if (!superMode) expect(JSON.stringify(row.system)).toContain('You are an internal execution agent');
       expect(JSON.stringify(row.system)).not.toContain('Your final prose is delivered to the current conversation.');
       expect(JSON.stringify(row.system)).not.toContain('In Global mode this requires send_message; private prose is not delivery.');
+      expect(names).not.toContain('read_handoff');
       expect(names).not.toContain('inbox'); expect(names).not.toContain('conversations'); expect(names).not.toContain('download_attachment'); expect(names).not.toContain('read_messages'); expect(names).not.toContain('read_worker'); expect(names).not.toContain('search_messages'); expect(names).not.toContain('threads'); expect(names).not.toContain('send_user_message');expect(names).not.toContain('agent_creation');
       const send = row.schemas.find((tool: any) => tool.name === 'send_message');
       expect(send.parameters.properties).toHaveProperty('agent'); expect(send.parameters.properties).not.toHaveProperty('target');
