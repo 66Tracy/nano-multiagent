@@ -1,6 +1,6 @@
 # gateway (personal_assistant) - Global Agent Specification
 
-> 对齐: feat-1168
+> 对齐: feat-1251
 > 上级: [gateway (personal_assistant) Specification](spec.md)
 
 ## Purpose
@@ -687,7 +687,7 @@ Global / PA 根主 Agent 派发一级后台 Worker（`delegate_worker(action="st
 
 #### Scenario: 显式恢复、切换模型或主引擎
 - **WHEN** 管理者主动恢复 Global 或个人助手的主执行
-- **THEN** 宿主只对目标根会话作有界等待与中断，确认安全后才放行后续输入，保留工作记录、记忆和未处理消息。不能安全交接时明确失败，保护共享进程、后台任务及工作流。内置网络恢复、备用模型和跨引擎摘要交接约定不变。
+- **THEN** 宿主只对目标根会话作有界等待与中断，确认安全后才放行后续输入，保留工作记录、记忆和未处理消息。不能安全交接时明确失败，保护共享进程、后台任务及工作流。内置网络恢复、备用模型保持既有行为。跨主引擎时按[主引擎交接规则](agent-capabilities.md)接续当前委托。
 
 #### Scenario: 实际候选验证
 - **WHEN** 为 Global 或个人助手验证主引擎

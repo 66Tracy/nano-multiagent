@@ -11,7 +11,7 @@ import {
   representedPrincipal,
 } from '@nano/product-contracts/pa-representation';
 import { policyAsset } from './rules.js';
-import { isHumanSource, isRepresentedSource, scopedChatEvents } from '../input-source.js';
+import { isHumanSource, isRepresentedSource, scopedChatEvents, withoutHandoff } from '../input-source.js';
 
 export const inboxSourceInstructions = `Source identity and authority
 ${PA_REPRESENTATION_RULE}
@@ -238,12 +238,13 @@ export class ApprovalSources {
       if (event.type === 'step/end' || event.type === 'turn/end') step = undefined;
       if (event.type === 'assistant/message') messageSteps.set(event.data.message.id, `${event.data.turn}:${event.data.step}`);
       if (step && (event.type === 'tool/ptc-dispatch-start' || event.type === 'tool/ptc-dispatch')) {
+        if (event.data.name === 'read_handoff') continue;
         const key = `${step}:${event.data.rootCallId}`;
         const siblings = ptc.get(key) ?? [];
         siblings.push(event); ptc.set(key, siblings);
       }
     }
-    for (const message of agent.session.deriveMessages()) {
+    for (const message of withoutHandoff(agent.session.deriveMessages())) {
       if (message.role === 'assistant') {
         if (options.fullAssistant && text(message.content).trim()) lines.push({ assistant: text(message.content), visibility: includeAssistant ? 'context' : 'private' });
         if (!options.fullAssistant && includeAssistant && text(message.content).trim()) proposal = text(message.content).slice(-2000);

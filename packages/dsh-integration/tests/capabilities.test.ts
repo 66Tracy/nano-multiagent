@@ -12,7 +12,7 @@ const platformSkills = process.platform === 'win32' ? ['diagnose-windows-sandbox
 const platformEntries = platformSkills.map(name => expect.objectContaining({
   name, source: 'bundled', provider: 'dsh-windows-acl',
 }));
-const contextTools = ['get_context_remaining', 'history', 'new_context', 'notes'];
+const contextTools = ['get_context_remaining', 'history', 'new_context', 'notes', 'read_handoff'];
 
 it('keeps empty business tools and Skills empty while retaining context management, and restores a subset', async () => {
   const { home, startClient, removeHome, installTestPlugin } = await nativeRuntimeHome('nano-capabilities-');
