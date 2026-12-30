@@ -298,6 +298,27 @@ jobs:
           curl -fsS http://localhost:18012/trajectory/ | grep -qi '<!doctype html>\|<html'
           curl -fsS http://localhost:18012/im/v1/auth/config | grep -q '"setup_required":true'
 
+          # Old tabs load chunks by their original URLs after an IM upgrade.
+          if [[ "$GITHUB_REPOSITORY" == "Mrchen116/nano-multiagent" ]]; then
+            docker exec -i crewden-im node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import { existsSync, readFileSync, readdirSync } from 'node:fs';
+          const previous = process.env.IM_PREVIOUS_FRONTEND_DIST_DIR + '/assets/';
+          const current = process.env.IM_FRONTEND_DIST_DIR + '/assets/';
+          const scripts = readdirSync(previous).filter(name => name.endsWith('.js'));
+          assert.ok(scripts.length > 0);
+          let fallback = 0;
+          for (const name of scripts) {
+            const response = await fetch('http://127.0.0.1:8011/assets/' + name);
+            assert.equal(response.status, 200, name);
+            assert.match(response.headers.get('content-type') ?? '', /javascript/, name);
+            assert.ok(readFileSync(previous + name).equals(Buffer.from(await response.arrayBuffer())), name);
+            if (!existsSync(current + name)) fallback++;
+          }
+          console.log('Previous release JS files verified:', scripts.length, 'served from fallback:', fallback);
+          JS
+          fi
+
           echo "5) Completing one-time browser /setup, verifying 409 lock and homepage unlock"
           SETUP_RES="$(curl -sS -w '\n%{http_code}' -c "$COOKIES" -X POST http://localhost:18012/im/v1/auth/setup \
             -H 'Content-Type: application/json' \
