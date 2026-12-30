@@ -2764,6 +2764,7 @@
     "bindUnavailablePhase": "Link unavailable",
     "bindRecoveryHint": "Return to the computer you want to connect and start again, or switch accounts above if you used another account.",
     "bindRecoveryHintNoSwitch": "Return to the computer you want to connect and start a new connection.",
+    "bindAccountMismatch": "This connection link is already locked to another account. Switch accounts above or start a new connection on your computer.",
     "bindPollError": "Temporarily unable to refresh connection status while waiting for local confirmation. Retry checking or cancel this binding.",
     "bindRetryCheck": "Check again",
     "bindRechecking": "Checking…",
