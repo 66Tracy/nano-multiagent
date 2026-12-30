@@ -580,7 +580,7 @@ Global/PA 不按话题新建主 session，但 Agent 工具侧将话题作为一�
 
 Global / PA 根主 Agent 派发一级后台 Worker（`delegate_worker(action="start")`）时，支持在所属节点已开放且本 Agent 允许的运行时（含内置 DSH、Codex、Claude Code、Antigravity 与本地自定义 ACP v1 引擎 `acp:<slug>`）、模型与推理强度范围内按任务显式指定 `runtime`、`model` 与 `reasoning_effort`；`delegate_worker` 不提供任何能力或权限开关参数，静态工具定义（`runtime` 为 `string`）与静态系统提示词保持跨轮及跨自定义 ACP 增删稳定以维持主会话 Prompt Cache Prefix；动态运行上下文仅列出极简引擎摘要（包含自定义 ACP 引擎显示名称及不可用引擎的脱敏真实原因，且当允许集合含任意自定义 ACP 引擎或存在不可用引擎时即便仅 1 项也输出，不平铺模型数组或数量），需要挑选非默认模型或推理强度时按需调用 `delegate_worker(action="list_runtimes", runtime?, search?)` 获取精选短列表与支持强度（含 `display_name`，支持 `search` 检索完整目录）；常规任务引导默认不填 `runtime`、`model` 与 `reasoning_effort`；任何越权、已被节点关闭、本机不可用、超白名单模型或不被该模型支持的 `reasoning_effort` 请求均返回固定结构化 JSON 拒绝对象（附含 `display_name` 的 `available_workers` 清单），绝不静默降级；配置缩减不中断已在运行中的既有 Worker。
 
-> 既有条款承接说明：本 Requirement 细化并承接 `docs/specs/gateway/global-agent.md` 中 `Scenario: 机器级派工与中断恢复` 的多引擎运行语义——执行引擎由“节点开放集合 × Agent 允许策略 × 本次派发选择”共同确定（未定制时默认沿用节点开放引擎，首选优先 DSH）。
+> 既有条款承接说明：本 Requirement 细化并承接 `docs/specs/gateway/global-agent.md` 中 `Scenario: 机器级派工与中断恢复` 的多引擎运行语义——执行引擎由“节点开放集合 × Agent 允许策略 × 本次派发选择”共同确定（未定制时按 agent-capabilities.md 的兼容范围和继承首选执行）。
 
 #### Scenario: 日常派工默认省略引擎、模型与推理强度并沿用 Agent 首选配置
 - **GIVEN** 某个 Global / PA 主 Agent 配置了默认首选 Worker 引擎与允许集合（可含 `dsh`、内置外部 CLI 或节点已启用的 `acp:<slug>`），且节点已就绪
