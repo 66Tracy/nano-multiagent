@@ -29,7 +29,8 @@ import {isAbsoluteWorkspacePath, workspacePathPlatformForRuntime} from '@nano/pr
 import {normalizeKnowledge} from '@nano/product-contracts/knowledge';
 import {
   compareWorkerRuntimes,
-  defaultWorkerRuntimeFor,
+  compatibleWorkerRuntimes,
+  inheritedWorkerRuntime,
   isCustomAcpWorkerRuntime,
   normalizeCustomAcpWorkerUpsert,
   normalizeNodeWorkerRuntimes,
@@ -344,26 +345,22 @@ export class NodeConfiguration {
     const agentSkillsDir = this.agentSkillsDir(agent.agent_id);
     const sharedToolsRoot = this.sharedToolsRoot();
     const resolvedWorkMode: 'global' | 'single_thread' = (agent.work_mode as AgentConfiguration['mode']) === 'global' ? 'global' : 'single_thread';
-    const enabledRuntimes = this.enabledWorkerRuntimes();
-    const effectiveDefaultRuntime = canonical.worker_policy?.default_runtime ?? defaultWorkerRuntimeFor(enabledRuntimes);
+    const enabledRuntimes = compatibleWorkerRuntimes(this.enabledWorkerRuntimes(), mainRuntime);
+    const effectiveDefaultRuntime = canonical.worker_policy?.default_runtime ?? inheritedWorkerRuntime(enabledRuntimes, mainRuntime);
 
     if (mainRuntime !== 'dsh') {
       const cliEffort = agent.reasoning_effort?.trim() || undefined;
       const customAcpMeta = isCustomAcpWorkerRuntime(mainRuntime)
         ? this.configuredAcpWorkers().find(item => item.id === mainRuntime)
         : undefined;
-      const externalNodeRuntimes = enabledRuntimes.filter(rt => rt !== 'dsh');
-      const allowedExternalRuntimes = externalNodeRuntimes.includes(mainRuntime)
-        ? externalNodeRuntimes
-        : [...externalNodeRuntimes, mainRuntime];
       return {
         agentId: agent.agent_id,
         agentHome,
         sharedToolsRoot,
         mainRuntime,
         ...(customAcpMeta ? { mainRuntimeDisplayName: customAcpMeta.display_name } : {}),
-        workerRuntime: effectiveDefaultRuntime === 'dsh' ? mainRuntime : effectiveDefaultRuntime,
-        workerRuntimes: allowedExternalRuntimes,
+        workerRuntime: effectiveDefaultRuntime,
+        workerRuntimes: enabledRuntimes,
         executionMode: canonical.execution_mode, workerPolicy: canonical.worker_policy,
         displayName: String(('title' in agent ? agent.title : undefined) ?? agent.display_name ?? agent.agent_id),
         workspace: agent.workspace_root!,
@@ -453,19 +450,15 @@ export class NodeConfiguration {
     if (candidate.work_mode === 'single_thread' && candidate.worker_policy !== null) {
       throw Object.assign(new Error('SingleThread agents do not support worker_policy'), { error_code: 'invalid_agent_config' });
     }
+    const mainRuntime = candidate.main_runtime ?? 'dsh';
+    const enabledRuntimes = new Set(compatibleWorkerRuntimes(this.enabledWorkerRuntimes(), mainRuntime));
     if (candidate.execution_mode !== 'native' && candidate.worker_policy !== null) {
-      const mainRuntime: MainAgentRuntime = candidate.main_runtime ?? 'dsh';
       if (mainRuntime !== 'dsh' && candidate.worker_policy.allowed_runtimes.includes('dsh')) {
         throw Object.assign(
           new Error('External CLI main agents cannot allow dsh background workers'),
           { error_code: 'unsupported_for_main_runtime' },
         );
       }
-      const enabledRuntimes = new Set(
-        mainRuntime === 'dsh'
-          ? this.enabledWorkerRuntimes()
-          : [...this.enabledWorkerRuntimes().filter(rt => rt !== 'dsh'), mainRuntime],
-      );
       const disallowed = candidate.worker_policy.allowed_runtimes.filter(rt => !enabledRuntimes.has(rt));
       if (disallowed.length > 0) {
         throw Object.assign(
@@ -525,7 +518,6 @@ export class NodeConfiguration {
         }
       }
     }
-    const mainRuntime = candidate.main_runtime ?? 'dsh';
     if (mainRuntime !== 'dsh') {
       if ((candidate.model_fallbacks?.length ?? 0) > 0) {
         throw Object.assign(new Error('External CLI main runtimes do not support model_fallbacks'), { error_code: 'unsupported_for_main_runtime' });
@@ -551,6 +543,11 @@ export class NodeConfiguration {
           new Error(`Main runtime "${mainRuntime}" is not ready on this node (${catalogEntry?.unready_reason ?? 'unavailable'})`),
           { error_code: 'cli_runtime_unready' },
         );
+      }
+      if (candidate.work_mode === 'global' && candidate.execution_mode !== 'native' && !enabledRuntimes.size) {
+        throw Object.assign(new Error('Enable a compatible background engine on this node before using Super, or select Native.'), {
+          error_code: 'invalid_agent_config',
+        });
       }
       if (catalogEntry && (catalogEntry.model_probe_status === 'ready' || catalogEntry.model_probe_status === 'cached')) {
         const selectedModel = candidate.default_model?.trim();

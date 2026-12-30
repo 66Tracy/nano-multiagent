@@ -140,6 +140,7 @@ export function createRelayInbound(options: InboundOptions) {
       const conversationIds = Array.isArray(payload.conversation_ids) ? payload.conversation_ids.map(String) : [];
       const operationId =
         typeof payload.operation_id === 'string' && payload.operation_id ? payload.operation_id : randomUUID();
+      for (const conversationId of conversationIds) store.unlinkHandoffs(agentId, conversationId);
       const changes = [
         ...globalProduct.revokeConversations(agentId, conversationIds),
         ...product.revokeConversations(agentId, conversationIds),

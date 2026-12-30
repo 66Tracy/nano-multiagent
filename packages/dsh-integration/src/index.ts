@@ -1,5 +1,6 @@
 /// <reference lib="es2024.promise" />
 import {BlockAssembler} from '@deepseek-ai/dsh-llm';
+import { installHandoff, readHandoff } from './harness-handoff.js';
 import {ComputerHost} from './computer/host.js';
 import type {} from '@deepseek-ai/dsh-fs';
 /** Nano's sole stdio server inside an unmodified DSH profile. */
@@ -110,6 +111,7 @@ export interface AgentConfiguration extends Pick<ProductAgentConfiguration,
 /** Execution identity carried by the node/runtime connection. */
 export interface SessionBinding extends Pick<ProductSessionBinding, 'sessionId' | 'agentId' | 'ownerId' | 'cwd' | 'revision'> {
   ownerRef?: string;
+  hasHandoff?: boolean;
 }
 type Submit = RuntimeInput<'session.submit'>;
 declare module '@deepseek-ai/dsh-llm' {
@@ -587,6 +589,7 @@ export default class NanoRuntime {
     // Both hooks prepend: register catch-up last so its authority cut precedes Task decisions.
     const taskContext = new TaskContextDriver(ctx,{bindings:this.bindings,peer:this.peer,availability:(agent,available,inputs)=>this.tasks.contextAvailability(agent,available,inputs),lifecycleRevision:agentId=>this.lifecycle.current(agentId).revision});
     ctx.on('agent/pre-step', async ({agent}, next) => disabled(agent.id) ? {kind: 'reject'} : next(), {prepend: true});
+    installHandoff(ctx, this.peer, this.bindings, this.chatScope);
     const subagentRecovery = new SubagentRecovery(ctx, agent => {
       const binding = this.bindings.get(agent.id);
       if (!binding || configurationService.forAgent(agent)?.mode !== 'global') return;
@@ -1399,6 +1402,10 @@ export default class NanoRuntime {
     for (const method of ['configuration.features', 'schedule.enabled']) handle(method, () => {
       throw new RpcError(-32602, 'Use configuration.prepare and configuration.apply with a complete candidate');
     });
+    handle('session.handoff.read', value => {
+      const input = value as ControlInput<'session.handoff.read'>;
+      return readHandoff(ctx, input, this.historicalBindings.get(input.sessionId) ?? this.bindings.get(input.sessionId), toolViews.one);
+    }, {pull: 'handoff'});
     handle('session.handoff.snapshot', async value => {
       const {agentId, sessionId, maxBytes = 7_500, recover, restart, idleOnly, deadlineAt} = value as {
         agentId:string; sessionId:string; maxBytes?:number; recover?:boolean; restart?:boolean; idleOnly?:boolean; deadlineAt?:number;
@@ -1428,7 +1435,7 @@ export default class NanoRuntime {
         const lastEnd = history.findLast(event => event.type === 'turn/end')?.seq ?? -1;
         // Native first-turn context and catalogs are recorded as messages, not independent work.
         const inputs = history.filter(event => event.type === 'user/message')
-          .filter(event => event.seq > lastEnd && !isIdleRestartNotice(event.data.source) && !(restart && ['runtime-context','skill-catalog'].includes(event.data.source.kind)));
+          .filter(event => event.seq > lastEnd && !isIdleRestartNotice(event.data.source) && !(event.data.source.kind === 'nano-system' && event.data.source.channel === 'harness-handoff') && !(restart && ['runtime-context','skill-catalog'].includes(event.data.source.kind)));
         // A manual restart continues the same autonomous work. A configuration change must leave it alone.
         const resumable = ['proactive_review','proactive_nightly','heartbeat','schedule','task-reminder',
           'task-recovery','task-context','task-notice','runtime-recovery'];
@@ -1468,6 +1475,13 @@ export default class NanoRuntime {
       } else if (live && live.status === 'running') {
         if ((await configuration).forAgent(live)?.mode === 'global') return busy;
         await live.whenIdle();
+      }
+      if (maxBytes === 0) {
+        if (idleOnly && !live) {
+          try { using cut = await ctx.sessionQuery.observeSession(SessionId(sessionId), {projectionMode: 'none'}); }
+          catch { return busy; }
+        }
+        return {busy: false, summary: '', ...(interruptedTurn && {interruptedTurn})};
       }
       let events: ReadonlyArray<{ type: string; data?: Record<string, unknown> }> = [];
       if (live) {
@@ -1720,7 +1734,7 @@ export default class NanoRuntime {
         const source = await this.agent(sessionId); const binding = this.bindings.get(sessionId)!;
         const desired = this.configurations.get(source.session.header.agentPreset!)!;
         const result = await history.fork(source, messageId, operationId, desired, this.owned);
-        this.bindings.set(result.sessionId, { ...binding, sessionId: result.sessionId });
+        this.bindings.set(result.sessionId, { ...binding, hasHandoff: false, sessionId: result.sessionId });
         return { ...result, revision: binding.revision };
       },
       'session.export': async value => {

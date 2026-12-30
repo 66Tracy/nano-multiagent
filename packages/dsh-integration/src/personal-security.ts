@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { isRasterImageMime, modelInteractiveContent, type MessageInteractive } from '@nano/product-contracts';
 import type { ImageBlock } from '@deepseek-ai/dsh-llm';
 import type {} from '@deepseek-ai/dsh-attachment';
+import {withoutHandoff} from './input-source.js';
 import {isInternalExecution} from './child-role.js';
 import type { Context } from '@deepseek-ai/cordis';
 import type { Agent } from '@deepseek-ai/dsh-agent';
@@ -47,7 +48,7 @@ export function assertPersonalConfiguration(config: AgentConfiguration): void {
 
 /** Review observable inputs, outputs and tool evidence without private reasoning blocks. */
 export function personalEvidenceMessages(agent: Agent) {
-  return agent.session.deriveMessages().map(message=>({...message,content:message.content.filter(block=>block.type!=='reasoning')})).filter(message=>message.content.length);
+  return withoutHandoff(agent.session.deriveMessages()).map(message=>({...message,content:message.content.filter(block=>block.type!=='reasoning')})).filter(message=>message.content.length);
 }
 
 type DisclosureFacts = {

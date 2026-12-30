@@ -16,13 +16,16 @@ RUNS = f"actions/workflows/{CI}/runs"
 # the only downstream job is Mac CI coverage (permissions: {}). Never retry
 # node-release.yml, whose downstream jobs can sign or publish.
 WORKFLOWS = {
-    "ci.yml": "0885253bae39ff6fa6703555ce99e959da61e7aa",
+    "ci.yml": "9c56885ede26946dd369b7eac4b0616e7eccfb01",
     "desktop-candidate.yml": "3ef904872d35f25645b12a97f339e49539f1dfee",
 }
 DAILY = "Desktop wire contracts (macos-15)"
 MACS = {
     "iOS test": "macos-26",
     "iOS archive": "macos-26",
+    "fallback-ios": "macos-26",
+    "fallback-archive": "macos-26",
+    "fallback-desktop": "macos-26",
     DAILY: "macos-15",
     "Desktop wire contracts (macos-26)": "macos-26",
     "desktop-candidate / macos-arm64": "macos-26",
@@ -177,6 +180,9 @@ def retry(run, pr_number, history, now):
     ):
         return
     if target["name"] in (
+        "fallback-ios",
+        "fallback-desktop",
+        "fallback-archive",
         "iOS archive",
         "Desktop wire contracts (macos-15)",
         "Desktop wire contracts (macos-26)",
