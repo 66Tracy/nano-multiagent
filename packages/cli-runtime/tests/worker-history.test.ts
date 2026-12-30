@@ -138,6 +138,9 @@ it('retains bounded evidence around a damaged old event even when the first new 
   const before = store.readHistory('worker')!;
   expect(before.entries).toHaveLength(400);
   expect(before.entries.at(-1)?.text).toHaveLength(16_000);
+  expect(before.entries.at(-1)).toMatchObject({
+    storageTruncated: true, text: expect.stringContaining('storage limit'),
+  });
   store.appendHistory('worker', message(407));
   const after = reopen().readHistory('worker')!;
   expect(after.entries.slice(0, -1)).toEqual(before.entries.slice(1));

@@ -30,7 +30,7 @@ function retainedText(text: string) {
 function legacyText(text: string) {
   // Redact before applying the storage limit so a credential crossing the boundary is still recognizable.
   const clean = redactSecrets(sanitizeWorkerValue(text, Infinity));
-  return { text: clean.text.slice(0, MAX_STORED_ENTRY_CHARS), redacted: clean.redacted || clean.text !== text };
+  return { ...retainedText(clean.text), redacted: clean.redacted || clean.text !== text };
 }
 
 function legacyHistory(db: DatabaseSync, workerId: string, head: HistoryHead): WorkerHistoryRecord {
