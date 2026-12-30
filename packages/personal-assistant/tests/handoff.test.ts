@@ -226,6 +226,15 @@ it.each([0, 127])('checks visibility and recovers Unicode results across %i late
     if (count) page = await host.read(sessionId, 'a', { cursor: page.next_cursor });
     const ref = (page.items as HandoffFact[]).find((i) => i.kind === 'command')!.ref;
     let result = await host.read(sessionId, 'a', { ref });
+    const cursor = result.next_cursor;
+    expect(cursor).toMatch(/^P/);
+    store.handoffDb
+      .prepare("UPDATE inputs SET payload=json_set(payload,'$.message.content',?) WHERE input_id='new'")
+      .run(`Continue at ${cursor}`);
+    const attached = (await host.prepare(input)).content!;
+    expect(attached).toContain(`"requested_cursor":"${cursor}"`);
+    expect(attached).toContain(`"ref":"${ref}"`);
+    expect(attached).toContain('"next_cursor":"P');
     let raw = '';
     for (let i = 0; i < 50; i++) {
       raw += result.text;
@@ -235,6 +244,7 @@ it.each([0, 127])('checks visibility and recovers Unicode results across %i late
     expect(raw.length).toBe(text.length);
     expect(raw).toBe(text);
     allowed = false;
+    expect((await host.prepare(input)).content).not.toContain('requested_cursor');
     expect(await host.read(sessionId, 'a', { ref })).toEqual({ status: 'unavailable' });
   } finally {
     store.close();
