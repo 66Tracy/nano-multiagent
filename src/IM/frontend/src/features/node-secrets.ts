@@ -28,14 +28,18 @@ function fresh<T>(request:{path:string;init:RequestInit;decode(value:unknown):T}
   return sendImJson({...request,init:{...request.init,cache:'no-store',redirect:'error'}},AbortSignal.timeout(15000));
 }
 
-const legacyListeners = new Set<(scope: string) => void>();
+type RouteMode = 'legacy' | 'sealed';
+const routeListeners = new Set<(scope: string, mode: RouteMode) => void>();
 const routeScope = (origin: string, owner: string | undefined, node: string, purpose: string) =>
   'crewden:sealed:' + JSON.stringify([origin, owner, node, purpose]);
 
-// A fresh submit can resolve before the preview. Commit its warning before returning to the caller.
-function legacyRoute(scope: string): null {
-  flushSync(() => legacyListeners.forEach(listener => listener(scope)));
-  return null;
+// The submit can finish before the preview, or use a node upgraded while the form was open.
+// Publish only the negotiated mode. Never share a challenge or a credential between requests.
+function publishRoute(scope: string, target: CredentialTarget | null) {
+  if (routeListeners.size) {
+    flushSync(() => routeListeners.forEach(listener => listener(scope, target ? 'sealed' : 'legacy')));
+  }
+  return target;
 }
 
 /** Only a valid, positively identified legacy deployment can select the old path. */
@@ -51,41 +55,35 @@ export async function credentialTarget(nodeId:string,purpose:string):Promise<Cre
   check();
   if (!policy) {
     if (known(server) || known(scope)) throw new Error('Credential protection unavailable');
-    return legacyRoute(scope);
+    return publishRoute(scope, null);
   }
   remember(server);
   const target = await fresh(onboardingHttp.credentialTarget.request({params:{node_id:nodeId}}));
   check();
   if (target.mode==='legacy') {
     if (policy!=='compatible' || known(scope)) throw new Error('Update the node to submit credentials');
-    return legacyRoute(scope);
+    return publishRoute(scope, null);
   }
   const fp = Array.from(sha256(base64ToBytes(target.public_key)),b=>b.toString(16).padStart(2,'0')).join('');
   if (!owner || owner!==target.owner_id || nodeId!==target.node_id || target.key_id!=='sha256:'+fp)
     throw new Error('Invalid node credential target');
   remember(scope);
-  return target;
+  return publishRoute(scope, target);
 }
 
 /** Display only the negotiated mode. A submit always obtains its own fresh binding. */
 export function useCredentialProtection(nodeId:string|undefined|null,purpose:string) {
-  const [state,set] = useState<'unknown'|'legacy'|'sealed'>('unknown');
-  const owner = useAuthStore(s=>s.user?.owner_id);
-  useEffect(()=>{
-    let active=true;
+  const [state, set] = useState<RouteMode | 'unknown'>('unknown');
+  const owner = useAuthStore(s => s.user?.owner_id);
+  useEffect(() => {
     set('unknown');
     if (!nodeId || !owner) return;
     const scope = routeScope(team(), owner, nodeId, purpose);
-    const onLegacy = (route: string) => { if (route === scope) set('legacy'); };
-    legacyListeners.add(onLegacy);
-    void credentialTarget(nodeId, purpose).then(target => {
-      if (active && target) set('sealed');
-    }, () => {});
-    return () => {
-      active = false;
-      legacyListeners.delete(onLegacy);
-    };
-  },[nodeId,owner,purpose]);
+    const update = (route: string, mode: RouteMode) => { if (route === scope) set(mode); };
+    routeListeners.add(update);
+    void credentialTarget(nodeId, purpose).catch(() => {});
+    return () => { routeListeners.delete(update); };
+  }, [nodeId, owner, purpose]);
   return state;
 }
 

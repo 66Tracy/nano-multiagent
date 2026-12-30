@@ -77,3 +77,15 @@ it('shows the legacy warning before a fast submit can overtake the preview', asy
   release(Response.json({...config, node_secret_policy:'compatible'}));
   preview.unmount();
 });
+
+it('clears a legacy warning when the same open form negotiates a sealed operation', async () => {
+  mode = 'old-node';
+  const preview = renderHook(() => useCredentialProtection('node', 'new-session'));
+  await waitFor(() => expect(preview.result.current).toBe('legacy'));
+  mode = 'compatible';
+  await act(async () => {
+    expect(await credentialTarget('node', 'new-session')).toEqual(target);
+    expect(preview.result.current).toBe('sealed');
+  });
+  preview.unmount();
+});
