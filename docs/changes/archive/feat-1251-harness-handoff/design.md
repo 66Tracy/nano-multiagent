@@ -23,7 +23,7 @@
 
 ### 既有约束
 
-遵守 [SPEC](../../../SPEC.md) 的包边界。Node 通过公开 client 和 typed RPC 访问 DSH，CLI 通过公开 ledger 能力读取。PA 只依赖产品契约和自有存储。维持候选验证、根会话恢复屏障、等待空闲、后台工作拒绝、Work 刷齐及退役、身份和长期资产延续。禁止用历史授予当前权限、消费未读或重放副作用。
+遵守 [SPEC](../../../../SPEC.md) 的包边界。Node 通过公开 client 和 typed RPC 访问 DSH，CLI 通过公开 ledger 能力读取。PA 只依赖产品契约和自有存储。维持候选验证、根会话恢复屏障、等待空闲、后台工作拒绝、Work 刷齐及退役、身份和长期资产延续。禁止用历史授予当前权限、消费未读或重放副作用。
 
 ### 可复用能力
 
@@ -207,7 +207,12 @@ Retrieve missing historical evidence only. Use one ref, target (chat or thread),
 |---|---|---|---|
 | 交接全链路 | 基线和候选是否只差实验变量？错误分母及关键失败是否保留？ 六个场景中，实际新输入能否恢复目标、结果和限制？权限、未知态、重复切换、失败恢复是否正确？ | 实施后同一独立审查者组合 change-code-review、agent-context-review、product-journey-review | 共享评测清单、原始样本、模拟与真实差异、冻结 SHA、配置回执、实际两端模型输入和工具结果、IM 发言及 Work 轨迹、隔离 Web 录屏。逐项对照 spec 与下述 Runbook，在 M2-harness-handoff/evidence/ 留脱敏索引 |
 
-**关键旅程录屏**：Web 1440×900，最终版一条分章节录制“长委托换引擎继续并查旧报错”“已回复后切回不重复发送”。无视觉改版，不要求前后对照。按 [录屏规范](../../development/journey-recording.md) 保存。无新界面或配置操作，无需原型。
+**关键旅程录屏**：Web 1440×900，最终版一条分章节录制“长委托换引擎继续并查旧报错”“已回复后切回不重复发送”。无视觉改版，不要求前后对照。按 [录屏规范](../../../development/journey-recording.md) 保存。无新界面或配置操作，无需原型。
+
+## 验收阶段校正
+
+- 自动附加获准的续页时标明 requested_cursor，区分当前页、原记录和下一页。未获准记录仍只说明不可用。
+- 若自定义 ACP 的 configOptions 未列明已选模型，按该次 session/new 返回的 models.currentModelId 识别。已是指定模型时不再重复配置。模型确有变化时保留原配置调用和失败处理。
 
 ## 五端对齐矩阵
 
@@ -216,7 +221,7 @@ Retrieve missing historical evidence only. Use one ref, target (chat or thread),
 | Web | shared | 现有设置切换与聊天入口实际走查，检查 Work 和消息次数。 |
 | Desktop (macOS) | shared | 同 Web 入口与节点行为，无宿主协议变化，复核同一聊天结果。 |
 | Desktop (Windows) | shared | 同 Web 入口，复用聊天证据，节点覆盖跨平台路径与冷读。 |
-| iOS | shared | 复核原生设置与聊天使用现有配置回执和消息，不新增展示字段或操作。 |
+| iOS | shared | 复核原生设置与聊天使用现有配置回执和消息，不新增展示字段或操作。同步生成固定工具名校验。 |
 | Node (macOS / Windows / Linux) | shared | 三系统共用绑定、RPC、UTF-8 及存储逻辑，三平台测试只读旧库与路径，真实隔离栈验证两端模型。 |
 
 ## 契约层增量 (delta-spec)
@@ -238,14 +243,14 @@ Retrieve missing historical evidence only. Use one ref, target (chat or thread),
 |---|---|---|---|
 | 隔离 daily IM + Node 与执行子进程 | `./scripts/e2e-down.sh --wt "$WT_ROOT"` | `./scripts/e2e-up.sh --profile daily --wt "$WT_ROOT"` | 读取 "$WT_ROOT/.e2e-ports.env" 后 `curl -fsS "$IM_URL/openapi.json"`，确认目标节点 online、模型目录和候选验证可用 |
 
-**验收前置**：在受审实现 worktree 先跑 `python3 scripts/dev_host.py check`，按 [隔离规则](../../development/worktree-runtime.md) 设 `WT_ROOT="$(mktemp -d)"`、导入主仓 .venv/bin 路径并注册退出清理。核实产物 SHA、独立账号和数据、已授权的测试模型与费用范围、已登录 Codex 和另一外部引擎、支持的 ACP 测试配置。用隔离本地仓准备两个测试，生成可唯一识别的失败串、长中文日志和可核验的改动。无生产数据或真实用户发送。缺凭据、模型输入不可观测或验收资源不可用时明确列缺口，不以桩替代。
+**验收前置**：在受审实现 worktree 先跑 `python3 scripts/dev_host.py check`，按 [隔离规则](../../../development/worktree-runtime.md) 设 `WT_ROOT="$(mktemp -d)"`、导入主仓 .venv/bin 路径并注册退出清理。核实产物 SHA、独立账号和数据、已授权的测试模型与费用范围、已登录 Codex 和另一外部引擎、支持的 ACP 测试配置。用隔离本地仓准备两个测试，生成可唯一识别的失败串、长中文日志和可核验的改动。无生产数据或真实用户发送。缺凭据、模型输入不可观测或验收资源不可用时明确列缺口，不以桩替代。
 
 **Review 驱动方式与 Validation**
 
 1. 真实 Web 设置和聊天发起 SingleThread 短对话、私聊/群聊同词不同指代，DSH→Codex→另一外部引擎→DSH。核对短问答完整、先切两次再说话仍能继续和无历史独立新任务。覆盖内置及自定义 ACP 互切，真实模型核查工具发现和原文分页。另用仅握手成功、不使用 read_handoff 的 ACP 在 SingleThread 追问首屏外的早期失败串，确认结果来自只读旧事件，按引用续页，未重跑命令。对支持 Inbox 但未调回查的 ACP 核对真实结果与回执分离。核对空白名单、禁用换窗、无前任及子身份的工具目录与实调；让 PA 从随包手册回答切换能保留什么。
 2. Global、PA 分别在原话题经 Inbox 发 CI 委托，追加限制、无关聊天、自动提醒、大量读取，确认失败后切换。实际说“继续”，再询问省略的早期错误。核对文件、首尾测试结果、无提交、新限制、回查引用和输出。旧事实已可回查时不要求用户重述。对照授权撤销、观察与转述、群聊不披露、同名不同目标及不可用时的澄清。
 3. 隔离群确认一次发送，另一次以可控的回执中断制造未知态，切换和切回。对照 IM 实际送达数量、未读、审批、Work、触发身份及操作 ID。采用同步点覆盖轮换前后崩溃、准备后失权与驱动发送失败；另做 CLI 工具开始后断连生成合成结束，与真实非零返回和旧库无来源对照。persist 后中断重放验证同 epoch 异 bindingId 和反向组合。区分交付前撤销、已交付保留、重启后不得重新查回。正常真栈与故障注入结果分列。
-4. 以 §7.3 的对照输入核对实际先后动作，记录首次唤醒、读完 Inbox、回查分页及最终回复各步。区分应该直接回答、应先读取和应停止的路径，检查实际调用目标、次数与零多余写入。对照 [模型取证](../../development/llm-integration.md) 核查最终请求中的来源、顺序、缺口提示、当前限制及真实工具响应，比较切换前后的模型调用清单，区分候选验证、正常工作和交接。CLI 用实际发送边界和原生轨迹交叉验证，标明无法观察的模型内部。只提交脱敏判定与证据定位。
+4. 以 §7.3 的对照输入核对实际先后动作，记录首次唤醒、读完 Inbox、回查分页及最终回复各步。区分应该直接回答、应先读取和应停止的路径，检查实际调用目标、次数与零多余写入。对照 [模型取证](../../../development/llm-integration.md) 核查最终请求中的来源、顺序、缺口提示、当前限制及真实工具响应，比较切换前后的模型调用清单，区分候选验证、正常工作和交接。CLI 用实际发送边界和原生轨迹交叉验证，标明无法观察的模型内部。只提交脱敏判定与证据定位。
 
 ## Milestones
 

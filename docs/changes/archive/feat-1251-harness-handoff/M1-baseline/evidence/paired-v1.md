@@ -1,6 +1,6 @@
 # M1 单次配对基线收据
 
-本轮按用户决定跑 50 题 × A/B 各一次，先检查分布。范围止于旧版受控回放，M2 未开始。详见[协议](../../../../../evals/context_handoff/experiments/v1/README.md)和[题集](../../../../../evals/context_handoff/README.md)。本页记录现场索引和判分边界，正式 runs 报告与 §8 账本待结论对齐。
+本轮按用户决定跑 50 题 × A/B 各一次，先检查分布。范围止于旧版受控回放，M2 未开始。详见[协议](../../../../../../evals/context_handoff/experiments/v1/README.md)和[题集](../../../../../../evals/context_handoff/README.md)。本页记录现场索引和判分边界，正式 runs 报告与 §8 账本待结论对齐。
 
 - 旧产品 fe55f589a，冻结测试 5dfc1a1b0ec2c08d830c7c3d30a2486f4033c3ef，Node 24.22.1，seed 1251。与旧产品对照 apps、packages、src、tests 无变化。
 - 本机 `~/.cache/nano-evals/runs/feat-1251-fe55f589a-ab-v1/` 中 seal.json 固定版本、协议、请求摘要，projection.json 记录每题输入、实际摘要、上限及旧提示，H01-A.json 至 H50-B.json 为逐样本模型与工具收据，review.html 可展开逐题看对话、目标及轨迹。

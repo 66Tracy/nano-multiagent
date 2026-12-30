@@ -1,6 +1,6 @@
 # M2 单次配对诊断收据
 
-本轮执行用户选择的 C、P0、P1 各 50 题一次和少量隔离真栈验收。C 同时作为 P2。沿用 [M1](../../M1-baseline/evidence/paired-v1.md) 的 A、B 以及 [v1.1 实验协议](../../../../../evals/context_handoff/experiments/v1_1/README.md)，不追加重复采样。正式 runs 报告待结论对齐。
+本轮执行用户选择的 C、P0、P1 各 50 题一次和少量隔离真栈验收。C 同时作为 P2。沿用 [M1](../../M1-baseline/evidence/paired-v1.md) 的 A、B 以及 [v1.1 实验协议](../../../../../../evals/context_handoff/experiments/v1_1/README.md)，不追加重复采样。正式 runs 报告待结论对齐。
 
 ## 冻结与复核
 

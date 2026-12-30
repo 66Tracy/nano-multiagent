@@ -24,8 +24,8 @@
 
 ## 现状与参考
 
-- [Gateway 主引擎切换](../../specs/gateway/agent-capabilities.md)沿用 feat-932 的有界交接，每会话最多 8 KiB。[IM 预告](../../specs/im/agents-nodes.md)明确新引擎开启新上下文，聊天和长期资产保留。
-- 在 Nano `0e13530f9`，[DSH](../../../packages/dsh-integration/src/index.ts)取最近 30 条符合条件的对话，[外部 CLI](../../../packages/cli-runtime/src/ledger/event-ledger.ts)先取最近 60 条指定事件，再过滤提醒、裁短正文，工具只留名称。两者都可能漏掉仅在收件箱读取结果中出现的委托原文、实际发送的回复和执行结果。这是代码路径分析，尚未实测复现。
+- [Gateway 主引擎切换](../../../specs/gateway/agent-capabilities.md)沿用 feat-932 的有界交接，每会话最多 8 KiB。[IM 预告](../../../specs/im/agents-nodes.md)明确新引擎开启新上下文，聊天和长期资产保留。
+- 在 Nano `0e13530f9`，[DSH](../../../../packages/dsh-integration/src/index.ts)取最近 30 条符合条件的对话，[外部 CLI](../../../../packages/cli-runtime/src/ledger/event-ledger.ts)先取最近 60 条指定事件，再过滤提醒、裁短正文，工具只留名称。两者都可能漏掉仅在收件箱读取结果中出现的委托原文、实际发送的回复和执行结果。这是代码路径分析，尚未实测复现。
 - T3 Code [交接说明](https://github.com/pingdotgg/t3code/blob/1ff4a25a/docs/user/portable-handoffs.md)、[历史选择](https://github.com/pingdotgg/t3code/blob/1ff4a25a/packages/provider-core/src/server/handoffBudget.ts#L341-L472)和[边界测试](https://github.com/pingdotgg/t3code/blob/1ff4a25a/apps/server/src/orchestration-v2/ContextHandoffBudget.test.ts)展示了如何优先保留用户目标、近期操作结果和可回查的历史。Nano 的 Global / PA 长期处理多项委托，整个主会话的第一句话可能与当前事项无关。
 
 ## 交付顺序
@@ -82,5 +82,5 @@
 ## 范围与非目标
 
 - 在范围：Global、PA、SingleThread 已支持的 DSH 与外部 CLI/ACP 双向切换、不同外部引擎互切及切回。覆盖短历史、超长历史和缺失历史，保护当次新输入，交接本身不调用 LLM。
-- 保留[主引擎恢复规则](../../specs/gateway/global-agent.md)、切换前验证、后台工作保护、未读与交付语义、长期记忆及历史工作记录。沿用现有访问与脱敏约束。
+- 保留[主引擎恢复规则](../../../specs/gateway/global-agent.md)、切换前验证、后台工作保护、未读与交付语义、长期记忆及历史工作记录。沿用现有访问与脱敏约束。
 - 非目标：保证整个原生会话无损迁移、复制隐式推理或运行中的工具状态、改变同引擎换窗或 Dreaming、增加新引擎或要求用户手动撰写交接文档。具体预算、历史找回方式及各引擎适配留给设计。

@@ -4,7 +4,7 @@
 
 ## 受控评测
 
-仓外 `~/.cache/nano-evals/runs/feat-1251-4dc55ed87-c/` 的 seal.json、projection.json、H01-C.json 至 H50-C.json、review.py 和 review.html 保留机械判定、人工解释与逐步轨迹。使用 [v1.1](../../../../../evals/context_handoff/experiments/v1_1/README.md) 的 compare.main()，在运行进程内仅选择 `ARMS=("C",)`，不改代码和判分器。前 5 题通过后执行余下 45 题。模型 codexOAuth:gpt-6.2-sol high。投影摘要 fd8b11e361287a9328a49fb78fe9c2f37497cb244903bbe0489ddc9ef790ffeb 与离线审查一致。50 个请求及判分、22 次 read_handoff 返回均通过离线复核。
+仓外 `~/.cache/nano-evals/runs/feat-1251-4dc55ed87-c/` 的 seal.json、projection.json、H01-C.json 至 H50-C.json、review.py 和 review.html 保留机械判定、人工解释与逐步轨迹。使用 [v1.1](../../../../../../evals/context_handoff/experiments/v1_1/README.md) 的 compare.main()，在运行进程内仅选择 `ARMS=("C",)`，不改代码和判分器。前 5 题通过后执行余下 45 题。模型 codexOAuth:gpt-6.2-sol high。投影摘要 fd8b11e361287a9328a49fb78fe9c2f37497cb244903bbe0489ddc9ef790ffeb 与离线审查一致。50 个请求及判分、22 次 read_handoff 返回均通过离线复核。
 
 | 同题单次采样 | 机械 | 人工 | 首轮输入 | 总输入 | 总输出 | 模型请求 | 回查题数 / 次数 | 耗时中位秒 |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|

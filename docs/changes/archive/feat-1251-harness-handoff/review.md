@@ -3,19 +3,24 @@
 ## 范围与版本
 
 - 对照 [spec](spec.md) 与 [design](design.md) 的 M1 基线、M2 主引擎接续、证据回查和消融评测。
-- executed_base 与本轮 effective_base 为 fe55f589a。M2 首轮 validated_at 为 2a516515b，修复复验至 0adbe22ee，离线验证增量至 0ff6149a1。后续通用优化以 001d5dd73 为起点，增量复验至 0284bd283。
-- 本次返修增量 1412b33b1 **Approved**。F7、F8、F9 已复验关闭。整单仍为 **Blocked (Inconclusive)**，Antigravity 原生输入等必验项未完整覆盖。历史复核结论保留各自版本范围。保留 active unit，不归档、不归并 current spec。
+- 整单 **Approved**。validated_at = f00bc1e2f，executed_base = e5c7f5e80，effective_base = e5c7f5e80，effective_through = f00bc1e2f。m2_review 独立复核代码、上下文、真实旅程与最终契约。下文首轮记录只描述各自版本。
+- 首轮基线 fe55f589a，增量至 1412b33b1。合入目标 e5c7f5e80 只修改发布手册和部署技能，未改变运行时、模型、权限或配置。acfd7bb3c 同步后复核双方差异。c00a050c8、78f182505 和 f00bc1e2f 补齐续页关联、生成校验器及 ACP 已选模型识别。
+- [最后一次隔离补验](M2-harness-handoff/evidence/closure.md)区分成功行为、上游配额和同步点测试。本地完整验证后按项目流程等待远端 CI。
 
-## 首轮审查结果
+## 审查结果
 
-| 问题 / 要求 | 能力、执行者与模式 | 判断 | 决定性证据 / 限制 |
+| 范围 | 独立审查 | 判断 | 依据 |
 |---|---|---|---|
-| M1 题集与原交接 | baseline_review 独立代码与基线复核 | retained | [原始基线](M1-baseline/evidence/paired-v1.md)冻结，v1.1 重判不改变原始机械分 |
-| M2 代码与契约 | m2_review 独立 change-code-review | pass | 首轮 Changes Requested，四项修复后增量 Approved，见下表 |
-| 模型真实输入与交付 | m2_review 独立 agent-context-review 和 product-journey-review | pass | 仅限[已观察 PA 实例](M2-harness-handoff/evidence/journey.md)，原生输入、两端执行和 IM 逐条核对 |
-| 其余必验真实旅程 | 同一独立审查者 | inconclusive | SingleThread、Global、跨目标未知投递和撤权、外部引擎组合与 ACP、故障恢复尚缺现场证据 |
-| 冻结样本及离线核验 | 作者诊断，m2_review 独立复核 | pass | [单次诊断](M2-harness-handoff/evidence/paired-v1_1.md)。0ff6149a1 离线增量 Approved，独立核实 150 个请求与分数、172 次回查 |
-| 接续质量 | 作者逐题复核 | fail | H07、H12 达限未完成，H38 答案正确但缺可核验来源。未满足完整连续对照要求 |
+| M1 题集与旧版基线 | baseline_review | retained | [冻结基线](M1-baseline/evidence/paired-v1.md)，分母不变 |
+| M2 代码及集成 | m2_review，change-code-review | pass | F1 至 F11 已闭合，原生读取、发件人、回执状态、失权和恢复均保留现有边界。客户端生成校验已同步 |
+| 模型输入与评测 | m2_review，agent-context-review | pass | [返修验证](M2-harness-handoff/evidence/repair.md)与[续页原件](M2-harness-handoff/evidence/closure.md)。C3 原判 47/50，按依据充分性计 49/50，H38 不作可靠成功。未把单次样本当作稳定胜率 |
+| 实际接续与受限证据 | m2_review，product-journey-review | pass | Web 切换与隔离 IM、CLI、DSH 逐步核对，PA 单源与混合来源、Global、SingleThread、未知投递及撤权重启均有对应观察。Antigravity 本轮在 CLI 输入边界取证，个人配额限制下沿用先前成功行为 |
+| 最终 Gateway 契约 | m2_review，change-code-review | aligned | 工具权限、主引擎轮换和恢复两处 delta 与实现一致。IM 交互协议不变 |
+
+## 早期验证与后续处置
+
+- 首次实机核对仅覆盖 [PA 私聊](M2-harness-handoff/evidence/journey.md)。后续补验覆盖其他旅程与实际权限，详见上表。
+- [原始单次诊断](M2-harness-handoff/evidence/paired-v1_1.md)，0ff6149a1 独立核实 150 个请求与分数、172 次回查。初次 H07、H12 达限未完成，H38 缺依据，保留失败历史。
 
 ## Findings 与关闭
 
@@ -24,7 +29,7 @@
 | F1 | 产品记录只取最近全局 256 条和目标首尾，翻事件页找不回中间委托 | closed。按目标分页并核验同轮来源，30 条目标消息和 260 条干扰，混合轮执行不外露 |
 | F2 | PA 未保存原发布轮次和正文 | closed。复用原 Work 位置，持久化来源与规范目标。私聊及同事发送测试、修复版实际 PA 回执与原生输入通过。旧库 source 为空的回执不能据此补全顺序 |
 | F3 | 跨页工具结果可能误标未知 | closed。同一旧根按调用标识补查终态，校验轮次与先后，两个读取器与跨 127 条事件的分页测试通过 |
-| F4 | 跨目标未知送达未核对目的地现权 | closed。产品桥检查目的地可读性，授权前后测试确认撤权后不再呈现，实机撤权仍列在旅程缺口 |
+| F4 | 跨目标未知送达未核对目的地现权 | closed。产品桥检查目的地可读性，授权前后测试确认撤权后不再呈现，后续实机撤权和重启复验见最后一次隔离补验 |
 
 ## 通用选材与提示优化
 
@@ -64,15 +69,29 @@
 
 作者自测 6 包构建和类型检查、104 个文件 749 项相关测试、32 项 Python 契约及评测回归通过。独立审查者核对了真实 DSH 和 Codex 输入、IM 回执、核验日志及最终代码离线重放结果。录屏前四节为最终候选，末节为 8cbdf5fdd 个人助手必要回查。
 
+## 最后两项修复
+
+| ID | 发现 | 关闭证据 |
+|---|---|---|
+| F10 | ACP 自动附加原记录和后继游标，缺本次请求游标。一次已交付的续页未被模型认出 | c00a050c8 补 requested_cursor，失权仍不可读。recheck 和 explicit 两次原问法均无需工具答对 |
+| F11 | 显式指定 OpenCode 已选模型时重复请求不支持的配置方法，候选验证失败 | f00bc1e2f 识别 models.currentModelId，配置值不同时仍显式切换。模型验证、保存、工具实调和续页通过 |
+
 ## 平台对齐
 
 | 场景/端 | 判断 | 测试 | 理由 |
 |---|---|---|---|
 | settings/Web | retained | src/IM/frontend/src/features/settings/agents/agent-edit.test.tsx | 主引擎选择、试答和节点确认接口不变。交接在保存后的根会话生效，实际 Web 已验证往返，设置文件 56 项通过 |
-| settings/iOS | retained | src/IM/ios/Tests/AgentContractsTests.swift | switchMainRuntime 和默认设置草稿契约保持不变，服务端增加内部历史读取，不引入客户端配置字段。本轮静态核对，未运行 iOS |
+| settings/iOS | retained | src/IM/ios/Tests/AgentContractsTests.swift | switchMainRuntime 和默认设置草稿契约保持不变，服务端增加内部历史读取，不引入客户端配置字段。生成校验器新增固定工具名，客户端契约和 iOS runtime 检查通过，未操作 iOS 真机 |
 
 ## 首轮验证记录
 
 - 作者自测通过 6 包构建与类型检查，99 个测试文件 696 项，Web 设置 56 项，Python 契约及评测 32 项，Ruff 与契约清单。尚未跑三系统完整 CI。
 - 录屏为开发版双向随机码与修复版回执核对。旧版三条身份拒绝记录在本次返修中已归因并关闭，见上文 F9。原始运行实例由独立审查读取后关闭。
 - 仅记录局部通过，不将一次采样等同于跨版本模型重跑。未经用户对齐不将诊断转为正式评测账本。
+
+## 流程收口
+
+- 结论为 Approved。无一次性迁移。Gateway 两份 delta 按原条目归并，并更新索引。未改变其他端的切换入口。
+- 开放问题：无
+- 全仓 typecheck、客户端生成校验、契约清单、iOS runtime、IM 关键路径、源码体积、Ruff 与 35 项 Python 检查通过。首轮扩大回归为 544/545，唯一失败是 macOS 临时目录 /var 对 /private/var 的路径别名。以同目录物理路径设置 TMPDIR，未改断言，原文件 4/4、同一组 73 文件 545/545 通过。
+- 最终代码不重采 50 题，结果版本及限制见[返修记录](M2-harness-handoff/evidence/repair.md)。远端 CI 按实际 PR head 执行。
