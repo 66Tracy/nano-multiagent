@@ -135,11 +135,24 @@ jobs:
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "tags=$TAGS" >> "$GITHUB_OUTPUT"
 
+      - name: Pin the preceding published Web assets for already open tabs
+        if: github.repository == 'Mrchen116/nano-multiagent'
+        id: previous
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          image=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq '.body' |
+            grep -Eo 'ghcr.io/mrchen116/crewden-im@sha256:[0-9a-f]{64}' | sort -u)
+          [[ "$image" =~ ^ghcr.io/mrchen116/crewden-im@sha256:[0-9a-f]{64}$ ]]
+          echo "image=$image" >> "$GITHUB_OUTPUT"
+
       - name: Build and push Crewden IM image
         uses: docker/build-push-action@v6
         with:
           context: .
           file: ./Dockerfile
+          build-args: PREVIOUS_IM_IMAGE=${{ steps.previous.outputs.image || 'prod-deps' }}
           platforms: ${{ (github.event_name == 'pull_request' || inputs.validation_only) && 'linux/amd64' || 'linux/amd64,linux/arm64' }}
           load: ${{ github.event_name == 'pull_request' || inputs.validation_only }}
           push: ${{ github.event_name != 'pull_request' && !inputs.validation_only }}
@@ -162,6 +175,9 @@ jobs:
           set -euo pipefail
 
           node --test tests/integration/release-im-image.test.mjs
+          if [[ "$GITHUB_REPOSITORY" == "Mrchen116/nano-multiagent" ]]; then
+            docker run --rm --entrypoint sh "$IMAGE" -ec 'test -n "$(find /app/previous-web/assets -name "*.js" -print -quit)" && test ! -e /app/previous-web/index.html'
+          fi
           test "$(docker inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$IMAGE")" = "$GITHUB_SHA"
           test "$(docker inspect --format '{{index .Config.Labels "org.opencontainers.image.version"}}' "$IMAGE")" = "${IMAGE##*:}"
           PIN="ghcr.io/mrchen116/crewden-im@sha256:$(printf %064d 1)"

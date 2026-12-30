@@ -490,6 +490,7 @@ it('protects the QR, PIN and final bot token independently and rejects legacy re
     res.writeHead(200,{'Content-Type':'application/json'});
     res.end(JSON.stringify(req.url?.includes('get_bot_qrcode')
       ? {qrcode:'qr',qrcode_img_content:'https://weixin.qq.com/test'}
+      : req.url?.includes('verify_code=000000') ? {status:'verify_code_blocked'}
       : req.url?.includes('verify_code=482916')
         ? {status:'confirmed',bot_token:'synthetic-secret-token',ilink_bot_id:'bot',ilink_user_id:'owner',baseurl:twin.url}
         : {status:'need_verifycode'}));
@@ -513,5 +514,15 @@ it('protects the QR, PIN and final bot token independently and rejects legacy re
     expect(key.openSecret('channel',envelope,channelSecretAad('owner',{...session,provider:'wechat',credential_key_id:session.key_id,config})))
       .toEqual({bot_token:'synthetic-secret-token'});
     expect(await login.handleSealed(request,key)).toMatchObject({state:'failed'});
+    const retry = await login.handleSealed({...session,action:'start'},key);
+    const id = retry.setup_id!;
+    const retryAad = wechatSetupAad(session,id);
+    await expect.poll(async () => (await login.handleSealed({...session,setup_id:id,action:'status'},key)).state).toBe('need_verify_code');
+    const failed = await login.handleSealed({...session,setup_id:id,action:'verify_code',
+      envelope:key.sealSecret('wechat',{code:'000000'},retryAad)},key);
+    expect(failed.state).toBe('failed');
+    expect(browser.openSecret('wechat.reply',failed.reply!,retryAad)).toEqual({
+      message:'验证码多次输入错误，本次二维码已失效，请重新获取二维码。',
+    });
   } finally { await login.stop(); await twin.close(); await rm(dir,{recursive:true,force:true}); }
 });

@@ -119,6 +119,8 @@ export class WeChatLoginCoordinator {
       if (Object.values(config).some(value => value.includes(bot_token))) return invalid;
       const aad = channelSecretAad(input.owner_id,{...input,credential_key_id:input.key_id,provider:'wechat',config});
       safe.binding = {...config,envelope:key.sealSecret('channel',{bot_token},aad)};
+    } else if ((state === 'failed' || state === 'expired') && message) {
+      safe.reply = key.sealSecret('wechat.reply',{message},wechatSetupAad(input,setup_id),input.reply_public_key);
     } else if ((qr_svg || message) && !['expired','failed','cancelled'].includes(state)) {
       safe.reply = key.sealSecret('wechat.reply',{...(qr_svg && {qr_svg}),...(message && {message})},
         wechatSetupAad(input,setup_id),input.reply_public_key);

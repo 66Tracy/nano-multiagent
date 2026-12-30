@@ -218,9 +218,12 @@ it('reseals a local v1 seed only for negotiated bootstrap and authenticates the 
       owner_id:'owner',node_id:'node',request_id:'req',manifest_revision:revision,channels:[item],removals:[],
     }});
     await apply(sent[1]!,1);
+    const same = {...sent[1]!, credential_revision:2};
+    await expect(apply(same,2)).rejects.toThrow();
+    expect(manager.openCachedChannel('feishu:a','a','feishu')?.channel.enabled).toBe(true);
     const changed = {...sent[1]!, config:{app_id:'changed'}, provider_identity_fingerprint:createHash('sha256').update('feishu\0changed').digest('hex')};
     await expect(apply(changed,2)).rejects.toThrow();
-    expect(manager.openCachedChannel('feishu:a','a','feishu')?.channel.config.app_id).toBe('original');
+    expect(manager.openCachedChannel('feishu:a','a','feishu')?.channel).toMatchObject({enabled:false,config:{app_id:'original'}});
     await expect(apply({...changed,enabled:false},3)).rejects.toThrow();
     expect(manager.openCachedChannel('feishu:a','a','feishu')?.channel).toMatchObject({enabled:false,config:{app_id:'original'}});
   } finally { await manager.stop(); await rm(directory,{recursive:true,force:true}); }

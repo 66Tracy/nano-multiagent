@@ -212,7 +212,7 @@ const wechatSealedInput = z.discriminatedUnion('action',[
   wechatSealedSession.extend({action:z.literal('cancel'),setup_id:id}),
 ]);
 const wechatSealedResult = wechatSetupResult.omit({qr_svg:true,message:true,binding:true}).extend({
-  request_id:text.optional(), reply:secretEnvelopeSchema.optional(),
+  request_id:text.optional(), node_id:id.optional(), reply:secretEnvelopeSchema.optional(),
   binding:z.object({bot_id:id,owner_user_id:id,base_url:id,envelope:secretEnvelopeSchema}).strict().optional(),
 }).strict();
 const fork = z.discriminatedUnion('ok',[

@@ -56,7 +56,7 @@ const sealedWechat = z.discriminatedUnion('action',[
   secureStart.omit(internal).extend({channel_revision:z.int().positive().optional()}).strict(),
   secureStatus.omit(internal).strict(),secureVerify.omit(internal).strict(),secureCancel.omit(internal).strict(),
 ]);
-const sealedResult = sealedRPC.result.omit({binding:true}).extend({channel:channel.optional()});
+const sealedResult = sealedRPC.result.omit({binding:true,request_id:true,node_id:true}).extend({channel:channel.optional()});
 const agent = '/im/v1/agents/:agent_id';
 const channels = '/im/v1/agents/:agent_id/channels';
 const empty = z.object({});

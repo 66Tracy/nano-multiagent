@@ -51,10 +51,16 @@ it('keeps sealed and legacy channel commits on the same manifest with authentica
     const bot = key.sealSecret('channel',{bot_token:'synthetic-wechat-token'},channelSecretAad('owner',{
       ...candidate,node_id:'node',agent_id:'a',provider:'wechat',config:wechat,credential_key_id:key_id,
     }));
-    const rpc = vi.spyOn(app.im.gateway,'request').mockResolvedValueOnce({state:'waiting_scan',setup_id:'setup',reply:envelope})
-      .mockResolvedValueOnce({state:'confirmed',setup_id:'setup',binding:{...wechat,envelope:bot}});
+    const rpc = vi.spyOn(app.im.gateway,'request');
     const wxUrl = url+'/wechat/setup/sealed';
     expect((await app.inject({method:'GET',url:wxUrl})).json()).toBeNull();
+    rpc.mockResolvedValueOnce({state:'failed',setup_id:'blocked',error_code:'verify_code_blocked',reply:envelope})
+      .mockResolvedValueOnce({state:'waiting_scan',setup_id:'setup',reply:envelope})
+      .mockResolvedValueOnce({state:'confirmed',setup_id:'setup',binding:{...wechat,envelope:bot}});
+    const blocked = await app.inject({method:'POST',url:wxUrl,payload:{...candidate,action:'start'}});
+    expect(blocked.json()).toMatchObject({state:'failed',reply:envelope});
+    expect((await app.inject({method:'GET',url:wxUrl})).json()).toBeNull();
+    rpc.mockClear();
     const start = await app.inject({method:'POST',url:wxUrl,payload:{...candidate,action:'start'}});
     expect(start.statusCode).toBe(200);
     expect((await app.inject({method:'GET',url:wxUrl})).json()).toMatchObject({setup_id:'setup',channel_id:candidate.channel_id});

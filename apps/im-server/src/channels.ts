@@ -1043,7 +1043,8 @@ export function registerChannelRoutes(app: FastifyInstance, ctx: ImContext) {
     if (setup.committed) return {state:'confirmed',setup_id,channel:setup.committed};
     if (input.action === 'cancel' || ['cancelled','failed','expired'].includes(state)) {
       wechatSetups.delete(setup_id);
-      return {state:input.action === 'cancel' ? 'cancelled' : state,setup_id,error_code:result.error_code};
+      return {state:input.action === 'cancel' ? 'cancelled' : state,setup_id,error_code:result.error_code,
+        ...(input.action !== 'cancel' && result.reply ? {reply:result.reply} : {})};
     }
     if (state === 'confirmed') {
       if (!binding || writable(req)!==owner) channelError('channel_setup_expired',409);
@@ -1054,6 +1055,11 @@ export function registerChannelRoutes(app: FastifyInstance, ctx: ImContext) {
     }
     return {state,setup_id,reply:result.reply,error_code:result.error_code,expires_at:result.expires_at};
   }});
+  // Keep relay metadata and the provider binding out of the legacy HTTP response.
+  function publicWeChatSetup(reply: import('@nano/product-contracts/node-rpc').NodeOutput<'node.wechat.setup.request'>) {
+    const {setup_id,state,qr_svg,expires_at,error_code,message} = reply;
+    return {setup_id,state,qr_svg,expires_at,error_code,message};
+  }
   app.route({...jsonRouteOptions(channelHttp.wechat), handler: async (req) => {
     const owner = writable(req),
       agentId = params(req).agent_id,
@@ -1090,8 +1096,7 @@ export function registerChannelRoutes(app: FastifyInstance, ctx: ImContext) {
         if (reply.setup_id) track(reply.setup_id, { owner, agentId, committed: committed.resource });
         return { setup_id: reply.setup_id, state: "confirmed", channel: committed.resource };
       }
-      const { binding: _neverEcho, ...safe } = reply;
-      return safe;
+      return publicWeChatSetup(reply);
     }
 
     const setupId = typeof b.setup_id === "string" && b.setup_id.trim() ? b.setup_id.trim() : "";
@@ -1128,7 +1133,6 @@ export function registerChannelRoutes(app: FastifyInstance, ctx: ImContext) {
       track(setupId, { owner, agentId, committed: committed.resource });
       return { setup_id: setupId, state: "confirmed", channel: committed.resource };
     }
-    const { binding: _neverEcho, ...safe } = reply;
-    return safe;
+    return publicWeChatSetup(reply);
   }});
 }

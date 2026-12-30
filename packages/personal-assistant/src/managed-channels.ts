@@ -247,7 +247,12 @@ export class ManagedChannels {
           const retained: ManagedChannel[] = [];
           for (const item of previous.channels) {
             const next = manifest.channels.find(candidate => candidate.channel_id === item.channel_id);
-            if (next?.enabled) retained.push(item);
+            const sameTarget = next && next.node_id === item.node_id && next.agent_id === item.agent_id &&
+              next.provider === item.provider && next.provider_identity_revision === item.provider_identity_revision &&
+              (item.provider !== 'wechat' || next.config.base_url === item.config.base_url) &&
+              next.provider_identity_fingerprint === item.provider_identity_fingerprint &&
+              expectedFingerprint(next) === item.provider_identity_fingerprint;
+            if (sameTarget && next.enabled) retained.push(item);
             else {
               await this.drop(item.channel_id);
               if (next) retained.push({...item,enabled:false});
