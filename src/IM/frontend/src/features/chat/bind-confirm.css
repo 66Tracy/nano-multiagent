@@ -84,6 +84,9 @@
 .bind-error { border-left: 2px solid #bd5c61; padding: 10px 14px; border-radius: 0 8px 8px 0; background: #fdf5f5; color: #9c424b; font-size: 12.5px; line-height: 1.7; margin: 0 0 18px; }
 .bind-error p { margin: 0; }
 .bind-error .bind-error-recovery { margin-top: 6px; color: #7a4c53; font-size: 12px; }
+.bind-error-transient { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.bind-retry { flex-shrink: 0; border: 1px solid #d9b6b8; background: white; color: #8c3740; border-radius: 7px; padding: 4px 10px; font-size: 12px; font-weight: 600; cursor: pointer; }
+.bind-retry:hover:not(:disabled) { background: #fff0f0; }
 .bind-recovery-links { display: flex; align-items: center; justify-content: center; gap: 12px; flex-wrap: wrap; }
 .bind-recovery-links .bind-cancel { display: inline-flex; align-items: center; text-decoration: none; font-weight: 550; color: var(--im-action); }
 .bind-recovery-links .bind-cancel:hover { text-decoration: underline; text-underline-offset: 4px; }

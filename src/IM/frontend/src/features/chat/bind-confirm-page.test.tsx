@@ -39,6 +39,32 @@ describe("local device acceptance", () => {
     expect(screen.getByRole("link",{name:"Back to home"})).toBeInTheDocument();
     expect(screen.getByRole("link",{name:/Switch account/i})).toBeInTheDocument();
   });
+  it("preserves progress, retry, and cancel (decline) when status refresh transiently returns 503 after acceptance (03)", async () => {
+    const user = userEvent.setup();
+    fetch
+      .mockResolvedValueOnce({ok:true,json:async()=>({node_id:"node-1",node_name:"Work Mac",is_transfer:false,history_transferred:false,agents:[],state:"awaiting_account"})})
+      .mockResolvedValueOnce({ok:true,json:async()=>({node_id:"node-1",node_name:"Work Mac",is_transfer:false,history_transferred:false,agents:[],state:"awaiting_local_confirmation"})})
+      .mockResolvedValueOnce({ok:false,status:503,json:async()=>({detail:"temporarily unavailable"})})
+      .mockResolvedValueOnce({ok:true,json:async()=>({status:"declined"})});
+
+    page("/bind/confirm#token=live-token");
+    await waitFor(() => expect(screen.getByRole("button", { name: "Connect this node" })).toBeEnabled());
+    await user.click(screen.getByRole("button", { name: "Connect this node" }));
+
+    // Transient 503 on post-accept status refresh must NOT collapse into invalid-link state or hide Cancel.
+    expect(await screen.findByTestId("bind-poll-error")).toBeInTheDocument();
+    expect(screen.getByText("Work Mac")).toBeInTheDocument();
+    expect(screen.queryByText(/switch accounts above/i)).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Check again" })).toBeEnabled();
+
+    const cancelBtn = screen.getByRole("button", { name: "Cancel" });
+    expect(cancelBtn).toBeEnabled();
+    await user.click(cancelBtn);
+    expect(fetch).toHaveBeenCalledWith(
+      "/im/v1/device-binding/decline",
+      expect.objectContaining({ body: JSON.stringify({ browser_token: "live-token" }) }),
+    );
+  });
   it("returns the confirmed computer to the signed-in account's setup", async () => {
     useAuthStore.getState().setSession({access_token:"test",user:{...TEST_AUTH_USER, }});
     fetch.mockResolvedValue({ok:true,json:async()=>({node_id:"confirmed-device",node_name:"Device",is_transfer:false,history_transferred:false,agents:[],state:"committed"})});
