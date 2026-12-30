@@ -36,122 +36,32 @@ import {
 } from "./desktop-api";
 import { getDesktopBootContext, getDesktopStorageKey, isDesktopClient, subscribeDesktopBootContext } from "./desktop-context";
 import { hasLocalIssues } from "./desktop-node-diagnostics";
-import { localizeProxyErrorCode, sanitizeUiErrorText } from "./desktop-proxy-fields";
+import {
+  desktopWorkerLabel,
+  formatLocalNodeError,
+  hasDesktopEnvChanged,
+  isUncertainDesktopSaveError,
+  LOCAL_NODE_IDLE_POLL_MS,
+  LOCAL_NODE_ONLINE_POLL_MS,
+  localizeConfigSaveError,
+  localNodePollIntervalMs,
+} from "./desktop-local-node-helpers";
 import { useDesktopUnsavedForm } from "./use-desktop-unsaved-form";
 
-/** Localize local-node config save errors into safe, user-facing messages. */
-export function localizeConfigSaveError(err: unknown, zh: boolean): string {
-  const code = err instanceof DesktopApiError ? err.code : undefined;
-  const raw = err instanceof Error ? err.message : "";
-  if (code === "invalid_proxy_scheme" || raw.includes("socks://")) {
-    return localizeProxyErrorCode("invalid_proxy_scheme", zh);
-  }
-  if (code === "invalid_proxy_credentials" || raw.includes("Proxy credentials")) {
-    return localizeProxyErrorCode("invalid_proxy_credentials", zh);
-  }
-  if (code === "invalid_proxy_url" || raw.includes("Proxy URL")) {
-    return localizeProxyErrorCode("invalid_proxy_url", zh);
-  }
-  if (code === "unregistered_approval_model" || raw.includes("tool_approval_model is not registered")) {
-    return zh
-      ? "所选安全审核模型尚未在本机注册，请先在「模型」中添加或恢复默认跟随。"
-      : "The selected safety review model is not registered yet; add it in Models or reset to default.";
-  }
-  if (code === "invalid_env_var" || raw.includes("environment variable") || raw.includes("managed automatically")) {
-    return zh
-      ? "环境变量名称或取值格式不合法（请使用字母/下划线开头且不重复，代理变量请在上方代理区设置）。"
-      : "Invalid or duplicate environment variable name/value.";
-  }
-  if (code === "invalid_worker_runtimes" || raw.includes("worker runtime")) {
-    return zh
-      ? "至少需要保留一个开放的后台执行引擎，请勾选至少一项后再保存。"
-      : "At least one background engine must remain enabled before saving.";
-  }
-  if (code === "node_updating") {
-    return zh
-      ? "本机服务正在升级切换中，请稍候完成后再保存。"
-      : "The local service is currently updating; please try again once it finishes.";
-  }
-  if (code === "runtime_settings_bridge_timeout") {
-    return zh
-      ? "本机节点热更新响应超时（未重启本机服务）。请稍候刷新状态确认是否已生效，或重新点击保存；若节点持续无响应，可手动重启本机节点。"
-      : "Hot-applying local node settings timed out (local service was not restarted). Refresh shortly to check status or save again, or restart the local node manually if unresponsive.";
-  }
-  if (code === "restart_rolled_back" || raw.includes("rolled back")) {
-    return zh
-      ? "新设置重启后未能正常就绪，已自动回退至原先可用的设置与运行状态。"
-      : "Restart failed under the new settings; automatically rolled back to the previous working configuration.";
-  }
-  const safeRaw = sanitizeUiErrorText(raw);
-  return safeRaw || (zh ? "保存设置失败，已保留原可用设置。" : "Failed to apply settings; previous configuration preserved.");
-}
-
-/** Format sanitized local-node conflict or startup errors for the UI. */
-export function formatLocalNodeError(
-  error: { code?: string; message?: string; config_path?: string },
-  zh: boolean,
-): { title: string; guidance: string; configPath?: string } {
-  const raw = error.message ?? "";
-  if (
-    error.code === "gateway_config_mismatch" ||
-    raw.includes("Gateway state belongs to another config")
-  ) {
-    return {
-      title: zh
-        ? "检测到另一份配置的本地节点仍在运行，无法启动当前配置节点"
-        : "Another configured local node is still running; cannot start this configuration",
-      guidance: zh
-        ? "为避免误停旧节点，已拒绝向其发送信号。请先停止正在运行的旧节点，或检查数据目录中的 .gateway-state.json 后再试。"
-        : "Refused to signal the running process to protect it. Stop the other node first or check .gateway-state.json in the data directory, then retry.",
-      configPath: error.config_path,
-    };
-  }
-  const firstLine = sanitizeUiErrorText(raw.split(/\r?\n/, 1)[0] ?? "");
-  return {
-    title: zh ? "本地节点启动失败" : "Local node failed to start",
-    guidance:
-      firstLine ||
-      (zh
-        ? "请展开下方运行日志排查原因，或稍后点击「启动」重试。"
-        : "Expand the logs below for details, or click Start to retry."),
-  };
-}
-
-const WORKER_LABELS: Record<string, { zh: string; en: string }> = {
-  dsh: { zh: "Crewden 内置引擎", en: "Crewden Built-in" },
-  codex: { zh: "Codex", en: "Codex" },
-  claude: { zh: "Claude Code", en: "Claude Code" },
-  antigravity: { zh: "Antigravity", en: "Antigravity" },
+export {
+  desktopWorkerLabel,
+  formatLocalNodeError,
+  LOCAL_NODE_IDLE_POLL_MS,
+  LOCAL_NODE_ONLINE_POLL_MS,
+  localizeConfigSaveError,
+  localNodePollIntervalMs,
 };
-
-/** Resolve localized display label for a Desktop local-node worker runtime. */
-export function desktopWorkerLabel(
-  rt: WorkerRuntime,
-  probe: DesktopWorkerProbeItem | undefined,
-  zh: boolean,
-): string {
-  const builtin = WORKER_LABELS[rt];
-  if (builtin) return zh ? builtin.zh : builtin.en;
-  return probe?.display_name?.trim() || (isCustomAcpWorkerRuntime(rt) ? rt.slice(4) : rt);
-}
-
-export const LOCAL_NODE_ONLINE_POLL_MS = 10_000;
-export const LOCAL_NODE_IDLE_POLL_MS = 60_000;
 
 export type DesktopLocalNodeInspectScope = "status" | "detail";
 
 export interface UseDesktopLocalNodeOptions {
   /** `"status"` skips workers/browser/logs on every fetch; `"detail"` loads workers/browser on mount/explicit refresh and uses lightweight status-only ticks for background polling. */
   scope?: DesktopLocalNodeInspectScope;
-}
-
-/** Choose background polling cadence: 10s while running/online, 60s fallback while stopped/unbound/foreign. */
-export function localNodePollIntervalMs(data: DesktopLocalInspectResponse | undefined): number {
-  if (!data) return LOCAL_NODE_ONLINE_POLL_MS;
-  if (data.ownership === "managed_online" || data.running) {
-    return LOCAL_NODE_ONLINE_POLL_MS;
-  }
-  return LOCAL_NODE_IDLE_POLL_MS;
 }
 
 /** Shared state, mutations, conflict supervision, and draft management for the Desktop local node. */
@@ -263,6 +173,8 @@ export function useDesktopLocalNode(
   const [saveNotice, setSaveNotice] = useState<string | null>(null);
   const [instantRuntimeError, setInstantRuntimeError] = useState<string | null>(null);
   const [instantRuntimeNotice, setInstantRuntimeNotice] = useState<string | null>(null);
+  const [instantRuntimeUncertain, setInstantRuntimeUncertain] = useState(false);
+  const [instantRuntimeReconciling, setInstantRuntimeReconciling] = useState(false);
   const [confirmBusyCount, setConfirmBusyCount] = useState<number | null>(null);
   const [liveWorkers, setLiveWorkers] = useState<DesktopWorkerProbeItem[] | null>(null);
   const [refreshError, setRefreshError] = useState<string | null>(null);
@@ -288,14 +200,35 @@ export function useDesktopLocalNode(
   }
 
   const instantRuntimeInFlightRef = useRef(false);
+  const instantSyncEpochRef = useRef(0);
   const dirtyRef = useRef(false);
   dirtyRef.current = dirty;
 
+  function reconcileRuntimeFieldsFromInspect(data: DesktopLocalInspectResponse) {
+    const syncedRuntimes =
+      data.worker_runtimes && data.worker_runtimes.length > 0
+        ? data.worker_runtimes
+        : [data.worker_runtime ?? "dsh"];
+    setSelectedWorkerRuntimes(syncedRuntimes);
+    const currentApproval = data.tool_approval_model ?? "";
+    const isKnown = !currentApproval || Boolean(data.registered_models?.some((m) => m.name === currentApproval));
+    setApprovalSelect(isKnown ? currentApproval : "__custom__");
+    setCustomApprovalModel(isKnown ? "" : currentApproval);
+  }
+
   useEffect(() => {
-    if (inspect && !dirty && !saveError && !instantRuntimeInFlightRef.current && isManagedLocal) {
+    if (
+      inspect &&
+      !dirty &&
+      !saveError &&
+      !instantRuntimeInFlightRef.current &&
+      !instantRuntimeUncertain &&
+      !instantRuntimeReconciling &&
+      isManagedLocal
+    ) {
       syncDraftFromInspect(inspect);
     }
-  }, [inspect, dirty, saveError, isManagedLocal]);
+  }, [inspect, dirty, saveError, instantRuntimeUncertain, instantRuntimeReconciling, isManagedLocal]);
 
   const windows = getDesktopBootContext()?.platform === "win32-x64";
   const candidatePath = [...envVars]
@@ -495,6 +428,12 @@ export function useDesktopLocalNode(
   });
 
   const instantRuntimeMutation = useMutation({
+    onMutate: async () => {
+      const epoch = ++instantSyncEpochRef.current;
+      instantRuntimeInFlightRef.current = true;
+      await client.cancelQueries({ queryKey: ["desktop", "local-node", userId] });
+      return { epoch };
+    },
     mutationFn: (vars: {
       worker_runtimes: WorkerRuntime[];
       tool_approval_model: string | null;
@@ -504,7 +443,6 @@ export function useDesktopLocalNode(
       prevApprovalSelect: string;
       prevCustomApproval: string;
     }) => {
-      instantRuntimeInFlightRef.current = true;
       return saveDesktopLocalNodeConfig({
         worker_runtimes: vars.worker_runtimes,
         worker_runtime: vars.worker_runtimes[0],
@@ -517,11 +455,14 @@ export function useDesktopLocalNode(
     onSettled: () => {
       instantRuntimeInFlightRef.current = false;
     },
-    onSuccess: (next, vars) => {
+    onSuccess: (next, vars, ctx) => {
+      if (ctx && ctx.epoch !== instantSyncEpochRef.current) return;
       setInstantRuntimeError(null);
+      setInstantRuntimeUncertain(false);
+      setInstantRuntimeReconciling(false);
       setInstantRuntimeNotice(text("已生效", "Applied"));
       client.setQueryData(["desktop", "local-node", userId], next);
-      // Reconcile only the fields saved by this instant patch so concurrent unsaved env edits survive intact.
+      // Reconcile runtime fields from server truth while keeping concurrent unsaved env edits intact.
       if (vars.patchRuntimes) {
         const syncedRuntimes =
           next.worker_runtimes && next.worker_runtimes.length > 0
@@ -544,8 +485,60 @@ export function useDesktopLocalNode(
       void client.invalidateQueries({ queryKey: ["settings", "agents"] });
       void client.invalidateQueries({ queryKey: ["onboarding"] });
     },
-    onError: (err, vars) => {
+    onError: (err, vars, ctx) => {
+      if (ctx && ctx.epoch !== instantSyncEpochRef.current) return;
       setInstantRuntimeNotice(null);
+
+      // Because Desktop local config save is a full-config contract (null deletes tool_approval_model),
+      // never blindly roll back on a dropped receipt or timeout; reconcile true local state first.
+      if (isUncertainDesktopSaveError(err)) {
+        const refetchEpoch = instantSyncEpochRef.current;
+        if (scope === "detail") nextFetchModeRef.current = "full";
+        setInstantRuntimeUncertain(true);
+        setInstantRuntimeReconciling(true);
+        setInstantRuntimeError(
+          text(
+            "本机保存响应中断，修改结果待确认，正在核对本机最新状态…",
+            "Local save response interrupted; checking local node status to confirm…",
+          ),
+        );
+        void inspectQuery.refetch().then((refreshed) => {
+          if (instantSyncEpochRef.current !== refetchEpoch) return;
+          setInstantRuntimeReconciling(false);
+          if (refreshed.isError || !refreshed.data) {
+            setInstantRuntimeUncertain(true);
+            setInstantRuntimeError(
+              text(
+                "修改结果待确认，暂时无法读取本机当前状态。请点击「重新核对」确认后再继续修改。",
+                "Result pending confirmation; unable to read local node status. Click Recheck before editing further.",
+              ),
+            );
+            return;
+          }
+          reconcileRuntimeFieldsFromInspect(refreshed.data);
+          setInstantRuntimeUncertain(false);
+          const actualApproval = refreshed.data.tool_approval_model ?? null;
+          const actualRuntimes = (
+            refreshed.data.worker_runtimes && refreshed.data.worker_runtimes.length > 0
+              ? refreshed.data.worker_runtimes
+              : [refreshed.data.worker_runtime ?? "dsh"]
+          ).slice().sort(compareWorkerRuntimes);
+          const requestedRuntimes = vars.worker_runtimes.slice().sort(compareWorkerRuntimes);
+          const matchedApproval = !vars.patchApproval || actualApproval === vars.tool_approval_model;
+          const matchedRuntimes =
+            !vars.patchRuntimes ||
+            (actualRuntimes.length === requestedRuntimes.length &&
+              actualRuntimes.every((rt, i) => rt === requestedRuntimes[i]));
+          if (matchedApproval && matchedRuntimes) {
+            setInstantRuntimeError(null);
+            setInstantRuntimeNotice(text("已生效", "Applied"));
+          } else {
+            setInstantRuntimeError(localizeConfigSaveError(err, zh));
+          }
+        });
+        return;
+      }
+
       if (vars.patchRuntimes) {
         setSelectedWorkerRuntimes(vars.prevRuntimes);
       }
@@ -553,14 +546,31 @@ export function useDesktopLocalNode(
         setApprovalSelect(vars.prevApprovalSelect);
         setCustomApprovalModel(vars.prevCustomApproval);
       }
+      setInstantRuntimeUncertain(false);
+      setInstantRuntimeReconciling(false);
       setInstantRuntimeError(localizeConfigSaveError(err, zh));
     },
   });
+
+  async function recheckInstantRuntime() {
+    const refetchEpoch = ++instantSyncEpochRef.current;
+    if (scope === "detail") nextFetchModeRef.current = "full";
+    setInstantRuntimeReconciling(true);
+    const refreshed = await inspectQuery.refetch();
+    if (instantSyncEpochRef.current !== refetchEpoch) return;
+    setInstantRuntimeReconciling(false);
+    if (!refreshed.isError && refreshed.data) {
+      reconcileRuntimeFieldsFromInspect(refreshed.data);
+      setInstantRuntimeUncertain(false);
+      setInstantRuntimeError(null);
+    }
+  }
 
   function applyInstantRuntimePatch(patch: {
     worker_runtimes?: WorkerRuntime[];
     tool_approval_model?: string | null;
   }) {
+    if (instantRuntimeUncertain || instantRuntimeReconciling) return;
     const prevRuntimes = selectedWorkerRuntimes;
     const prevApprovalSelect = approvalSelect;
     const prevCustomApproval = customApprovalModel;
@@ -592,16 +602,7 @@ export function useDesktopLocalNode(
   }
 
   const running = Boolean(inspect?.running);
-  const envChanged = (() => {
-    const savedEnv = (inspect?.environment ?? [])
-      .map((item) => ({ key: item.key.trim(), value: item.value }))
-      .filter((item) => item.key !== "");
-    const draftEnv = envVars
-      .map((item) => ({ key: item.key.trim(), value: item.value }))
-      .filter((item) => item.key !== "" || item.value.trim() !== "");
-    if (savedEnv.length !== draftEnv.length) return true;
-    return savedEnv.some((item, idx) => item.key !== draftEnv[idx]?.key || item.value !== draftEnv[idx]?.value);
-  })();
+  const envChanged = hasDesktopEnvChanged(inspect?.environment, envVars);
   const requiresRestart = running && envChanged;
   const diagnostics =
     inspect &&
@@ -757,11 +758,14 @@ export function useDesktopLocalNode(
     saveNotice,
     setSaveNotice,
     instantRuntimePending: instantRuntimeMutation.isPending,
+    instantRuntimeUncertain,
+    instantRuntimeReconciling,
     instantRuntimeError,
     setInstantRuntimeError,
     instantRuntimeNotice,
     setInstantRuntimeNotice,
     applyInstantRuntimePatch,
+    recheckInstantRuntime,
     confirmBusyCount,
     setConfirmBusyCount,
     refreshError,

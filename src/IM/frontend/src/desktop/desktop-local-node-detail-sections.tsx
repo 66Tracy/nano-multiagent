@@ -73,10 +73,13 @@ export function DesktopLocalNodeDetailSections({
     setSaveError,
     setSaveNotice,
     instantRuntimePending,
+    instantRuntimeUncertain,
+    instantRuntimeReconciling,
     instantRuntimeError,
     setInstantRuntimeError,
     instantRuntimeNotice,
     applyInstantRuntimePatch,
+    recheckInstantRuntime,
     requiresRestart,
     refreshError,
     acpModalOpen,
@@ -101,7 +104,9 @@ export function DesktopLocalNodeDetailSections({
   const writeLocked = local.conflictLocked;
   const recheckBusy = inspectQuery.isFetching || lifecycleMutation.isPending;
   const canInstantApply = running && !dirty && !requiresRestart && !writeLocked;
-  const runtimeBusy = instantRuntimePending || upsertAcpMutation.isPending || deleteAcpMutation.isPending;
+  const instantLocked = instantRuntimeReconciling || instantRuntimeUncertain;
+  const runtimeBusy =
+    instantRuntimePending || instantLocked || upsertAcpMutation.isPending || deleteAcpMutation.isPending;
   const effectiveReturnTo =
     returnTo ?? (inspect.node_id ? `/settings/nodes/${encodeURIComponent(inspect.node_id)}` : "/settings/nodes");
 
@@ -324,9 +329,20 @@ export function DesktopLocalNodeDetailSections({
           </div>
 
           {(refreshError || engineRuntimeError) && (
-            <p className="nodes-inline-alert err" role="alert">
-              {engineRuntimeError || refreshError}
-            </p>
+            <div className="nodes-inline-alert err" role="alert" style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, flexWrap: "wrap" }}>
+              <span>{engineRuntimeError || refreshError}</span>
+              {instantRuntimeUncertain && syncTarget === "engines" && (
+                <button
+                  type="button"
+                  className="nodes-btn sm"
+                  data-testid="desktop-engine-recheck-btn"
+                  disabled={instantRuntimeReconciling}
+                  onClick={() => void recheckInstantRuntime()}
+                >
+                  {instantRuntimeReconciling ? text("核对中…", "Checking…") : text("重新核对", "Recheck")}
+                </button>
+              )}
+            </div>
           )}
 
           <div role="group" aria-label={text("开放的 AI 执行引擎", "Enabled AI execution engines")}>
@@ -511,7 +527,7 @@ export function DesktopLocalNodeDetailSections({
           zh={zh}
           models={inspect.registered_models ?? []}
           approvalModel={approvalSelect}
-          disabled={writeLocked || instantRuntimePending}
+          disabled={writeLocked || instantRuntimePending || instantLocked}
           returnTo={effectiveReturnTo}
           testId="desktop-guardrail-model-section"
           zeroApiTestId="desktop-guardrail-zero-api-guide"
@@ -525,9 +541,15 @@ export function DesktopLocalNodeDetailSections({
             setSaveError(null);
             setSaveNotice(null);
           }}
-          syncPending={syncTarget === "guardrail" && instantRuntimePending}
+          syncPending={syncTarget === "guardrail" && (instantRuntimePending || instantRuntimeReconciling)}
           syncNotice={syncTarget === "guardrail" ? instantRuntimeNotice : null}
           errorMessage={guardrailRuntimeError}
+          onRecheck={
+            instantRuntimeUncertain && syncTarget === "guardrail"
+              ? () => void recheckInstantRuntime()
+              : undefined
+          }
+          recheckPending={instantRuntimeReconciling}
           onChange={handleDesktopApprovalChange}
         />
       </div>

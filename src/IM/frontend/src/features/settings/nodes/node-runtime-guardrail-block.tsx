@@ -231,7 +231,7 @@ export function NodeRuntimeGuardrailBlock({
                 <button
                   type="button"
                   className="nodes-btn sm"
-                  disabled={disabled || recheckPending}
+                  disabled={recheckPending}
                   data-testid="guardrail-recheck-btn"
                   onClick={onRecheck}
                 >

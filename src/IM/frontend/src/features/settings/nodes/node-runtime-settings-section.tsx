@@ -9,7 +9,7 @@ import {
   type WorkerRuntimeCatalogItem,
 } from "@nano/product-contracts/worker-runtimes";
 import { RefreshCw } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useDesktopUnsavedForm } from "../../../desktop/use-desktop-unsaved-form";
 import { useTranslation } from "../../../i18n";
 import {
@@ -103,8 +103,10 @@ export function NodeRuntimeSettingsSection({
   const [editingAcpItem, setEditingAcpItem] = useState<WorkerRuntimeCatalogItem | null>(null);
   const [acpModalError, setAcpModalError] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<CustomAcpWorkerRuntime | null>(null);
+  const syncEpochRef = useRef(0);
 
   useEffect(() => {
+    syncEpochRef.current += 1;
     setSyncNotice(null);
     setEngineSaveError(null);
     setEngineResultUncertain(false);
@@ -133,6 +135,13 @@ export function NodeRuntimeSettingsSection({
   };
 
   const saveMutation = useMutation({
+    onMutate: async () => {
+      const epoch = ++syncEpochRef.current;
+      // Cancel any in-flight capabilities refetch (including auto-recheck from a prior lost receipt)
+      // so stale snapshots can never overwrite the shared cache or revert newer user changes.
+      await queryClient.cancelQueries({ queryKey: ["settings", "node-capabilities", nodeId] });
+      return { epoch };
+    },
     mutationFn: ({ target, workerRuntimes, approvalModel: nextApproval }: InstantPatchVars) =>
       updateNodeRuntimeSettings(
         nodeId,
@@ -140,22 +149,45 @@ export function NodeRuntimeSettingsSection({
           ? { worker_runtimes: workerRuntimes }
           : { tool_approval_model: nextApproval && nextApproval.trim() ? nextApproval.trim() : null },
       ),
-    onSuccess: (res, vars) => {
-      if (vars.target === "guardrail") {
-        setGuardrailSaveError(null);
-        setGuardrailResultUncertain(false);
-        setFailedGuardrailTarget(null);
-      } else {
-        setEngineSaveError(null);
-        setEngineResultUncertain(false);
-      }
-      setSyncNotice(text("已生效", "Applied"));
+    onSuccess: (res, vars, ctx) => {
+      if (ctx && ctx.epoch !== syncEpochRef.current) return;
       const nextEnabled = res.worker_runtimes
         .filter((item) => item.enabled)
         .map((item) => item.runtime)
         .sort(compareWorkerRuntimes);
+      const actualApproval = res.tool_approval_model ?? "";
+      if (vars.target === "guardrail") {
+        setGuardrailSaveError(null);
+        setGuardrailResultUncertain(false);
+        setFailedGuardrailTarget(null);
+        if (engineResultUncertain) {
+          setEngineSaveError(null);
+          setEngineResultUncertain(false);
+        }
+      } else {
+        setEngineSaveError(null);
+        setEngineResultUncertain(false);
+        if (guardrailResultUncertain) {
+          setGuardrailResultUncertain(false);
+          if (failedGuardrailTarget !== null && actualApproval === failedGuardrailTarget.trim()) {
+            setGuardrailSaveError(null);
+            setFailedGuardrailTarget(null);
+          } else if (failedGuardrailTarget !== null) {
+            const activeLabel = formatGuardrailActiveName(actualApproval);
+            setGuardrailSaveError(
+              text(
+                `未切换，仍使用 ${activeLabel}。请检查节点连接后重试。`,
+                `Not switched; still using ${activeLabel}. Check node connection and retry.`,
+              ),
+            );
+          } else {
+            setGuardrailSaveError(null);
+          }
+        }
+      }
+      setSyncNotice(text("已生效", "Applied"));
       if (nextEnabled.length > 0) setSelectedRuntimes(nextEnabled);
-      setApprovalModel(res.tool_approval_model ?? "");
+      setApprovalModel(actualApproval);
       queryClient.setQueryData(
         ["settings", "node-capabilities", nodeId],
         (prev: Record<string, unknown> | undefined) =>
@@ -172,11 +204,13 @@ export function NodeRuntimeSettingsSection({
       void queryClient.invalidateQueries({ queryKey: ["settings", "nodes", nodeId, "create-state"] });
       void queryClient.invalidateQueries({ queryKey: ["onboarding"] });
     },
-    onError: (err, vars) => {
+    onError: (err, vars, ctx) => {
+      if (ctx && ctx.epoch !== syncEpochRef.current) return;
       setSyncNotice(null);
       const uncertain = isUncertainRuntimeSaveError(err);
 
       if (uncertain) {
+        const refetchEpoch = syncEpochRef.current;
         // Response receipt was lost or timed out; do not claim the change failed or overwrite the other field.
         if (vars.target === "guardrail") {
           setFailedGuardrailTarget(vars.approvalModel ?? "");
@@ -197,6 +231,7 @@ export function NodeRuntimeSettingsSection({
           );
         }
         void capabilitiesQuery.refetch().then((refreshed) => {
+          if (syncEpochRef.current !== refetchEpoch) return;
           if (refreshed.isError || !refreshed.data) {
             if (vars.target === "guardrail") {
               setGuardrailSaveError(
@@ -561,7 +596,9 @@ export function NodeRuntimeSettingsSection({
                     className="nodes-btn sm"
                     disabled={capabilitiesQuery.isFetching}
                     onClick={() => {
+                      const recheckEpoch = syncEpochRef.current;
                       void capabilitiesQuery.refetch().then((refreshed) => {
+                        if (syncEpochRef.current !== recheckEpoch) return;
                         if (!refreshed.isError && refreshed.data) {
                           setEngineSaveError(null);
                           setEngineResultUncertain(false);
@@ -626,7 +663,9 @@ export function NodeRuntimeSettingsSection({
           onRecheck={
             guardrailResultUncertain
               ? () => {
+                  const recheckEpoch = syncEpochRef.current;
                   void capabilitiesQuery.refetch().then((refreshed) => {
+                    if (syncEpochRef.current !== recheckEpoch) return;
                     if (!refreshed.isError && refreshed.data) {
                       setGuardrailSaveError(null);
                       setGuardrailResultUncertain(false);
