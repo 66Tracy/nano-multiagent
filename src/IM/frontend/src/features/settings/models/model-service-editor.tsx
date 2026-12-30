@@ -1,3 +1,4 @@
+import { useCredentialProtection } from '../../node-secrets';
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { CatalogProvider, DiscoveredModel, ModelProtocol, ModelService, ServiceModel } from '../../onboarding/onboarding-api';
 import { isImeComposing } from '../../chat/ime-guard';
@@ -373,14 +374,15 @@ function ModelCapabilitiesDetails({
 
 /** Render API fields shared by first-run setup and continuing model management. */
 export function ModelServiceEditor({
-  draft, catalog, disabled, onChange, text, firstRun = false,
+  draft, catalog, disabled, onChange, text, firstRun = false, nodeId,
   onDiscover, discovering = false, discoverError, proxyAction,
 }: {
-  draft: ServiceDraft; catalog: CatalogProvider[]; disabled: boolean;
+  nodeId?:string; draft: ServiceDraft; catalog: CatalogProvider[]; disabled: boolean;
   onChange: (draft: ServiceDraft) => void; text: Text; firstRun?: boolean;
   onDiscover?: () => void; discovering?: boolean; discoverError?: ReactNode; proxyAction?: ReactNode;
 }) {
   const prefix = useId();
+  const protection=useCredentialProtection(nodeId,'model');
   const custom = draft.source === 'custom';
   const isGemini = custom && draft.protocol === 'google-generative-ai';
   const showAnthropicV1Warning = custom && hasAnthropicTrailingV1(draft.protocol, draft.base_url);
@@ -513,9 +515,9 @@ export function ModelServiceEditor({
       <small>
         {draft.credential_stored
           ? text('已保存 · 留空保留，输入新密钥则替换。', 'Key saved · leave blank to keep it, or enter a replacement.')
-          : firstRun
-            ? text('仅保存在当前节点；免密服务可留空。', 'Stored on this node only · leave blank for keyless services.')
-            : text('凭据只保存在所选节点，保存后不会回显。免密服务可留空。', 'Credentials stay on the selected node and are never shown again. Leave blank for a keyless service.')}
+          : text('免密服务可留空。','Leave blank for keyless services.')}
+        {protection==='sealed' && text(' 密钥会在此设备加密，再转交所选节点。',' Your device encrypts the key for the selected node.')}
+        {protection==='legacy' && text(' 旧版连接会经团队服务转发密钥，升级后自动加密。',' The legacy connection passes the key through the team service. Encryption starts automatically after upgrade.')}
       </small>
     </div>
     {!firstRun && <>

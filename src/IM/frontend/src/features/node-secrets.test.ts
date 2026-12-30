@@ -1,0 +1,59 @@
+import { TEST_AUTH_USER } from '../test/render-router';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { sha256 } from '@noble/hashes/sha2.js';
+import { secretAad } from '@nano/product-contracts/node-secrets';
+import { createReplyKey } from './node-secrets';
+import { setupNode } from './onboarding/onboarding-api';
+import { useAuthStore } from './auth/auth-store';
+import { manageNodeBrowser } from './settings/im-settings-api';
+import { probeNodeAcpWorker, upsertNodeAcpWorker } from './settings/agents/im-agent-config-api';
+
+const keys=createReplyKey();
+const target={mode:'sealed' as const,node_id:'node',owner_id:'owner',node_epoch:3,
+  key_id:'sha256:'+Buffer.from(sha256(new Uint8Array(Buffer.from(keys.publicKey,'base64')))).toString('hex'),
+  public_key:keys.publicKey,challenge:'unit',connection_id:'pair'};
+const config={registration_mode:'open',email_enabled:false,email_verification_required:false,password_reset_mode:'admin',
+  oauth_providers:[],team_name:'Test',public_application_enabled:true};
+const marker='example-credential';
+const calls:string[]=[];
+let mode:'legacy'|'compatible'|'error'|'old-node';
+beforeEach(()=>{
+  useAuthStore.setState({accessToken:'test',user:{...TEST_AUTH_USER,owner_id:'owner'}});
+  mode='compatible';
+  calls.length=0;
+  vi.stubGlobal('fetch',vi.fn(async(url:string,init:RequestInit)=>{
+    if(url.endsWith('/auth/config')) return Response.json(mode==='legacy'?config:{...config,node_secret_policy:'compatible'});
+    if(url.endsWith('/credential-target')) {
+      if(mode==='error') throw new Error('connection lost');
+      return Response.json(mode==='old-node'?{mode:'legacy'}:target);
+    }
+    calls.push(url);
+    if(!url.endsWith('/sealed')) return Response.json({detail:'Unexpected cleartext'}, {status:400});
+    expect(String(init.body)).not.toContain(marker);
+    const {input,submission}=JSON.parse(String(init.body));
+    const purpose=url.includes('setup/')?'model':url.includes('/browser/')?'browser':url.includes('/probe/')?'acp-probe':'acp-upsert';
+    const plain=keys.open(purpose,submission.envelope,secretAad(purpose,target,submission.operation_id,input));
+    expect(JSON.stringify(plain)).toContain(marker);
+    return Response.json({detail:'Verified fixture'}, {status:422});
+  }));
+});
+afterEach(()=>{vi.unstubAllGlobals();useAuthStore.setState({accessToken:null,user:null});});
+
+it('seals discovery, verification, browser pairing, ACP probe and save even without secure context APIs',async()=>{
+  vi.stubGlobal('crypto',{getRandomValues:crypto.getRandomValues.bind(crypto)});
+  const endpoint={protocol:'openai-completions' as const,base_url:'https://provider.test',api_key:marker};
+  const worker={command:'fixture',args:[],env_updates:[{key:'APP_TOKEN',value:marker}]};
+  for(const invoke of [
+    ()=>setupNode('node',{...endpoint,action:'discover'}),
+    ()=>setupNode('node',{...endpoint,action:'verify_save',operation_id:'op',revision:'r',models:[{id:'m'}]}),
+    ()=>manageNodeBrowser('node',{action:'pair',token:marker}),
+    ()=>probeNodeAcpWorker('node',worker),
+    ()=>upsertNodeAcpWorker('node','acp:fixture',{...worker,display_name:'Fixture'}),
+  ]) await expect(invoke()).rejects.toThrow(/Verified fixture/);
+  expect(calls).toHaveLength(5);
+  expect(calls.every(url=>url.endsWith('/sealed'))).toBe(true);
+  for (mode of ['old-node','error','legacy'] as const) {
+    await expect(setupNode('node',{...endpoint,action:'discover'})).rejects.toThrow();
+    expect(calls).toHaveLength(5);
+  }
+});

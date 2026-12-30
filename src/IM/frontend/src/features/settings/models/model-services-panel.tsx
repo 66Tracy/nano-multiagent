@@ -267,7 +267,8 @@ export function ModelServicesPanel({ node, initialAdd = false, proxyContainer, f
     if (operation_id) void setupNode(node.node_id, {action:"cancel", operation_id}).catch(() => {});
   }, [node.node_id, draft]);
   const mutation = useMutation({
-    mutationFn: (input: SetupInput) => setupNode(node.node_id, input),
+    mutationFn: (input: SetupInput) => setupNode(node.node_id,
+      input.action==='verify_save' && draft?.api_key.trim() ? {...input,api_key:draft.api_key.trim()} : input),
     onMutate: () => ({onConnected}),
     onSuccess: (result, input, submitted) => {
       if (input.action === "verify_save" && pendingSave.current !== input.operation_id) return;
@@ -441,7 +442,6 @@ export function ModelServicesPanel({ node, initialAdd = false, proxyContainer, f
     mutation.mutate({
       action: 'verify_save', operation_id:pendingSave.current, revision: draft.revision, provider: draft.provider, source: draft.source,
       display_name: resolvedDisplayName, protocol: draft.protocol, base_url: draft.base_url.trim() || undefined,
-      ...(draft.api_key.trim() ? { api_key: draft.api_key.trim() } : {}),
       models: draft.models.map(({ reasoning_rows: _rows, reasoning_touched: _touched, ...m }, idx) => {
         const serializedReasoning = serializeReasoningEfforts(draft.models[idx]!, custom);
         return {
@@ -618,6 +618,7 @@ export function ModelServicesPanel({ node, initialAdd = false, proxyContainer, f
       </>}
       {!catalog.length && <p className="model-hint">{text('服务商目录暂不可用。可继续使用自定义 API，或重新检查连接。', 'The provider catalog is unavailable. You can use a custom API or check the connection again.')}</p>}
       <ModelServiceEditor
+        nodeId={node.node_id}
         draft={draft}
         catalog={draft.provider ? catalog : availableCatalog}
         disabled={busy}

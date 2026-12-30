@@ -683,7 +683,7 @@ it('localizes invalid setup errors in zh, scrolls non-proxy errors into view, an
     const router = createMemoryRouter([{ path: '/onboarding', element: <ModelServicesPanel node={computer} initialAdd /> }], { initialEntries: ['/onboarding'] });
     render(withDataRouter(cache, router));
 
-    expect(await screen.findByText('仅保存在当前节点；免密服务可留空。')).toBeInTheDocument();
+    expect(await screen.findByText(/免密服务可留空。/)).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: '验证并继续' }));
 
     const alert = await screen.findByRole('alert');

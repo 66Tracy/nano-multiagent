@@ -1,3 +1,4 @@
+import { useCredentialProtection } from '../../node-secrets';
 import * as Dialog from "@radix-ui/react-dialog";
 import { Check, Chrome, ExternalLink, Monitor, ShieldCheck, X } from "lucide-react";
 import type {
@@ -77,6 +78,7 @@ function BrowserConnection({
   const fieldId = useId();
 
   const [setupOpen, setSetupOpen] = useState(Boolean(defaultExpanded) && !disabled);
+  const protection=useCredentialProtection(setupOpen && !localDesktopTransport ? nodeId : undefined,'browser');
   const [profile, setProfile] = useState<string>();
   const [action, setAction] = useState<"change" | "disconnect" | null>(null);
   const [browserToken, setBrowserToken] = useState("");
@@ -147,7 +149,7 @@ function BrowserConnection({
   }
 
   const browserMutation = useMutation({
-    mutationFn: runAction,
+    mutationFn: (input:DesktopBrowserActionInput) => runAction(input.action==='pair' ? {...input,token:browserToken.trim()} : input),
     onSuccess: (res, vars) => {
       setBrowserError(null);
       syncBrowserCache(res.browser);
@@ -207,7 +209,7 @@ function BrowserConnection({
     browserMutation.mutate({
       action: "pair",
       profile: browserProfile,
-      token: browserToken.trim(),
+      token: "",
     });
   };
 
@@ -318,6 +320,7 @@ function BrowserConnection({
                       <ExternalLink size={14} aria-hidden />
                     </button>
                   </div>
+                  {installed && protection==='legacy' && <small>{text('旧版连接会经团队服务转发 Token。','Legacy connection passes the token through the team service.')}</small>}
                   {installed && <label className="chrome-field" htmlFor={fieldId}>
                     {text("连接密钥","Connection key")}
                     <input ref={tokenInputRef} id={fieldId} type="password" autoComplete="off" spellCheck={false}

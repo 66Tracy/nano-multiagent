@@ -1,3 +1,4 @@
+import {useCredentialProtection} from '../../node-secrets';
 import {
   isCustomAcpWorkerRuntime,
   type AcpDraftProbeOutcome,
@@ -13,25 +14,11 @@ import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from "rea
 import { useDesktopUnsavedForm } from "../../../desktop/use-desktop-unsaved-form";
 import { useTranslation } from "../../../i18n";
 import { isImeComposing } from "../../chat/ime-guard";
-import { AcpEnvSection, AcpLaunchFields, AcpTopBanners, hasCustomAcpModalUnsavedState, type ExistingEnvRow, type NewEnvRow } from "./custom-acp-env-fields";
+import { slugifyDisplayName, parseLiteralArgs, AcpEnvSection, AcpLaunchFields, AcpTopBanners, hasCustomAcpModalUnsavedState, type ExistingEnvRow, type NewEnvRow } from "./custom-acp-env-fields";
 import { AcpCreateModeStep, AcpEditModeField } from "./custom-acp-mode-controls";
 import "./custom-acp-worker-modal.css";
 
 const ENV_KEY_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*$/;
-
-function slugifyDisplayName(raw: string): string {
-  const ascii = raw
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9._-]+/g, "-")
-    .replace(/^[^a-z0-9]+/, "")
-    .replace(/-+$/, "");
-  return ascii.slice(0, 64);
-}
-
-function parseLiteralArgs(argsText: string): string[] {
-  return argsText.split(/\r?\n/).filter((line) => line.length > 0);
-}
 
 function isAbortError(error: unknown): boolean {
   if (!error || typeof error !== "object") return false;
@@ -45,6 +32,7 @@ export type EditableCustomAcpItem = Pick<
   Partial<Pick<WorkerRuntimeCatalogItem, "available" | "detail" | "models" | "default_model" | "resolved_path">>;
 
 export interface CustomAcpWorkerModalProps {
+  nodeId?: string;
   open: boolean;
   editingItem?: EditableCustomAcpItem | null;
   existingIds: readonly string[];
@@ -64,6 +52,7 @@ export interface CustomAcpWorkerModalProps {
 
 /** Shared create (2-stage connect -> mode discovery) and edit (single-page + rich mode dropdown) modal for custom ACP v1 engines. */
 export function CustomAcpWorkerModal({
+  nodeId,
   open,
   editingItem,
   existingIds,
@@ -77,6 +66,7 @@ export function CustomAcpWorkerModal({
   const { i18n } = useTranslation();
   const zh = i18n.language.startsWith("zh");
   const text = (cn: string, en: string) => (zh ? cn : en);
+  const protection=useCredentialProtection(open ? nodeId : undefined,'acp');
   const titleId = useId();
   const isEdit = Boolean(editingItem);
   const targetRuntimeKey = editingItem?.runtime ?? "__create__";
@@ -486,6 +476,8 @@ export function CustomAcpWorkerModal({
 
   function renderEnvSection() {
     return (
+      <>
+      {protection==='legacy' && <p>{text('旧版连接会经团队服务转发环境变量值。','Legacy connection passes environment values through the team service.')}</p>}
       <AcpEnvSection
         existingEnvRows={existingEnvRows}
         newEnvRows={newEnvRows}
@@ -519,6 +511,7 @@ export function CustomAcpWorkerModal({
           clearErrors();
         }}
       />
+      </>
     );
   }
 

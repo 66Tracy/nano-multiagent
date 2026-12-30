@@ -318,6 +318,20 @@ export function AcpLaunchFields({
   );
 }
 
+export function slugifyDisplayName(raw: string): string {
+  const ascii = raw
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9._-]+/g, "-")
+    .replace(/^[^a-z0-9]+/, "")
+    .replace(/-+$/, "");
+  return ascii.slice(0, 64);
+}
+
+export function parseLiteralArgs(argsText: string): string[] {
+  return argsText.split(/\r?\n/).filter((line) => line.length > 0);
+}
+
 interface AcpEnvSectionProps {
   existingEnvRows: readonly ExistingEnvRow[];
   newEnvRows: readonly NewEnvRow[];
@@ -358,7 +372,7 @@ export function AcpEnvSection({
       </div>
       <span className="acp-modal-hint">
         {text(
-          "仅保存在本机受保护的密文文件中，不回显明文且不会注入其他引擎。",
+          "保存在节点的私有文件中，不回显明文且不会注入其他引擎。",
           "Stored in a protected local secrets file on this node. Values are never echoed back or shared with other engines.",
         )}
       </span>
@@ -424,7 +438,7 @@ export function AcpEnvSection({
                 type="password"
                 className="acp-modal-input acp-modal-env-value"
                 aria-label={text("环境变量值", "Env var value")}
-                placeholder={text("变量值（密文存储）", "Secret value")}
+                placeholder={text("变量值", "Secret value")}
                 value={row.value}
                 disabled={busy}
                 onChange={(e) => onNewValueChange(idx, e.target.value)}

@@ -140,7 +140,7 @@ describe("AgentChannelsPanel", () => {
       enabled: true,
       config: { app_id: "cli_created" },
       credentials: { mode: "replace", app_secret: "secret-value" },
-    });
+    }, "node-1");
   });
 
   it("shows connected time without internal revision and exposes a concrete failure", async () => {
@@ -162,7 +162,7 @@ describe("AgentChannelsPanel", () => {
         },
       }),
     ]);
-    view.rerender(withQueryClient(new QueryClient(), <AgentChannelsPanel agentId="agent-2" />));
+    view.rerender(withQueryClient(new QueryClient(), <AgentChannelsPanel nodeId="node-1" agentId="agent-2" />));
     await waitFor(() => expect(screen.getAllByText("连接失败")).toHaveLength(2));
     expect(screen.getByText("飞书拒绝了 App ID 或 App Secret")).toBeInTheDocument();
   });
