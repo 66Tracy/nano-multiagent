@@ -67,3 +67,65 @@ Approved，0 CRITICAL / 0 WARNING。
 ### Author Resolutions
 
 复核通过，R1 四项已闭环，R2 无新增问题。设计完成，实施与跨端验收尚未执行。
+
+## Round 3
+
+- reviewer / target 为独立审查者 `/root/credential_review`，`24ae13adf` 上 feat-1252 兼容期修订稿。
+- review_mode 为 full，mode_reason 为用户授权过渡期旧路径可见原文，改变了保密边界、协议选择、升级及回退条件。
+- started_at 2026-12-30T23:21:36+09:00
+- completed_at 2026-12-30T23:23:06+09:00，duration 90s
+
+### Verdict
+
+Issues Found，1 CRITICAL / 2 WARNING。
+
+### Coverage 与证据
+
+- S1–S6 复核 Round 1、2 入口与 design:14,41–43,71–107。保密承诺缩至已协商密封路径，HTTP 与接收方界限清晰，卡片原限制、身份与重置流程不变。R1-C1/C2/C3、R1-W1 仍 closed，见 design:95–103 的只读、受理与启动区分、双读首引导和提案幂等，作者已于前轮处理。
+- S7–S9 对照 `im-identity-http.ts:166–179`、`im-chat-frames.ts:198–220`，能力声明可兼容追加。design:59 的新鲜响应约束应使用实际请求，符合 `use-auth-config.ts:55–87` 存在旧缓存和 404 默认值的现状。保护下限按设备持久化，版本化路由隔离，握手前恢复按清单格式双读，符合 IM/节点分工。兼容关闭由部署者决定，未安排批量数据迁移。
+- design:123–158 的真实包、八组合、录屏与按协议分开取证合适，单 M1 可统筹接口，未改变模型工具语义或要求新增布局。delta 目标适用。下列问题需补齐设计和验收。本轮未运行产品或访问外部账号。
+
+### Issues
+
+- **R3-C1 · CRITICAL**　spec:69、design:113 承诺漏升旧端能看到更新提示，部分已发页面没有对应错误显示能力。`src/IM/frontend/src/features/settings/nodes/browser-pairing-section.tsx:19–42,167` 只识别四种固定错误，其他一律提示检查电脑在线状态，用户可能反复提交旧请求。不能仅约定返回新版错误码。对能显示服务端文案的入口沿用旧格式，对固定文案入口明确可达的更新通知渠道和切换前置，按实际可达范围写 S9。用保留旧页面在严格模式提交配对，验证用户能找到升级动作且配置未改变。
+- **R3-W1 · WARNING**　spec:60、design:111,154 未区分已载入表单与尚未访问的懒加载页面。`src/IM/frontend/src/app/router.tsx:40–41` 按需加载模型和引导，`apps/im-server/src/server.ts:831–844` 只查当前 dist，旧资源缺失时 `lazy-chunk-recovery.ts:54–56,258–280` 自动重载。明确保留支持期旧哈希资源，或将保证限定为不因协议强刷、沿用既有资源失效恢复。分别验收旧表单提交与旧标签升级后首次进入模型页。
+- **R3-W2 · WARNING**　design:65,69,103–107 没有明确旧 Gmail 回调在兑换中跨代并发的提交条件。`apps/im-server/src/event-sources.ts:763–769,791–799,850–881` 旧 state 不存来源版本，先消费再异步兑换，写入时读取当时最新版本递增。旧兑换已开始后再使待办失效，仍可能覆盖较晚完成的新授权。应让两代回调共用同一来源的提交条件，包括已消费尚未完成及升级前无版本的记录。验收旧回调等待期间新授权完成，迟到结果不覆盖新连接。
+
+### Recommendations
+
+无额外要求。
+
+### Author Resolutions
+
+- R3-C1 accepted。旧 browser-pairing-section.tsx:19–42 将未知错误固定映射为检查在线。S9 与“风险与回退”规定可显示处原位提示，固定文案入口依赖切换前已送达的团队更新通知，缺少可达渠道继续兼容。
+- R3-W1 accepted。server.ts 只服务现有 dist，懒加载恢复可能重载页面。S7 与 Web 发布契约增加旧哈希资源保留、已填表单及未加载页面的分开验收。
+- R3-W2 accepted。event-sources.ts 的旧回调在授权完成后才重读当前版本。两代回调现共用申请代次与提交条件，已消费在途和无版本老记录均有验收。
+
+## Round 4
+
+- reviewer / target 为独立审查者 `/root/credential_review`，`24ae13adf` 上 feat-1252 混版兼容修订及 Round 3 Author Resolutions。
+- review_mode 为 delta，mode_reason 为旧端通知、静态资源保留和 Gmail 提交并发的有界修订，协议分工、用户授权和里程碑数量不变。
+- started_at 2026-12-30T23:24:07+09:00
+- completed_at 2026-12-30T23:24:34+09:00，duration 27s
+
+### Verdict
+
+Approved，0 CRITICAL / 0 WARNING。
+
+### Coverage 与证据
+
+retained_from: Round 3。S1–S6 的其余入口、S7–S9 的版本路由、旧设备兼容与禁止降级，保留前轮契约及组装证据。R1 四项仍 closed。design:59 已明确独立读取能力，避免 `use-auth-config.ts:65–76` 的缓存和 404 默认值。design:123,156–163 对应正常增量 schema、每版发布脚本与真实旧包验收，无需单独迁移历史数据。本轮仅审方案。
+
+### 历史问题闭环
+
+- **R3-C1 · closed**　Author accepted。spec:69、design:114–115,157 区分能展示服务端文案的入口和 `browser-pairing-section.tsx:19–42` 的固定错误。关闭前须有可查通知、可用更新包及离线成员覆盖，缺失则继续兼容。以旧页面和真实可查的测试通知核验升级动作及零写入。
+- **R3-W1 · closed**　Author accepted。spec:60、design:113,157,163 将不可变哈希资源和懒加载依赖按原 URL 纳入发布产物，保留当前 HTML。符合 `server.ts:831–844` 的静态服务边界。分别验证升级前已填表单及尚未加载 `router.tsx:40–41` 的旧标签，覆盖重载风险。
+- **R3-W2 · closed**　Author accepted。design:109,157 以最新授权尝试、原归属和预期版本统一约束两代提交，覆盖 `event-sources.ts:763–769,791–799,850–881` 的先消费、后兑换窗口。旧写入者排空，无法判定的历史待办改在原来源重新授权。可控同步点覆盖迟到与反向完成，核查未覆盖新连接或重复推送。
+
+### Issues 与 Recommendations
+
+无。
+
+### Author Resolutions
+
+复核 R4 无新增问题，兼容期决策与 S7–S9 已覆盖。真实旧包矩阵留待实施后验收。
