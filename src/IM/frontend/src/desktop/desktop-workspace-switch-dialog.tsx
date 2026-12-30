@@ -109,6 +109,33 @@ export function DesktopWorkspaceSwitchDialog({
     return () => window.removeEventListener("keydown", onKey);
   }, [open, busy, onClose, options, showAddForm, items, initialMode, showSoloInviteOption]);
 
+  // The host acknowledges keep-alive before the background node finishes starting.
+  // Probe serially while this dialog is visible, without changing any workspace preferences.
+  const needsRefresh = items.some(item => item.node_managed && !item.is_active &&
+    item.keep_alive_in_background && !item.node_online);
+  useEffect(() => {
+    if (!open || busy || !needsRefresh) return;
+    let cancelled = false;
+    let remaining = 30;
+    let timer: number;
+    async function refreshNodeStates() {
+      try {
+        const snapshot = await getDesktopWorkspaces();
+        if (cancelled) return;
+        setItems(current => current.map(item => {
+          const fresh = snapshot.items.find(row => row.storage_key === item.storage_key);
+          if (!fresh || !fresh.node_managed || fresh.keep_alive_in_background !== item.keep_alive_in_background) return item;
+          return { ...item, node_state: fresh.node_state, node_online: fresh.node_online };
+        }));
+      } catch {
+        // A failed read cannot establish that a node stopped.
+      }
+      if (!cancelled && --remaining > 0) timer = window.setTimeout(refreshNodeStates, 1000);
+    }
+    timer = window.setTimeout(refreshNodeStates, 1000);
+    return () => { cancelled = true; window.clearTimeout(timer); };
+  }, [open, busy, needsRefresh]);
+
   if (!open || !isDesktopClient()) return null;
 
   let draftInvite: TeamInviteTarget | null = null;
@@ -286,6 +313,18 @@ export function DesktopWorkspaceSwitchDialog({
     : selected ? text("团队选项", "Crew options")
     : adding ? text("加入团队", "Join a team") : text("切换团队", "Switch crew");
 
+  function nodeLabel(item: DesktopWorkspaceItem) {
+    // Older hosts could collapse any probe failure into node_online=false.
+    const state = item.node_state ?? (item.node_online ? "online" : "unknown");
+    return {
+      online: text("节点在线", "Node online"),
+      disconnected: text("节点已断开", "Node disconnected"),
+      not_ready: text("节点运行中，未就绪", "Node running, not ready"),
+      stopped: text("节点未运行", "Node stopped"),
+      unknown: text("节点状态未知", "Node status unknown"),
+    }[state];
+  }
+
   function renderTeam(item: DesktopWorkspaceItem) {
     const local = item.mode === "solo";
     const name = workspaceName(item);
@@ -304,10 +343,7 @@ export function DesktopWorkspaceSwitchDialog({
           <strong><bdi>{name}</bdi></strong>
           <div className="desktop-workspace-sub">
             <bdi>{subtitle}</bdi>
-            {item.node_managed && <span>
-              <i className={item.node_online ? "desktop-status-dot online" : "desktop-status-dot"} />
-              {item.node_online ? text("节点在线", "Node online") : text("节点未启动", "Node stopped")}
-            </span>}
+            {item.node_managed && <span>{nodeLabel(item)}</span>}
           </div>
         </div>
       </div>
