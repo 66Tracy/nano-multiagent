@@ -222,10 +222,12 @@ def _unexpanded_symlink_target(path: Path) -> str | None:
     short path that resolves to something next to it.
     """
     try:
+        if path.stat().st_size > 4096:
+            return None
         raw = path.read_bytes()
     except OSError:
         return None
-    if not raw or len(raw) > 4096:
+    if not raw:
         return None
     try:
         text = raw.decode("utf-8")
@@ -275,6 +277,8 @@ def _resolve_repo_path(root: Path, base: RepoPath, target: str) -> RepoPath | No
             if hops > _SYMLINK_HOP_LIMIT:
                 return None
             link_parts = PurePosixPath(link_target).parts
+            # Absolute symlink targets are treated as outside the repository;
+            # Git-stored links in this repository are always relative.
             if not link_parts or link_parts[0] == "/":
                 return None
             pending.extendleft(reversed(link_parts))
@@ -1031,6 +1035,7 @@ def parse_platform_parity_matrix(
     path: RepoPath, text: str
 ) -> tuple[dict[str, tuple[str, str]], list[Problem]]:
     """Parse and validate the ``## 五端对齐矩阵`` Markdown table in a Full design doc."""
+    path = RepoPath(path.as_posix())
     lines = text.splitlines()
     heading_index, header_index = _section_table(
         lines, "## 五端对齐矩阵", lambda cells: len(cells) >= 3
