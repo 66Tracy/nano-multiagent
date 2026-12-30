@@ -124,6 +124,7 @@ export const externalCliSupportedTools = [
   'schedule_edit',
   'delegate_worker',
   'read_worker',
+  'read_handoff',
   'external_credential',
   'dynamic_mcp',
   'memory_maintenance',
@@ -236,7 +237,7 @@ export function fixedTools(
   executionMode?: 'native' | 'super',
 ): string[] {
   return [
-    ...((mode === 'global' || mode === 'single_thread') && role !== 'subagent' ? [...rootCredentialTools] : []),
+    ...((mode === 'global' || mode === 'single_thread') && role !== 'subagent' ? [...rootCredentialTools, 'read_handoff'] : []),
     ...(mode === 'global' && role !== 'subagent' ? ['inbox', 'conversations', 'read_messages', 'search_messages', 'threads', 'send_message', 'download_attachment', ...(executionMode === 'native' ? [] : ['delegate_worker', 'read_worker']), 'events', 'propose_event_source', ...(role === 'personal' ? ['personal_sources', 'send_user_message'] : [])] : []),
     ...(contextEnabled && mainRuntime === 'dsh' ? [...contextWindowTools] : []),
   ];

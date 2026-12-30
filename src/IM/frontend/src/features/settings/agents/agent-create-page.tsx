@@ -366,7 +366,7 @@ export function AgentCreatePage() {
     () =>
       draft.execution_mode === "native" ? null : validateWorkerPolicyDraft(
         draft.worker_policy,
-        capabilities?.worker_runtimes ?? [],
+        capabilities?.worker_runtimes,
         draft.work_mode,
         zh,
         undefined,
@@ -988,7 +988,7 @@ export function AgentCreatePage() {
                   workMode={draft.work_mode ?? "global"}
                   mainRuntime={draft.main_runtime ?? "dsh"}
                   value={draft.worker_policy ?? null}
-                  nodeCatalog={capabilities.worker_runtimes ?? []}
+                  nodeCatalog={capabilities.worker_runtimes}
                   dshModelOptions={availableModels}
                   platformDefaultModel={platformDefaultModel}
                   agentDefaultModel={draft.default_model ?? null}

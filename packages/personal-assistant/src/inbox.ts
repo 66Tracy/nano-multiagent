@@ -57,6 +57,8 @@ export interface QuarantinedWorkJournalEntry {
 
 /** Durable cross-chat inbox; a read does not itself advance consumption. */
 export class InboxStore {
+  /** Share the local evidence connection only with the PA handoff reader. */
+  get handoffDb(): DatabaseSync { return this.db; }
   journalId: string;
   readonly reviews: InboxReviews;
   readonly workStore: NodeWorkStore;
@@ -2140,7 +2142,7 @@ export class InboxStore {
     return this.db.prepare('SELECT id,target,body,state,result,source FROM publications WHERE id=? OR substr(id,1,?)=? ORDER BY rowid DESC LIMIT 1').get(prefix,prefix.length+1,prefix+':') as ReturnType<InboxStore['incidentPublication']>;
   }
   pendingPublications(session: string): {id:string;target:string;body:string;source:string|null}[] { return this.db.prepare("SELECT id,target,body,source FROM publications WHERE state IN ('sending','unknown') AND substr(id,1,?)=?").all(session.length+1,`${session}:`) as {id:string;target:string;body:string;source:string|null}[]; }
-  preparePublication(id: string, target: string, body: string, agentId?: string, source?: {turn?: number; seq?: number; threadRoot?:string; text: string}): void {
+  preparePublication(id: string, target: string, body: string, agentId?: string, source?: {turn?: number; seq?: number; threadRoot?:string; text: string; destination?:string}): void {
     this.db.prepare(`INSERT INTO publications(id,target,body,state,result,agent_id,source) VALUES(?,?,?,'prepared',NULL,?,?)
       ON CONFLICT(id) DO UPDATE SET source=excluded.source WHERE publications.source IS NULL AND excluded.source IS NOT NULL`)
       .run(id, target, body, agentId ?? null, source ? JSON.stringify(source) : null);

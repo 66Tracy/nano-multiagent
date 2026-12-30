@@ -12,6 +12,8 @@ export type TurnApprovalRoute = 'interactive' | 'return_to_agent' | 'unattended'
 
 export interface ActiveTurnContext {
   turnId: string;
+  /** Incremented on source restrictions to discard in-flight history. */
+  handoffRevision?: number;
   sessionId: string;
   conversationId: string;
   inputSource: TurnInputSource;
@@ -91,6 +93,7 @@ export type GateDecision =
   | { allow: true; requiresHumanApproval: true; summary: string }
   | { allow: false; code: 'fail_closed' | 'missing_source_message' | 'tool_disabled'; reason: string };
 
+import { productCalls } from '@nano/product-contracts/runtime-rpc';
 import { isForegroundComputerCall } from '../computer/scope.js';
 
 const READ_ONLY_COMPUTER_ACTIONS = new Set([
@@ -134,6 +137,13 @@ export class HostToolSecurityGate {
         code: 'tool_disabled',
         reason: `Tool "${toolName}" is not enabled for this agent.`,
       };
+    }
+
+    if (toolName === 'read_handoff') {
+      if (!turn || !productCalls.read_handoff.input.safeParse(args).success) {
+        return { allow: false, code: 'fail_closed', reason: 'Use no arguments or exactly one of target, ref or cursor in an active turn.' };
+      }
+      return { allow: true, requiresHumanApproval: false };
     }
 
     const effectiveTurn: ActiveTurnContext = turn ?? {

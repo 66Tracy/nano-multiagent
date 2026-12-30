@@ -1,17 +1,21 @@
 import { randomUuid } from "../../../random-uuid";
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import { Check, ChevronDown, Copy, KeyRound, ShieldCheck } from 'lucide-react';
-import { Link, UNSAFE_DataRouterContext, useBlocker } from 'react-router-dom';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { Check, ChevronDown, Copy, KeyRound } from 'lucide-react';
+import { Link } from 'react-router-dom';
 import { getCurrentLanguage, useTranslation } from '../../../i18n';
 import { copyText } from '../../../clipboard';
 import { useDesktopUnsavedForm } from '../../../desktop/use-desktop-unsaved-form';
 import { useAuthStore } from '../../auth/auth-store';
 import { setupNode, type DiscoveredModel, type ModelService, type OnboardingNode, type SetupError, type SetupInput, type SetupStatus } from '../../onboarding/onboarding-api';
 import { ProviderBrandTile } from '../shared/brand-logo';
-import { humanizeModelLabel } from './humanize-model-label';
 import {
-  formatCatalogProviderName,
+  ModelDraftRouteBlocker,
+  serializeDraftForDirtyCheck,
+  UnsavedDraftModal,
+} from './model-draft-guard';
+import { ConnectedModelServicesList } from './model-services-list-view';
+import {
   ModelDiscoveryModal,
   ModelServiceEditor,
   newServiceDraft,
@@ -40,82 +44,6 @@ function isTimeoutError(err: unknown): boolean {
   if (status === 504 || status === 408) return true;
   const message = err instanceof Error ? err.message : '';
   return /\b504\b|timeout/i.test(message);
-}
-
-function serializeDraftForDirtyCheck(draft: ServiceDraft): string {
-  return JSON.stringify({
-    provider: draft.provider ?? null,
-    source: draft.source,
-    display_name: draft.display_name,
-    protocol: draft.protocol ?? null,
-    base_url: draft.base_url,
-    has_api_key: draft.api_key.trim().length > 0,
-    models: draft.models.map(({ row_key: _rk, ...rest }) => rest),
-  });
-}
-
-function UnsavedDraftModal({
-  text,
-  onKeepEditing,
-  onConfirmLeave,
-}: {
-  text: (zh: string, en: string) => string;
-  onKeepEditing: () => void;
-  onConfirmLeave: () => void;
-}) {
-  return (
-    <div className="model-discovery-backdrop" role="presentation" onClick={(e) => { if (e.target === e.currentTarget) onKeepEditing(); }}>
-      <section className="model-unsaved-dialog" role="dialog" aria-modal="true" aria-labelledby="model-draft-unsaved-title">
-        <h3 id="model-draft-unsaved-title">{text('未保存，是否确认退出？', 'Leave without saving?')}</h3>
-        <p>{text('离开后，当前填写的模型服务修改将丢失。', 'Your unsaved changes to this model service will be lost.')}</p>
-        <div className="model-unsaved-actions">
-          <button type="button" onClick={onKeepEditing}>
-            {text('继续编辑', 'Keep editing')}
-          </button>
-          <button type="button" className="model-primary" onClick={onConfirmLeave}>
-            {text('确认退出', 'Leave without saving')}
-          </button>
-        </div>
-      </section>
-    </div>
-  );
-}
-
-function DataRouterDraftBlocker({
-  when,
-  text,
-  onProceed,
-}: {
-  when: boolean;
-  text: (zh: string, en: string) => string;
-  onProceed: () => void;
-}) {
-  const blocker = useBlocker(when);
-  if (blocker.state !== 'blocked') return null;
-  return (
-    <UnsavedDraftModal
-      text={text}
-      onKeepEditing={() => blocker.reset()}
-      onConfirmLeave={() => {
-        onProceed();
-        blocker.proceed();
-      }}
-    />
-  );
-}
-
-function ModelDraftRouteBlocker({
-  when,
-  text,
-  onProceed,
-}: {
-  when: boolean;
-  text: (zh: string, en: string) => string;
-  onProceed: () => void;
-}) {
-  const dataRouter = useContext(UNSAFE_DataRouterContext);
-  if (!dataRouter) return null;
-  return <DataRouterDraftBlocker when={when} text={text} onProceed={onProceed} />;
 }
 
 /** Manage one computer's services while keeping editable drafts independent of polling. */
@@ -709,112 +637,34 @@ export function ModelServicesPanel({ node, initialAdd = false, proxyContainer, f
         )}
         {data && removing.revision !== data.revision && <p>{text('配置已更新。请保留并重新选择最新列表中的服务。', 'Configuration changed. Keep this service and select it again from the latest list.')}</p>}
         <div className="model-actions"><button disabled={!canWrite || removing.revision !== data?.revision} onClick={() => mutation.mutate({ action: 'remove', provider: removing.service.provider, revision: removing.revision })}>{text('确认移除', 'Confirm removal')}</button><button disabled={busy} onClick={() => { setRemoving(null); resetFeedback(); }}>{text('保留', 'Keep service')}</button></div></div>}
-      {heading && !!data?.services.length && !offline && <div className="model-list-hint">
-        {data.guardrail?.enabled
-          ? <>
-              <span className="model-guardrail-copy">
-                <ShieldCheck size={15} className="model-guardrail-icon" aria-hidden="true" />
-                <span>
-                  {text('AI 安全把关已开启 · 当前审核模型', 'AI safety review is on · Review model')}{' '}
-                  <strong className="model-guardrail-tag">
-                    {humanizeModelLabel(data.guardrail.model_display_name || data.guardrail.model || '')}
-                  </strong>
-                </span>
-              </span>
-              <Link
-                to={`/settings/nodes?node=${encodeURIComponent(node.node_id)}`}
-                data-testid="models-guardrail-node-link"
-              >
-                {text('去节点详情调整 →', 'Adjust in Node settings →')}
-              </Link>
-            </>
-          : <span>{text('在「助手设置」里选择该节点上已配置的模型。', 'Choose a model configured on this node in assistant settings.')}</span>}
-      </div>}
-      <div className="model-card">
-        {!data ? <p>{nodeOffline ? text('连接后即可读取模型服务。', 'Reconnect to load model services.') : statusFailed ? text('节点在线，但暂时无法读取模型服务，请点击上方「重新读取状态」重试。', 'This node is online, but model services could not be loaded yet. Use "Retry loading status" above.') : text('正在读取模型服务…', 'Loading model services…')}</p> : data.services.length ? data.services.map(service => {
-          const serviceTitle = service.provider === 'openai-codex' && (!service.display_name || service.display_name === 'openai-codex' || /codex/i.test(service.display_name))
-            ? 'ChatGPT'
-            : service.display_name === service.provider
-              ? formatCatalogProviderName(service.provider, service.display_name)
-              : service.display_name;
-          const activeGuardrailModel = data.guardrail?.enabled ? data.guardrail.model : null;
-          const serviceHasGuardrail = Boolean(
-            activeGuardrailModel &&
-              service.models.some(m => m.name === activeGuardrailModel || m.id === activeGuardrailModel || `${service.provider}:${m.id}` === activeGuardrailModel),
-          );
-          const invOpen = Boolean(openInventories[service.provider]);
-          const serviceSubtitle = service.provider === 'openai-codex'
-            ? text('ChatGPT 订阅', 'ChatGPT subscription')
-            : service.source === 'custom'
-              ? text('自定义 API', 'Custom API')
-              : catalog.find(p => p.provider === service.source)?.display_name || formatCatalogProviderName(service.source);
-          return <div className="model-service-row" key={service.provider}>
-          <div className="model-service-brand">
-            <ProviderBrandTile
-              provider={service.source === 'custom' ? service.provider : service.source}
-              displayName={serviceTitle}
-              baseUrl={service.base_url}
-            />
-            <div className="model-service-info"><h3>{serviceTitle}{serviceHasGuardrail && <span className="pa-guardrail-pill enabled" style={{ marginLeft: 8 }} data-testid="model-service-guardrail-badge">{text('✓ 安全审核', '✓ Safety review')}</span>}</h3>
-              <small>{serviceSubtitle}</small>
-            </div>
-          </div>
-          <div className="model-row-actions">
-            {service.provider !== 'openai-codex' && <button aria-label={`${text('编辑', 'Edit')} ${serviceTitle}`} disabled={!canWrite || !!removing} onClick={() => edit(service)}>{text('编辑', 'Edit')}</button>}
-            <button aria-label={`${text('移除', 'Remove')} ${serviceTitle}`} className="model-remove-service" disabled={!canWrite || !!removing} onClick={() => { resetFeedback(); setRemoving({ service: { ...service, display_name: serviceTitle }, revision: data.revision }); }}>{text('移除', 'Remove')}</button>
-          </div>
-          <div className="model-inventory">
-            <div className="model-inventory-bar">
-              {!invOpen && (
-                <div className="model-preview-chips" data-testid="model-service-preview-chips">
-                  {service.models.slice(0, 3).map(m => (
-                    <span key={m.id} className="model-preview-chip">
-                      {humanizeModelLabel(m.display_name || m.id)}
-                    </span>
-                  ))}
-                  {service.models.length > 3 && (
-                    <span className="model-preview-chip is-more">+{service.models.length - 3}</span>
-                  )}
-                </div>
-              )}
-              <button
-                type="button"
-                className="model-inventory-toggle"
-                aria-expanded={invOpen}
-                onClick={() => setOpenInventories(prev => ({ ...prev, [service.provider]: !invOpen }))}
-              >
-                <span>{text(`已配置 ${service.models.length} 个模型`, `${service.models.length} model${service.models.length === 1 ? '' : 's'} configured`)}</span>
-                <ChevronDown size={14} className={invOpen ? 'is-open' : ''} aria-hidden="true" />
-              </button>
-            </div>
-            <ul hidden={!invOpen}>
-              {service.models.map(model => {
-                const isGuardrailModel = Boolean(
-                  activeGuardrailModel &&
-                    (model.name === activeGuardrailModel || model.id === activeGuardrailModel || `${service.provider}:${model.id}` === activeGuardrailModel),
-                );
-                return (
-                  <li key={model.id}>
-                    {model.display_name && model.display_name !== model.id && <strong>{model.display_name}</strong>}
-                    <code>{model.id}</code>
-                    {isGuardrailModel && <span className="pa-guardrail-pill enabled" style={{ marginLeft: 6 }} data-testid="model-item-guardrail-badge">{text('✓ 安全审核', '✓ Safety review')}</span>}
-                  </li>
-                );
-              })}
-            </ul>
-          </div>
-        </div>;
-        }) : !offline && <div className="model-empty" data-testid="models-empty-dual-purpose">
-          <h3>{text('还没有配置模型 API 服务', 'No model API services yet')}</h3>
-          <p>{text('在该节点添加模型 API 服务有两个用途：', 'Adding a model API service on this node serves two purposes:')}</p>
-          <p style={{ marginTop: 6 }}>
-            {text(
-              '1. 供内置引擎助手直接对话；2. 为该节点开启 AI 隐私与安全把关，在助手和同事协作或操作电脑前多一层复查。',
-              '1. Power built-in engine assistants; 2. Turn on AI privacy and safety checks on this node for team chats and computer actions.',
-            )}
-          </p>
-        </div>}
-      </div>
+      <ConnectedModelServicesList
+        node={node}
+        data={data}
+        catalog={catalog}
+        heading={heading}
+        nodeOffline={nodeOffline}
+        statusFailed={statusFailed}
+        offline={offline}
+        canWrite={canWrite}
+        removingActive={Boolean(removing)}
+        openInventories={openInventories}
+        onToggleInventory={(provider, nextOpen) =>
+          setOpenInventories((prev) => ({ ...prev, [provider]: nextOpen }))
+        }
+        onEdit={edit}
+        onRequestRemove={(service, revision) => {
+          resetFeedback();
+          setRemoving({ service, revision });
+        }}
+        text={text}
+        renderBrandBadge={(service, serviceTitle) => (
+          <ProviderBrandTile
+            provider={service.source === 'custom' ? service.provider : service.source}
+            displayName={serviceTitle}
+            baseUrl={service.base_url}
+          />
+        )}
+      />
     </>}
     {!firstConnection && !draft?.provider && codex && !codexConnected && (() => {
       const effectiveSubOpen = subscriptionOpen || authorization;
