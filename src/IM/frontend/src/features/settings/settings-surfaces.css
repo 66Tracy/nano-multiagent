@@ -68,6 +68,10 @@
   gap: 28px;
   padding: 26px;
 }
+.settings-section.settings-section-compact {
+  grid-template-columns: minmax(0, 1fr);
+  padding: 20px 24px;
+}
 .settings-section > header p {
   margin-top: 7px;
   color: var(--im-text-muted);

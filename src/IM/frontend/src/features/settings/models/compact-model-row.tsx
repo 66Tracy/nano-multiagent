@@ -66,6 +66,7 @@ export function CompactModelRow({
   provider,
   takenModelIds = [],
   offeredLevels,
+  idError = null,
   reasoningErr,
   text,
   onSelectModel,
@@ -92,6 +93,7 @@ export function CompactModelRow({
   provider?: CatalogProvider;
   takenModelIds?: readonly string[];
   offeredLevels: readonly ReasoningEffortLevel[];
+  idError?: string | null;
   reasoningErr: string | null;
   text: Text;
   onSelectModel: (id: string) => void;
@@ -118,9 +120,10 @@ export function CompactModelRow({
     <div
       className={`model-entry model-compact-row${showCompactHeader ? ' has-summary' : ''}${
         isExpanded ? ' is-expanded' : ''
-      }`}
+      }${idError ? ' is-invalid' : ''}`}
       data-testid="model-compact-row"
       data-row-key={rowKey}
+      data-invalid={idError ? 'true' : undefined}
       data-expanded={String(isExpanded)}
     >
       {showCompactHeader && (
@@ -218,6 +221,11 @@ export function CompactModelRow({
                 onChange={onTypeModelId}
                 onSelectOption={onSelectModel}
               />
+              {idError && (
+                <p className="model-field-error" data-testid="model-row-id-error">
+                  {idError}
+                </p>
+              )}
             </div>
           )}
           {!firstRun && (

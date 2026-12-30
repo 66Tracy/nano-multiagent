@@ -1,8 +1,8 @@
 import { randomUuid } from "../../../random-uuid";
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { Check, ChevronDown, Copy, KeyRound, ShieldCheck } from 'lucide-react';
-import { Link } from 'react-router-dom';
+import { Link, UNSAFE_DataRouterContext, useBlocker } from 'react-router-dom';
 import { getCurrentLanguage, useTranslation } from '../../../i18n';
 import { copyText } from '../../../clipboard';
 import { useDesktopUnsavedForm } from '../../../desktop/use-desktop-unsaved-form';
@@ -42,6 +42,82 @@ function isTimeoutError(err: unknown): boolean {
   return /\b504\b|timeout/i.test(message);
 }
 
+function serializeDraftForDirtyCheck(draft: ServiceDraft): string {
+  return JSON.stringify({
+    provider: draft.provider ?? null,
+    source: draft.source,
+    display_name: draft.display_name,
+    protocol: draft.protocol ?? null,
+    base_url: draft.base_url,
+    has_api_key: draft.api_key.trim().length > 0,
+    models: draft.models.map(({ row_key: _rk, ...rest }) => rest),
+  });
+}
+
+function UnsavedDraftModal({
+  text,
+  onKeepEditing,
+  onConfirmLeave,
+}: {
+  text: (zh: string, en: string) => string;
+  onKeepEditing: () => void;
+  onConfirmLeave: () => void;
+}) {
+  return (
+    <div className="model-discovery-backdrop" role="presentation" onClick={(e) => { if (e.target === e.currentTarget) onKeepEditing(); }}>
+      <section className="model-unsaved-dialog" role="dialog" aria-modal="true" aria-labelledby="model-draft-unsaved-title">
+        <h3 id="model-draft-unsaved-title">{text('未保存，是否确认退出？', 'Leave without saving?')}</h3>
+        <p>{text('离开后，当前填写的模型服务修改将丢失。', 'Your unsaved changes to this model service will be lost.')}</p>
+        <div className="model-unsaved-actions">
+          <button type="button" onClick={onKeepEditing}>
+            {text('继续编辑', 'Keep editing')}
+          </button>
+          <button type="button" className="model-primary" onClick={onConfirmLeave}>
+            {text('确认退出', 'Leave without saving')}
+          </button>
+        </div>
+      </section>
+    </div>
+  );
+}
+
+function DataRouterDraftBlocker({
+  when,
+  text,
+  onProceed,
+}: {
+  when: boolean;
+  text: (zh: string, en: string) => string;
+  onProceed: () => void;
+}) {
+  const blocker = useBlocker(when);
+  if (blocker.state !== 'blocked') return null;
+  return (
+    <UnsavedDraftModal
+      text={text}
+      onKeepEditing={() => blocker.reset()}
+      onConfirmLeave={() => {
+        onProceed();
+        blocker.proceed();
+      }}
+    />
+  );
+}
+
+function ModelDraftRouteBlocker({
+  when,
+  text,
+  onProceed,
+}: {
+  when: boolean;
+  text: (zh: string, en: string) => string;
+  onProceed: () => void;
+}) {
+  const dataRouter = useContext(UNSAFE_DataRouterContext);
+  if (!dataRouter) return null;
+  return <DataRouterDraftBlocker when={when} text={text} onProceed={onProceed} />;
+}
+
 /** Manage one computer's services while keeping editable drafts independent of polling. */
 export function ModelServicesPanel({ node, initialAdd = false, proxyContainer, formId, onPrimaryActionChange, onEditingChange, onConnectionBusy, onConnected, heading, children }: {
   node: OnboardingNode;
@@ -62,6 +138,9 @@ export function ModelServicesPanel({ node, initialAdd = false, proxyContainer, f
   const queryKey = ['node-setup', userId, node.node_id];
   const status = useQuery({ queryKey, queryFn: () => setupNode(node.node_id, { action: 'status' }), enabled: node.status === 'online', refetchInterval: query => ['testing', 'waiting'].includes(query.state.data?.operation?.state ?? '') ? 1000 : false, retry: false });
   const [draft, setDraft] = useState<ServiceDraft | null>(null);
+  const initialDraftSnapshotRef = useRef<string | null>(null);
+  const [confirmDiscardOpen, setConfirmDiscardOpen] = useState(false);
+  const [validationAttempt, setValidationAttempt] = useState(0);
   const [opened, setOpened] = useState(false);
   const [removing, setRemoving] = useState<{ service: ModelService; revision: string } | null>(null);
   const [error, setError] = useState<SetupError | null>(null);
@@ -181,9 +260,35 @@ export function ModelServicesPanel({ node, initialAdd = false, proxyContainer, f
       setReviewReason(prev => prev === 'none' ? 'offline' : prev);
     }
   }, [offline, draft, proxyOpen]);
+  const openDraft = (next: ServiceDraft) => {
+    initialDraftSnapshotRef.current = serializeDraftForDirtyCheck(next);
+    setConfirmDiscardOpen(false);
+    setValidationAttempt(0);
+    setDraft(next);
+  };
+  const closeDraftImmediately = () => {
+    initialDraftSnapshotRef.current = null;
+    setConfirmDiscardOpen(false);
+    setValidationAttempt(0);
+    setDraft(null);
+    resetFeedback();
+  };
+  const isDraftDirty = Boolean(
+    draft &&
+      initialDraftSnapshotRef.current !== null &&
+      serializeDraftForDirtyCheck(draft) !== initialDraftSnapshotRef.current,
+  );
+  const requestCloseDraft = () => {
+    if (busy) return;
+    if (isDraftDirty) {
+      setConfirmDiscardOpen(true);
+      return;
+    }
+    closeDraftImmediately();
+  };
   useEffect(() => {
     if (initialAdd && data && !data.services.length && !opened && !offline && !running) {
-      setDraft(newServiceDraft(data.revision, availableCatalog.find(p => p.provider === 'openai') ?? availableCatalog[0])); setOpened(true);
+      openDraft(newServiceDraft(data.revision, availableCatalog.find(p => p.provider === 'openai') ?? availableCatalog[0])); setOpened(true);
     }
   }, [initialAdd, data, opened, offline, running]);
   useEffect(() => {
@@ -191,6 +296,9 @@ export function ModelServicesPanel({ node, initialAdd = false, proxyContainer, f
     pendingSave.current = null;
     if (operation?.state === 'succeeded') {
       setSubscriptionFeedback(false);
+      initialDraftSnapshotRef.current = null;
+      setConfirmDiscardOpen(false);
+      setValidationAttempt(0);
       setDraft(null); setRemoving(null); setComparison(null); setReviewReason('none'); setError(null);
       setDiscoveredModels(null); setDiscoverError(null);
       setNotice(operation.unverified ? text('已保存，尚未验证能否回复。', 'Saved without verifying replies.') : tracked.action === 'remove' ? text('服务已移除。其他连接保持不变。', 'Service removed. Other connections are unchanged.') : text('模型服务已保存。可在助手设置中选择模型。', 'Model service saved. Choose a model in assistant settings.'));
@@ -210,8 +318,8 @@ export function ModelServicesPanel({ node, initialAdd = false, proxyContainer, f
     setProxyOpen(false); setSubscriptionFeedback(false); setCodeCopied(false); setError(null); setNotice(''); setComparison(null); setReviewReason('none');
     setDiscoveredModels(null); setDiscoverError(null);
   };
-  const add = () => { if (!data) return; resetFeedback(); setDraft(newServiceDraft(data.revision, availableCatalog.find(p => p.provider === 'openai') ?? availableCatalog[0])); };
-  const edit = (service: ModelService) => { if (!data) return; resetFeedback(); setDraft(serviceDraft(service, data.revision)); };
+  const add = () => { if (!data) return; resetFeedback(); openDraft(newServiceDraft(data.revision, availableCatalog.find(p => p.provider === 'openai') ?? availableCatalog[0])); };
+  const edit = (service: ModelService) => { if (!data) return; resetFeedback(); openDraft(serviceDraft(service, data.revision)); };
   async function compare() {
     const latest = await status.refetch();
     if (latest.data && !latest.error) setComparison(latest.data);
@@ -272,14 +380,17 @@ export function ModelServicesPanel({ node, initialAdd = false, proxyContainer, f
       }
     }
     if (!draft.models.length || draft.models.some(m => !m.id.trim()) || new Set(draft.models.map(m => m.id.trim())).size !== draft.models.length) {
+      setValidationAttempt(v => v + 1);
       setError({ code: 'invalid', message: text('至少填写一个模型 ID，同一服务内不能重复。', 'Add at least one model ID; IDs must be unique within a service.') }); return;
     }
     if (custom) {
       const reasoningErr = validateDraftReasoningEfforts(draft.models, draft.protocol, text);
       if (reasoningErr) {
+        setValidationAttempt(v => v + 1);
         setError({ code: 'invalid', message: reasoningErr }); return;
       }
     }
+    setValidationAttempt(0);
     setNotice(''); setError(null); setDiscoverError(null);
     const derivedCustomName = (() => {
       if (!custom) return '';
@@ -341,8 +452,27 @@ export function ModelServicesPanel({ node, initialAdd = false, proxyContainer, f
     onClick={event => { proxyTrigger.current = event.currentTarget; setProxyOpen(true); }}>
     {text('配置网络代理', 'Configure network proxy')}
   </button>;
+  const renderStickyFooterError = Boolean(draft && !liftPrimaryAction && !authorization && !firstConnection && error);
+  const errorAlertNode = error ? (
+    <div ref={testError} className="model-notice model-error" role="alert" data-testid="model-form-error">
+      <p>{errorMessage}</p>
+      {draft && !authorization && isProxyRecoverableError(error) && proxyAction}
+      {error.dependencies?.length ? (
+        <>
+          <strong>{text('请先为以下助手更换模型：', 'Choose another model for these assistants first:')}</strong>
+          <ul>
+            {error.dependencies.map(a => (
+              <li key={a.agent_id}>
+                {a.agent_id.startsWith('system:') ? a.display_name : <Link to={`/settings/agents/${encodeURIComponent(a.agent_id)}`}>{a.display_name}</Link>}
+              </li>
+            ))}
+          </ul>
+        </>
+      ) : null}
+    </div>
+  ) : null;
   const operationFeedback = <>
-    {error && <div ref={testError} className="model-notice model-error" role="alert"><p>{errorMessage}</p>{draft && !authorization && isProxyRecoverableError(error) && proxyAction}{error.dependencies?.length ? <><strong>{text('请先为以下助手更换模型：', 'Choose another model for these assistants first:')}</strong><ul>{error.dependencies.map(a => <li key={a.agent_id}>{a.agent_id.startsWith('system:') ? a.display_name : <Link to={`/settings/agents/${encodeURIComponent(a.agent_id)}`}>{a.display_name}</Link>}</li>)}</ul></> : null}</div>}
+    {!renderStickyFooterError && errorAlertNode}
     {notice && <div className="model-notice" role="status">{notice}</div>}
     {(running || (mutation.isPending && pendingSave.current)) && (authorization ? (
       <div className="model-auth-card" role="status">
@@ -449,6 +579,18 @@ export function ModelServicesPanel({ node, initialAdd = false, proxyContainer, f
     </div>}
   </>;
   return <div className="model-services">
+    <ModelDraftRouteBlocker
+      when={Boolean(!firstConnection && isDraftDirty && !busy && !confirmDiscardOpen)}
+      text={text}
+      onProceed={closeDraftImmediately}
+    />
+    {confirmDiscardOpen && (
+      <UnsavedDraftModal
+        text={text}
+        onKeepEditing={() => setConfirmDiscardOpen(false)}
+        onConfirmLeave={closeDraftImmediately}
+      />
+    )}
     {proxyOpen && <ModelProxyDialog
       node={node}
       container={proxyContainer}
@@ -467,14 +609,14 @@ export function ModelServicesPanel({ node, initialAdd = false, proxyContainer, f
     {heading && !draft && <header className="model-settings-heading"><div><h1>{heading}</h1><p>{t('settings.models.subtitle')}</p></div>{addButton}</header>}
     {heading && draft && !(initialAdd && !data?.services.length) && (
       <header className="model-subpage-heading">
-        <button type="button" className="model-link model-back" disabled={busy} onClick={() => { setDraft(null); resetFeedback(); }}>{t('settings.models.backToModels')}</button>
+        <button type="button" className="model-link model-back" disabled={busy} onClick={requestCloseDraft}>{t('settings.models.backToModels')}</button>
         <h1>{draft.provider ? text('编辑模型服务', 'Edit model service') : text('添加模型服务', 'Add model service')}</h1>
       </header>
     )}
     {children}
     {firstConnection && codex && !codexConnected && <div className="model-access-options" role="group" aria-label={text('模型接入方式', 'Model access method')}><button disabled={busy} aria-pressed={accessMethod === 'api'} onClick={() => { setAccessMethod('api'); setSubscriptionFeedback(false); setError(null); setNotice(''); }}><KeyRound size={14} aria-hidden="true" /><span>{text('使用 API 服务', 'Use an API service')}</span></button><button disabled={busy} aria-pressed={accessMethod === 'subscription'} onClick={() => setAccessMethod('subscription')}><ProviderBrandTile provider="codexOAuth" size="xs" /><span>{text('使用 ChatGPT 订阅', 'Use ChatGPT subscription')}</span></button></div>}
     {firstConnection && accessMethod === 'subscription' && codex ? <div className="model-first-subscription">{renderSubscriptionFields(false)}</div> : draft ? <form id={liftPrimaryAction ? formId : undefined} className="model-card model-editor" onSubmit={e => { e.preventDefault(); save(); }}>
-      {!heading && !(initialAdd && !data?.services.length) && <><button type="button" className="model-link model-back" disabled={busy} onClick={() => { setDraft(null); resetFeedback(); }}>{t('settings.models.backToModels')}</button>
+      {!heading && !(initialAdd && !data?.services.length) && <><button type="button" className="model-link model-back" disabled={busy} onClick={requestCloseDraft}>{t('settings.models.backToModels')}</button>
       <h2>{draft.provider ? text('编辑模型服务', 'Edit model service') : text('添加模型服务', 'Add model service')}</h2>
       </>}
       {!catalog.length && <p className="model-hint">{text('服务商目录暂不可用。可继续使用自定义 API，或重新检查连接。', 'The provider catalog is unavailable. You can use a custom API or check the connection again.')}</p>}
@@ -482,6 +624,7 @@ export function ModelServicesPanel({ node, initialAdd = false, proxyContainer, f
         draft={draft}
         catalog={draft.provider ? catalog : availableCatalog}
         disabled={busy}
+        validationAttempt={validationAttempt}
         onChange={next => {
           if (next.source !== draft.source) {
             discoverRequestId.current += 1;
@@ -524,16 +667,19 @@ export function ModelServicesPanel({ node, initialAdd = false, proxyContainer, f
         </>}</div>;
       })()}
       {!liftPrimaryAction && <div className={`model-footer${firstConnection ? ' model-footer-first' : ''}`}>
-        {!firstConnection && !busy && (
-          <p className="model-footer-note">
-            {draft.provider
-              ? text("只改名称无需测试；更改模型或连接设置时会先验证可用性，可能消耗少量额度。", "Renaming needs no test; model or connection changes are verified on save and may use a small amount of credit.")
-              : text("保存前会验证所选模型能否回复，可能消耗少量额度。", "Selected models are verified before saving, which may use a small amount of credit.")}
-          </p>
-        )}
-        <div className="model-footer-actions">
-          {!firstConnection && <button type="button" disabled={busy} onClick={() => { setDraft(null); resetFeedback(); }}>{text('取消', 'Cancel')}</button>}
-          <button className="model-primary" disabled={primaryDisabled}>{primaryLabel}</button>
+        {renderStickyFooterError && <div className="model-footer-alert">{errorAlertNode}</div>}
+        <div className="model-footer-bar">
+          {!firstConnection && !busy && (
+            <p className="model-footer-note">
+              {draft.provider
+                ? text("只改名称无需测试；更改模型或连接设置时会先验证可用性，可能消耗少量额度。", "Renaming needs no test; model or connection changes are verified on save and may use a small amount of credit.")
+                : text("保存前会验证所选模型能否回复，可能消耗少量额度。", "Selected models are verified before saving, which may use a small amount of credit.")}
+            </p>
+          )}
+          <div className="model-footer-actions">
+            {!firstConnection && <button type="button" disabled={busy} onClick={requestCloseDraft}>{text('取消', 'Cancel')}</button>}
+            <button className="model-primary" disabled={primaryDisabled}>{primaryLabel}</button>
+          </div>
         </div>
       </div>}
       {discoveredModels && (
