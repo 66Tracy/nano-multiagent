@@ -61,8 +61,8 @@
 .tasks-pill-select { appearance:none; border:1px solid transparent; background:#f1f4f0; color:var(--im-text); border-radius:999px; padding:6px 12px; font-size:12.5px; font-weight:600; cursor:pointer; display:inline-flex; align-items:center; gap:6px; white-space:nowrap; transition:background .15s,border-color .15s; }
 .tasks-pill-select:hover:not(:disabled),.tasks-pill-select[aria-expanded=true] { background:#e8ede7; border-color:#d6dfd4; }
 .tasks-pill-select:disabled { opacity:.55; cursor:default; }
-.tasks-pill-select--butter { background:#fff3bf; color:#644b08; }
-.tasks-pill-select--butter:hover:not(:disabled),.tasks-pill-select--butter[aria-expanded=true] { background:#ffeb99; border-color:#ebd06b; }
+.tasks-pill-select--butter { background:#f3effc; color:#4f4378; }
+.tasks-pill-select--butter:hover:not(:disabled),.tasks-pill-select--butter[aria-expanded=true] { background:#e8e0fa; border-color:#d4c7f2; }
 .tasks-pill-select--mint { background:#dff3e8; color:#21573b; }
 .tasks-pill-select--mint:hover:not(:disabled),.tasks-pill-select--mint[aria-expanded=true] { background:#cfecdc; border-color:#b1dec6; }
 .tasks-pill-dot { width:7px; height:7px; border-radius:50%; background:var(--im-action); }

@@ -22,9 +22,22 @@ describe("local device acceptance", () => {
     expect(await screen.findByRole("status")).toHaveTextContent("local Gateway terminal");
     expect(screen.getByText("Agents: a, b")).toBeInTheDocument();
   });
-  it("does not consume legacy query tokens", () => {
+  it("does not consume legacy query tokens and offers recovery exits instead of infinite loading", () => {
     page("/bind/confirm?token=legacy");
     expect(screen.getByRole("button",{name:"Connect this node"})).toBeDisabled();
+    expect(screen.queryByText(/Loading node details/i)).not.toBeInTheDocument();
+    expect(screen.getByText(/Link invalid or expired/i)).toBeInTheDocument();
+    expect(screen.getByRole("link",{name:"Connection guide"})).toHaveAttribute("href","/onboarding");
+    expect(screen.getByRole("link",{name:"Back to home"})).toHaveAttribute("href","/chat");
+  });
+  it("stops loading and exposes recovery actions when inspect fails for an expired link", async () => {
+    fetch.mockResolvedValueOnce({ok:false,status:410,json:async()=>({detail:"expired"})});
+    page("/bind/confirm#token=expired-token");
+    expect(await screen.findByText(/Link invalid or expired/i)).toBeInTheDocument();
+    expect(screen.queryByText(/Loading node details/i)).not.toBeInTheDocument();
+    expect(screen.getByRole("link",{name:"Connection guide"})).toBeInTheDocument();
+    expect(screen.getByRole("link",{name:"Back to home"})).toBeInTheDocument();
+    expect(screen.getByRole("link",{name:/Switch account/i})).toBeInTheDocument();
   });
   it("returns the confirmed computer to the signed-in account's setup", async () => {
     useAuthStore.getState().setSession({access_token:"test",user:{...TEST_AUTH_USER, }});
