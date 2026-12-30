@@ -176,6 +176,29 @@ export function ModelIdCombobox({
 
   const isItemTaken = (optionId: string) => takenLowerSet.has(optionId.trim().toLowerCase());
 
+  const findExactSelectableIndex = (rawValue: string): number => {
+    const key = rawValue.trim().toLowerCase();
+    if (!key) return -1;
+    const idx = orderedOptions.findIndex(item => item.id.toLowerCase() === key);
+    if (idx < 0 || isItemTaken(orderedOptions[idx]!.id)) return -1;
+    return idx;
+  };
+
+  const resolveActiveIndexForInput = (rawValue: string): number => {
+    const key = rawValue.trim().toLowerCase();
+    if (!key) return -1;
+    const exactIdx = orderedOptions.findIndex(item => item.id.toLowerCase() === key);
+    if (exactIdx >= 0) {
+      return isItemTaken(orderedOptions[exactIdx]!.id) ? -1 : exactIdx;
+    }
+    const nextFiltered = orderedOptions.filter(
+      item =>
+        item.id.toLowerCase().includes(key)
+        || (item.name ?? '').toLowerCase().includes(key),
+    );
+    return nextFiltered.findIndex(item => !isItemTaken(item.id));
+  };
+
   const findNextSelectableIndex = (from: number, step: 1 | -1): number => {
     if (!filtered.length) return -1;
     for (let offset = 1; offset <= filtered.length; offset += 1) {
@@ -343,11 +366,13 @@ export function ModelIdCombobox({
           onFocus={() => {
             setShowAll(true);
             setOpen(true);
+            setActiveIndex(findExactSelectableIndex(value));
           }}
           onClick={() => {
             if (!open && !disabled) {
               setShowAll(true);
               setOpen(true);
+              setActiveIndex(findExactSelectableIndex(value));
             }
           }}
           onBlur={e => {
@@ -356,10 +381,11 @@ export function ModelIdCombobox({
             setOpen(false);
           }}
           onChange={e => {
+            const nextVal = e.target.value;
             setShowAll(false);
             setOpen(true);
-            onChange(e.target.value);
-            setActiveIndex(0);
+            onChange(nextVal);
+            setActiveIndex(resolveActiveIndexForInput(nextVal));
           }}
           onKeyDown={e => {
             if (e.key === 'Escape') {
@@ -386,9 +412,16 @@ export function ModelIdCombobox({
               setActiveIndex(prev => findNextSelectableIndex(prev < 0 ? 0 : prev, -1));
               return;
             }
-            if (e.key === 'Enter' && open && activeIndex >= 0 && filtered[activeIndex] && !isItemTaken(filtered[activeIndex]!.id)) {
+            if (e.key === 'Enter' && open) {
+              if (activeIndex >= 0 && filtered[activeIndex] && !isItemTaken(filtered[activeIndex]!.id)) {
+                e.preventDefault();
+                pick(filtered[activeIndex]!.id);
+                return;
+              }
               e.preventDefault();
-              pick(filtered[activeIndex]!.id);
+              setOpen(false);
+              setShowAll(false);
+              setActiveIndex(-1);
             }
           }}
         />

@@ -21,6 +21,8 @@ export interface NodeRuntimeGuardrailBlockProps {
   onCustomModelChange?: (value: string) => void;
   syncPending?: boolean;
   syncNotice?: string | null;
+  errorMessage?: string | null;
+  onRetry?: () => void;
   onChange(value: string): void;
 }
 
@@ -53,6 +55,8 @@ export function NodeRuntimeGuardrailBlock({
   onCustomModelChange,
   syncPending = false,
   syncNotice = null,
+  errorMessage = null,
+  onRetry,
   onChange,
 }: NodeRuntimeGuardrailBlockProps) {
   const text = (cn: string, en: string) => (zh ? cn : en);
@@ -174,6 +178,22 @@ export function NodeRuntimeGuardrailBlock({
               />
             )}
           </div>
+        </div>
+      )}
+      {errorMessage && (
+        <div className="node-guardrail-error" role="alert" data-testid="guardrail-save-error">
+          <span>{errorMessage}</span>
+          {onRetry && (
+            <button
+              type="button"
+              className="nodes-btn sm"
+              disabled={disabled}
+              data-testid="guardrail-retry-btn"
+              onClick={onRetry}
+            >
+              {text("重试", "Retry")}
+            </button>
+          )}
         </div>
       )}
     </section>

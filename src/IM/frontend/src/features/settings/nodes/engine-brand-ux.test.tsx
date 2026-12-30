@@ -86,7 +86,20 @@ describe("feat-1207 authentic brand logos, status matrix, preset gallery, and vi
         probeStatus: "ready",
         zh: true,
       }),
-    ).toEqual({ label: "已启用 · 5 个模型", tone: "online" });
+    ).toEqual({ label: "已启用", tone: "online" });
+
+    expect(
+      resolveNodeEngineStatusPill({
+        checked: false,
+        available: true,
+        isCustom: false,
+        modelCount: 0,
+        probeStatus: "unavailable",
+        authStatus: "unauthenticated",
+        unreadyReason: "not_logged_in",
+        zh: true,
+      }),
+    ).toEqual({ label: "未登录", tone: "warn" });
 
     expect(
       resolveNodeEngineStatusPill({

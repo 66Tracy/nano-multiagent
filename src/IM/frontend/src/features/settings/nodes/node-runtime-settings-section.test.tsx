@@ -224,4 +224,76 @@ describe("NodeRuntimeSettingsSection", () => {
     getCaps.mockRestore();
     updateSpy.mockRestore();
   });
+
+  it("surfaces guardrail switch failure inside the guardrail card with active model info and retry, without leaking into engines card (A3)", async () => {
+    const user = userEvent.setup();
+    const getCaps = vi.spyOn(agentApi, "getNodeCapabilities").mockResolvedValue(sampleCaps);
+    const updateSpy = vi
+      .spyOn(agentApi, "updateNodeRuntimeSettings")
+      .mockRejectedValueOnce(new Error("500 internal error"))
+      .mockResolvedValueOnce({
+        node_id: "node-1",
+        tool_approval_model: "deepseek:chat",
+        worker_runtimes: sampleCaps.worker_runtimes!,
+      });
+
+    renderSection();
+    const enginesCard = await screen.findByTestId("node-runtime-engines-card");
+    const guardrailCard = await screen.findByTestId("node-guardrail-model-section");
+    const select = within(guardrailCard).getByLabelText("安全审核模型");
+    expect(select).toHaveValue("deepseek:reasoner");
+
+    await user.selectOptions(select, "deepseek:chat");
+
+    const guardrailAlert = await within(guardrailCard).findByTestId("guardrail-save-error");
+    expect(guardrailAlert).toHaveTextContent(/未切换，仍使用 DeepSeek Reasoner/);
+    expect(within(enginesCard).queryByTestId("engine-save-error")).toBeNull();
+    expect(select).toHaveValue("deepseek:reasoner");
+
+    // Clicking Retry re-submits the exact attempted model (deepseek:chat) and clears the error on success.
+    await user.click(within(guardrailCard).getByTestId("guardrail-retry-btn"));
+    await waitFor(() =>
+      expect(updateSpy).toHaveBeenLastCalledWith("node-1", {
+        worker_runtimes: ["dsh"],
+        tool_approval_model: "deepseek:chat",
+      }),
+    );
+    await waitFor(() => expect(within(guardrailCard).queryByTestId("guardrail-save-error")).toBeNull());
+    expect(select).toHaveValue("deepseek:chat");
+
+    getCaps.mockRestore();
+    updateSpy.mockRestore();
+  });
+
+  it("distinguishes unauthenticated local engines from ready ones and avoids duplicating model counts on enabled pills (B3)", async () => {
+    const capsWithUnauthClaude = {
+      ...sampleCaps,
+      worker_runtimes: sampleCaps.worker_runtimes!.map((item) =>
+        item.runtime === "claude"
+          ? {
+              ...item,
+              available: true,
+              auth_status: "unauthenticated" as const,
+              unready_reason: "not_logged_in" as const,
+              model_probe_status: "unavailable" as const,
+            }
+          : item,
+      ),
+    };
+    const getCaps = vi.spyOn(agentApi, "getNodeCapabilities").mockResolvedValue(capsWithUnauthClaude);
+
+    renderSection();
+    const claudeRow = await screen.findByTestId("node-runtime-row-claude");
+    expect(within(claudeRow).getByText("未登录")).toBeInTheDocument();
+    expect(within(claudeRow).getByText(/本机已安装但尚未登录/)).toBeInTheDocument();
+    expect(within(claudeRow).queryByText(/使用该引擎默认模型直连/)).toBeNull();
+
+    const dshRow = screen.getByTestId("node-runtime-row-dsh");
+    // Enabled pill shows "已启用" once without duplicating the model count from the meta line.
+    expect(within(dshRow).getByText("已启用")).toBeInTheDocument();
+    expect(within(dshRow).queryByText(/已启用 · \d+ 个模型/)).toBeNull();
+    expect(within(dshRow).getByText(/已发现 2 个模型/)).toBeInTheDocument();
+
+    getCaps.mockRestore();
+  });
 });

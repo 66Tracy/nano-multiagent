@@ -263,4 +263,60 @@ describe('consumer models UX (feat-1202)', () => {
     await user.click(screen.getByRole('button', { name: '确认退出' }));
     expect(await screen.findByRole('button', { name: '编辑 Anthropic' })).toBeInTheDocument();
   });
+
+  it('preserves exact-matched or hand-typed model ID on Enter and honors explicit arrow-key navigation (A1)', async () => {
+    const user = userEvent.setup();
+    vi.mocked(setupNode).mockResolvedValue({
+      ...multiModelStatus,
+      services: [],
+      catalog: [
+        {
+          provider: 'openai',
+          display_name: 'OpenAI',
+          models: [
+            { id: 'chat-latest', name: 'Chat Latest' },
+            { id: 'gpt-4', name: 'GPT-4' },
+            { id: 'gpt-4.1', name: 'GPT-4.1' },
+            { id: 'gpt-5.4', name: 'GPT-5.4' },
+          ],
+        },
+      ],
+    });
+
+    mountModelsPage();
+    await user.click(await screen.findByRole('button', { name: '＋ 添加服务' }));
+    const idInput = screen.getByLabelText('模型 ID');
+    const nameInput = screen.getByLabelText('模型显示名称');
+
+    // 1. Exact typed ID + Enter keeps gpt-4.1 instead of switching to first row chat-latest.
+    await user.clear(idInput);
+    await user.type(idInput, 'gpt-4.1');
+    expect(screen.getByTestId('model-id-combobox-menu')).toBeInTheDocument();
+    await user.keyboard('{Enter}');
+    expect(idInput).toHaveValue('gpt-4.1');
+    expect(nameInput).toHaveValue('GPT-4.1');
+    expect(screen.queryByTestId('model-id-combobox-menu')).toBeNull();
+
+    // 2. Pasting exact ID + Enter also preserves it.
+    await user.click(idInput);
+    await user.clear(idInput);
+    await user.paste('gpt-4.1');
+    await user.keyboard('{Enter}');
+    expect(idInput).toHaveValue('gpt-4.1');
+    expect(nameInput).toHaveValue('GPT-4.1');
+
+    // 3. Explicit ArrowDown from exact match moves to next option (gpt-5.4) and Enter accepts it.
+    await user.click(idInput);
+    await user.keyboard('{ArrowDown}{Enter}');
+    expect(idInput).toHaveValue('gpt-5.4');
+    expect(nameInput).toHaveValue('GPT-5.4');
+
+    // 4. Unmatched custom ID + Enter keeps the hand-typed ID intact and closes the popover.
+    await user.click(idInput);
+    await user.clear(idInput);
+    await user.type(idInput, 'custom-finetune-v1');
+    await user.keyboard('{Enter}');
+    expect(idInput).toHaveValue('custom-finetune-v1');
+    expect(screen.queryByTestId('model-id-combobox-menu')).toBeNull();
+  });
 });

@@ -36,6 +36,8 @@ export function resolveNodeEngineStatusPill(opts: {
   isCustom: boolean;
   modelCount: number;
   probeStatus?: WorkerModelProbeStatus;
+  authStatus?: string | null;
+  unreadyReason?: string | null;
   zh: boolean;
 }): EngineStatusPill {
   const text = (cn: string, en: string) => (opts.zh ? cn : en);
@@ -47,15 +49,20 @@ export function resolveNodeEngineStatusPill(opts: {
         : text("需重启节点", "Restart required"),
     };
   }
+  const notLoggedIn = opts.unreadyReason === "not_logged_in" || opts.authStatus === "unauthenticated";
   if (opts.available) {
+    if (notLoggedIn) {
+      return {
+        tone: "warn",
+        label: opts.checked
+          ? text("已开启 · 未登录", "Enabled · Not signed in")
+          : text("未登录", "Not signed in"),
+      };
+    }
     if (opts.checked) {
-      const showCount =
-        opts.modelCount > 0 && (opts.probeStatus === "ready" || opts.probeStatus === "cached");
       return {
         tone: "online",
-        label: showCount
-          ? text(`已启用 · ${opts.modelCount} 个模型`, `Enabled · ${opts.modelCount} models`)
-          : text("已启用", "Enabled"),
+        label: text("已启用", "Enabled"),
       };
     }
     return {

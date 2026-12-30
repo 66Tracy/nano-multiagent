@@ -70,6 +70,20 @@
   flex-wrap: wrap;
 }
 
+.node-guardrail-error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 10px 20px 12px;
+  border-top: 1px solid #f4d6d2;
+  background: #fff4f2;
+  color: #963d35;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
 .node-guardrail-card-left {
   display: flex;
   align-items: center;

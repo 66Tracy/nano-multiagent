@@ -100,6 +100,7 @@ function localizeNodeRuntimeError(err: unknown, zh: boolean, fallbackZh: string,
 }
 
 interface InstantPatchVars {
+  target: "engines" | "guardrail";
   workerRuntimes: WorkerRuntime[];
   approvalModel: string;
   prevRuntimes: WorkerRuntime[];
@@ -154,7 +155,9 @@ export function NodeRuntimeSettingsSection({
   const [approvalModel, setApprovalModel] = useState<string>("");
   const [syncNotice, setSyncNotice] = useState<string | null>(null);
   const [syncTarget, setSyncTarget] = useState<"engines" | "guardrail">("engines");
-  const [saveError, setSaveError] = useState<string | null>(null);
+  const [engineSaveError, setEngineSaveError] = useState<string | null>(null);
+  const [guardrailSaveError, setGuardrailSaveError] = useState<string | null>(null);
+  const [failedGuardrailTarget, setFailedGuardrailTarget] = useState<string | null>(null);
   const [refreshError, setRefreshError] = useState<string | null>(null);
 
   const [acpModalOpen, setAcpModalOpen] = useState(false);
@@ -164,7 +167,9 @@ export function NodeRuntimeSettingsSection({
 
   useEffect(() => {
     setSyncNotice(null);
-    setSaveError(null);
+    setEngineSaveError(null);
+    setGuardrailSaveError(null);
+    setFailedGuardrailTarget(null);
     setRefreshError(null);
     setConfirmDeleteId(null);
     setAcpModalOpen(false);
@@ -172,14 +177,33 @@ export function NodeRuntimeSettingsSection({
     setAcpModalError(null);
   }, [nodeId]);
 
+  const formatGuardrailActiveName = (raw: string): string => {
+    if (!raw) {
+      const defRaw = capabilitiesQuery.data?.platform_default_model;
+      if (!defRaw) return text("节点默认模型", "node default model");
+      const matched = models.find((m) => m.name === defRaw);
+      return (
+        formatCleanEngineDefaultModel(defRaw, matched?.display_name || capabilitiesQuery.data?.guardrail?.model_display_name) ||
+        defRaw
+      );
+    }
+    const matched = models.find((m) => m.name === raw);
+    return formatCleanEngineDefaultModel(raw, matched?.display_name) || raw;
+  };
+
   const saveMutation = useMutation({
     mutationFn: ({ workerRuntimes, approvalModel: nextApproval }: InstantPatchVars) =>
       updateNodeRuntimeSettings(nodeId, {
         worker_runtimes: workerRuntimes,
         tool_approval_model: nextApproval.trim() ? nextApproval.trim() : null,
       }),
-    onSuccess: (res) => {
-      setSaveError(null);
+    onSuccess: (res, vars) => {
+      if (vars.target === "guardrail") {
+        setGuardrailSaveError(null);
+        setFailedGuardrailTarget(null);
+      } else {
+        setEngineSaveError(null);
+      }
       setSyncNotice(text("已生效", "Applied"));
       const nextEnabled = res.worker_runtimes
         .filter((item) => item.enabled)
@@ -207,9 +231,20 @@ export function NodeRuntimeSettingsSection({
       setSyncNotice(null);
       setSelectedRuntimes(vars.prevRuntimes);
       setApprovalModel(vars.prevApproval);
-      setSaveError(
-        localizeNodeRuntimeError(err, zh, "同步节点运行设置失败，已恢复原状态。", "Failed to sync runtime settings; previous state restored."),
-      );
+      if (vars.target === "guardrail") {
+        const activeLabel = formatGuardrailActiveName(vars.prevApproval);
+        setFailedGuardrailTarget(vars.approvalModel);
+        setGuardrailSaveError(
+          text(
+            `未切换，仍使用 ${activeLabel}。请检查节点连接后重试。`,
+            `Not switched; still using ${activeLabel}. Check node connection and retry.`,
+          ),
+        );
+      } else {
+        setEngineSaveError(
+          localizeNodeRuntimeError(err, zh, "同步节点运行设置失败，已恢复原状态。", "Failed to sync runtime settings; previous state restored."),
+        );
+      }
     },
   });
 
@@ -246,7 +281,7 @@ export function NodeRuntimeSettingsSection({
       upsertNodeAcpWorker(nodeId, runtimeId, payload),
     onSuccess: (res, variables) => {
       setAcpModalError(null);
-      setSaveError(null);
+      setEngineSaveError(null);
       const prevEditing = editingAcpItem?.runtime === variables.runtimeId ? editingAcpItem : null;
       const isRenameOnly = Boolean(
         prevEditing?.acp &&
@@ -313,7 +348,7 @@ export function NodeRuntimeSettingsSection({
     mutationFn: (runtimeId: CustomAcpWorkerRuntime) => deleteNodeAcpWorker(nodeId, runtimeId),
     onSuccess: (res, runtimeId) => {
       setConfirmDeleteId(null);
-      setSaveError(null);
+      setEngineSaveError(null);
       setSyncTarget("engines");
       setSyncNotice(text("已移除外部引擎", "Removed external engine"));
       setSelectedRuntimes((prev) => prev.filter((rt) => rt !== runtimeId));
@@ -329,7 +364,7 @@ export function NodeRuntimeSettingsSection({
     onError: (err) => {
       setConfirmDeleteId(null);
       setSyncNotice(null);
-      setSaveError(
+      setEngineSaveError(
         localizeNodeRuntimeError(err, zh, "删除外部引擎失败，请稍后重试。", "Failed to delete external engine."),
       );
     },
@@ -343,10 +378,11 @@ export function NodeRuntimeSettingsSection({
       : Array.from(new Set<WorkerRuntime>([...selectedRuntimes, rt])).sort(compareWorkerRuntimes);
     const prevRuntimes = selectedRuntimes;
     const prevApproval = approvalModel;
-    setSaveError(null);
+    setEngineSaveError(null);
     setSyncTarget("engines");
     setSelectedRuntimes(nextRuntimes);
     saveMutation.mutate({
+      target: "engines",
       workerRuntimes: nextRuntimes,
       approvalModel,
       prevRuntimes,
@@ -355,13 +391,14 @@ export function NodeRuntimeSettingsSection({
   }
 
   function handleChangeApprovalModel(nextApproval: string) {
-    if (nextApproval === approvalModel) return;
+    if (nextApproval === approvalModel && failedGuardrailTarget !== nextApproval) return;
     const prevRuntimes = selectedRuntimes;
     const prevApproval = approvalModel;
-    setSaveError(null);
+    setGuardrailSaveError(null);
     setSyncTarget("guardrail");
     setApprovalModel(nextApproval);
     saveMutation.mutate({
+      target: "guardrail",
       workerRuntimes: selectedRuntimes,
       approvalModel: nextApproval,
       prevRuntimes,
@@ -400,8 +437,8 @@ export function NodeRuntimeSettingsSection({
             </div>
             <p className="nodes-card-sub">
               {text(
-                "开启后，此电脑上的助手即可调用对应引擎，拨动开关立即生效（至少保留 1 项）。",
-                "Assistants on this computer can use enabled engines. Switches apply live (keep at least 1).",
+                "控制允许此电脑上的助手在后台任务中调用哪些引擎；日常对话的主引擎请在「助手设置」中单独选择。开关立即生效（至少保留 1 项）。",
+                "Control which engines assistants on this computer may invoke for background work; pick each assistant's main chat engine in Assistant settings. Switches apply live (keep at least 1).",
               )}
             </p>
           </div>
@@ -476,9 +513,9 @@ export function NodeRuntimeSettingsSection({
                 </button>
               </div>
             )}
-            {(refreshError || saveError) && (
-              <p className="nodes-inline-alert err" role="alert">
-                {saveError || refreshError}
+            {(refreshError || engineSaveError) && (
+              <p className="nodes-inline-alert err" role="alert" data-testid="engine-save-error">
+                {engineSaveError || refreshError}
               </p>
             )}
 
@@ -504,12 +541,16 @@ export function NodeRuntimeSettingsSection({
                     : null;
                 const shownDefault = formatCleanEngineDefaultModel(defaultModel, explicitDefaultDisplay);
                 const labelText = consumerRuntimeDisplayName(rt, zh, entry?.display_name);
+                const notLoggedIn =
+                  entry?.unready_reason === "not_logged_in" || entry?.auth_status === "unauthenticated";
                 const statusPill = resolveNodeEngineStatusPill({
                   checked,
                   available,
                   isCustom,
                   modelCount,
                   probeStatus: status,
+                  authStatus: entry?.auth_status,
+                  unreadyReason: entry?.unready_reason,
                   zh,
                 });
 
@@ -519,16 +560,24 @@ export function NodeRuntimeSettingsSection({
                     : checked
                       ? text("已预先开启 · 本机安装对应工具后自动可用", "Pre-enabled · Activates automatically once installed")
                       : text("本机尚未安装 · 安装后自动识别", "Not installed on this computer yet")
-                  : status === "ready" || status === "cached"
+                  : notLoggedIn
                     ? text(
-                        `已发现 ${modelCount} 个模型${shownDefault ? ` · 默认 ${shownDefault}` : ""}`,
-                        `${modelCount} models discovered${shownDefault ? ` · default ${shownDefault}` : ""}`,
+                        "本机已安装但尚未登录 · 请先在本机完成登录后再用于主对话或任务执行",
+                        "Installed locally but not signed in yet · Sign in on this computer before using",
                       )
-                    : status === "unavailable"
-                      ? isCustom && entry?.detail
-                        ? entry.detail
-                        : text("使用该引擎默认模型直连", "Uses engine default model directly")
-                      : text("尚未探测模型列表（可点击右上角刷新模型）", "Models not probed yet (click Refresh models)");
+                    : status === "ready" || status === "cached"
+                      ? text(
+                          `已发现 ${modelCount} 个模型${shownDefault ? ` · 默认 ${shownDefault}` : ""}`,
+                          `${modelCount} models discovered${shownDefault ? ` · default ${shownDefault}` : ""}`,
+                        )
+                      : status === "unavailable"
+                        ? isCustom && entry?.detail
+                          ? entry.detail
+                          : text(
+                              "暂未探测到模型列表 · 可点右上角「刷新模型」重新检查",
+                              "Model list unavailable · Click Refresh models above to recheck",
+                            )
+                        : text("尚未探测模型列表（可点击右上角刷新模型）", "Models not probed yet (click Refresh models)");
 
                 const customModeBadge =
                   isCustom && available && entry?.acp?.mode?.trim()
@@ -673,6 +722,12 @@ export function NodeRuntimeSettingsSection({
           returnTo={effectiveReturnTo}
           syncPending={syncTarget === "guardrail" && saveMutation.isPending}
           syncNotice={syncTarget === "guardrail" ? syncNotice : null}
+          errorMessage={guardrailSaveError}
+          onRetry={
+            failedGuardrailTarget !== null
+              ? () => handleChangeApprovalModel(failedGuardrailTarget)
+              : undefined
+          }
           onChange={handleChangeApprovalModel}
         />
       )}
