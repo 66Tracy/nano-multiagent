@@ -1,8 +1,9 @@
 # feat-1252 节点凭据保护实施审查
 
-- executed_base `904988681b43928e091dc85b4c9602589b1130f7`
-- pre_fix_head `81e9d3f18db750922d062f784ca7589c4f2023e4`
-- validated_at `f871386d9b95c615dfab2c888f51b8419e8c7a2e`
+- executed_base: `904988681b43928e091dc85b4c9602589b1130f7`
+- pre_fix_head: `81e9d3f18db750922d062f784ca7589c4f2023e4`
+- validated_at: `f871386d9b95c615dfab2c888f51b8419e8c7a2e`
+- effective_through: `0266d4f8315db8b259ee96b96c78651f488d482e`
 - 独立代码复审 Approved，最终 delta aligned。产品旅程 Blocked (Inconclusive)，保持 active。
 
 ## 审查结果
@@ -10,13 +11,13 @@
 | 范围 | 判断 | 证据与边界 |
 |---|---|---|
 | change-code-review | pass | 独立审查者 validate 首轮要求修改。增量复核 6 个文件 25 项通过，独立重现换绑失败后旧连接停止且冷启未恢复。 |
-| S1 首次使用、日常模型 | pass | Chromium 的非安全 HTTP 来源映射到隔离 IM，实际节点和本地模型服务。空配置首引导失败后草稿保留，手动重试才发起第二次验证。模型发现、验证与保存已核对请求、业务帧和上游收值。 |
-| S2 其他入口 | partial | Desktop 宿主、IM、节点与本地微信模拟服务完成扫码、输入验证码、节点使用令牌，IM 帧和通道行未命中合成值。Gmail 在隔离 HTTPS 服务校验 S256，授权码消费一次，节点取邮箱，中心未留存测试令牌。补测已从引导页探测和保存合成 ACP 引擎、在 Web 配对隔离的扩展配置、从设置页完成模拟 Gmail 授权并显示邮箱。飞书和本地监听见下。订阅设备码与卡片的模拟服务验证见下。 |
-| S3 多端 | partial | macOS Rust 宿主与 Chromium 连接团队，另以独立模式启动本机 IM、节点并完成发现和保存。原生 iOS 模拟器已验证模型发现、失败、重试和确认，使用合成网关。发行包、Windows 及原生飞书界面仍待实测。 |
-| S4–S5 异常、恢复 | partial | managed-channels、event-sources、device-binding、node-secrets 和 custom-acp-workers 覆盖错误、缓存、重启与权限。补测已覆盖在线受理后断线续办，设备重绑和撤销的实际旅程仍待验。 |
-| S6 管理员重置 | pass | 密封策略下新旧 Web 分别用两浏览器会话完成生成、复制、重置、新密码登录、旧会话 401、重复链接 410，个人节点离线。过期与权限另见 auth-email-recovery 测试。 |
-| S7 已发布版本 | partial | v2.15.2 的 fe55f589a 与本次源码分别构建，Web、IM、节点八种组合均通过模型发现、验证保存。旧页跨静态包切换保留表单。独立审查者验证旧标签首次进入模型页新增四个懒加载资源，无整页重载。同账号并行运行旧 Web 与新桌面界面已验飞书密钥替换，旧原生设备仍待补。 |
-| S8–S9 切换和回滚 | partial | 兼容期旧表单能发现模型。模拟通知后切至 sealed-only，旧写入返回 409，节点文件未变，上游零新增请求。刷新沿用会话提交密文。实际通知、在途操作与双读回滚仍待验。 |
+| product-journey-review · S1 首次使用、日常模型 | pass | Chromium 的非安全 HTTP 来源映射到隔离 IM，实际节点和本地模型服务。空配置首引导失败后草稿保留，手动重试才发起第二次验证。模型发现、验证与保存已核对请求、业务帧和上游收值。 |
+| product-journey-review · S2 其他入口 | partial | Desktop 宿主、IM、节点与本地微信模拟服务完成扫码、输入验证码、节点使用令牌，IM 帧和通道行未命中合成值。Gmail 在隔离 HTTPS 服务校验 S256，授权码消费一次，节点取邮箱，中心未留存测试令牌。补测已从引导页探测和保存合成 ACP 引擎、在 Web 配对隔离的扩展配置、从设置页完成模拟 Gmail 授权并显示邮箱。飞书和本地监听见下。订阅设备码与卡片的模拟服务验证见下。 |
+| product-journey-review · S3 多端 | partial | macOS Rust 宿主与 Chromium 连接团队，另以独立模式启动本机 IM、节点并完成发现和保存。原生 iOS 模拟器已验证模型发现、失败、重试和确认，使用合成网关。发行包、Windows 及原生飞书界面仍待实测。 |
+| product-journey-review · S4–S5 异常、恢复 | partial | managed-channels、event-sources、device-binding、node-secrets 和 custom-acp-workers 覆盖错误、缓存、重启与权限。补测已覆盖在线受理后断线续办，设备重绑和撤销的实际旅程仍待验。 |
+| product-journey-review · S6 管理员重置 | pass | 密封策略下新旧 Web 分别用两浏览器会话完成生成、复制、重置、新密码登录、旧会话 401、重复链接 410，个人节点离线。过期与权限另见 auth-email-recovery 测试。 |
+| product-journey-review · S7 已发布版本 | partial | v2.15.2 的 fe55f589a 与本次源码分别构建，Web、IM、节点八种组合均通过模型发现、验证保存。旧页跨静态包切换保留表单。独立审查者验证旧标签首次进入模型页新增四个懒加载资源，无整页重载。同账号并行运行旧 Web 与新桌面界面已验飞书密钥替换，旧原生设备仍待补。 |
+| product-journey-review · S8–S9 切换和回滚 | partial | 兼容期旧表单能发现模型。模拟通知后切至 sealed-only，旧写入返回 409，节点文件未变，上游零新增请求。刷新沿用会话提交密文。实际通知、在途操作与双读回滚仍待验。 |
 | 最终契约 | aligned | 受审变更归入 design.md 列明的八份 current spec。管理员认证与聊天卡片来源限制保持，未改变运行时上下文。 |
 
 ## 修复与验证
