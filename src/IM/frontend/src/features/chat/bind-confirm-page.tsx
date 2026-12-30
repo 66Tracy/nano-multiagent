@@ -16,16 +16,50 @@ import { bindingTargetKey } from "../onboarding/binding-target";
 
 class BindRequestError extends Error {
   status?: number;
-  constructor(message: string, status?: number) {
+  detail?: string;
+  constructor(message: string, status?: number, detail?: string) {
     super(message);
     this.name = "BindRequestError";
     this.status = status;
+    this.detail = detail;
   }
+}
+
+function isAccountMismatchError(error: unknown): boolean {
+  return (
+    error instanceof BindRequestError &&
+    error.status === 409 &&
+    /receiving account already fixed/i.test(error.detail ?? "")
+  );
+}
+
+function isAlreadyCommittedCancelError(error: unknown): boolean {
+  return (
+    error instanceof BindRequestError &&
+    error.status === 409 &&
+    /binding cannot be cancelled|binding already committed/i.test(error.detail ?? "")
+  );
 }
 
 function isExplicitInvalidLinkError(error: unknown): boolean {
   if (!(error instanceof BindRequestError) || error.status === undefined) return false;
+  if (error.status === 409) {
+    return !isAlreadyCommittedCancelError(error);
+  }
   return error.status === 400 || error.status === 403 || error.status === 404 || error.status === 410;
+}
+
+async function readBindErrorDetail(response: Response): Promise<string | undefined> {
+  try {
+    const payload = (await response.json()) as { detail?: unknown; message?: unknown; error?: unknown } | null;
+    if (!payload || typeof payload !== "object") return undefined;
+    for (const candidate of [payload.detail, payload.message, payload.error]) {
+      if (typeof candidate === "string" && candidate.trim()) return candidate.trim();
+    }
+  } catch {
+    // Response may not contain JSON body.
+  }
+  return undefined;
 }
 
 export function BindConfirmPage() {
@@ -38,13 +72,39 @@ export function BindConfirmPage() {
   const user = useAuthStore((state) => state.user);
   async function request<T>(binding: {path:string; init:RequestInit; decode:(value:unknown)=>T}) {
     const response = await authFetch(binding.path, binding.init);
-    if (!response.ok) throw new BindRequestError(t("company.bind.error"), response.status);
+    if (!response.ok) {
+      const detail = await readBindErrorDetail(response);
+      throw new BindRequestError(t("company.bind.error"), response.status, detail);
+    }
     return binding.decode(await response.json());
   }
   const body = {browser_token:token};
-  const preview = useQuery({queryKey:["device-binding",token],queryFn:()=>request(deviceHttp.inspect.request({body})),enabled:!!token,retry:false,refetchInterval:(query)=>query.state.data?.state === "awaiting_local_confirmation" ? 2000 : false});
-  const accept = useMutation({mutationFn:()=>request(deviceHttp.accept.request({body})),onSuccess:()=>{void preview.refetch();}});
-  const cancel = useMutation({mutationFn:()=>request(deviceHttp.decline.request({body})),onSuccess:()=>navigate("/chat")});
+  const preview = useQuery({
+    queryKey:["device-binding",token],
+    queryFn:()=>request(deviceHttp.inspect.request({body})),
+    enabled:!!token,
+    retry:false,
+    refetchInterval:(query)=>{
+      if (query.state.error && isExplicitInvalidLinkError(query.state.error)) return false;
+      return query.state.data?.state === "awaiting_local_confirmation" ? 2000 : false;
+    },
+  });
+  const accept = useMutation({
+    mutationFn:()=>request(deviceHttp.accept.request({body})),
+    onSuccess:()=>{void preview.refetch();},
+    onError:(err)=>{
+      if (isExplicitInvalidLinkError(err)) void preview.refetch();
+    },
+  });
+  const cancel = useMutation({
+    mutationFn:()=>request(deviceHttp.decline.request({body})),
+    onSuccess:()=>navigate("/chat"),
+    onError:(err)=>{
+      if (isAlreadyCommittedCancelError(err) || isExplicitInvalidLinkError(err)) {
+        void preview.refetch();
+      }
+    },
+  });
   const binding = preview.data;
   const accepted = binding?.state === "awaiting_local_confirmation" || accept.isSuccess;
   const committed = binding?.state === "committed";
@@ -54,11 +114,15 @@ export function BindConfirmPage() {
     void queryClient.invalidateQueries();
   }, [committed, binding?.node_id, user?.id, user?.membership_status === "active", queryClient]);
   const accountName = user?.display_name || user?.username || "";
-  const linkUnavailable =
-    !token || (Boolean(preview.error) && (!binding || isExplicitInvalidLinkError(preview.error)));
+  const terminalError =
+    (preview.error && (!binding || isExplicitInvalidLinkError(preview.error)) ? preview.error : null) ||
+    (cancel.error && isExplicitInvalidLinkError(cancel.error) ? cancel.error : null) ||
+    (accept.error && isExplicitInvalidLinkError(accept.error) ? accept.error : null);
+  const linkUnavailable = !token || (!committed && Boolean(terminalError));
+  const accountMismatch = isAccountMismatchError(terminalError);
   const pollError = Boolean(binding && !committed && preview.error && !linkUnavailable);
-  const actionError = accept.error || cancel.error;
-  const showSwitchAccount = !accepted && !committed;
+  const actionError = !committed && !linkUnavailable ? (accept.error || cancel.error) : null;
+  const showSwitchAccount = (!accepted && !committed) || accountMismatch;
   const phase = committed ? "connected" : linkUnavailable ? "error" : accepted ? "connecting" : "confirm";
   const machineLabel = binding?.node_name || (linkUnavailable ? t("onboarding.bindUnavailableNode") : t("onboarding.bindLoading"));
   return (
@@ -98,10 +162,12 @@ export function BindConfirmPage() {
               <p className="bind-error-recovery">{t(showSwitchAccount ? "onboarding.bindRecoveryHint" : "onboarding.bindRecoveryHintNoSwitch")}</p>
             </div>
           )}
-          {token && linkUnavailable && preview.error && (
+          {token && linkUnavailable && terminalError && (
             <div className="bind-error" role="alert">
-              <p>{preview.error.message}</p>
-              <p className="bind-error-recovery">{t(showSwitchAccount ? "onboarding.bindRecoveryHint" : "onboarding.bindRecoveryHintNoSwitch")}</p>
+              <p>{accountMismatch ? t("onboarding.bindAccountMismatch") : terminalError.message}</p>
+              {!accountMismatch && (
+                <p className="bind-error-recovery">{t(showSwitchAccount ? "onboarding.bindRecoveryHint" : "onboarding.bindRecoveryHintNoSwitch")}</p>
+              )}
             </div>
           )}
           {pollError && (
