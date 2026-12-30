@@ -295,3 +295,14 @@ def test_mini_desktop_independent_of_nightly(
         f"{key}={value}"
         for key, value in zip(("mac15", "mac26", "mini_safe"), expected, strict=True)
     ]
+
+
+def test_only_explicit_empty_pr_scope_skips_mac_summary():
+    ci = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())["jobs"]
+    check = " ".join(ci["mac-coverage"]["if"].split())
+    assert check.startswith(
+        "${{ !cancelled() && !(github.event_name == 'pull_request' && needs.changes.result == 'success' && "
+    )
+    for key in ("desktop", "package_mac", "mac15", "mac26", "ios_archive"):
+        assert f"needs.changes.outputs.{key} == 'false'" in check
+    assert check.endswith(") }}")

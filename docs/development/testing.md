@@ -69,6 +69,8 @@ IM JSON 操作在现有领域定义方法、路径、编码、输入与返回分
 
 CI 由 [`scripts/ci_pr_diff.py`](../../scripts/ci_pr_diff.py)、[`scripts/ci_change_scope.py`](../../scripts/ci_change_scope.py) 与 [CI 工作流](../../.github/workflows/ci.yml) 按不可变变更影响面精准触发：PR 事件下先按事件固定的 `pull_request.base.sha` 与 `pull_request.head.sha` 生成共享变更清单（并记录实际被测提交 `github.sha`），归档门禁、CI 选路、Mac 选路、五端对齐、桌面原生验收与新增测试 400 行检查统一消费该清单，确保目标分支推进或 PR 合并后重跑时变更范围不失真；`Change unit is archived`（PR）与轻量 `Documentation, parity and Python tooling` 永不跳过；非运行资产 `.md` 文档（如 `docs/**`、`evals/**/runs/*.md`、各包 `README.md`，严格排除随包 `assets/**`、测试与评测夹具）及白名单纯 Python/数据评测仅运行轻量 `tooling`；非跨包共享的 `evals/` TypeScript/夹具改动复用 `backend-checks` 内联执行 `pnpm exec vitest run evals/`；全仓静态契约（`backend-checks`）与 6 分片 `backend-tests`、Web（带 Playwright 浏览器缓存）、Desktop、iOS（带 SwiftPM 源码缓存）按真实跨包依赖解耦触发，未知路径和基础设施变更全量兜底。共享契约源码（product-contracts/src、contract-inventory 下的 TS）保留全部测试、原生旅程和 iOS Release archive。src/IM/ios/NanoIM 下应用源码和资源均触发 archive。PR 存在未分类路径或差异不可用时还会构建全部三项候选包。内置 nanoassistant-docs 的 references 下现有 Markdown 原地编辑保留原生契约检查，单独不触发安装包，新增、删除、改名仍打包。
 
+纯测试和局部样式分流只允许额外携带 docs/changes 下的 Markdown。Web 单测、设置页 CSS 和样式作用域检查保留前端构建、浏览器测试与仓库契约。桌面局域网和代理面板的三份局部 CSS 还保留 Mac、Windows 原生契约和 Windows 安装包登录布局验证。只有 IM Server、Personal Assistant 或 Channels 下的独立 Vitest 用例变动时，保留全部后端分片、仓库契约与 Windows 冒烟。混入业务源码、安装器、构建配置或未分类路径时回到常规判定。只有 PR 影响分析成功且所有相关 Mac 范围均明确为空时，才跳过 Mac CI coverage 汇总。
+
 归档门禁成功后同一作业计算影响面。仅同仓、目标 develop、只涉及普通 iOS Tests Swift 文件和可选 docs/changes Markdown 的 PR，可复用 [类型检查成功记录](../../scripts/ci_typecheck.py)。必须匹配合并树其他全部条目及运行镜像、架构和工具版本，核验本仓 develop push 对应 CI 的类型检查步骤和作业成功。查不到时照常执行。构建、契约与适用测试仍在本次运行中执行。
 
 develop 在同一并发组串行验证，等待中的旧批次可由更新提交替代。[合入检查](../../scripts/ci_develop.py) 从当前提交沿第一父链回溯至上次成功的 develop push，逐项保留尚未通过的检查。取消固定每十次提交全量验证的规则。基线缺失、历史不连续或范围无法确定时执行全量检查。main 和 merge_group 仍全量。

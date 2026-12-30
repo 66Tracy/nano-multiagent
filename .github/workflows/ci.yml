@@ -698,7 +698,13 @@ jobs:
   mac-coverage:
     name: Mac CI coverage
     needs: [changes, mac-15, desktop-mini, mac-26, archive-mini, ios-archive]
-    if: ${{ !cancelled() }}
+    # Skip only confirmed empty PR coverage. Missing scope or a failed
+    # classifier still goes through the fail-closed check below.
+    if: >-
+      ${{ !cancelled() && !(github.event_name == 'pull_request' &&
+        needs.changes.result == 'success' && needs.changes.outputs.desktop == 'false' &&
+        needs.changes.outputs.package_mac == 'false' && needs.changes.outputs.mac15 == 'false' &&
+        needs.changes.outputs.mac26 == 'false' && needs.changes.outputs.ios_archive == 'false') }}
     runs-on: ubuntu-latest
     permissions: {}
     steps:
