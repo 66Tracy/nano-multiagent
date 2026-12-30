@@ -5,7 +5,7 @@
 - validated_at: f00bc1e2f
 - executed_base: e5c7f5e80
 - effective_base: e5c7f5e80
-- effective_through: f00bc1e2f
+- effective_through: fd3e2e322
 
 - 对照 [spec](spec.md) 与 [design](design.md) 的 M1 基线、M2 主引擎接续、证据回查和消融评测。
 - 整单 **Approved**。m2_review 独立复核代码、上下文、真实旅程与最终契约。下文首轮记录只描述各自版本。
@@ -74,12 +74,19 @@
 
 作者自测 6 包构建和类型检查、104 个文件 749 项相关测试、32 项 Python 契约及评测回归通过。独立审查者核对了真实 DSH 和 Codex 输入、IM 回执、核验日志及最终代码离线重放结果。录屏前四节为最终候选，末节为 8cbdf5fdd 个人助手必要回查。
 
-## 最后两项修复
+## 补验修复
 
 | ID | 发现 | 关闭证据 |
 |---|---|---|
 | F10 | ACP 自动附加原记录和后继游标，缺本次请求游标。一次已交付的续页未被模型认出 | c00a050c8 补 requested_cursor，失权仍不可读。recheck 和 explicit 两次原问法均无需工具答对 |
 | F11 | 显式指定 OpenCode 已选模型时重复请求不支持的配置方法，候选验证失败 | f00bc1e2f 识别 models.currentModelId，配置值不同时仍显式切换。模型验证、保存、工具实调和续页通过 |
+
+## PR 集成回归
+
+- F12，PR #1050 首轮后端第六分片在 6ab1442a6 发现常驻预览少 read_handoff。原完整目录对比及新增的四组唯一性断言在修复前均失败。
+- validated_at: fd3e2e322
+- executed_base: e5c7f5e80
+- m2_review 独立增量审查 Approved。隔离目录采样复用主会话工具注册，只导出 schema，不创建会话，也不改变执行权限和模型输入。保留全部深比较及隔离断言。重构建后原测试通过，扩大回归 8 文件 32 项通过。此前实机证据有效。
 
 ## 平台对齐
 
