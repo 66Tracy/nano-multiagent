@@ -16,6 +16,7 @@ import {
   AgentConfigRequestError,
   deleteNodeAcpWorker,
   getAgentConfigRequestDetail,
+  getAgentConfigRequestStatus,
   getNodeCapabilities,
   normalizeModelOptions,
   probeNodeAcpWorker,
@@ -99,10 +100,27 @@ function localizeNodeRuntimeError(err: unknown, zh: boolean, fallbackZh: string,
   return detail || (zh ? fallbackZh : fallbackEn);
 }
 
+function isUncertainRuntimeSaveError(err: unknown): boolean {
+  const status = getAgentConfigRequestStatus(err);
+  const code = err instanceof AgentConfigRequestError ? err.code : null;
+  if (code === "runtime_settings_timeout" || status === 408 || status === 504) return true;
+  if (status !== null) return false;
+  // Plain Error messages containing an explicit 4xx/5xx status (other than 408/504) indicate server rejection.
+  if (err instanceof Error) {
+    const match = err.message.match(/\b([45]\d{2})\b/);
+    if (match) {
+      const parsed = Number(match[1]);
+      return parsed === 408 || parsed === 504;
+    }
+  }
+  // No HTTP status (TypeError: Failed to fetch, aborted response, lost receipt): server may have already committed.
+  return true;
+}
+
 interface InstantPatchVars {
   target: "engines" | "guardrail";
-  workerRuntimes: WorkerRuntime[];
-  approvalModel: string;
+  workerRuntimes?: WorkerRuntime[];
+  approvalModel?: string;
   prevRuntimes: WorkerRuntime[];
   prevApproval: string;
 }
@@ -156,7 +174,9 @@ export function NodeRuntimeSettingsSection({
   const [syncNotice, setSyncNotice] = useState<string | null>(null);
   const [syncTarget, setSyncTarget] = useState<"engines" | "guardrail">("engines");
   const [engineSaveError, setEngineSaveError] = useState<string | null>(null);
+  const [engineResultUncertain, setEngineResultUncertain] = useState(false);
   const [guardrailSaveError, setGuardrailSaveError] = useState<string | null>(null);
+  const [guardrailResultUncertain, setGuardrailResultUncertain] = useState(false);
   const [failedGuardrailTarget, setFailedGuardrailTarget] = useState<string | null>(null);
   const [refreshError, setRefreshError] = useState<string | null>(null);
 
@@ -168,7 +188,9 @@ export function NodeRuntimeSettingsSection({
   useEffect(() => {
     setSyncNotice(null);
     setEngineSaveError(null);
+    setEngineResultUncertain(false);
     setGuardrailSaveError(null);
+    setGuardrailResultUncertain(false);
     setFailedGuardrailTarget(null);
     setRefreshError(null);
     setConfirmDeleteId(null);
@@ -192,17 +214,21 @@ export function NodeRuntimeSettingsSection({
   };
 
   const saveMutation = useMutation({
-    mutationFn: ({ workerRuntimes, approvalModel: nextApproval }: InstantPatchVars) =>
-      updateNodeRuntimeSettings(nodeId, {
-        worker_runtimes: workerRuntimes,
-        tool_approval_model: nextApproval.trim() ? nextApproval.trim() : null,
-      }),
+    mutationFn: ({ target, workerRuntimes, approvalModel: nextApproval }: InstantPatchVars) =>
+      updateNodeRuntimeSettings(
+        nodeId,
+        target === "engines"
+          ? { worker_runtimes: workerRuntimes }
+          : { tool_approval_model: nextApproval && nextApproval.trim() ? nextApproval.trim() : null },
+      ),
     onSuccess: (res, vars) => {
       if (vars.target === "guardrail") {
         setGuardrailSaveError(null);
+        setGuardrailResultUncertain(false);
         setFailedGuardrailTarget(null);
       } else {
         setEngineSaveError(null);
+        setEngineResultUncertain(false);
       }
       setSyncNotice(text("已生效", "Applied"));
       const nextEnabled = res.worker_runtimes
@@ -229,11 +255,103 @@ export function NodeRuntimeSettingsSection({
     },
     onError: (err, vars) => {
       setSyncNotice(null);
-      setSelectedRuntimes(vars.prevRuntimes);
-      setApprovalModel(vars.prevApproval);
+      const uncertain = isUncertainRuntimeSaveError(err);
+
+      if (uncertain) {
+        // Response receipt was lost or timed out; do not claim the change failed or overwrite the other field.
+        if (vars.target === "guardrail") {
+          setFailedGuardrailTarget(vars.approvalModel ?? "");
+          setGuardrailResultUncertain(true);
+          setGuardrailSaveError(
+            text(
+              "网络响应中断，修改结果待确认，正在回读节点最新状态…",
+              "Response interrupted; checking latest node status to confirm…",
+            ),
+          );
+        } else {
+          setEngineResultUncertain(true);
+          setEngineSaveError(
+            text(
+              "网络响应中断，开关结果待确认，正在回读节点最新状态…",
+              "Response interrupted; checking latest node status to confirm…",
+            ),
+          );
+        }
+        void capabilitiesQuery.refetch().then((refreshed) => {
+          if (refreshed.isError || !refreshed.data) {
+            if (vars.target === "guardrail") {
+              setGuardrailSaveError(
+                text(
+                  "修改结果待确认，暂时无法读取节点当前状态。请重新核对或重试。",
+                  "Result pending confirmation; unable to read node status. Recheck or retry.",
+                ),
+              );
+            } else {
+              setEngineSaveError(
+                text(
+                  "开关结果待确认，暂时无法读取节点当前状态。请重新核对或稍后重试。",
+                  "Result pending confirmation; unable to read node status. Recheck or retry.",
+                ),
+              );
+            }
+            return;
+          }
+          if (vars.target === "guardrail") {
+            const actualApproval = refreshed.data.tool_approval_model ?? "";
+            const requestedApproval = (vars.approvalModel ?? "").trim();
+            setApprovalModel(actualApproval);
+            if (actualApproval === requestedApproval) {
+              setGuardrailSaveError(null);
+              setGuardrailResultUncertain(false);
+              setFailedGuardrailTarget(null);
+              setSyncTarget("guardrail");
+              setSyncNotice(text("已生效", "Applied"));
+            } else {
+              const activeLabel = formatGuardrailActiveName(actualApproval);
+              setGuardrailResultUncertain(false);
+              setGuardrailSaveError(
+                text(
+                  `未切换，仍使用 ${activeLabel}。请检查节点连接后重试。`,
+                  `Not switched; still using ${activeLabel}. Check node connection and retry.`,
+                ),
+              );
+            }
+          } else {
+            const actualRuntimes = (refreshed.data.worker_runtimes ?? [])
+              .filter((item) => item.enabled)
+              .map((item) => item.runtime)
+              .sort(compareWorkerRuntimes);
+            if (actualRuntimes.length > 0) setSelectedRuntimes(actualRuntimes);
+            const requestedRuntimes = [...(vars.workerRuntimes ?? [])].sort(compareWorkerRuntimes);
+            const matched =
+              actualRuntimes.length === requestedRuntimes.length &&
+              actualRuntimes.every((rt, i) => rt === requestedRuntimes[i]);
+            setEngineResultUncertain(false);
+            if (matched) {
+              setEngineSaveError(null);
+              setSyncTarget("engines");
+              setSyncNotice(text("已生效", "Applied"));
+            } else {
+              setEngineSaveError(
+                localizeNodeRuntimeError(
+                  err,
+                  zh,
+                  "同步节点运行设置失败，已恢复原状态。",
+                  "Failed to sync runtime settings; previous state restored.",
+                ),
+              );
+            }
+          }
+        });
+        return;
+      }
+
+      // Definite server rejection: revert ONLY the field that was mutated.
       if (vars.target === "guardrail") {
+        setApprovalModel(vars.prevApproval);
         const activeLabel = formatGuardrailActiveName(vars.prevApproval);
-        setFailedGuardrailTarget(vars.approvalModel);
+        setFailedGuardrailTarget(vars.approvalModel ?? "");
+        setGuardrailResultUncertain(false);
         setGuardrailSaveError(
           text(
             `未切换，仍使用 ${activeLabel}。请检查节点连接后重试。`,
@@ -241,6 +359,8 @@ export function NodeRuntimeSettingsSection({
           ),
         );
       } else {
+        setSelectedRuntimes(vars.prevRuntimes);
+        setEngineResultUncertain(false);
         setEngineSaveError(
           localizeNodeRuntimeError(err, zh, "同步节点运行设置失败，已恢复原状态。", "Failed to sync runtime settings; previous state restored."),
         );
@@ -379,12 +499,12 @@ export function NodeRuntimeSettingsSection({
     const prevRuntimes = selectedRuntimes;
     const prevApproval = approvalModel;
     setEngineSaveError(null);
+    setEngineResultUncertain(false);
     setSyncTarget("engines");
     setSelectedRuntimes(nextRuntimes);
     saveMutation.mutate({
       target: "engines",
       workerRuntimes: nextRuntimes,
-      approvalModel,
       prevRuntimes,
       prevApproval,
     });
@@ -395,11 +515,11 @@ export function NodeRuntimeSettingsSection({
     const prevRuntimes = selectedRuntimes;
     const prevApproval = approvalModel;
     setGuardrailSaveError(null);
+    setGuardrailResultUncertain(false);
     setSyncTarget("guardrail");
     setApprovalModel(nextApproval);
     saveMutation.mutate({
       target: "guardrail",
-      workerRuntimes: selectedRuntimes,
       approvalModel: nextApproval,
       prevRuntimes,
       prevApproval,
@@ -514,9 +634,26 @@ export function NodeRuntimeSettingsSection({
               </div>
             )}
             {(refreshError || engineSaveError) && (
-              <p className="nodes-inline-alert err" role="alert" data-testid="engine-save-error">
-                {engineSaveError || refreshError}
-              </p>
+              <div className="nodes-inline-alert err" role="alert" data-testid="engine-save-error" style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, flexWrap: "wrap" }}>
+                <span>{engineSaveError || refreshError}</span>
+                {engineResultUncertain && (
+                  <button
+                    type="button"
+                    className="nodes-btn sm"
+                    disabled={capabilitiesQuery.isFetching}
+                    onClick={() => {
+                      void capabilitiesQuery.refetch().then((refreshed) => {
+                        if (!refreshed.isError && refreshed.data) {
+                          setEngineSaveError(null);
+                          setEngineResultUncertain(false);
+                        }
+                      });
+                    }}
+                  >
+                    {capabilitiesQuery.isFetching ? text("核对中…", "Checking…") : text("重新核对", "Recheck")}
+                  </button>
+                )}
+              </div>
             )}
 
             <div role="group" aria-label={text("节点开放的 AI 执行引擎", "AI execution engines on this node")}>
@@ -723,6 +860,20 @@ export function NodeRuntimeSettingsSection({
           syncPending={syncTarget === "guardrail" && saveMutation.isPending}
           syncNotice={syncTarget === "guardrail" ? syncNotice : null}
           errorMessage={guardrailSaveError}
+          onRecheck={
+            guardrailResultUncertain
+              ? () => {
+                  void capabilitiesQuery.refetch().then((refreshed) => {
+                    if (!refreshed.isError && refreshed.data) {
+                      setGuardrailSaveError(null);
+                      setGuardrailResultUncertain(false);
+                      setFailedGuardrailTarget(null);
+                    }
+                  });
+                }
+              : undefined
+          }
+          recheckPending={capabilitiesQuery.isFetching}
           onRetry={
             failedGuardrailTarget !== null
               ? () => handleChangeApprovalModel(failedGuardrailTarget)

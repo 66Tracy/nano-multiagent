@@ -5,7 +5,12 @@ import { humanizeModelLabel } from "../models/humanize-model-label";
 export interface NodeRuntimeGuardrailBlockProps {
   nodeId: string;
   zh: boolean;
-  models: Array<{ name: string; display_name?: string | null }>;
+  models: Array<{
+    name: string;
+    display_name?: string | null;
+    provider?: string | null;
+    provider_display_name?: string | null;
+  }>;
   platformDefaultModel?: string | null;
   guardrailDisplayName?: string | null;
   approvalModel: string;
@@ -23,6 +28,8 @@ export interface NodeRuntimeGuardrailBlockProps {
   syncNotice?: string | null;
   errorMessage?: string | null;
   onRetry?: () => void;
+  onRecheck?: () => void;
+  recheckPending?: boolean;
   onChange(value: string): void;
 }
 
@@ -33,6 +40,38 @@ function formatReadableGuardrailModel(rawName: string, displayName?: string | nu
     return `${cleanDisplay} (${cleanId})`;
   }
   return cleanDisplay || cleanId;
+}
+
+function buildGuardrailOptionLabels(
+  models: NodeRuntimeGuardrailBlockProps["models"],
+): Map<string, string> {
+  const baseLabels = models.map((m) => formatReadableGuardrailModel(m.name, m.display_name));
+  const baseCounts = new Map<string, number>();
+  for (const label of baseLabels) {
+    baseCounts.set(label, (baseCounts.get(label) ?? 0) + 1);
+  }
+  const stageOneLabels = models.map((m, idx) => {
+    const base = baseLabels[idx]!;
+    const provider = (m.provider_display_name || m.provider || "").trim();
+    if (provider && (baseCounts.get(base) ?? 0) > 1) {
+      return `${base} · ${provider}`;
+    }
+    return base;
+  });
+  const stageOneCounts = new Map<string, number>();
+  for (const label of stageOneLabels) {
+    stageOneCounts.set(label, (stageOneCounts.get(label) ?? 0) + 1);
+  }
+  const result = new Map<string, string>();
+  models.forEach((m, idx) => {
+    const label = stageOneLabels[idx]!;
+    if ((stageOneCounts.get(label) ?? 0) > 1 && m.name.trim() && label !== m.name.trim()) {
+      result.set(m.name, `${label} (${m.name.trim()})`);
+    } else {
+      result.set(m.name, label);
+    }
+  });
+  return result;
 }
 
 /** Standalone reassuring guardian card for AI safety & privacy review model selection. */
@@ -57,10 +96,13 @@ export function NodeRuntimeGuardrailBlock({
   syncNotice = null,
   errorMessage = null,
   onRetry,
+  onRecheck,
+  recheckPending = false,
   onChange,
 }: NodeRuntimeGuardrailBlockProps) {
   const text = (cn: string, en: string) => (zh ? cn : en);
   const resolvedSelectId = selectId ?? `node-tool-approval-model-${nodeId}`;
+  const optionLabels = buildGuardrailOptionLabels(models);
 
   return (
     <section
@@ -158,7 +200,7 @@ export function NodeRuntimeGuardrailBlock({
               )}
               {models.map((model) => (
                 <option key={model.name} value={model.name}>
-                  {formatReadableGuardrailModel(model.name, model.display_name)}
+                  {optionLabels.get(model.name) ?? formatReadableGuardrailModel(model.name, model.display_name)}
                 </option>
               ))}
               {allowCustomInput && (
@@ -183,16 +225,31 @@ export function NodeRuntimeGuardrailBlock({
       {errorMessage && (
         <div className="node-guardrail-error" role="alert" data-testid="guardrail-save-error">
           <span>{errorMessage}</span>
-          {onRetry && (
-            <button
-              type="button"
-              className="nodes-btn sm"
-              disabled={disabled}
-              data-testid="guardrail-retry-btn"
-              onClick={onRetry}
-            >
-              {text("重试", "Retry")}
-            </button>
+          {(onRecheck || onRetry) && (
+            <div style={{ display: "inline-flex", alignItems: "center", gap: 8, flexShrink: 0 }}>
+              {onRecheck && (
+                <button
+                  type="button"
+                  className="nodes-btn sm"
+                  disabled={disabled || recheckPending}
+                  data-testid="guardrail-recheck-btn"
+                  onClick={onRecheck}
+                >
+                  {recheckPending ? text("核对中…", "Checking…") : text("重新核对", "Recheck")}
+                </button>
+              )}
+              {onRetry && (
+                <button
+                  type="button"
+                  className="nodes-btn sm"
+                  disabled={disabled}
+                  data-testid="guardrail-retry-btn"
+                  onClick={onRetry}
+                >
+                  {text("重试", "Retry")}
+                </button>
+              )}
+            </div>
           )}
         </div>
       )}

@@ -288,6 +288,8 @@ export function useDesktopLocalNode(
   }
 
   const instantRuntimeInFlightRef = useRef(false);
+  const dirtyRef = useRef(false);
+  dirtyRef.current = dirty;
 
   useEffect(() => {
     if (inspect && !dirty && !saveError && !instantRuntimeInFlightRef.current && isManagedLocal) {
@@ -496,6 +498,8 @@ export function useDesktopLocalNode(
     mutationFn: (vars: {
       worker_runtimes: WorkerRuntime[];
       tool_approval_model: string | null;
+      patchRuntimes: boolean;
+      patchApproval: boolean;
       prevRuntimes: WorkerRuntime[];
       prevApprovalSelect: string;
       prevCustomApproval: string;
@@ -513,11 +517,28 @@ export function useDesktopLocalNode(
     onSettled: () => {
       instantRuntimeInFlightRef.current = false;
     },
-    onSuccess: (next) => {
+    onSuccess: (next, vars) => {
       setInstantRuntimeError(null);
       setInstantRuntimeNotice(text("已生效", "Applied"));
       client.setQueryData(["desktop", "local-node", userId], next);
-      syncDraftFromInspect(next);
+      // Reconcile only the fields saved by this instant patch so concurrent unsaved env edits survive intact.
+      if (vars.patchRuntimes) {
+        const syncedRuntimes =
+          next.worker_runtimes && next.worker_runtimes.length > 0
+            ? next.worker_runtimes
+            : [next.worker_runtime ?? "dsh"];
+        setSelectedWorkerRuntimes(syncedRuntimes);
+      }
+      if (vars.patchApproval) {
+        const currentApproval = next.tool_approval_model ?? "";
+        const isKnown = !currentApproval || Boolean(next.registered_models?.some((m) => m.name === currentApproval));
+        setApprovalSelect(isKnown ? currentApproval : "__custom__");
+        setCustomApprovalModel(isKnown ? "" : currentApproval);
+      }
+      if (!dirtyRef.current) {
+        setLiveWorkers(null);
+        setRefreshError(null);
+      }
       void client.invalidateQueries({ queryKey: ["settings", "nodes"] });
       void client.invalidateQueries({ queryKey: ["settings", "node-capabilities"] });
       void client.invalidateQueries({ queryKey: ["settings", "agents"] });
@@ -525,9 +546,13 @@ export function useDesktopLocalNode(
     },
     onError: (err, vars) => {
       setInstantRuntimeNotice(null);
-      setSelectedWorkerRuntimes(vars.prevRuntimes);
-      setApprovalSelect(vars.prevApprovalSelect);
-      setCustomApprovalModel(vars.prevCustomApproval);
+      if (vars.patchRuntimes) {
+        setSelectedWorkerRuntimes(vars.prevRuntimes);
+      }
+      if (vars.patchApproval) {
+        setApprovalSelect(vars.prevApprovalSelect);
+        setCustomApprovalModel(vars.prevCustomApproval);
+      }
       setInstantRuntimeError(localizeConfigSaveError(err, zh));
     },
   });
@@ -539,6 +564,8 @@ export function useDesktopLocalNode(
     const prevRuntimes = selectedWorkerRuntimes;
     const prevApprovalSelect = approvalSelect;
     const prevCustomApproval = customApprovalModel;
+    const patchRuntimes = patch.worker_runtimes !== undefined;
+    const patchApproval = patch.tool_approval_model !== undefined;
     const nextRuntimes = patch.worker_runtimes ?? selectedWorkerRuntimes;
     const currentEffectiveApproval =
       approvalSelect === "__custom__" ? customApprovalModel.trim() || null : approvalSelect || null;
@@ -546,16 +573,18 @@ export function useDesktopLocalNode(
       patch.tool_approval_model !== undefined ? patch.tool_approval_model : currentEffectiveApproval;
 
     setInstantRuntimeError(null);
-    if (patch.worker_runtimes !== undefined) {
+    if (patchRuntimes) {
       setSelectedWorkerRuntimes(nextRuntimes);
     }
-    if (patch.tool_approval_model !== undefined) {
+    if (patchApproval) {
       setApprovalSelect(nextApproval ?? "");
       setCustomApprovalModel("");
     }
     instantRuntimeMutation.mutate({
       worker_runtimes: nextRuntimes,
       tool_approval_model: nextApproval,
+      patchRuntimes,
+      patchApproval,
       prevRuntimes,
       prevApprovalSelect,
       prevCustomApproval,

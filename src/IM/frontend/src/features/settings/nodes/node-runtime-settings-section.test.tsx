@@ -101,16 +101,26 @@ describe("NodeRuntimeSettingsSection", () => {
           : item,
       ),
     });
+    let serverApproval: string | null = sampleCaps.tool_approval_model ?? null;
+    let serverRuntimes = ["dsh"];
     const updateSpy = vi
       .spyOn(agentApi, "updateNodeRuntimeSettings")
-      .mockImplementation(async (_nodeId, payload) => ({
-        node_id: "node-1",
-        tool_approval_model: payload.tool_approval_model ?? null,
-        worker_runtimes: sampleCaps.worker_runtimes!.map((item) => ({
-          ...item,
-          enabled: (payload.worker_runtimes ?? []).includes(item.runtime),
-        })),
-      }));
+      .mockImplementation(async (_nodeId, payload) => {
+        if ("tool_approval_model" in payload) {
+          serverApproval = payload.tool_approval_model ?? null;
+        }
+        if ("worker_runtimes" in payload && Array.isArray(payload.worker_runtimes)) {
+          serverRuntimes = payload.worker_runtimes.map(String);
+        }
+        return {
+          node_id: "node-1",
+          tool_approval_model: serverApproval,
+          worker_runtimes: sampleCaps.worker_runtimes!.map((item) => ({
+            ...item,
+            enabled: serverRuntimes.includes(item.runtime),
+          })),
+        };
+      });
 
     renderSection();
     const section = await screen.findByTestId("node-runtime-settings");
@@ -132,25 +142,23 @@ describe("NodeRuntimeSettingsSection", () => {
     await waitFor(() => expect(refreshSpy).toHaveBeenCalledWith("node-1"));
     expect(await within(section).findByText(/已发现 3 个模型/)).toBeInTheDocument();
 
-    // Toggling Codex ON immediately hot-saves and unlocks Crewden 内置引擎
+    // Toggling Codex ON immediately hot-saves ONLY worker_runtimes and unlocks Crewden 内置引擎
     await user.click(codexSwitch);
     await waitFor(() =>
       expect(updateSpy).toHaveBeenCalledWith("node-1", {
         worker_runtimes: ["dsh", "codex"],
-        tool_approval_model: "deepseek:reasoner",
       }),
     );
     expect(codexSwitch).toHaveAttribute("aria-checked", "true");
     expect(dshSwitch).toBeEnabled();
     expect(await within(section).findByRole("status")).toHaveTextContent(/已生效/);
 
-    // Changing AI safety guardrail dropdown immediately hot-saves without manual save button
+    // Changing AI safety guardrail dropdown immediately hot-saves ONLY tool_approval_model
     const select = within(section).getByLabelText("安全审核模型");
     expect(select).toHaveValue("deepseek:reasoner");
     await user.selectOptions(select, "");
     await waitFor(() =>
       expect(updateSpy).toHaveBeenCalledWith("node-1", {
-        worker_runtimes: ["dsh", "codex"],
         tool_approval_model: null,
       }),
     );
@@ -181,7 +189,7 @@ describe("NodeRuntimeSettingsSection", () => {
     const getCaps = vi.spyOn(agentApi, "getNodeCapabilities").mockResolvedValue(sampleCaps);
     const updateSpy = vi
       .spyOn(agentApi, "updateNodeRuntimeSettings")
-      .mockRejectedValueOnce(new Error("network down"))
+      .mockRejectedValueOnce(new Error("500 internal error"))
       .mockResolvedValueOnce({
         node_id: "node-1",
         tool_approval_model: "deepseek:reasoner",
@@ -250,11 +258,10 @@ describe("NodeRuntimeSettingsSection", () => {
     expect(within(enginesCard).queryByTestId("engine-save-error")).toBeNull();
     expect(select).toHaveValue("deepseek:reasoner");
 
-    // Clicking Retry re-submits the exact attempted model (deepseek:chat) and clears the error on success.
+    // Clicking Retry re-submits ONLY tool_approval_model (deepseek:chat) and clears the error on success.
     await user.click(within(guardrailCard).getByTestId("guardrail-retry-btn"));
     await waitFor(() =>
       expect(updateSpy).toHaveBeenLastCalledWith("node-1", {
-        worker_runtimes: ["dsh"],
         tool_approval_model: "deepseek:chat",
       }),
     );

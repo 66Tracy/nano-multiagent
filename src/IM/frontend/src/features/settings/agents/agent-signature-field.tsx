@@ -16,6 +16,27 @@ export function supportsSignatureGeneration(agent: Pick<AgentConfig, "work_mode"
   return agent.work_mode === "global";
 }
 
+const TABBABLE_SELECTOR =
+  'a[href], button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])';
+
+function getTabbableElements(root: HTMLElement | null): HTMLElement[] {
+  if (!root) return [];
+  return Array.from(root.querySelectorAll<HTMLElement>(TABBABLE_SELECTOR)).filter(
+    (el) => !el.hasAttribute("hidden") && el.tabIndex >= 0,
+  );
+}
+
+function focusNextAfterAnchor(anchor: HTMLElement | null, excludedRoot: HTMLElement | null) {
+  if (!anchor || typeof document === "undefined") return;
+  const all = getTabbableElements(document.body).filter(
+    (el) => !excludedRoot || !excludedRoot.contains(el),
+  );
+  const idx = all.indexOf(anchor);
+  if (idx >= 0 && idx + 1 < all.length) {
+    all[idx + 1]!.focus();
+  }
+}
+
 export function AgentSignatureField({ saved, intent, canGenerate, disabled, onChange }: {
   saved?: AgentConfig;
   intent?: SignatureIntent;
@@ -78,7 +99,22 @@ export function AgentSignatureField({ saved, intent, canGenerate, disabled, onCh
             <button ref={trigger} type="button" className="signature-help-trigger"
               aria-label={zh ? "关于个性签名" : "About signatures"} aria-expanded={!!open}
               aria-controls={open ? "signature-info" : undefined} aria-haspopup="dialog"
-              onClick={() => setOpen(current => current === "pinned" ? null : "pinned")}>
+              onClick={() => setOpen(current => current === "pinned" ? null : "pinned")}
+              onKeyDown={event => {
+                if (event.key === "Escape" && open) {
+                  event.preventDefault();
+                  setOpen(null);
+                  trigger.current?.focus();
+                  return;
+                }
+                if (event.key === "Tab" && !event.shiftKey && open && panel.current) {
+                  const focusables = getTabbableElements(panel.current);
+                  if (focusables.length > 0) {
+                    event.preventDefault();
+                    focusables[0]!.focus();
+                  }
+                }
+              }}>
               <CircleHelp size={15} aria-hidden="true" />
             </button>
             {open && createPortal(
@@ -91,6 +127,28 @@ export function AgentSignatureField({ saved, intent, canGenerate, disabled, onCh
                 onMouseEnter={() => window.clearTimeout(closeTimer.current)}
                 onMouseLeave={scheduleHoverClose}
                 onBlur={event => closeIfFocusLeft(event.relatedTarget)}
+                onKeyDown={event => {
+                  if (event.key === "Escape") {
+                    event.preventDefault();
+                    setOpen(null);
+                    trigger.current?.focus();
+                    return;
+                  }
+                  if (event.key === "Tab") {
+                    const focusables = getTabbableElements(panel.current);
+                    if (event.shiftKey) {
+                      if (focusables.length === 0 || document.activeElement === focusables[0]) {
+                        event.preventDefault();
+                        trigger.current?.focus();
+                      }
+                    } else if (focusables.length === 0 || document.activeElement === focusables[focusables.length - 1]) {
+                      event.preventDefault();
+                      const excluded = panel.current;
+                      setOpen(null);
+                      focusNextAfterAnchor(trigger.current, excluded);
+                    }
+                  }
+                }}
               >
                 <p>{zh ? "能看到这位助手的人都能看到签名。" : "Anyone who can see this assistant can see its signature."}</p>
                 {canGenerate && <p>{zh ? "AI 根据名字和角色约定自动更新签名。手写或清空后，自动更新会停止。" : "AI updates it from the name and role. Writing or clearing it turns updates off."}</p>}
