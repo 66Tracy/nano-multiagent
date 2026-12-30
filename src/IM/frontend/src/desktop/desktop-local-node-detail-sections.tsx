@@ -92,9 +92,12 @@ export function DesktopLocalNodeDetailSections({
     orderedDesktopRuntimes,
   } = local;
 
+  const [syncTarget, setSyncTarget] = useState<"engines" | "guardrail">("engines");
+
   if (!inspect) return null;
 
-  const [syncTarget, setSyncTarget] = useState<"engines" | "guardrail">("engines");
+  const engineRuntimeError = syncTarget === "engines" ? instantRuntimeError : null;
+  const guardrailRuntimeError = syncTarget === "guardrail" ? instantRuntimeError : null;
   const writeLocked = local.conflictLocked;
   const recheckBusy = inspectQuery.isFetching || lifecycleMutation.isPending;
   const canInstantApply = running && !dirty && !requiresRestart && !writeLocked;
@@ -320,9 +323,9 @@ export function DesktopLocalNodeDetailSections({
             </div>
           </div>
 
-          {(refreshError || instantRuntimeError) && (
+          {(refreshError || engineRuntimeError) && (
             <p className="nodes-inline-alert err" role="alert">
-              {instantRuntimeError || refreshError}
+              {engineRuntimeError || refreshError}
             </p>
           )}
 
@@ -524,6 +527,7 @@ export function DesktopLocalNodeDetailSections({
           }}
           syncPending={syncTarget === "guardrail" && instantRuntimePending}
           syncNotice={syncTarget === "guardrail" ? instantRuntimeNotice : null}
+          errorMessage={guardrailRuntimeError}
           onChange={handleDesktopApprovalChange}
         />
       </div>
