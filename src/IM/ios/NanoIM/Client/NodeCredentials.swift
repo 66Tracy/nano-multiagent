@@ -6,6 +6,8 @@ enum NodeCredentialPurpose: String, Sendable { case model, channel }
 enum NodeCredentialProtection: Sendable {
     case checking, sealed, legacy, unavailable
 
+    static let legacyDetected = Notification.Name("crewden.nodeCredentials.legacyDetected")
+
     var warning: String? {
         switch self {
         case .checking, .sealed: return nil
@@ -101,7 +103,15 @@ extension IMClient {
             let route = NodeCredentialRoute(ownerID: ownerID, generation: generation, team: team,
                                             nodeID: nodeID, purpose: purpose, oldServer: config.node_secret_policy == nil, target: target)
             try await session.checkCredentialRoute(route)
-            if target != nil { UserDefaults.standard.set(true, forKey: route.sealedFlag) }
+            if target != nil {
+                UserDefaults.standard.set(true, forKey: route.sealedFlag)
+            } else {
+                // A submission can finish negotiation before the field's preview request.
+                await MainActor.run {
+                    NotificationCenter.default.post(name: NodeCredentialProtection.legacyDetected, object: self,
+                                                    userInfo: ["node": nodeID, "purpose": purpose.rawValue])
+                }
+            }
             return route
         } catch is CancellationError { throw CancellationError() }
         catch { throw failure }

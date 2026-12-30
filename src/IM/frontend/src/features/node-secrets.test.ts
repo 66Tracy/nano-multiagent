@@ -2,7 +2,8 @@ import { TEST_AUTH_USER } from '../test/render-router';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { sha256 } from '@noble/hashes/sha2.js';
 import { secretAad } from '@nano/product-contracts/node-secrets';
-import { createReplyKey } from './node-secrets';
+import { act, renderHook, waitFor } from '@testing-library/react';
+import { createReplyKey, useCredentialProtection, credentialTarget } from './node-secrets';
 import { setupNode } from './onboarding/onboarding-api';
 import { useAuthStore } from './auth/auth-store';
 import { manageNodeBrowser } from './settings/im-settings-api';
@@ -56,4 +57,23 @@ it('seals discovery, verification, browser pairing, ACP probe and save even with
     await expect(setupNode('node',{...endpoint,action:'discover'})).rejects.toThrow();
     expect(calls).toHaveLength(5);
   }
+});
+
+it('shows the legacy warning before a fast submit can overtake the preview', async () => {
+  let release!: (response: Response) => void;
+  const pending = new Promise<Response>(resolve => { release = resolve; });
+  const fetch = vi.mocked(globalThis.fetch);
+  fetch.mockImplementationOnce(() => pending);
+  mode = 'old-node';
+  const preview = renderHook(() => useCredentialProtection('slow-node', 'model'));
+  await waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
+  expect(preview.result.current).toBe('unknown');
+  await act(async () => {
+    expect(await credentialTarget('slow-node', 'browser')).toBeNull();
+    expect(preview.result.current).toBe('unknown');
+    expect(await credentialTarget('slow-node', 'model')).toBeNull();
+    expect(preview.result.current).toBe('legacy');
+  });
+  release(Response.json({...config, node_secret_policy:'compatible'}));
+  preview.unmount();
 });

@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { gcm } from '@noble/ciphers/aes.js';
 import { x25519 } from '@noble/curves/ed25519.js';
 import { hkdf } from '@noble/hashes/hkdf.js';
@@ -27,12 +28,22 @@ function fresh<T>(request:{path:string;init:RequestInit;decode(value:unknown):T}
   return sendImJson({...request,init:{...request.init,cache:'no-store',redirect:'error'}},AbortSignal.timeout(15000));
 }
 
+const legacyListeners = new Set<(scope: string) => void>();
+const routeScope = (origin: string, owner: string | undefined, node: string, purpose: string) =>
+  'crewden:sealed:' + JSON.stringify([origin, owner, node, purpose]);
+
+// A fresh submit can resolve before the preview. Commit its warning before returning to the caller.
+function legacyRoute(scope: string): null {
+  flushSync(() => legacyListeners.forEach(listener => listener(scope)));
+  return null;
+}
+
 /** Only a valid, positively identified legacy deployment can select the old path. */
 export async function credentialTarget(nodeId:string,purpose:string):Promise<CredentialTarget|null> {
   const origin = team();
   const owner = useAuthStore.getState().user?.owner_id;
   const server = 'crewden:credential-im:'+origin;
-  const scope = 'crewden:sealed:'+JSON.stringify([origin,owner,nodeId,purpose]);
+  const scope = routeScope(origin, owner, nodeId, purpose);
   const check = () => {
     if (team()!==origin || owner!==useAuthStore.getState().user?.owner_id) throw new Error('Account changed');
   };
@@ -40,14 +51,14 @@ export async function credentialTarget(nodeId:string,purpose:string):Promise<Cre
   check();
   if (!policy) {
     if (known(server) || known(scope)) throw new Error('Credential protection unavailable');
-    return null;
+    return legacyRoute(scope);
   }
   remember(server);
   const target = await fresh(onboardingHttp.credentialTarget.request({params:{node_id:nodeId}}));
   check();
   if (target.mode==='legacy') {
     if (policy!=='compatible' || known(scope)) throw new Error('Update the node to submit credentials');
-    return null;
+    return legacyRoute(scope);
   }
   const fp = Array.from(sha256(base64ToBytes(target.public_key)),b=>b.toString(16).padStart(2,'0')).join('');
   if (!owner || owner!==target.owner_id || nodeId!==target.node_id || target.key_id!=='sha256:'+fp)
@@ -63,8 +74,17 @@ export function useCredentialProtection(nodeId:string|undefined|null,purpose:str
   useEffect(()=>{
     let active=true;
     set('unknown');
-    if (nodeId && owner) void credentialTarget(nodeId,purpose).then(t=>{if(active)set(t?'sealed':'legacy');},()=>{});
-    return ()=>{active=false;};
+    if (!nodeId || !owner) return;
+    const scope = routeScope(team(), owner, nodeId, purpose);
+    const onLegacy = (route: string) => { if (route === scope) set('legacy'); };
+    legacyListeners.add(onLegacy);
+    void credentialTarget(nodeId, purpose).then(target => {
+      if (active && target) set('sealed');
+    }, () => {});
+    return () => {
+      active = false;
+      legacyListeners.delete(onLegacy);
+    };
   },[nodeId,owner,purpose]);
   return state;
 }

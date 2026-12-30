@@ -58,10 +58,12 @@ it.each(['unknown', 'sealed', 'legacy'] as const)('keeps key help visible and on
   const protection = vi.spyOn(nodeSecrets, 'useCredentialProtection').mockReturnValue(mode);
   try {
     mount();
-    await userEvent.click(await screen.findByRole('button', {name: 'Edit Team service'}));
+    await userEvent.click(await screen.findByText('Sign in with ChatGPT subscription'));
+    expect(Boolean(screen.queryByText(/can read the sign-in code/i))).toBe(mode === 'legacy');
+    await userEvent.click(screen.getByRole('button', {name: 'Edit Team service'}));
     expect(screen.getByText(/leave blank to keep it/i)).toBeVisible();
     expect(screen.queryByText(/encrypt|checking/i)).toBeNull();
-    expect(Boolean(screen.queryByText(/legacy connection/i))).toBe(mode === 'legacy');
+    expect(Boolean(screen.queryByText(/can read the key/i))).toBe(mode === 'legacy');
   } finally {
     cleanup();
     protection.mockRestore();

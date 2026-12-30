@@ -1,4 +1,3 @@
-import { useCredentialProtection } from '../../node-secrets';
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { CatalogProvider, DiscoveredModel, ModelProtocol, ModelService, ServiceModel } from '../../onboarding/onboarding-api';
 import { isImeComposing } from '../../chat/ime-guard';
@@ -374,15 +373,14 @@ function ModelCapabilitiesDetails({
 
 /** Render API fields shared by first-run setup and continuing model management. */
 export function ModelServiceEditor({
-  draft, catalog, disabled, onChange, text, firstRun = false, nodeId,
+  draft, catalog, disabled, onChange, text, firstRun = false, legacyConnection,
   onDiscover, discovering = false, discoverError, proxyAction,
 }: {
-  nodeId?:string; draft: ServiceDraft; catalog: CatalogProvider[]; disabled: boolean;
+  legacyConnection: boolean; draft: ServiceDraft; catalog: CatalogProvider[]; disabled: boolean;
   onChange: (draft: ServiceDraft) => void; text: Text; firstRun?: boolean;
   onDiscover?: () => void; discovering?: boolean; discoverError?: ReactNode; proxyAction?: ReactNode;
 }) {
   const prefix = useId();
-  const protection=useCredentialProtection(nodeId,'model');
   const custom = draft.source === 'custom';
   const isGemini = custom && draft.protocol === 'google-generative-ai';
   const showAnthropicV1Warning = custom && hasAnthropicTrailingV1(draft.protocol, draft.base_url);
@@ -516,7 +514,7 @@ export function ModelServiceEditor({
         {draft.credential_stored
           ? text('已保存 · 留空保留，输入新密钥则替换。', 'Key saved · leave blank to keep it, or enter a replacement.')
           : text('免密服务可留空。','Leave blank for keyless services.')}
-        {protection === 'legacy' && text(' 使用旧版连接，团队服务可读取密钥。', ' The team service can read the key on this legacy connection.')}
+        {legacyConnection && text(' 使用旧版连接，团队服务可读取密钥。', ' The team service can read the key on this legacy connection.')}
       </small>
     </div>
     {!firstRun && <>

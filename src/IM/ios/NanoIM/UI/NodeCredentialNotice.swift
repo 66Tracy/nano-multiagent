@@ -13,7 +13,13 @@ struct NodeCredentialNotice: ViewModifier {
             protection = .checking
             guard phase == .active, let nodeID else { return }
             let next = await client.credentialProtection(nodeID: nodeID, purpose: purpose)
-            if !Task.isCancelled { protection = next }
+            if !Task.isCancelled && (next != .unavailable || protection == .checking) { protection = next }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NodeCredentialProtection.legacyDetected)) { notification in
+            guard notification.object as? IMClient === client,
+                  notification.userInfo?["node"] as? String == nodeID,
+                  notification.userInfo?["purpose"] as? String == purpose.rawValue else { return }
+            protection = .legacy
         }
         if nodeID != nil, let warning = protection.warning {
             Text(warning)
