@@ -10,6 +10,7 @@ import {
   ANTIGRAVITY_STARTUP_MAX_ATTEMPTS,
   ANTIGRAVITY_STARTUP_RETRY_DELAYS_MS,
   AntigravityDegradedStartupError,
+  acpModelChange,
   assertAcpModeSupported,
   buildAcpMcpServers,
   buildAcpTurnUsage,
@@ -699,27 +700,15 @@ async function startAcpV1Attempt(params: AcpV1DriverParams, hosted: HostedMcpSer
       assertAcpModeSupported(setup, mode, isAntigravity, displayName);
       await request('session/set_mode', { sessionId, modeId: mode });
     }
-    const { modelConfigOption, effortConfigOption, selectedModel, observedModels } = extractAcpConfigOptions(
-      setup.configOptions,
-    );
-    if (observedModels.length > 0) {
-      options.onModelsObserved?.(observedModels, typeof selectedModel === 'string' && selectedModel ? selectedModel : null);
-    }
-    let modelSwitched = false;
-    if (options.model) {
-      if (options.model !== selectedModel) {
-        const modelConfigId =
-          typeof modelConfigOption?.id === 'string' && modelConfigOption.id ? modelConfigOption.id : 'model';
-        await request('session/set_config_option', { sessionId, configId: modelConfigId, value: options.model });
-        modelSwitched = true;
-      }
-      model = options.model;
-      events.details.model = model;
-    } else if (typeof selectedModel === 'string' && selectedModel) {
-      model = selectedModel;
-      events.details.model = model;
-    }
-    if (options.reasoningEffort && (modelSwitched || options.reasoningEffort !== effortConfigOption?.currentValue)) {
+    const config = extractAcpConfigOptions(setup);
+    const { effortConfigOption, selectedModel, observedModels } = config;
+    const current = typeof selectedModel === 'string' && selectedModel ? selectedModel : undefined;
+    if (observedModels.length > 0) options.onModelsObserved?.(observedModels, current ?? null);
+    const change = acpModelChange(config, options.model);
+    if (change) await request('session/set_config_option', { sessionId, ...change });
+    model = change?.value ?? current ?? model;
+    if (model) events.details.model = model;
+    if (options.reasoningEffort && (change || options.reasoningEffort !== effortConfigOption?.currentValue)) {
       const configId =
         typeof effortConfigOption?.id === 'string' && effortConfigOption.id
           ? effortConfigOption.id
