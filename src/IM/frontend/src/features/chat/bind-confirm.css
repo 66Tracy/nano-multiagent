@@ -34,6 +34,7 @@
 .bind-computer-badge { position: absolute; right: -6px; bottom: -12px; display: grid; place-items: center; width: 43px; height: 43px; background: white; border: 4px solid #fff3c6; border-radius: 50%; color: var(--im-action); }
 .bind-computer-badge svg { width: 19px; height: 19px; stroke-width: 1.8; }
 .is-connected .bind-computer-badge { background: #35745e; color: white; }
+.is-error .bind-computer-badge { background: #fdf5f5; color: #9c424b; }
 .bind-machine { text-align: center; margin: 4px 0 40px; min-width: 0; width: 100%; }
 .bind-machine > span { display: block; color: #806e92; font-size: 11px; margin-bottom: 7px; }
 .bind-machine strong { display: block; font-size: 13px; line-height: 1.6; font-weight: 500; overflow-wrap: anywhere; }
@@ -44,6 +45,8 @@
 .bind-phase-label > span { width: 6px; height: 6px; background: #a992cd; border-radius: 50%; }
 .is-connected .bind-phase-label { color: #35745e; }
 .is-connected .bind-phase-label > span { background: #35745e; }
+.is-error .bind-phase-label { color: #9c424b; }
+.is-error .bind-phase-label > span { background: #bd5c61; }
 .bind-panel h1 { font-size: 27px; line-height: 1.4; font-weight: 550; letter-spacing: -.8px; margin: 0 0 14px; text-wrap: balance; }
 .bind-description { color: #82758e; font-size: 13px; line-height: 1.85; margin: 0; }
 .bind-account { display: flex; align-items: center; gap: 12px; margin: 28px 0; padding: 18px 0; border-top: 1px solid #eee8f3; border-bottom: 1px solid #eee8f3; }
@@ -78,7 +81,12 @@
 .bind-panel :is(a,button):focus-visible { outline: 3px solid var(--im-focus); outline-offset: 4px; }
 .bind-complete svg { width: 15px; height: 15px; flex: none; }
 .bind-complete { display: flex; gap: 8px; align-items: center; color: #35745e; margin: 0; font-size: 12px; line-height: 1.7; }
-.bind-error { border-left: 2px solid #bd5c61; padding: 8px 12px; background: #fdf5f5; color: #9c424b; font-size: 12px; line-height: 1.8; margin: 0 0 18px; }
+.bind-error { border-left: 2px solid #bd5c61; padding: 10px 14px; border-radius: 0 8px 8px 0; background: #fdf5f5; color: #9c424b; font-size: 12.5px; line-height: 1.7; margin: 0 0 18px; }
+.bind-error p { margin: 0; }
+.bind-error .bind-error-recovery { margin-top: 6px; color: #7a4c53; font-size: 12px; }
+.bind-recovery-links { display: flex; align-items: center; justify-content: center; gap: 12px; flex-wrap: wrap; }
+.bind-recovery-links .bind-cancel { display: inline-flex; align-items: center; text-decoration: none; font-weight: 550; color: var(--im-action); }
+.bind-recovery-links .bind-cancel:hover { text-decoration: underline; text-underline-offset: 4px; }
 .bind-spinner { animation: bind-spin 1.4s linear infinite; }
 @keyframes bind-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .bind-spinner { animation: none; } }

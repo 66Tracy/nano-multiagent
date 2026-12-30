@@ -6,7 +6,7 @@ import { Link, useLocation, useNavigate } from "react-router-dom";
 import { useAuthStore } from "../auth/auth-store";
 import { authFetch } from "../auth/auth-fetch";
 
-import { ArrowRight, Check, LoaderCircle, Monitor, ShieldCheck } from "lucide-react";
+import { AlertCircle, ArrowRight, Check, LoaderCircle, Monitor, ShieldCheck } from "lucide-react";
 import { NanoBrand } from "../../app/shell/nano-brand";
 import { ProductHeader } from "../home/product-header";
 import "./bind-confirm.css";
@@ -41,7 +41,9 @@ export function BindConfirmPage() {
   }, [committed, binding?.node_id, user?.id, user?.membership_status === "active", queryClient]);
   const accountName = user?.display_name || user?.username || "";
   const failure = preview.error || accept.error || cancel.error;
-  const phase = committed ? "connected" : accepted ? "connecting" : "confirm";
+  const linkUnavailable = !token || Boolean(preview.error);
+  const phase = committed ? "connected" : accepted ? "connecting" : linkUnavailable ? "error" : "confirm";
+  const machineLabel = binding?.node_name || (linkUnavailable ? t("onboarding.bindUnavailableNode") : t("onboarding.bindLoading"));
   return (
     <div className="bind-screen product-entry">
       <ProductHeader page="setup" accountName={accountName} />
@@ -54,28 +56,30 @@ export function BindConfirmPage() {
               <div className="bind-desktop-window"><NanoBrand /><div className="bind-window-message"><i /><span /><span /></div><div className="bind-window-reply"><Check /><span /></div></div>
             </div></div>
             <div className="bind-computer-base"><i /></div>
-            <span className="bind-computer-badge">{committed ? <Check /> : <Monitor />}</span>
+            <span className="bind-computer-badge">{committed ? <Check /> : linkUnavailable ? <AlertCircle /> : <Monitor />}</span>
           </div>
-          <div className="bind-machine"><span>{t("onboarding.bindComputer")}</span><strong>{binding?.node_name || t("onboarding.bindLoading")}</strong></div>
+          <div className="bind-machine"><span>{linkUnavailable ? t("onboarding.bindUnavailableLabel") : t("onboarding.bindComputer")}</span><strong>{machineLabel}</strong></div>
           <div className="bind-scene-foot"><ShieldCheck aria-hidden="true" /><span>{t("onboarding.bindSceneFoot")}</span></div>
         </aside>
         <section className="bind-panel" aria-labelledby="bind-title">
-          <div className="bind-phase-label"><span />{t(committed ? "onboarding.bindConnectedLabel" : accepted ? "onboarding.bindConnectingLabel" : "onboarding.bindConfirmLabel")}</div>
+          <div className="bind-phase-label"><span />{t(committed ? "onboarding.bindConnectedLabel" : accepted ? "onboarding.bindConnectingLabel" : linkUnavailable ? "onboarding.bindUnavailablePhase" : "onboarding.bindConfirmLabel")}</div>
           <h1 id="bind-title">{t(committed ? "onboarding.bindConnectedTitle" : accepted ? "onboarding.bindConnectingTitle" : binding?.is_transfer ? "company.bind.title" : "onboarding.bindTitle")}</h1>
           <p className="bind-description">{binding?.is_transfer ? t("onboarding.transferHistory") : t(committed ? "onboarding.bindConnectedNote" : accepted ? "onboarding.bindWaitingNote" : isSoloInstance ? "onboarding.bindDescription" : "onboarding.bindDescriptionTeam")}</p>
           <div className="bind-account"><Avatar id={user?.id ?? ""} size={40} /><div><small>{t(binding?.is_transfer ? "company.bind.account" : "onboarding.bindAccount")}</small><strong>{accountName}</strong></div>
             {!accepted && !committed && <Link to="/login" state={{ signOut: true, from: location.pathname + location.hash }}>{t("company.bind.switch")}</Link>}
           </div>
           {binding?.agents && binding.agents.length > 0 && <p className="bind-agents">{t("shell.tabs.agents")}: {binding.agents.join(", ")}</p>}
-          <ol className="bind-progress" aria-label={t("onboarding.bindProgress")}>
-            <li className={accepted || committed ? "is-done" : "is-current"}><span aria-hidden="true">{accepted || committed ? <Check /> : "1"}</span><div><strong>{t("onboarding.bindAccountCheck")}</strong><small>{t(accepted || committed ? "onboarding.bindAccountDone" : "onboarding.bindAccountHint")}</small></div></li>
-            <li className={committed ? "is-done" : accepted ? "is-current" : ""}><span aria-hidden="true">{committed ? <Check /> : accepted ? <LoaderCircle className="bind-spinner" /> : "2"}</span><div><strong>{t("onboarding.bindComputerCheck")}</strong><small role={accepted && !committed ? "status" : undefined}>{t(committed ? "onboarding.bindComputerDone" : accepted ? binding?.is_transfer ? "company.bind.localConfirm" : "onboarding.bindWaiting" : "onboarding.bindComputerHint")}</small></div></li>
-          </ol>
-          {!token && <p className="bind-error" role="alert">{t("company.bind.missing")}</p>}
-          {failure && <p className="bind-error" role="alert">{failure.message}</p>}
+          {!linkUnavailable && (
+            <ol className="bind-progress" aria-label={t("onboarding.bindProgress")}>
+              <li className={accepted || committed ? "is-done" : "is-current"}><span aria-hidden="true">{accepted || committed ? <Check /> : "1"}</span><div><strong>{t("onboarding.bindAccountCheck")}</strong><small>{t(accepted || committed ? "onboarding.bindAccountDone" : "onboarding.bindAccountHint")}</small></div></li>
+              <li className={committed ? "is-done" : accepted ? "is-current" : ""}><span aria-hidden="true">{committed ? <Check /> : accepted ? <LoaderCircle className="bind-spinner" /> : "2"}</span><div><strong>{t("onboarding.bindComputerCheck")}</strong><small role={accepted && !committed ? "status" : undefined}>{t(committed ? "onboarding.bindComputerDone" : accepted ? binding?.is_transfer ? "company.bind.localConfirm" : "onboarding.bindWaiting" : "onboarding.bindComputerHint")}</small></div></li>
+            </ol>
+          )}
+          {!token && <div className="bind-error" role="alert"><p>{t("company.bind.missing")}</p><p className="bind-error-recovery">{t("onboarding.bindRecoveryHint")}</p></div>}
+          {failure && <div className="bind-error" role="alert"><p>{failure.message}</p><p className="bind-error-recovery">{t("onboarding.bindRecoveryHint")}</p></div>}
           <div className="bind-actions">
             {!accepted && !committed && <button type="button" className="bind-primary" disabled={!binding || accept.isPending} onClick={() => accept.mutate()}>{accept.isPending ? <LoaderCircle className="bind-spinner" aria-hidden="true" /> : null}{accept.isPending ? t("company.bind.accepting") : t(binding?.is_transfer ? "company.bind.accept" : "onboarding.bindAccept")}<ArrowRight aria-hidden="true" /></button>}
-            {committed ? <><p className="bind-complete" role="status"><Check aria-hidden="true" />{t(binding?.is_transfer ? "company.bind.complete" : "onboarding.bindComplete")}</p><Link to={user?.membership_status === "active" ? "/onboarding" : "/chat"} className="bind-primary">{user?.membership_status === "active" ? t("onboarding.bindNext") : t("company.bind.chat")}<ArrowRight aria-hidden="true" /></Link></> : <button type="button" className="bind-cancel" disabled={!binding || cancel.isPending} onClick={() => cancel.mutate()}>{t("company.cancel")}</button>}
+            {committed ? <><p className="bind-complete" role="status"><Check aria-hidden="true" />{t(binding?.is_transfer ? "company.bind.complete" : "onboarding.bindComplete")}</p><Link to={user?.membership_status === "active" ? "/onboarding" : "/chat"} className="bind-primary">{user?.membership_status === "active" ? t("onboarding.bindNext") : t("company.bind.chat")}<ArrowRight aria-hidden="true" /></Link></> : linkUnavailable ? <div className="bind-recovery-links"><Link to="/onboarding" className="bind-cancel">{t("onboarding.bindGoOnboarding")}</Link><Link to="/chat" className="bind-cancel">{t("onboarding.bindBackHome")}</Link></div> : <button type="button" className="bind-cancel" disabled={!binding || cancel.isPending} onClick={() => cancel.mutate()}>{t("company.cancel")}</button>}
           </div>
         </section>
       </main>
