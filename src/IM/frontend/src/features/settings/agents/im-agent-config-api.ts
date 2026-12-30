@@ -476,7 +476,7 @@ function toCapabilitySnapshot(
       "default_workspace_template" in raw ? raw.default_workspace_template ?? null : null,
     features: "features" in raw && Array.isArray(raw.features) ? raw.features.filter(feature => !['memory_curation', 'skill_creation'].includes(feature.key)) : [],
     fixed_tools: raw.fixed_tools ?? [],
-    worker_runtimes: Array.isArray(raw.worker_runtimes) ? raw.worker_runtimes : [],
+    ...(Array.isArray(raw.worker_runtimes) ? { worker_runtimes: raw.worker_runtimes } : {}),
     ...("main_runtimes" in raw && Array.isArray(raw.main_runtimes) ? { main_runtimes: raw.main_runtimes } : {}),
     ...("guardrail" in raw && raw.guardrail !== undefined ? { guardrail: raw.guardrail as GuardrailStatus | null } : {}),
     ...("desktop_permissions" in raw && raw.desktop_permissions ? { desktop_permissions: raw.desktop_permissions } : {}),

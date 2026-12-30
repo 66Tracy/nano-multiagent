@@ -848,3 +848,19 @@ describe('Node custom ACP worker configuration, secrets, and probing', () => {
     expect(src).not.toMatch(/\bshell\s*:\s*(?:true|isWindowsBatch)/);
   });
 });
+
+it('keeps CLI main selection separate from node grants when enabling Super', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'worker-grants-'));
+  tempDirs.push(root);
+  const config = await makeNodeConfig(root);
+  const agent = { agent_id: 'expert', work_mode: 'global' as const, main_runtime: 'codex' as const,
+    execution_mode: 'super' as const, worker_policy: null, workspace_root: root,
+    skills: [], skills_selection_mode: 'explicit_denylist' as const };
+  expect(config.runtime(agent)).toMatchObject({ workerRuntimes: [], mainRuntime: 'codex' });
+  const catalog = [{ runtime: 'codex', ready_for_main: true }];
+  await expect(config.resolve(agent as any, true, catalog as any)).rejects.toThrow(/compatible background engine/);
+  await config.persistRuntimeSettings({worker_runtimes: ['dsh','claude']});
+  expect(config.runtime(agent)).toMatchObject({ workerRuntimes: ['claude'], workerRuntime: 'claude' });
+  await config.persistRuntimeSettings({worker_runtimes: ['claude','codex']});
+  expect(config.runtime(agent).workerRuntime).toBe('codex');
+});

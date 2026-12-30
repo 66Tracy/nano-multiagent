@@ -1226,7 +1226,7 @@ export function registerPersonalAgentRoutes(app:FastifyInstance,ctx:ImContext) {
           throw error;
         }
         const {main_runtime:requestedMainRuntime,default_model:defaultModel} =
-          requireMainRuntime(catalog,input.main_runtime,requestedDefaultModel);
+          requireMainRuntime(catalog,input.main_runtime,requestedDefaultModel,execution === 'super');
         // Read the epoch after the catalog RPC, immediately before persisting the creation identity.
         const node=nodeBinding(targetNodeId);
         if(!node) {
