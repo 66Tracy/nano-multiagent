@@ -2742,6 +2742,7 @@
     "bindUnavailablePhase": "无法读取链接",
     "bindRecoveryHint": "请回到要连接的电脑上重新发起连接，或点击上方「切换账号」使用原账号重试。",
     "bindRecoveryHintNoSwitch": "请回到要连接的电脑上重新发起连接。",
+    "bindAccountMismatch": "该连接链接已绑定到其他账号，请点击上方「切换账号」使用原账号，或回到电脑重新发起连接。",
     "bindPollError": "暂时无法刷新连接状态，连接仍在等待电脑确认。你可以重试检查或取消本次绑定。",
     "bindRetryCheck": "重新检查",
     "bindRechecking": "检查中…",
