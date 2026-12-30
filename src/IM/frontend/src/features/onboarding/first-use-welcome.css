@@ -5,6 +5,13 @@
   color: var(--im-text);
   background: var(--im-bg);
 }
+.first-use.product-entry {
+  --im-bg: #fcfbfe;
+  background-color: #fcfbfe;
+  background-image:
+    radial-gradient(ellipse 50% 42% at 14% 8%, rgb(255 226 128 / 0.18), transparent 70%),
+    radial-gradient(ellipse 52% 46% at 88% 90%, rgb(214 199 252 / 0.22), transparent 70%);
+}
 .first-use-inner { max-width: 1100px; margin: 0 auto; padding: 64px 40px 32px; }
 .first-use-heading { max-width: 670px; margin-bottom: 36px; }
 .first-use-eyebrow, .first-use-section-label { color: var(--im-action); font-size: 12px; font-weight: 650; letter-spacing: 0; }
