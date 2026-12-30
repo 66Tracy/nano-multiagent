@@ -165,10 +165,10 @@ TDD 过程里产生两种东西，去向不同：
 
 ### Mini iOS 测试
 
-仓库变量 `MINI_IOS_ENABLED=true` 仅为本人同仓 develop PR 开启接单。只改变测试地点，原有 regular 与按需 journey 要求不变。Mini dispatch 是调度通信，测试结论看 Actions 的 Mini iOS 或 iOS test。关闭变量后重新发起 CI 可恢复托管路径。
+仓库变量 `MINI_IOS_ENABLED=true` 仅为本人同仓 develop PR 开启接单。只改变测试地点，原有 regular 与按需 journey 要求不变。Mini dispatch 是调度通信，测试结论看 Mac CI coverage。关闭变量后重新发起 CI 可恢复托管路径。
 
-- 启用 v3 的可信 PR 由原来的 Ubuntu 检查汇总结果。Mini 空闲时直接执行。忙碌时，Mini 为 iOS 测试、Archive 或 Desktop 26 单独派发 [云端候补](../../.github/workflows/mini-standby.yml)，本地也保留候补。macOS 15、发行包构建和其他平台照常运行。首次执行因明确的资源或环境原因退出，可重新选路一次。不能接管旧工作流里已经排队的普通托管作业。
-- 控制器按父运行、attempt、合并 SHA、任务和测试选项绑定候补。收到 standby 后等 offer，只有父检查进入 Resolve Mac standby 步骤后才能分配执行权。若云端已经拿到机器，控制器只授权匹配的云端运行，父检查核实该运行和具体测试步骤成功后交付 remote。否则 Mini 有可用槽位就领取，同时撤回尚未获授权的候补。撤回失败也不允许候补开始测试。只有实际执行通过才能过门禁，真实失败和授权后失联都阻断。
+- 可信且满足 mini_safe 的 PR 收到 claimed、standby 或 offer 后释放派单运行器。后端契约检查结束或跳过后，Verify asynchronous Mini results 用一台 Ubuntu 并行核实全部异步回执。普通托管无需等待汇总。异步转云由 fallback-ios、fallback-desktop 或 fallback-archive 执行相同测试。仅重跑汇总且派单属于旧 attempt 时也必须跑托管测试。Mini 空闲时直接执行。忙碌时，Mini 为 iOS 测试、Archive 或 Desktop 26 单独派发 [云端候补](../../.github/workflows/mini-standby.yml)，本地也保留候补。macOS 15、发行包构建和其他平台照常运行。首次执行因明确的资源或环境原因退出，可重新选路一次。不能接管旧工作流里已经排队的普通托管作业。
+- 控制器按父运行、attempt、合并 SHA、任务和测试选项绑定候补。收到 standby 后等 offer，只有派单成功完成异步确认或原同步检查进入 Resolve Mac standby 步骤后才能分配执行权。若云端已经拿到机器，控制器只授权匹配的云端运行，父检查核实该运行和具体测试步骤成功后交付 remote。否则 Mini 有可用槽位就领取，同时撤回尚未获授权的候补。撤回失败也不允许候补开始测试。只有实际执行通过才能过门禁，真实失败和授权后失联都阻断。
 - 无人响应约 50 秒转普通托管。候补期间每 90 秒刷新一次，超过 210 秒无更新、派发失败、候补 30 分钟仍未获机时，授权前转普通托管。只有收到有效授权的云端作业能检出 PR。排障时查看 Mini dispatch 回执和 PR 检查摘要中的云端运行链接。旧版 busy 仍按原候补时限执行。
 - 升级顺序为先在 develop 注册独立候补工作流，再更新 PR 工作流和 Mini 的 failure_logs.py、controller.py 及 capacity_retry.py。切换时先排空已有任务。控制器依赖可返回运行 URL 的 gh 和当前维护者已有的 Actions 调度权限，构建账户不持有凭据。
 
