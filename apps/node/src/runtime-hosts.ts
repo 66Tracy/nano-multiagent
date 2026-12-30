@@ -212,9 +212,10 @@ export function createRuntimeHosts(options: HostOptions) {
           callId?: string;
         },
       ),
+    hasHandoff: id => !!store.handoffSource(id),
     beforeDshSubmit: (sessionId, params) => {
       const binding = store.bindingForSession(sessionId);
-      if (!binding) return params;
+      if (!binding || store.handoffSource(sessionId)) return params;
       const snap = handoffStore.consume(binding.agentId, binding.conversationId);
       if (!snap || !snap.content.trim()) return params;
       const existing = Array.isArray(params.content) ? params.content : [];
@@ -408,6 +409,7 @@ export function createRuntimeHosts(options: HostOptions) {
               )
               .map(({ conversationId: _, ...binding }) => ({
                 ...binding,
+                ...(store.handoffSource(binding.sessionId)?{hasHandoff:true}:{}),
                 ownerRef: store.toolReferences.userRef(binding.agentId, binding.ownerId),
               })),
             historicalTrajectoryBindings: store

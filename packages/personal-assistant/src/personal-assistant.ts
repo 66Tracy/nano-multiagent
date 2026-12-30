@@ -594,7 +594,7 @@ export class PersonalAssistant {
       const evidence=await runtime.request('session.publication',{sessionId,afterSeq,callId,readIds:[]});
       return evidence.durable ? evidence.call : undefined;
     } catch {
-      // IM has already accepted the reply. A missing position cannot undo it.
+      // Missing Work provenance must not turn an allowed send into a retry.
       return undefined;
     }
   }
@@ -700,6 +700,9 @@ export class PersonalAssistant {
       return result;
     }
     if(previous&&['sending','unknown'].includes(previous.state))return {status:'unknown',operation_id:operationId,message:incident?'Call send_message with the same incident_ref and target to check its receipt; this will not resend while unknown.':'Check the existing publication receipt; do not resend with another key.'};
+    const position = !incident && call.sessionId === binding.sessionId ? await this.ownerReplyPosition(call) : undefined;
+    signal.throwIfAborted();
+    const source = { ...position, text, destination: reviewTarget };
     if(deliveryTarget.startsWith('external:')) {
       if(representation==='owner')throw new Error('Owner representation requires a native IM conversation');
       const shadowId = this.options.store.imConversation(config.agentId, deliveryTarget);
@@ -710,7 +713,7 @@ export class PersonalAssistant {
       const internalShadowOnly = !rawTarget.startsWith('external:')
         && !!shadowId
         && inbox.latestHumanTriggerIsInternalIm(config.agentId, shadowId, deliveryTarget);
-      inbox.preparePublication(operationId, target, publicationBody, binding.agentId);
+      inbox.preparePublication(operationId, target, publicationBody, binding.agentId, source);
       try {
         if ((config.collaborationScope ?? 'team') !== 'team' && shadowId) {
           await this.request(config, 'pa.action.status', { request_key: operationId, conversation_id: shadowId, check_scope: true });
@@ -772,7 +775,7 @@ export class PersonalAssistant {
     if (conversation !== config.personal!.conversationId) await this.options.flushConversation?.(config, binding, conversation);
     if (inbox.blocking(config.agentId,reviewTarget)) return {status:'held_for_revalidation',target,
       message:'Read new messages in this conversation and reconsider this draft before sending.'};
-    inbox.preparePublication(operationId,target,publicationBody,binding.agentId);
+    inbox.preparePublication(operationId,target,publicationBody,binding.agentId,source);
     let attachments = call.args.attachments ?? [];
     if (hasLocalMedia) {
       if (conversation !== config.personal!.conversationId) {
@@ -811,7 +814,7 @@ export class PersonalAssistant {
         const result={status:'sent',target,message_id:response.payload.message_id,conversation_id:response.payload.conversation_id};
         // Only an acknowledged owner reply with a durable call position can
         // settle the corresponding Inbox turn. Work needs the receipt, not the text.
-        const source = !incident && call.sessionId === binding.sessionId && await this.ownerReplyPosition(call);
+        const source = position;
         if (source) {
           const receipt={call_id:call.callId,message_id:response.payload.message_id};
           inbox.settlePublicationWithWork(operationId,'confirmed',result,{

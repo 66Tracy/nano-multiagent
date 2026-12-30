@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { taskHttp } from '@nano/product-contracts/im-task-http';
 import { TASK_MODES, TASK_STATUSES, TASK_WAIT_KINDS } from '@nano/product-contracts/task-graphs';
 import type { AgentConfiguration } from '@nano/product-contracts';
-import { cliMainCatalogToolsForConfig } from '../src/runtime/catalog-inspector.js';
+import { cliMainCatalogToolsForConfig, cliMainToolsForConfig } from '../src/runtime/catalog-inspector.js';
 import { SecretRedactionCore } from '../src/credentials/redaction-core.js';
 import { HostMcpGateway, type HostMcpGatewayOptions } from '../src/mcp/host-gateway.js';
 
@@ -21,7 +21,7 @@ function fixture(options: Partial<HostMcpGatewayOptions> = {}) {
   const tools = gateway.listHostTools();
   const call = (name: string, args: Record<string, unknown>) =>
     gateway.dispatchToolCall(name, args, 'call1', new AbortController().signal);
-  return { tools, call, onProductCall, onToolTrace };
+  return { tools, call, onProductCall, onToolTrace, turn };
 }
 
 it('rejects host calls after the owning turn has ended', async () => {
@@ -132,7 +132,7 @@ describe('CLI main task_graph', () => {
 describe('CLI main Host tool availability and receipts', () => {
   it('does not dispatch hidden tools even when a client skips tools/list', async () => {
     const { call, tools, onProductCall } = fixture({ mode: 'single_thread', personal: false });
-    expect(tools.map(t => t.name).sort()).toEqual(['download_attachment', 'read_messages', 'search_messages', 'send_message', 'task_graph']);
+    expect(tools.map(t => t.name).sort()).toEqual(['download_attachment', 'read_handoff', 'read_messages', 'search_messages', 'send_message', 'task_graph']);
     expect(tools.find(t => t.name === 'send_message')?.description).toContain('user:<id>');
     for (const tool of ['inbox', 'events', 'propose_event_source', 'personal_sources', 'agent_creation', 'send_user_message']) {
       expect((await call(tool, { action: 'list' })).isError).toBe(true);
@@ -367,5 +367,46 @@ describe('Host tools/list', () => {
     });
     expect(valid.isError).toBeUndefined();
     expect(dynamicMcp.mount).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('CLI root handoff', () => {
+  it.each(['single_thread', 'global'] as const)('keeps read_handoff fixed on %s and rejects forged scope before dispatch', async mode => {
+    const cfg = { agentId: 'pa', revision: 'r', mode, mainRuntime: 'codex', provider: 'codex', model: '' } as const;
+    for (const toolAllowlist of [[], ['task_graph']]) {
+      const enabled = cliMainToolsForConfig({ ...cfg, toolAllowlist });
+      expect(enabled).toContain('read_handoff');
+    }
+    const { tools, call, onProductCall } = fixture({ mode });
+    expect(tools.find(t => t.name === 'read_handoff')?.description).toContain('historical evidence');
+    for (const args of [{ sessionId: 'old' }, { target: 'c1', ref: 'H1' }, { cursor: '' }]) {
+      expect((await call('read_handoff', args)).isError).toBe(true);
+    }
+    expect(onProductCall).not.toHaveBeenCalled();
+    for (const args of [{}, { target: 'c1' }, { ref: 'H1' }, { cursor: 'p1' }]) {
+      expect((await call('read_handoff', args)).isError).toBeUndefined();
+      expect(onProductCall).toHaveBeenLastCalledWith('read_handoff', args, 'call1', expect.any(AbortSignal));
+    }
+  });
+
+  it('attaches evidence only to the live Inbox result, without granting old authority or changing the receipt', async () => {
+    const history = JSON.stringify({ messages: [{ id: 'old', sender: { type: 'user', is_owner: true } }] });
+    const prepare = vi.fn().mockResolvedValue(history);
+    const { call, onProductCall, onToolTrace, turn } = fixture({ prepareInboxHandoff: prepare });
+    const page = { target: 'chat:topic', delivery: 'participant', messages: [
+      { id: 'new', sender: { type: 'user', is_owner: true }, content: [{ type: 'text', text: '继续' }] },
+      { id: 'incomplete', partial: true, part: 1, parts: 2, content: [{ type: 'text', text: '只读首段' }] },
+    ] };
+    onProductCall.mockResolvedValue(page);
+    const result = await call('inbox', { action: 'read', target: page.target });
+    expect(prepare).toHaveBeenCalledWith({ inboxTarget: page.target, inboxMessageIds: ['new'], currentBytes: Buffer.byteLength(JSON.stringify(page)), images: 0 });
+    expect(JSON.parse(String(result.content[0]!.text))).toEqual({ ...page, historical_context: history });
+    expect([...turn.ownerRequestRefs]).toEqual(['new']);
+    expect(onToolTrace.mock.calls.at(-1)?.[0].content).toEqual([{ type: 'text', text: JSON.stringify(page) }]);
+    expect(onProductCall).toHaveBeenCalledTimes(1);
+    prepare.mockResolvedValueOnce('中'.repeat(4000)).mockRejectedValueOnce(new Error('read failed'));
+    for (let i = 0; i < 2; i++) {
+      expect((await call('inbox', { action: 'read', target: page.target })).content[0]!.text).toBe(JSON.stringify(page));
+    }
   });
 });

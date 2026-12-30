@@ -415,3 +415,18 @@ it('projects and clears personal_owner_can_read and personal_conversation_url fr
     expect(input.metadata.personal_conversation_url).toBeUndefined();
   } finally { f.inbox.close(); f.store.close(); }
 });
+
+it('records the verified PA turn and resolved destination with a peer publication',async()=>{
+  const f=fixture('allow');
+  const request=f.runtime.request;
+  f.runtime.request=async(method,args)=>method==='session.publication'
+    ? {durable:true,call:{turn:11,seq:24},reads:[],head:24,throughSeq:24}
+    : request(method,args);
+  try{
+    const result=await f.pa.send(f.config,f.binding,{...f.call,operationId:'main:op'});
+    expect(result).toMatchObject({status:'sent'});
+    expect(JSON.parse(f.inbox.publication('main:op')!.source!)).toMatchObject({
+      turn:11,seq:24,text:'Private budget',destination:'c_peer',
+    });
+  }finally{f.inbox.close();f.store.close();}
+});

@@ -38,6 +38,8 @@ const inboxReplies = {
 // Relay-owned tool results retain their product fields for the model. Native code that reads a
 // result consumes the fields declared for that call (e.g. clipboard claims and image admission).
 export const productCalls = {
+  read_handoff:rpc(z.strictObject({target:id.optional(),ref:id.optional(),cursor:id.optional()})
+    .refine(args=>Object.keys(args).length<=1),dataObject),
   inbox:rpc(z.discriminatedUnion('action',[z.object({action:z.literal('check')}),
     z.object({action:z.literal('read'),target:id,...page})]),dataObject),
   conversations:rpc(z.object({action:z.enum(['list','info','create','join']),scope:text.optional(),target:text.optional(),
