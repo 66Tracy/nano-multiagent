@@ -1,4 +1,12 @@
-.bind-screen { height: 100%; overflow-y: auto; background: #f8f6fc; color: var(--im-text); }
+.bind-screen {
+  height: 100%;
+  overflow-y: auto;
+  background-color: #fcfbfe;
+  background-image:
+    radial-gradient(ellipse 50% 42% at 14% 8%, rgb(255 226 128 / 0.18), transparent 70%),
+    radial-gradient(ellipse 52% 46% at 88% 90%, rgb(214 199 252 / 0.22), transparent 70%);
+  color: var(--im-text);
+}
 .bind-layout { width: min(960px, calc(100% - 64px)); margin: 64px auto; display: grid; grid-template-columns: .9fr 1.1fr; border: 1px solid #e5deee; border-radius: 24px; overflow: hidden; background: white; box-shadow: 0 24px 70px -48px #44305b70; }
 .bind-scene { background: #fff3c6; padding: 44px 32px 26px; display: flex; flex-direction: column; align-items: center; min-width: 0; }
 .bind-scene-copy { align-self: stretch; }
