@@ -194,8 +194,10 @@ export class DesktopSidebarEventsClient {
   clearCachedBounds(tabId?: string): void {
     if (tabId) {
       this.lastBoundsSig.delete(tabId);
+      this.desiredBounds.delete(tabId);
     } else {
       this.lastBoundsSig.clear();
+      this.desiredBounds.clear();
     }
   }
 

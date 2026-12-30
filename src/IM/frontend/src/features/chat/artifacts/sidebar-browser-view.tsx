@@ -155,6 +155,8 @@ export function SidebarBrowserView({
   const source = tab.source.kind === "browser" ? tab.source : null;
   const sourceRef = useRef(source);
   sourceRef.current = source;
+  const titleRef = useRef(tab.title);
+  titleRef.current = tab.title;
   const tabId = source?.tabId ?? "";
   const currentUrl = source?.url ?? null;
   const runtimeState = source?.runtimeState ?? (currentUrl ? "live" : "empty");
@@ -329,6 +331,7 @@ export function SidebarBrowserView({
       cb.onDismissNotice();
       const shouldOpen = forceCreate || !isLive || liveReadyTabRef.current !== reqTabId;
       const previousSource = sourceRef.current;
+      const previousTitle = titleRef.current;
 
       const applyLiveTabState = () => {
         cb.onUpdateTab(prev => {
@@ -425,6 +428,7 @@ export function SidebarBrowserView({
               return {
                 ...prev,
                 isLoading: false,
+                title: previousTitle,
                 source: {
                   ...prev.source,
                   url: previousSource?.url ?? null,
@@ -481,12 +485,12 @@ export function SidebarBrowserView({
       }
       const reqTabId = tabId;
       const reqSeq = ++navSeqRef.current;
-      liveInitializedTabRef.current = reqTabId;
       let bounds = measureViewportBounds();
       if (!bounds) {
         bounds = await waitForViewportBounds();
         if (disposed || !isCurrentNavRequest(reqSeq, reqTabId)) return;
       }
+      liveInitializedTabRef.current = reqTabId;
       try {
         if (!bounds) {
           throw new Error(

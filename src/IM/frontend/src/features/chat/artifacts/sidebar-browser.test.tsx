@@ -362,8 +362,12 @@ describe("feat-1031 M2: SidebarBrowserView & Overlay Occlusion", () => {
       new desktopApi.DesktopApiError(403, "protected port", "blocked_internal_port"),
     );
     let currentTab = makeBrowserTab({ url: null, runtimeState: "empty" });
+    const observedStates: string[] = [];
     const onUpdateTab = vi.fn((updater: (tab: ArtifactTab) => ArtifactTab) => {
       currentTab = updater(currentTab);
+      if (currentTab.source.kind === "browser") {
+        observedStates.push(currentTab.source.runtimeState ?? "");
+      }
     });
     render(
       <StatefulBrowser
@@ -380,7 +384,40 @@ describe("feat-1031 M2: SidebarBrowserView & Overlay Occlusion", () => {
       expect(currentTab.source.kind === "browser" && currentTab.source.url).toBeNull();
       expect(currentTab.source.kind === "browser" && currentTab.source.runtimeState).toBe("empty");
     });
+    // Optimistic live flip happened first and was then rolled back, including the tab title.
+    expect(observedStates).toContain("live");
+    expect(currentTab.title).toBe("浏览器");
     expect(screen.getByTestId("sidebar-browser-blank")).toBeTruthy();
+  });
+
+  it("waits for a valid viewport rect before ensureLive opens a restored live tab", async () => {
+    const openSpy = vi
+      .spyOn(desktopApi, "openDesktopSidebarBrowser")
+      .mockResolvedValue({ ok: true, evicted_tab_ids: [] });
+    let laidOut = false;
+    vi.mocked(HTMLElement.prototype.getBoundingClientRect).mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      return this.dataset.testid === "sidebar-browser-viewport" && laidOut
+        ? new DOMRect(800, 60, 460, 700)
+        : new DOMRect(0, 0, 0, 0);
+    });
+    render(
+      <StatefulBrowser
+        initialTab={makeBrowserTab({ url: "https://restored.example/", runtimeState: "live" })}
+      />,
+    );
+    // While the panel has no layout yet, ensureLive must not open with placeholder bounds.
+    expect(openSpy).not.toHaveBeenCalled();
+    laidOut = true;
+    await waitFor(() =>
+      expect(openSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          url: "https://restored.example/",
+          bounds: { x: 800, y: 60, width: 460, height: 700 },
+        }),
+      ),
+    );
   });
 
   it("transitions empty -> error -> live/loading cleanly when retrying after an initial open failure", async () => {
@@ -642,5 +679,11 @@ describe("feat-1031 M2: SidebarBrowserView & Overlay Occlusion", () => {
       width: 430,
       height: 610,
     });
+
+    // stop() forgets cached focus/bounds so a later open-replay sends nothing stale.
+    client.stop();
+    socket.readyState = WebSocket.OPEN;
+    (client as unknown as { resendAfterOpen: () => void }).resendAfterOpen();
+    expect(sent).toHaveLength(2);
   });
 });

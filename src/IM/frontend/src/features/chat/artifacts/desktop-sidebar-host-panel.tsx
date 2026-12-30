@@ -686,6 +686,7 @@ export function DesktopSidebarHostPanel(panelProps: DesktopSidebarHostPanelProps
     [
       conversationId,
       downloadsByTab,
+      eventsClient,
       findByTab,
       focusAddressNonce,
       handleBrowserTabAction,
