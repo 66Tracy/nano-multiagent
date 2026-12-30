@@ -364,11 +364,12 @@ export function ModelDiscoveryModal({
 /** Render API fields shared by first-run setup and continuing model management. */
 export function ModelServiceEditor({
   draft, catalog, disabled, onChange, text, firstRun = false,
-  onDiscover, discovering = false, discoverError, proxyAction,
+  onDiscover, discovering = false, discoverError, proxyAction, validationAttempt = 0,
 }: {
   draft: ServiceDraft; catalog: CatalogProvider[]; disabled: boolean;
   onChange: (draft: ServiceDraft) => void; text: Text; firstRun?: boolean;
   onDiscover?: () => void; discovering?: boolean; discoverError?: ReactNode; proxyAction?: ReactNode;
+  validationAttempt?: number;
 }) {
   const prefix = useId();
   const custom = draft.source === 'custom';
@@ -394,6 +395,20 @@ export function ModelServiceEditor({
     return cached;
   }
 
+  const duplicateModelIds = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const model of draft.models) {
+      const id = model.id.trim();
+      if (!id) continue;
+      counts.set(id, (counts.get(id) ?? 0) + 1);
+    }
+    const dups = new Set<string>();
+    for (const [id, count] of counts) {
+      if (count > 1) dups.add(id);
+    }
+    return dups;
+  }, [draft.models]);
+
   // Latch any row that becomes blank or invalid open so typing into it never collapses mid-keystroke.
   useEffect(() => {
     let changed = false;
@@ -401,13 +416,46 @@ export function ModelServiceEditor({
     for (const model of draft.models) {
       const key = resolveRowKey(model);
       const err = custom ? reasoningRowsError(model.reasoning_rows, draft.protocol, text) : null;
-      if ((!model.id.trim() || Boolean(err)) && !next[key]) {
+      const isDup = duplicateModelIds.has(model.id.trim());
+      if ((!model.id.trim() || isDup || Boolean(err)) && !next[key]) {
         next[key] = true;
         changed = true;
       }
     }
     if (changed) setOpenRows(next);
-  }, [draft.models, draft.protocol, custom]);
+  }, [draft.models, draft.protocol, custom, duplicateModelIds]);
+
+  // On save validation failure, expand all conflicting rows and focus the first invalid model row.
+  useEffect(() => {
+    if (validationAttempt <= 0) return;
+    let firstInvalidKey: string | null = null;
+    const nextOpen: Record<string, boolean> = { ...openRows };
+    let changed = false;
+    for (const model of draft.models) {
+      const key = resolveRowKey(model);
+      const trimmedId = model.id.trim();
+      const err = custom ? reasoningRowsError(model.reasoning_rows, draft.protocol, text) : null;
+      const isInvalid = !trimmedId || duplicateModelIds.has(trimmedId) || Boolean(err);
+      if (isInvalid) {
+        if (!firstInvalidKey) firstInvalidKey = key;
+        if (!nextOpen[key]) {
+          nextOpen[key] = true;
+          changed = true;
+        }
+      }
+    }
+    if (changed) setOpenRows(nextOpen);
+    if (firstInvalidKey) {
+      const targetKey = firstInvalidKey;
+      window.requestAnimationFrame(() => {
+        const rowEl = fieldsetRef.current?.querySelector<HTMLElement>(`[data-row-key="${targetKey}"]`);
+        if (!rowEl) return;
+        rowEl.scrollIntoView?.({ block: 'center', behavior: 'smooth' });
+        const idInput = rowEl.querySelector<HTMLInputElement>('.model-combobox-control input, input');
+        idInput?.focus();
+      });
+    }
+  }, [validationAttempt]);
 
   const replaceModel = (index: number, model: EditableServiceModel) => {
     const prevKey = resolveRowKey(draft.models[index]!);
@@ -587,10 +635,16 @@ export function ModelServiceEditor({
 
   const modelRows = draft.models.map((model, index) => {
     const rowKey = resolveRowKey(model);
+    const trimmedId = model.id.trim();
+    const idError = duplicateModelIds.has(trimmedId)
+      ? text('模型 ID 重复，同一服务内不能重复。', 'Duplicate model ID within this service.')
+      : validationAttempt > 0 && !trimmedId
+        ? text('请填写模型 ID。', 'Enter a model ID.')
+        : null;
     const reasoningErr = custom ? reasoningRowsError(model.reasoning_rows, draft.protocol, text) : null;
-    const autoExpanded = firstRun || draft.models.length === 1 || !model.id.trim() || Boolean(reasoningErr);
+    const autoExpanded = firstRun || draft.models.length === 1 || !trimmedId || Boolean(idError) || Boolean(reasoningErr);
     const isExpanded = autoExpanded || Boolean(openRows[rowKey]);
-    const canCollapse = !firstRun && draft.models.length > 1 && Boolean(model.id.trim()) && !reasoningErr;
+    const canCollapse = !firstRun && draft.models.length > 1 && Boolean(trimmedId) && !idError && !reasoningErr;
 
     return (
       <CompactModelRow
@@ -618,6 +672,7 @@ export function ModelServiceEditor({
         prefix={prefix}
         provider={provider}
         offeredLevels={offeredLevels}
+        idError={idError}
         reasoningErr={reasoningErr}
         text={text}
         onSelectModel={id => selectModel(index, id)}

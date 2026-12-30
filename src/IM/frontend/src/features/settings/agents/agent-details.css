@@ -212,8 +212,21 @@
   color:var(--im-text-muted); background:transparent; border-radius:12px; border:1px solid var(--im-border);
 }
 .agent-settings-button:is(:hover,[aria-pressed=true]) { background:var(--im-tint); color:var(--im-action); }
+.agent-subnav-wrap {
+  display:flex; align-items:center; gap:8px; margin:0 0 12px; flex-wrap:wrap;
+}
+.agent-subnav-wrap.is-compact {
+  margin:10px 0 8px; flex-wrap:nowrap;
+}
+.agent-subnav-exit {
+  display:inline-flex; align-items:center; gap:2px; padding:6px 10px 6px 6px;
+  border:1px solid var(--im-border); border-radius:10px; background:var(--im-surface);
+  color:var(--im-text-muted); font:inherit; font-size:13px; font-weight:600;
+  cursor:pointer; white-space:nowrap; flex-shrink:0;
+}
+.agent-subnav-exit:hover { background:var(--im-tint); color:var(--im-action); }
 .agent-subnav {
-  display:inline-flex; align-items:center; gap:4px; padding:4px; margin:0 0 12px;
+  display:inline-flex; align-items:center; gap:4px; padding:4px; margin:0;
   border-radius:12px; background:var(--im-surface-2); border:1px solid var(--im-border);
   max-width:100%; overflow-x:auto; scrollbar-width:none;
 }

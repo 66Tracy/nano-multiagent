@@ -129,4 +129,60 @@ describe('consumer models UX (feat-1202)', () => {
     expect(newIdInput).toBeVisible();
     expect(newIdInput).toHaveFocus();
   });
+
+  it('highlights both conflicting rows and places validation error inside sticky footer on duplicate model ID (A2)', async () => {
+    const user = userEvent.setup();
+    const { container } = mountModelsPage();
+    await user.click(await screen.findByRole('button', { name: '编辑 Anthropic' }));
+
+    const rows = screen.getAllByTestId('model-compact-row');
+    await user.click(within(rows[0]!).getByTestId('model-compact-toggle'));
+    const firstIdInput = within(rows[0]!).getByLabelText('模型 ID');
+    await user.clear(firstIdInput);
+    await user.type(firstIdInput, 'claude-opus-4-5');
+
+    await user.click(screen.getByRole('button', { name: '保存修改' }));
+
+    const updatedRows = screen.getAllByTestId('model-compact-row');
+    expect(updatedRows[0]).toHaveAttribute('data-invalid', 'true');
+    expect(updatedRows[1]).toHaveAttribute('data-invalid', 'true');
+    expect(updatedRows[1]).toHaveAttribute('data-expanded', 'true');
+    expect(screen.getAllByTestId('model-row-id-error')).toHaveLength(2);
+
+    // Form-level alert lives inside the sticky .model-footer so it is never obscured by it.
+    const footer = container.querySelector('.model-footer');
+    expect(footer).not.toBeNull();
+    expect(within(footer as HTMLElement).getByTestId('model-form-error')).toHaveTextContent(/不能重复/);
+  });
+
+  it('guards unsaved edits on back/cancel while letting clean edits close immediately without persisting secrets (A4)', async () => {
+    const user = userEvent.setup();
+    mountModelsPage();
+    await user.click(await screen.findByRole('button', { name: '编辑 Anthropic' }));
+
+    // Clean close returns immediately without confirmation modal.
+    await user.click(screen.getByRole('button', { name: /← 模型/ }));
+    expect(await screen.findByRole('button', { name: '编辑 Anthropic' })).toBeInTheDocument();
+
+    // Dirty close prompts confirmation; keeping editing preserves value; confirming exits.
+    await user.click(screen.getByRole('button', { name: '编辑 Anthropic' }));
+    const nameInput = screen.getByLabelText('服务名称');
+    await user.clear(nameInput);
+    await user.type(nameInput, '项目专用模型');
+    const keyInput = screen.getByLabelText('API Key');
+    await user.type(keyInput, 'sk-secret-temp-value');
+
+    await user.click(screen.getByRole('button', { name: /← 模型/ }));
+    expect(screen.getByRole('dialog')).toHaveTextContent('未保存，是否确认退出？');
+    await user.click(screen.getByRole('button', { name: '继续编辑' }));
+    expect(screen.getByLabelText('服务名称')).toHaveValue('项目专用模型');
+    expect(localStorage.getItem('sk-secret-temp-value')).toBeNull();
+    expect(JSON.stringify(localStorage)).not.toContain('sk-secret-temp-value');
+    expect(JSON.stringify(sessionStorage)).not.toContain('sk-secret-temp-value');
+
+    await user.click(screen.getByRole('button', { name: '取消' }));
+    expect(screen.getByRole('dialog')).toHaveTextContent('未保存，是否确认退出？');
+    await user.click(screen.getByRole('button', { name: '确认退出' }));
+    expect(await screen.findByRole('button', { name: '编辑 Anthropic' })).toBeInTheDocument();
+  });
 });

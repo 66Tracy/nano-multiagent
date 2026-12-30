@@ -103,10 +103,9 @@ export function AgentRow({ agent, nodes, nodesPending = false, team = false, sta
         )}
         {team ? (
           <p className="m-0 truncate text-xs text-im-text-muted">{agent.description}</p>
-        ) : !isMobile && agent.role !== "personal" && (
-          <p className="m-0 mt-[2px] truncate font-mono text-[11px] text-im-text-muted">
-            <span className="text-im-text-muted">{agent.agent_id}</span>
-            {deviceLabel && <> · <span className="im-agent-row-device text-im-text-muted" title={deviceLabel}>{deviceLabel}</span></>}
+        ) : !isMobile && agent.role !== "personal" && deviceLabel && (
+          <p className="m-0 mt-[2px] truncate text-[11.5px] text-im-text-muted">
+            <span className="im-agent-row-device text-im-text-muted" title={deviceLabel}>{deviceLabel}</span>
           </p>
         )}
       </div>

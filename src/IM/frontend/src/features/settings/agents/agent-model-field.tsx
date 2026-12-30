@@ -17,10 +17,28 @@ function availableFallbacks(models: ModelOption[], primary: string | null, taken
   return models.filter((model) => model.name !== primary && !taken.includes(model.name));
 }
 
-function modelLabel(model: ModelOption): string {
-  const provider = model.provider_display_name || model.provider;
-  const name = model.display_name || model.name;
-  return provider ? `${name} · ${provider}` : name;
+function cleanModelBaseName(model: ModelOption): string {
+  return humanizeModelLabel(model.display_name || model.name) || model.display_name || model.name;
+}
+
+function buildModelLabelFormatter(options: readonly ModelOption[]): (model: ModelOption) => string {
+  const nameCounts = new Map<string, number>();
+  const providers = new Set<string>();
+  for (const item of options) {
+    const base = cleanModelBaseName(item);
+    nameCounts.set(base, (nameCounts.get(base) ?? 0) + 1);
+    const provider = (item.provider_display_name || item.provider || "").trim();
+    if (provider) providers.add(provider);
+  }
+  const showProviderByDefault = providers.size > 1;
+  return (model: ModelOption): string => {
+    const base = cleanModelBaseName(model);
+    const provider = (model.provider_display_name || model.provider || "").trim();
+    if (provider && (showProviderByDefault || (nameCounts.get(base) ?? 0) > 1)) {
+      return `${base} · ${provider}`;
+    }
+    return base;
+  };
 }
 
 /** Use the same fallback wording in the saved overview and in the model picker. */
@@ -129,6 +147,8 @@ export function AgentModelField({
     () => (isExternalCli ? cliModelsToModelOptions(activeCliEntry, draft.default_model) : models),
     [isExternalCli, activeCliEntry, draft.default_model, models],
   );
+  const formatActiveModelLabel = useMemo(() => buildModelLabelFormatter(activeModels), [activeModels]);
+  const formatFallbackModelLabel = useMemo(() => buildModelLabelFormatter(models), [models]);
   const activeReasoningModels = isExternalCli ? activeModels : reasoningModels;
   const activeDefaultModel = isExternalCli ? (activeCliEntry?.default_model ?? null) : platformDefaultModel;
   const primary = effectiveReasoningModel(draft.default_model, activeDefaultModel);
@@ -254,8 +274,8 @@ export function AgentModelField({
         {activeModels.map(model => (
           <option key={model.name} value={model.name}>
             {isExternalCli && model.name === activeDefaultModel
-              ? `${modelLabel(model)} ${t("agents.form.access.modelDefaultSuffix")}`
-              : modelLabel(model)}
+              ? `${formatActiveModelLabel(model)} ${t("agents.form.access.modelDefaultSuffix")}`
+              : formatActiveModelLabel(model)}
           </option>
         ))}
       </select>
@@ -289,7 +309,7 @@ export function AgentModelField({
                         value={model.name}
                         disabled={taken.includes(model.name) && model.name !== modelId}
                       >
-                        {modelLabel(model)}
+                        {formatFallbackModelLabel(model)}
                       </option>
                     ))}
                   </select>
