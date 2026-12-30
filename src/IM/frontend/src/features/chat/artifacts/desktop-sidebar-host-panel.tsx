@@ -135,7 +135,7 @@ export function DesktopSidebarHostPanel(panelProps: DesktopSidebarHostPanelProps
   const [terminalFindNonce, setTerminalFindNonce] = useState(0);
   const [pendingTerminalClose, setPendingTerminalClose] = useState<PendingTerminalClosePrompt | null>(null);
 
-  const eventsClientRef = useRef<DesktopSidebarEventsClient | null>(null);
+  const [eventsClient, setEventsClient] = useState<DesktopSidebarEventsClient | null>(null);
   const sidebarHasDomFocusRef = useRef(false);
   const stateRef = useRef({
     conversationId,
@@ -482,13 +482,11 @@ export function DesktopSidebarHostPanel(panelProps: DesktopSidebarHostPanelProps
         void import("./sidebar-terminal-runtime").then(m => m.disposeAllPooledTerminals()).catch(() => {});
       },
     });
-    eventsClientRef.current = client;
+    setEventsClient(client);
     client.start();
     return () => {
       client.stop();
-      if (eventsClientRef.current === client) {
-        eventsClientRef.current = null;
-      }
+      setEventsClient(null);
     };
   }, [desktop, dispatchShortcutAction, openBrowserTab, refreshRecentUrls, setTabAudioState, updateBrowserTabById, userId]);
 
@@ -655,7 +653,7 @@ export function DesktopSidebarHostPanel(panelProps: DesktopSidebarHostPanelProps
           key={tab.key}
           tab={tab}
           conversationId={conversationId ?? ""}
-          eventsClient={eventsClientRef.current}
+          eventsClient={eventsClient}
           recentUrls={recentUrls}
           notice={noticesByTab[tabId] ?? null}
           download={downloadsByTab[tabId] ?? null}
@@ -729,12 +727,12 @@ export function DesktopSidebarHostPanel(panelProps: DesktopSidebarHostPanelProps
       style={{ display: "contents" }}
       onFocusCapture={() => {
         sidebarHasDomFocusRef.current = true;
-        eventsClientRef.current?.sendSidebarFocus(true);
+        eventsClient?.sendSidebarFocus(true);
       }}
       onBlurCapture={event => {
         if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
           sidebarHasDomFocusRef.current = false;
-          eventsClientRef.current?.sendSidebarFocus(false);
+          eventsClient?.sendSidebarFocus(false);
         }
       }}
     >

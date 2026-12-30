@@ -101,6 +101,10 @@ describe("SidebarBrowserView navigation generation guard", () => {
     enableDesktopBoot();
     resetDesktopLinkRouterForTests();
     setCachedDesktopSidebarPreferences({ link_open_mode: "sidebar", search_engine: "google" });
+    // jsdom reports zero-size rects; give the mounted viewport a laid-out rect to measure.
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(
+      new DOMRect(800, 60, 460, 700),
+    );
   });
 
   afterEach(() => {
@@ -124,10 +128,15 @@ describe("SidebarBrowserView navigation generation guard", () => {
     fireEvent.change(input, { target: { value: "https://first.example/" } });
     fireEvent.keyDown(input, { key: "Enter" });
 
-    fireEvent.change(input, { target: { value: "https://second.example/" } });
-    fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() => expect(openSpy).toHaveBeenCalledTimes(1));
+    // Submitting switches the optimistic live address bar to a pill; re-enter edit mode
+    // the way a user does before submitting the second URL.
+    fireEvent.click(screen.getByTestId("sidebar-browser-domain-pill"));
+    const secondInput = screen.getByTestId("sidebar-browser-address-input");
+    fireEvent.change(secondInput, { target: { value: "https://second.example/" } });
+    fireEvent.keyDown(secondInput, { key: "Enter" });
 
-    expect(openSpy).toHaveBeenCalledTimes(2);
+    await waitFor(() => expect(openSpy).toHaveBeenCalledTimes(2));
     expect(openSpy).toHaveBeenNthCalledWith(
       1,
       expect.objectContaining({
@@ -178,8 +187,12 @@ describe("SidebarBrowserView navigation generation guard", () => {
     fireEvent.change(input, { target: { value: "https://first.example/" } });
     fireEvent.keyDown(input, { key: "Enter" });
 
-    fireEvent.change(input, { target: { value: "https://second.example/" } });
-    fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() => expect(openSpy).toHaveBeenCalledTimes(1));
+    fireEvent.click(screen.getByTestId("sidebar-browser-domain-pill"));
+    const secondInput = screen.getByTestId("sidebar-browser-address-input");
+    fireEvent.change(secondInput, { target: { value: "https://second.example/" } });
+    fireEvent.keyDown(secondInput, { key: "Enter" });
+    await waitFor(() => expect(openSpy).toHaveBeenCalledTimes(2));
 
     await act(async () => {
       secondReq.resolve({ ok: true, evicted_tab_ids: [] });
