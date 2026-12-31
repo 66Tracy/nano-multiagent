@@ -56,6 +56,25 @@
 - 提交：
   - `f7074765e`（`fix(bugfix-1252): keep sidebar browser child WebView bounds in sync on Windows`）
   - `66ec50ba6`（`fix(bugfix-1252): address review findings for sidebar bounds sync`）
+  - `5081160b1`（`fix(bugfix-1252): address maintainer review of retry show timing, rollback baseline and closed-tab bounds`）
+
+## 第二轮：维护者 PR review 修复
+
+维护者在 PR #1052 评论（`2026-12-30T12:51:08Z`）指出三处问题并要求补回归用例：
+
+1. **P1 · 重试时在有效坐标就绪前发出 `show`**：`openOrNavigateUrl()` 在等待布局前就设置了 `liveInitializedTabRef`，乐观切到 live 后 `ensureLive` effect 把它当成已初始化窗口，零尺寸时先发 `show`，随后才 `open`（合并候选顺序 `show → open`）。修复：
+   - 新增 `pendingOpenTabRef` 表示「显式打开正在等待布局/open 结果」；`openOrNavigateUrl()` 在 `shouldOpen` 分支先置 pending，`ensureLive` 顶部遇到 pending 直接返回，不 `show` 也不重复 `open`。
+   - 仅在 `openDesktopSidebarBrowser` 成功（且过了 `navSeq`/挂载校验）后才同时置 `liveInitializedTabRef` 与 `liveReadyTabRef`；失败路径清空 pending 与初始化标记。等待期间不再把旧窗口按旧位置显示，拿到实测 bounds 后由 `open` 直接按新 bounds 显示（原生 `open_or_activate_tab` 已 `set_bounds` + `show`）。
+2. **P2 · 连续两次打开都被拒时回滚到第一次的临时状态**：第二次提交用已被第一次乐观改写的 `sourceRef.current` 当回滚基准。修复：
+   - 新增 `rollbackSnapshotRef`：第一次 pending 打开前记录最后已确认的 `source/title`；同一 tab 后续仍在 pending 的提交不再覆盖快照。
+   - 403 blocked-internal-port / invalid_scheme 拒绝时用该快照回滚（并清空 pending/snapshot），因此两次都失败后回到最初的 `[null, empty, 空白页可见]` 并保留拒绝提示；迟到旧请求仍被 `navSeq` 保护忽略。
+   - 普通失败路径与成功路径同步清理 pending/snapshot，避免状态泄漏。
+3. **P3 · 标签关闭后连接建立仍重放该标签 bounds**：关闭路径没有清理 `desiredBounds`/`lastBoundsSig`。修复：
+   - `desktop-sidebar-host-panel.tsx` 已有 tab-close 拦截器（`registerTabCloseInterceptor`）中，浏览器 tab 真正关闭前调用 `eventsClient?.clearCachedBounds(tab.source.tabId)` 并允许关闭；拦截器依赖补 `eventsClient`。仍打开 tab 的 `resendAfterOpen` 重放不变。
+4. **回归测试**：
+   - `sidebar-browser-nav-generation.test.tsx`：新增「错误卡片重试在零尺寸时不发 `show`/`open`，拿到有效 rect 后用实测 bounds open（且全程无 `show`）」、「空白页连续两次打开均被 403 拒绝后回滚到 `[null, empty]` 并保留提示，迟到第一次拒绝不改变状态」。
+   - `sidebar-browser-closed-tab-replay.test.tsx`（新增）：真实 `DesktopSidebarEventsClient` + mock 取票/WebSocket（保持 CONNECTING），通过 `ArtifactWorkspaceProvider` 打开网页、等 `sendBounds` 后 `closeTab`；socket 变 OPEN 并触发 `onopen` 时已关闭 tab 的 bounds 帧为 0；新开 tab 仍能在下一次 `onopen` 重放 bounds。
+   - 说明限制：P1 的 Windows 真机 WebView2「失败后调整侧栏宽度再重试」画面实测尚未执行（需先在本机装齐 Rust/MSVC/Inno Setup 打包工具链），当前前端口令顺序由上述单测证明。
 
 ## 多端说明
 
@@ -63,8 +82,8 @@ Platform-Parity-Exempt: 仅修改共享前端中 Desktop 侧栏内嵌浏览器�
 
 ## 验证
 
-- 相关前端单测：`npm --prefix src/IM/frontend test -- sidebar-browser.test.tsx sidebar-browser-nav-generation.test.tsx desktop-sidebar-host-panel.test.tsx` → 3 个文件 21 passed。
-- 全量前端单测：`npm --prefix src/IM/frontend test` → 311/312 文件通过、2678/2679 用例通过；唯一失败为 `web-browser-pairing.test.tsx` 的 5000ms 并发超时（与本次改动无关，隔离复跑 8/8 通过）。
+- 相关前端单测：`npm --prefix src/IM/frontend test -- sidebar-browser.test.tsx sidebar-browser-nav-generation.test.tsx desktop-sidebar-host-panel.test.tsx sidebar-browser-closed-tab-replay.test.tsx` → 4 个文件 24 passed（第一轮为 3 个文件 21 passed）。
+- 全量前端单测（第二轮后）：`npm --prefix src/IM/frontend test` → 313/313 文件、2684/2684 用例通过（第一轮为 311/312 文件通过、2678/2679 用例通过，唯一失败为并发超时，隔离复跑通过）。
 - `npm --prefix src/IM/frontend run build`（`tsc -b && vite build`）→ 通过。
-- `python scripts/check_source_size.py` → 阻断 0 份（`desktop-sidebar-host-panel.tsx` 798 行 ≤ 800）；`python scripts/docs_check.py` → 通过；`python scripts/check_platform_parity.py --self-test` → 7/7。
+- `python scripts/check_source_size.py` → 阻断 0 份（`desktop-sidebar-host-panel.tsx` 800 行 ≤ 800）；`python scripts/docs_check.py` → 通过；`python scripts/check_platform_parity.py --self-test` → 7/7。
 - 行为核对：修前空白页/恢复路径调用 `openDesktopSidebarBrowser` 的 `bounds` 为 `{0,0,420,600}`，修后为 viewport 实测量（测试断言）；WS 未连接时发送的 bounds 不再被签名吞掉，重连后自动重放。
