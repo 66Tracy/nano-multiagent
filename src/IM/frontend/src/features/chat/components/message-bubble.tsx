@@ -1,6 +1,7 @@
 import * as Dialog from "@radix-ui/react-dialog";
 import React from "react";
 import { formatStickerPreview, localizeInlineEmojiPreview } from "@nano/product-contracts/default-emojis";
+import type { PermissionCardProps } from "./permission-card";
 import { MessageFrame } from "./message-frame";
 import { CrewdenStickerArt } from "../emoji/emoji-art";
 import {
@@ -12,7 +13,7 @@ import {
   type MessageMenuRequestPayload
 } from "./message-actions";
 import { MessageDeliveryStatus, MessageUpdateWaitNotice } from "./message-status-meta";
-import { Check, CheckCheck, PanelRight } from "lucide-react";
+import { Check, CheckCheck, Ellipsis, PanelRight } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { useTranslation } from "../../../i18n";
@@ -162,7 +163,7 @@ export function MessageReceipt({ receipts: cached, load }: {
 }
 
 export const MessageBubble = React.memo(function MessageBubble({
-  message,
+  message, approval, revealApproval,
   threadEntry,
   hasTopic = false,
   topicPreview,
@@ -204,6 +205,8 @@ export const MessageBubble = React.memo(function MessageBubble({
   showSender = true,
 }: {
   message: Message;
+  approval?: PermissionCardProps["timeline"];
+  revealApproval?(messageId: string): void;
   threadEntry?: React.ReactNode;
   hasTopic?: boolean;
   topicPreview?: string;
@@ -363,6 +366,7 @@ export const MessageBubble = React.memo(function MessageBubble({
         >
           {message.reply_to && <Link className="chat-message-quote" data-quote-reply-preview="true" to={`/chat/${encodeURIComponent(conversationId)}?message_id=${encodeURIComponent(message.reply_to.message_id)}`}
             aria-label={t('chat.messagePane.viewOriginal','查看原消息')} onClick={event=>{
+              revealApproval?.(message.reply_to!.message_id);
               const original=document.getElementById(`chat-message-${message.reply_to!.message_id}`);
               if (!original) return;
               event.preventDefault();
@@ -373,13 +377,14 @@ export const MessageBubble = React.memo(function MessageBubble({
             <strong>{message.reply_to.sender.display_name ?? message.reply_to.sender.id}</strong>
             <span>{replyPreview(message.reply_to,participants,t('chat.messagePane.reply','回复')==='回复',directory)}</span>
           </Link>}
-          <MessageContents message={message} bodyRef={bodyRef} onCopyCode={handleCopyCode}
+          <MessageContents message={message} approval={approval} bodyRef={bodyRef} onCopyCode={handleCopyCode}
             participants={participants} readOnly={readOnly} isGroup={isGroup} interactiveReadOnly={interactiveReadOnly}
             submittedMessageId={interactiveSubmissionId} onSend={onInteractionSend} onComposeMessage={onComposeMessage}
             onCredentialConverged={onCredentialConverged}
             historyProcess={historyProcess} availableMessageIds={availableMessageIds}
             onMentionClick={onMentionClick}
             onNavigateMessage={id => {
+              revealApproval?.(id);
               const target = document.getElementById(`chat-message-${id}`);
               if (!target) return;
               notifyMessageScrollerNavigation(target);
@@ -387,7 +392,20 @@ export const MessageBubble = React.memo(function MessageBubble({
             }} />
 
           {/* Desktop fine-pointer / keyboard toolbar. */}
-          {hasMessageActions && (
+          {hasMessageActions && approval ? (
+            <button type="button" className="approval-actions" aria-haspopup="menu"
+              aria-label={t("chat.messagePane.messageActions")}
+              onClick={event => {
+                const trigger = event.currentTarget;
+                const rect = trigger.getBoundingClientRect();
+                onMenuRequest({
+                  message, messageId: message.id, source: "timeline", trigger,
+                  x: rect.left, y: rect.bottom, bodyElement: cardRef.current?.querySelector(".permission-timeline") ?? null,
+                });
+              }}>
+              <Ellipsis size={16} aria-hidden />
+            </button>
+          ) : hasMessageActions && (
             <div
               className="chat-message-toolbar"
               role="toolbar"

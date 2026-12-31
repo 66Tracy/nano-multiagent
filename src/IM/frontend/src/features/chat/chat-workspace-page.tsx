@@ -151,7 +151,7 @@ export function ChatWorkspacePage() {
   const {
     unreadThreads, setUnreadThreads, paging, initialFirstUnreadMessageId,
     streamState, dispatch, observeExecutionCleanup, handleJumpToUnreadThread,
-    appendCreated, events
+    appendCreated, confirmApproval, events
   } = useChatHistory({
     conversationId, conversationIdRef, chatRootRef, selfUserId, deniedConversation,
     activeConversation, messagesQuery, conversations: conversationsQuery.data, cleanupRevisions, setObservedCleanup,
@@ -674,6 +674,8 @@ export function ChatWorkspacePage() {
             }) : undefined}
             onHide={displayConversation.type === "direct" && displayConversation.id !== personalConversationId && !displayConversation.is_hidden ? () => handleHideConversation(displayConversation) : undefined}
             hideDisabled={!isOnlineAuth || isOffline}
+            onApprovalConfirmed={(messageId, request) =>
+              confirmApproval(displayConversation.id, messageId, request, hasContextWindow)}
             onCredentialConverged={(messageId, credentialRequest) => {
               const cid = displayConversation.id;
               dispatch({ type: "converge_credential_request", conversationId: cid, messageId, credentialRequest });
