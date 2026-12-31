@@ -304,15 +304,20 @@ export function useMessageScroll({
     state.jumpTimer = setTimeout(() => settleJumpToBottomRef.current(), SCROLL_TO_BOTTOM_SETTLE_MS);
   }
 
-  const interruptToBrowsingRef = useRef<() => void>(() => {});
-  interruptToBrowsingRef.current = () => {
+  const interruptToBrowsingRef = useRef<(intent?: "navigation") => void>(() => {});
+  interruptToBrowsingRef.current = intent => {
     unreadAnchor.tripUserScroll();
     const el = messagesContainerRef.current;
     const state = scrollStateRef.current;
     if (!el || el.scrollHeight <= el.clientHeight) return;
     cancelJumpTracking();
     state.pendingProgrammaticScroll = null;
-    if (state.mode === "browsing") return;
+    if (state.mode === "browsing") {
+      // Revealing a quoted member changes the list height before smooth scrolling.
+      // Discard the pre-navigation anchor so resize compensation cannot undo the jump.
+      if (intent === "navigation") recordScrollGeometry(el);
+      return;
+    }
     const pendingUnseen = state.unseenDuringJump;
     state.unseenDuringJump = 0;
     state.mode = "browsing";
@@ -326,7 +331,7 @@ export function useMessageScroll({
   useEffect(() => {
     const el = messagesContainerRef.current;
     if (!el) return;
-    return listenForMessageBrowsing(el, () => interruptToBrowsingRef.current());
+    return listenForMessageBrowsing(el, intent => interruptToBrowsingRef.current(intent));
   }, [conversation.id]);
 
   function scrollToLatestBottom() {
