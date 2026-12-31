@@ -448,6 +448,7 @@ def test_ci_workflow_wiring_concurrency_tooling_shards_and_caches() -> None:
         "shards",
         "tooling",
         "mac26",
+        "mini_candidate",
         "mini_safe",
     }
 

@@ -45,7 +45,7 @@ tar -xf ../source.tar --strip-components=1 || exit 75
 unlink ../source.tar
 mark sync
 case "$NANO_TASK" in
-  desktop)
+  desktop|candidate)
     export PATH="$tools/rust/bin:$PATH"
     export CARGO_HOME="$NANO_SLOT/cargo" CARGO_TARGET_DIR="$NANO_SLOT/target"
     export CARGO_BUILD_JOBS=2 RUST_TEST_THREADS=2
@@ -54,7 +54,57 @@ case "$NANO_TASK" in
     rustc -Vv
     [[ $(rustc --version) =~ ^rustc[[:space:]][0-9]+\.[0-9]+\.[0-9]+[[:space:]] ]]
     cargo --version
-    bash .github/scripts/mac-wire.sh "$2" || exit 1
+    if [[ $NANO_TASK == candidate ]]; then
+      export PATH="$tools/python/bin:$PATH"
+      export RUNNER_TEMP="$TMPDIR" MACOS_CHANNEL=unsigned-test RELEASE_VERSION=""
+      export CREWDEN_USAGE_RECEIVER_URL=https://stats.example.test/im/v1/usage/ingest
+      export CREWDEN_USAGE_WRITE_TOKEN=candidate-only CREWDEN_RELEASE_IM_IMAGE=""
+      export PIP_CACHE_DIR="$NANO_SLOT/cache/pip" PIP_DISABLE_PIP_VERSION_CHECK=1
+      [[ $(python3 --version) == "Python 3.12."* ]]
+      # Restore the exact commit object for packaging without sharing Git credentials.
+      git init -q
+      [[ $(base64 -D < ../commit | git hash-object -w -t commit --stdin) == "$1" ]]
+      git update-ref --no-deref HEAD "$1"
+      [[ $(git rev-parse HEAD) == "$1" ]]
+      MACOSX_DEPLOYMENT_TARGET=$(jq -er '.bundle.macOS.minimumSystemVersion' apps/desktop/tauri.conf.json)
+      export MACOSX_DEPLOYMENT_TARGET
+      python3 -m venv ../python
+      export PATH="$PWD/../python/bin:$PATH"
+      python3 -m pip install -r packaging/desktop/macos/requirements.txt
+      # dmgbuild 2 attaches under /Volumes by default. Confine its writable
+      # mount to this job's sandbox without granting access to other volumes.
+      cat >../python/lib/python3.12/site-packages/sitecustomize.py <<'MOUNT'
+import sys
+if sys.argv[0].endswith("build-dmg.py"):
+    import dmgbuild.core as core
+    import tempfile
+    original = core.run_tool
+    def attach(args, *rest, **kwargs):
+        if args[:3] == [core.DISKUTIL, "image", "attach"] and "--noMount" not in args:
+            args = [*args[:-1], "--mountPoint", tempfile.mkdtemp(), args[-1]]
+        return original(args, *rest, **kwargs)
+    core.run_tool = attach
+MOUNT
+      # Keep the archive packager's downloads local to this PR execution slot.
+      mkdir -p "$NANO_SLOT/cache/desktop-archives" .cache
+      ln -s "$NANO_SLOT/cache/desktop-archives" .cache/desktop-archives
+      script=packaging/desktop/macos/mac-candidate.sh
+      mark build
+      bash "$script" build || exit 1
+      mkdir -p apps/desktop/target/release
+      cp "$CARGO_TARGET_DIR/release/crewden-desktop" apps/desktop/target/release/
+      mark package
+      bash "$script" package || exit 1
+      mark verify
+      bash "$script" verify || exit 1
+      mark lifecycle
+      bash "$script" lifecycle || exit 1
+      jq -e --arg sha "$1" '.source_commit == $sha' dist/desktop-macos-release/manifest.desktop-darwin-arm64.json
+      COPYFILE_DISABLE=1 tar -cf ../candidate.tar -C dist/desktop-macos-release .
+      mark done
+    else
+      bash .github/scripts/mac-wire.sh "$2" || exit 1
+    fi
     exit 0
     ;;
   archive)

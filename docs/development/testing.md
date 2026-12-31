@@ -197,6 +197,12 @@ Mini 收到失败回执后，在调度器本机的 `/Users/Shared/nano-ios-live/
 
 [版本选择](../../scripts/ci_mac.py) 在 PR、合并队列和主干 push 上统一使用 macOS 26 执行所需桌面契约，包含原生、安装、依赖及 CI 变更。PR Mac 候选包也运行在 26。开启 MINI_DESKTOP_ENABLED 时，符合信任条件且不修改 CI 控制路径的 PR 可由 Mini 接单，其他任务由 GitHub 26 执行。控制器按每页 100 个文件读取完整 PR，检查重命名前后的路径。文件清单不完整或跨页期间提交变化时走托管。GitHub 的 PR 模板、Issue 模板、顶层 Markdown 和标签配置可随业务代码在 Mini 测试。工作流、Actions、CI 脚本及未知 GitHub 工具仍受保护。测试范围不变，失败仍阻断。正式发行保留 macOS 15 候选包兜底和固定提交的 15 兼容性门禁。最低支持版本仍为 15.0。
 
+PR 安装包与 Desktop 契约测试分别判定。启用仓库变量 `MINI_CANDIDATE_ENABLED=true` 和调度器 `candidate-enabled` 后，满足同仓、维护者和安全路径条件的 develop PR 可把 macOS arm64 候选交给现有 Desktop 槽，优先第二槽。沿用外盘、资源保护、双并发上限和 Archive 独占。Windows 无需等待派单。未接单走 `candidate-host`，确认基础设施中断或传输不可用走 `fallback-candidate`，两者均执行原 GitHub macOS 26 候选流程。测试失败、身份或摘要不符不能用回云覆盖。
+
+候选构建从受信 Git 缓存取得合并提交的快照与提交对象，复用每槽的 Cargo、pnpm、npm、pip 和打包依赖缓存。每次新建源码、应用、镜像与首启数据目录。原 `mac-candidate.sh` 四阶段全部成功后，执行账户经本地套接字交出产物，调度器以独立的 `pr-mac-<run>-<attempt>-staging` 未发布草稿暂存。GitHub 汇总作业校验摘要、合并 SHA 和测试渠道，上传与原 PR 同名的 Actions 产物，Mac CI coverage 要求有效产物 ID 或完整的托管成功结果。容量巡检在运行结束后清除本机标记且身份匹配的临时草稿。PR 任务不使用发行缓存、签名或发布凭据。
+
+部署时先在 Desktop 工具目录准备只读 Python 3.12 及配套 `worker.sb`、`run.sh` 和 `worker.py`，再在调度器目录部署 `candidate.py`、`controller.py` 和与工作流匹配的 `capacity_retry.py`。启用源码缓存并验证实物后再开启两个开关。回退时先关仓库变量，待已接单任务结束后再停 Mini 接单。
+
 每日 03:17 和手动补跑的 develop 全量 dispatch 同时验证 15 和 26。检查单独的 Desktop wire contracts (macos-15) 及 Mac CI coverage 摘要，其他平台失败不改变 15 的测试结论。15 真实失败在 Actions 标红，排查最后成功至当前提交的变更。独立的 [巡检工作流](../../.github/workflows/mac-nightly-watch.yml) 需要在默认分支注册后才能定时运行，不能仅凭 develop 上存在文件认定已启用。
 
 在 Mini 的 iOS 控制根创建 `develop-enabled` 后，可信主账号的 develop push 可用剩余的外盘槽位补测 iOS、Archive 和 Desktop。发行先取空位，其次处理 PR，最后处理主干。主干不进入 PR 候补队列，未及时获得槽位时直接交还 GitHub。控制脚本变更或历史无法核实的全量批次留在云端。删除开关后不再接新主干任务。已更新的 develop 仅对仍为最新提交的零步骤 Mac 容量取消作有界补跑。

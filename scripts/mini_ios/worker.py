@@ -9,6 +9,8 @@ import plistlib
 import re
 import shutil
 import signal
+import socket
+import stat
 import struct
 import subprocess
 import sys
@@ -417,6 +419,33 @@ def cleanup(work):
     subprocess.run(["/bin/rm", "-rf", str(work)], check=True, timeout=60)
 
 
+def send_candidate(work, job):
+    """Export only the finished archive, never follow PR-controlled links."""
+    with socket.socket(socket.AF_UNIX) as client:
+        client.settimeout(45)
+        client.connect(str(ROOT / "candidate.sock"))
+        client.sendall(job["nonce"].encode())
+        fd = os.open(work, os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            archive = os.open(
+                "candidate.tar", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=fd
+            )
+        finally:
+            os.close(fd)
+        with os.fdopen(archive, "rb") as stream:
+            info = os.fstat(stream.fileno())
+            if (
+                not stat.S_ISREG(info.st_mode)
+                or info.st_nlink != 1
+                or not 0 < info.st_size <= 2**31
+            ):
+                raise ValueError("invalid candidate")
+            client.sendall(info.st_size.to_bytes(8, "big"))
+            client.sendfile(stream)
+            if client.recv(1) != b"1":
+                raise OSError("incomplete candidate")
+
+
 def execute(job):
     work = BASE / "work"
     pressure = pressure_reason()
@@ -459,6 +488,9 @@ def execute(job):
                 home = work / "home"
                 home.mkdir()
                 env["HOME"] = str(home)
+                if job.get("candidate"):
+                    env["NANO_TASK"] = "candidate"
+                    (work / "commit").write_text(job["candidate"])
             if TASK == "ios":
                 env["NANO_TEMPLATE"] = (STATE / "template-26.4").read_text().strip()
             if (ROOT / ("stop-" + job["nonce"])).exists():
@@ -512,6 +544,8 @@ def execute(job):
             if group_gone(proc.pid):
                 clean_devices()
                 marker.unlink()
+            if TASK == "desktop" and job.get("candidate") and result == "pass":
+                send_candidate(work, job)
             return result
     finally:
         try:
