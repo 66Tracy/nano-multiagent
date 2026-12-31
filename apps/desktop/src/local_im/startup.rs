@@ -382,17 +382,4 @@ pub(super) async fn start_and_rebootstrap_solo_im_process_with_timeout(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::pick_solo_im_port;
-    use std::net::TcpListener;
-
-    #[test]
-    fn port_probe_rejects_overlapping_wildcard_and_loopback_listeners() {
-        let skip: Vec<_> = (18011..=18099).collect();
-        for (address, lan) in [("0.0.0.0", false), ("127.0.0.1", true), ("127.0.0.1", false)] {
-            let occupied = TcpListener::bind((address, 0)).unwrap();
-            let port = occupied.local_addr().unwrap().port();
-            assert_ne!(pick_solo_im_port(port, &skip, lan).unwrap(), port, "{address}, lan={lan}");
-        }
-    }
-}
+mod tests;
