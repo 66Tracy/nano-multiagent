@@ -620,6 +620,40 @@ setInterval(() => {{}}, 60000);
         cancelled_pid.trim().parse().unwrap()
     ));
 
+    // The previous launch used the same port. A healthy listener that has not
+    // announced this launch must not receive any bootstrap request.
+    fs::write(paths.solo_im_log_path(), format!("IM listening on {free_port}\n")).unwrap();
+    let probe = tmp.path().join("unrelated-listener");
+    fs::write(
+        &im_entry,
+        format!(
+            r#"
+const fs = require('node:fs');
+const marker = {marker:?};
+const port = Number(process.argv[process.argv.indexOf('--port') + 1]);
+const srv = require('node:http').createServer((req, res) => {{
+  fs.appendFileSync(marker, req.url);
+  res.writeHead(req.url === '/health' ? 200 : 403);
+  res.end();
+}});
+srv.listen(port, '127.0.0.1', () => fs.writeFileSync(marker, 'bound'));
+process.stdin.resume();
+process.stdin.on('end', () => process.exit(0));
+"#,
+            marker = probe.to_string_lossy(),
+        ),
+    )
+    .unwrap();
+    let result = start_and_rebootstrap_solo_im_process_with_timeout(
+        &host.state,
+        &bundle,
+        None,
+        Duration::from_secs(2),
+    )
+    .await;
+    assert!(matches!(result, Err(SoloStartFailure::Error(msg)) if msg.contains("超时")));
+    assert_eq!(fs::read_to_string(probe).unwrap(), "bound");
+
     // 2. A slow-starting Solo IM (delays listening by 600ms) succeeds once the budget exceeds its boot delay.
     fs::write(
         &im_entry,
@@ -663,7 +697,7 @@ setTimeout(() => {
     res.writeHead(404);
     res.end();
   });
-  srv.listen(port, '127.0.0.1');
+  srv.listen(port, '127.0.0.1', () => console.log('IM listening on ' + port));
 }, 600);
 "#,
     )
@@ -678,6 +712,21 @@ setTimeout(() => {
     .await
     .expect("slow Solo IM should succeed with adequate timeout");
     assert_eq!(session_view["user"]["id"], json!("u1"));
+    stop_active_solo_im(&host.state).await;
+
+    // An address-in-use exit after the preflight must retry with a different port.
+    let retry_port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    host.state.host_config.write().unwrap().solo_im_port = retry_port;
+    let success = fs::read_to_string(&im_entry).unwrap();
+    fs::write(&im_entry, format!(
+        "if (Number(process.argv[process.argv.indexOf('--port') + 1]) === {retry_port}) {{ console.error('EADDRINUSE'); process.exit(1); }}\n{success}"
+    )).unwrap();
+    let (session, preferred) = start_and_rebootstrap_solo_im_process_with_timeout(
+        &host.state, &bundle, None, Duration::from_secs(8),
+    ).await.unwrap();
+    assert_eq!(session["user"]["id"], json!("u1"));
+    assert_eq!(preferred, retry_port);
+    assert_ne!(host.state.host_config.read().unwrap().solo_im_port, retry_port);
     stop_active_solo_im(&host.state).await;
 
     // 3. An early-crashing child fails immediately without waiting for the 90s default timeout.

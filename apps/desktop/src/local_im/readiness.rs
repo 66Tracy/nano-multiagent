@@ -47,8 +47,15 @@ pub(super) fn solo_node_ready_poll_interval(elapsed: Duration) -> Duration {
     }
 }
 
-pub(super) fn read_log_tail(path: &Path, max_lines: usize) -> String {
-    let Some(raw) = crate::config::read_file_tail_utf8(path, 4096) else {
+fn attempt_output(path: &Path, start: u64) -> Option<String> {
+    // The file is shared across launches. Old readiness and EADDRINUSE messages
+    // must not influence a new attempt, even if the selected port is the same.
+    let appended = fs::metadata(path).ok()?.len().saturating_sub(start);
+    crate::config::read_file_tail_utf8(path, appended.min(4096) as usize)
+}
+
+pub(super) fn read_log_tail(path: &Path, start: u64, max_lines: usize) -> String {
+    let Some(raw) = attempt_output(path, start) else {
         return String::new();
     };
     let lines: Vec<&str> = raw.lines().filter(|l| !l.trim().is_empty()).collect();
@@ -67,6 +74,7 @@ pub(super) async fn wait_for_health(
     state: &HostSharedState,
     proc: &mut ManagedSoloImProcess,
     log_path: &Path,
+    log_start: u64,
     cancel_rx: &mut Option<watch::Receiver<bool>>,
     health_timeout: Duration,
 ) -> HealthOutcome {
@@ -74,7 +82,7 @@ pub(super) async fn wait_for_health(
     let health_deadline = health_started + health_timeout;
     let check_early_exit = |child: &mut Child, log_path: &Path| -> Option<(bool, String)> {
         let exit_status = child.try_wait().ok().flatten()?;
-        let tail = read_log_tail(log_path, 24);
+        let tail = read_log_tail(log_path, log_start, 24);
         let in_use = tail.contains("EADDRINUSE")
             || tail.contains("address already in use")
             || (tail.contains("syscall: 'listen'") && tail.contains("errno:"));
@@ -85,6 +93,10 @@ pub(super) async fn wait_for_health(
         };
         Some((in_use, err))
     };
+    // The bundled IM CLI (including earlier bundles) announces its bound port
+    // after app.listen resolves. Before that point a 2xx can belong to a peer.
+    let listening = format!("IM listening on {}", proc.port);
+    let mut announced = false;
     while let Some(remaining) = health_deadline.checked_duration_since(Instant::now()) {
         if remaining.is_zero() {
             break;
@@ -99,27 +111,33 @@ pub(super) async fn wait_for_health(
                 error: err,
             };
         }
-        let probe_timeout = remaining.min(Duration::from_millis(1200));
-        let health_fut = desktop_http::HEALTH
-            .request(&state.http_client(), &proc.runtime_origin)
-            .timeout(probe_timeout)
-            .send();
-        let health_res = if let Some(rx) = cancel_rx.as_mut() {
-            tokio::select! {
-                _ = rx.changed() => {
-                    if *rx.borrow() {
-                        return HealthOutcome::Cancelled;
+        if !announced {
+            announced = attempt_output(log_path, log_start)
+                .is_some_and(|output| output.lines().any(|line| line == listening));
+        }
+        if announced {
+            let probe_timeout = remaining.min(Duration::from_millis(1200));
+            let health_fut = desktop_http::HEALTH
+                .request(&state.http_client(), &proc.runtime_origin)
+                .timeout(probe_timeout)
+                .send();
+            let health_res = if let Some(rx) = cancel_rx.as_mut() {
+                tokio::select! {
+                    _ = rx.changed() => {
+                        if *rx.borrow() {
+                            return HealthOutcome::Cancelled;
+                        }
+                        None
                     }
-                    None
+                    r = health_fut => Some(r),
                 }
-                r = health_fut => Some(r),
-            }
-        } else {
-            Some(health_fut.await)
-        };
-        if let Some(Ok(resp)) = health_res {
-            if resp.status().is_success() {
-                return HealthOutcome::Ready;
+            } else {
+                Some(health_fut.await)
+            };
+            if let Some(Ok(resp)) = health_res {
+                if resp.status().is_success() && matches!(proc.child.try_wait(), Ok(None)) {
+                    return HealthOutcome::Ready;
+                }
             }
         }
         if let Some((in_use, err)) = check_early_exit(&mut proc.child, log_path) {
