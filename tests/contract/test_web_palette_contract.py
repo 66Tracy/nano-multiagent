@@ -54,6 +54,7 @@ BRAND_MARK_FILES = {
     "app/shell/app-shell.css": "应用左栏 logo",
     "app/shell/nano-brand.tsx": "应用左栏 logo 组件",
     "features/chat/components/workspace-welcome.css": "工作区欢迎吉祥物",
+    "features/settings/shared/brand-svg-paths.tsx": "Crewden 与第三方 AI 引擎/模型服务商官方矢量品牌标识字典",
 }
 
 # 深紫豁免清单：(相对路径, 该行必须包含的片段 或 None 表示整个文件, 理由)。
@@ -80,6 +81,11 @@ DEEP_PURPLE_EXEMPTIONS: tuple[tuple[str, str | None, str], ...] = (
         "Open Intelligent UI 图表数据第 3 分类色，不是品牌或交互色",
     ),
     ("startup_page.rs", 'path fill="#6B43D8"', "Desktop 启动页 logo，属品牌标识清单"),
+    (
+        "features/settings/shared/brand-svg-paths.tsx",
+        "#9046FF",
+        "Kiro 官方矢量品牌标识色值（原样取自 T3 Code KiroIcon），属第三方品牌标识而非应用交互色",
+    ),
 )
 
 # 硬投影/点阵豁免：(相对路径, 该块必须包含的片段, 理由)。

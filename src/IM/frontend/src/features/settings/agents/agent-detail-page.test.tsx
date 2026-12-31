@@ -925,7 +925,7 @@ describe("agent behavior settings", () => {
     renderDetailPage();
     expect(await screen.findByRole("radio", {name:/Super/})).toBeChecked();
     await user.click(screen.getByRole("radio", {name:/Native/}));
-    expect(screen.queryByText(/Codex CLI disabled on node/)).toBeNull();
+    expect(screen.queryByText(/Codex disabled on node/)).toBeNull();
     expect(screen.getByText(/new execution context/i)).toBeVisible();
     await user.click(screen.getByRole("button", {name:/Save Agent/i}));
     expect(await screen.findByText(/reclaim/i)).toBeVisible();
@@ -933,7 +933,7 @@ describe("agent behavior settings", () => {
     expect(screen.getByRole("radio", {name:/Native/})).toBeChecked();
     await user.click(screen.getByRole("radio", {name:/Super/}));
     expect(screen.queryByText(/new execution context/i)).toBeNull();
-    expect(await screen.findByText(/Codex CLI disabled on node/)).toBeVisible();
+    expect(await screen.findByText(/Codex disabled on node/)).toBeVisible();
   });
 
   it("keeps the ACP draft through a failed probe and a declined switch until the node confirms", async () => {

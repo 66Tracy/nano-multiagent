@@ -231,10 +231,10 @@ pub(super) fn render_seed_preparation_html(state: &HostSharedState) -> String {
           </g>
         </svg>
       </div>
-      <span class="brand-name">crewden</span>
+      <span class="brand-name">Crewden</span>
     </div>
-    <h1 id="heading">正在准备运行环境…</h1>
-    <p id="desc">首次启动正在解压内置运行环境，无需打开命令行，准备完成后将自动进入工作台。</p>
+    <h1 id="heading">正在准备启动…</h1>
+    <p id="desc">正在准备首次启动环境，完成后将自动进入工作台。</p>
     <div class="bar-track" id="progress"><div class="bar-fill"></div></div>
     <div class="startup-meta" id="startup-meta" data-testid="solo-startup-meta"></div>
     <div class="error-box" id="error-box">

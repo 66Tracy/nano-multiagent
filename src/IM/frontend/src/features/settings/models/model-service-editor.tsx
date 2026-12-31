@@ -2,6 +2,7 @@ import { ChevronRight, RefreshCw } from 'lucide-react';
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { CatalogProvider, DiscoveredModel, ModelProtocol, ModelService, ServiceModel } from '../../onboarding/onboarding-api';
 import { isImeComposing } from '../../chat/ime-guard';
+import { ProviderBrandTile } from '../shared/brand-logo';
 import { CompactModelRow } from './compact-model-row';
 import { ModelSelect } from './model-select';
 
@@ -519,8 +520,19 @@ export function ModelServiceEditor({
           value={draft.source}
           disabled={disabled}
           options={[
-            ...catalog.map(p => ({ value: p.provider, label: formatCatalogProviderName(p.provider, p.display_name) })),
-            { value: 'custom', label: text('自定义 API', 'Custom API') },
+            ...catalog.map(p => {
+              const label = formatCatalogProviderName(p.provider, p.display_name);
+              return {
+                value: p.provider,
+                label,
+                icon: <ProviderBrandTile provider={p.provider} displayName={label} size="xs" />,
+              };
+            }),
+            {
+              value: 'custom',
+              label: text('自定义 API', 'Custom API'),
+              icon: <ProviderBrandTile provider="custom" displayName="API" size="xs" />,
+            },
           ]}
           onValueChange={val => onChange(newServiceDraft(draft.revision, catalog.find(p => p.provider === val)))}
         />
@@ -539,8 +551,21 @@ export function ModelServiceEditor({
           value={draft.source}
           disabled={disabled || !!draft.provider}
           options={[
-            ...(!provider ? [{ value: draft.source, label: formatCatalogProviderName(draft.source) }] : []),
-            ...catalog.map(p => ({ value: p.provider, label: formatCatalogProviderName(p.provider, p.display_name) })),
+            ...(!provider
+              ? [{
+                  value: draft.source,
+                  label: formatCatalogProviderName(draft.source),
+                  icon: <ProviderBrandTile provider={draft.source} displayName={formatCatalogProviderName(draft.source)} size="xs" />,
+                }]
+              : []),
+            ...catalog.map(p => {
+              const label = formatCatalogProviderName(p.provider, p.display_name);
+              return {
+                value: p.provider,
+                label,
+                icon: <ProviderBrandTile provider={p.provider} displayName={label} size="xs" />,
+              };
+            }),
           ]}
           onValueChange={val => onChange(newServiceDraft(draft.revision, catalog.find(p => p.provider === val)))}
         />
@@ -645,6 +670,10 @@ export function ModelServiceEditor({
     const autoExpanded = firstRun || draft.models.length === 1 || !trimmedId || Boolean(idError) || Boolean(reasoningErr);
     const isExpanded = autoExpanded || Boolean(openRows[rowKey]);
     const canCollapse = !firstRun && draft.models.length > 1 && Boolean(trimmedId) && !idError && !reasoningErr;
+    const takenModelIds = draft.models
+      .filter((_, i) => i !== index)
+      .map(item => item.id.trim())
+      .filter(Boolean);
 
     return (
       <CompactModelRow
@@ -671,6 +700,7 @@ export function ModelServiceEditor({
         disabled={disabled}
         prefix={prefix}
         provider={provider}
+        takenModelIds={takenModelIds}
         offeredLevels={offeredLevels}
         idError={idError}
         reasoningErr={reasoningErr}
@@ -712,7 +742,7 @@ export function ModelServiceEditor({
             </h3>
             <p className="model-hint">
               {draft.models.length > 1
-                ? text('点击任一模型的「调参」可设置显示名称、上下文窗口与推理等级。', 'Click Configure on any model to adjust its display name, context window, or reasoning levels.')
+                ? text('点击任一模型即可展开调整名称、上下文窗口与推理等级。', 'Click any model to expand and adjust its display name, context window, or reasoning levels.')
                 : text('填写服务提供的模型 ID；显示名称只影响界面展示。', 'Use the upstream model ID. Display names only change its UI label.')}
             </p>
           </div>

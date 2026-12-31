@@ -7,6 +7,7 @@ import { setLanguage } from '../../../i18n';
 import { TEST_AUTH_USER } from '../../../test/render-router';
 import { useAuthStore } from '../../auth/auth-store';
 import { getOnboarding, setupNode, type SetupStatus } from '../../onboarding/onboarding-api';
+import { resolveProviderBrand } from '../shared/brand-logo';
 import { humanizeModelLabel } from './humanize-model-label';
 import { ModelsPage } from './models-page';
 
@@ -120,14 +121,91 @@ describe('consumer models UX (feat-1202)', () => {
     expect(within(afterRemove[0]!).getByLabelText('模型 ID')).toHaveValue('claude-opus-4-5');
     expect(afterRemove[1]).toHaveAttribute('data-expanded', 'false');
 
-    // Clicking "+ 添加模型" appends a blank row, auto-expands it, and focuses its Model ID input.
+    // Clicking "+ 添加模型" appends a blank row, auto-expands it without a dead "收起" button, and focuses its Model ID input.
     await user.click(screen.getByRole('button', { name: '＋ 添加模型' }));
     const afterAdd = screen.getAllByTestId('model-compact-row');
     expect(afterAdd).toHaveLength(3);
     expect(afterAdd[2]).toHaveAttribute('data-expanded', 'true');
+    expect(within(afterAdd[2]!).queryByTestId('model-compact-toggle')).toBeNull();
     const newIdInput = within(afterAdd[2]!).getByLabelText('模型 ID');
     expect(newIdInput).toBeVisible();
     expect(newIdInput).toHaveFocus();
+  });
+
+  it('portals ModelIdCombobox menu to document.body (escaping container overflow), sorts dated snapshots below primary models, and disables already-added models', async () => {
+    const user = userEvent.setup();
+    vi.mocked(setupNode).mockResolvedValue({
+      ...multiModelStatus,
+      services: [],
+      catalog: [
+        {
+          provider: 'openai',
+          display_name: 'OpenAI',
+          models: [
+            { id: 'chat-latest', name: 'Chat Latest' },
+            { id: 'gpt-4o-2024-08-06', name: 'GPT-4o (2024-08-06)' },
+            { id: 'gpt-5.4', name: 'GPT-5.4' },
+            { id: 'gpt-4.1', name: 'GPT-4.1' },
+          ],
+        },
+      ],
+    });
+
+    const { container } = mountModelsPage();
+    await user.click(await screen.findByRole('button', { name: '＋ 添加服务' }));
+    await user.click(await screen.findByRole('button', { name: '＋ 添加模型' }));
+
+    // New row opens its combobox menu in document.body portal (outside .model-compact-list container!)
+    const menu = await screen.findByTestId('model-id-combobox-menu');
+    expect(document.body.contains(menu)).toBe(true);
+    expect(container.contains(menu)).toBe(false);
+
+    // Primary models (gpt-5.4, gpt-4.1) appear BEFORE dated snapshot (gpt-4o-2024-08-06), and already-added chat-latest is disabled at the end with "已添加"
+    const options = within(menu).getAllByRole('option');
+    expect(options.map((el) => el.querySelector('.model-combobox-option-id')?.textContent)).toEqual([
+      'gpt-5.4',
+      'gpt-4.1',
+      'gpt-4o-2024-08-06',
+      'chat-latest',
+    ]);
+    expect(options[3]).toBeDisabled();
+    expect(options[3]).toHaveTextContent('已添加');
+
+    await user.click(options[0]!);
+    const rows = screen.getAllByTestId('model-compact-row');
+    expect(within(rows[1]!).getByLabelText('模型 ID')).toHaveValue('gpt-5.4');
+    // Once filled, the collapse button becomes available
+    // Escape closes the combobox; clicking the already-focused input reopens it; Tabbing away dismisses it
+    const modelIdInput = within(rows[1]!).getByLabelText('模型 ID');
+    await user.click(modelIdInput);
+    expect(screen.getByTestId('model-id-combobox-menu')).toBeInTheDocument();
+    await user.keyboard('{Escape}');
+    expect(screen.queryByTestId('model-id-combobox-menu')).toBeNull();
+    await user.click(modelIdInput);
+    expect(screen.getByTestId('model-id-combobox-menu')).toBeInTheDocument();
+    await user.tab();
+    expect(screen.queryByTestId('model-id-combobox-menu')).toBeNull();
+  });
+
+  it('maps extended built-in DSH providers to authentic official vector logos', () => {
+    const cases: Array<[string, string]> = [
+      ['ant-ling', 'bailing'],
+      ['nvidia', 'nvidia'],
+      ['meta', 'llama'],
+      ['baseten', 'baseten'],
+      ['cerebras', 'cerebras'],
+      ['cloudflare-workers-ai', 'cloudflare-workers-ai'],
+      ['cloudflare-ai-gateway', 'cloudflare-workers-ai'],
+      ['fireworks', 'fireworks-ai'],
+      ['huggingface', 'huggingface'],
+      ['vercel-ai-gateway', 'vercel'],
+      ['xiaomi', 'xiaomi'],
+      ['xiaomi-token-plan-cn', 'xiaomi'],
+    ];
+    for (const [providerId, expectedSvgKey] of cases) {
+      expect(resolveProviderBrand(providerId)?.svgKey).toBe(expectedSvgKey);
+    }
+    expect(resolveProviderBrand('radius')).toBeNull();
   });
 
   it('highlights both conflicting rows and places validation error inside sticky footer on duplicate model ID (A2)', async () => {
@@ -184,5 +262,61 @@ describe('consumer models UX (feat-1202)', () => {
     expect(screen.getByRole('dialog')).toHaveTextContent('未保存，是否确认退出？');
     await user.click(screen.getByRole('button', { name: '确认退出' }));
     expect(await screen.findByRole('button', { name: '编辑 Anthropic' })).toBeInTheDocument();
+  });
+
+  it('preserves exact-matched or hand-typed model ID on Enter and honors explicit arrow-key navigation (A1)', async () => {
+    const user = userEvent.setup();
+    vi.mocked(setupNode).mockResolvedValue({
+      ...multiModelStatus,
+      services: [],
+      catalog: [
+        {
+          provider: 'openai',
+          display_name: 'OpenAI',
+          models: [
+            { id: 'chat-latest', name: 'Chat Latest' },
+            { id: 'gpt-4', name: 'GPT-4' },
+            { id: 'gpt-4.1', name: 'GPT-4.1' },
+            { id: 'gpt-5.4', name: 'GPT-5.4' },
+          ],
+        },
+      ],
+    });
+
+    mountModelsPage();
+    await user.click(await screen.findByRole('button', { name: '＋ 添加服务' }));
+    const idInput = screen.getByLabelText('模型 ID');
+    const nameInput = screen.getByLabelText('模型显示名称');
+
+    // 1. Exact typed ID + Enter keeps gpt-4.1 instead of switching to first row chat-latest.
+    await user.clear(idInput);
+    await user.type(idInput, 'gpt-4.1');
+    expect(screen.getByTestId('model-id-combobox-menu')).toBeInTheDocument();
+    await user.keyboard('{Enter}');
+    expect(idInput).toHaveValue('gpt-4.1');
+    expect(nameInput).toHaveValue('GPT-4.1');
+    expect(screen.queryByTestId('model-id-combobox-menu')).toBeNull();
+
+    // 2. Pasting exact ID + Enter also preserves it.
+    await user.click(idInput);
+    await user.clear(idInput);
+    await user.paste('gpt-4.1');
+    await user.keyboard('{Enter}');
+    expect(idInput).toHaveValue('gpt-4.1');
+    expect(nameInput).toHaveValue('GPT-4.1');
+
+    // 3. Explicit ArrowDown from exact match moves to next option (gpt-5.4) and Enter accepts it.
+    await user.click(idInput);
+    await user.keyboard('{ArrowDown}{Enter}');
+    expect(idInput).toHaveValue('gpt-5.4');
+    expect(nameInput).toHaveValue('GPT-5.4');
+
+    // 4. Unmatched custom ID + Enter keeps the hand-typed ID intact and closes the popover.
+    await user.click(idInput);
+    await user.clear(idInput);
+    await user.type(idInput, 'custom-finetune-v1');
+    await user.keyboard('{Enter}');
+    expect(idInput).toHaveValue('custom-finetune-v1');
+    expect(screen.queryByTestId('model-id-combobox-menu')).toBeNull();
   });
 });

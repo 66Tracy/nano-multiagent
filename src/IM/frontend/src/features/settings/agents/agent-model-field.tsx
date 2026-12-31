@@ -8,6 +8,8 @@ import { useMemo, useState, type ComponentProps, type ReactNode } from "react";
 
 import { i18n, useTranslation } from "../../../i18n";
 import { humanizeModelLabel } from "../models/humanize-model-label";
+import { consumerRuntimeDisplayName } from "../nodes/node-runtime-status";
+import { RuntimeBrandTile } from "../shared/brand-logo";
 import type { MainAgentRuntime, ModelOption, NodeAgentCreateRequest, WorkerRuntimeCatalogItem } from "./im-agent-config-api";
 import { ModelReasoningField, effectiveReasoningModel, reasoningEffortAfterModelChange } from "./model-reasoning-field";
 
@@ -187,21 +189,116 @@ export function AgentModelField({
     setOpen(true);
   }
 
+  const zh = i18n.language.startsWith("zh");
+  const isRuntimeFieldDisabled = mainRuntimeDisabled ?? disabled;
+  const selectMainRuntime = (next: MainAgentRuntime) => {
+    if (next === mainRuntime || isRuntimeFieldDisabled) return;
+    setOpen(false);
+    onMainRuntimeChange?.(next);
+  };
+
+  const runtimeCards: Array<{
+    rt: MainAgentRuntime;
+    title: string;
+    subtitle: string;
+    cardDisabled: boolean;
+    entry?: WorkerRuntimeCatalogItem;
+  }> = showMainRuntimeSelector
+    ? [
+        {
+          rt: "dsh",
+          title: consumerRuntimeDisplayName("dsh", zh),
+          subtitle: hasDshModels
+            ? zh
+              ? `${reasoningModels.length} 个云端模型已就绪`
+              : `${reasoningModels.length} cloud models ready`
+            : t("agents.form.access.mainRuntimeNotReady"),
+          cardDisabled: !hasDshModels && mainRuntime !== "dsh",
+        },
+        ...externalMainRuntimes.map((rt) => {
+          const entry = cliEntries.get(rt);
+          const ready = entry?.ready_for_main === true;
+          const cleanDef = entry?.default_model ? humanizeModelLabel(entry.default_model) : "";
+          const subtitle = ready
+            ? cleanDef
+              ? zh
+                ? `已就绪 · 默认 ${cleanDef}`
+                : `Ready · default ${cleanDef}`
+              : zh
+                ? "本机已就绪"
+                : "Ready on this node"
+            : entry?.unready_reason === "acp_handshake_failed"
+              ? t("agents.form.access.mainRuntimeAcpFailed")
+              : entry && entry.available === false
+                ? t("agents.form.access.mainRuntimeNotInstalled")
+                : entry && (entry.unready_reason === "not_logged_in" || entry.auth_status === "unauthenticated")
+                  ? t("agents.form.access.mainRuntimeNotLoggedIn")
+                  : t("agents.form.access.mainRuntimeNotReady");
+          return {
+            rt,
+            title: consumerRuntimeDisplayName(rt, zh, entry?.display_name),
+            subtitle,
+            cardDisabled: !ready && mainRuntime !== rt,
+            entry,
+          };
+        }),
+      ]
+    : [];
+
   const runtimeSelector = showMainRuntimeSelector ? (
     <div className="im-agent-field">
       <Label.Root htmlFor="main-runtime">{t("agents.form.access.mainRuntime")}</Label.Root>
+      <div
+        className="im-runtime-card-grid"
+        role="radiogroup"
+        aria-label={t("agents.form.access.mainRuntime")}
+        data-testid="main-runtime-card-grid"
+      >
+        {runtimeCards.map((card) => {
+          const selected = mainRuntime === card.rt;
+          const btnDisabled = isRuntimeFieldDisabled || card.cardDisabled;
+          return (
+            <button
+              key={card.rt}
+              type="button"
+              role="radio"
+              aria-checked={selected}
+              disabled={btnDisabled}
+              data-testid={`main-runtime-card-${card.rt}`}
+              className={`im-runtime-choice-card${selected ? " is-selected" : ""}`}
+              onClick={() => selectMainRuntime(card.rt)}
+            >
+              <RuntimeBrandTile
+                runtime={card.rt}
+                displayName={card.entry?.display_name}
+                command={card.entry?.acp?.command}
+                size="sm"
+                muted={btnDisabled && !selected}
+              />
+              <span className="im-runtime-choice-copy">
+                <span className="im-runtime-choice-title">{card.title}</span>
+                <span className="im-runtime-choice-sub">{card.subtitle}</span>
+              </span>
+              {selected && (
+                <span className="im-runtime-choice-check" aria-hidden="true">
+                  ✓
+                </span>
+              )}
+            </button>
+          );
+        })}
+      </div>
       <select
         id="main-runtime"
         aria-describedby="main-runtime-help"
         data-testid="main-runtime-select"
-        className="im-input"
+        tabIndex={-1}
+        className="im-sr-only-select"
         value={mainRuntime}
-        disabled={mainRuntimeDisabled ?? disabled}
+        disabled={isRuntimeFieldDisabled}
         onChange={(event) => {
           const next = event.target.value as MainAgentRuntime;
-          if (next === mainRuntime) return;
-          setOpen(false);
-          onMainRuntimeChange?.(next);
+          selectMainRuntime(next);
         }}
       >
         <option value="dsh" disabled={!hasDshModels && mainRuntime !== "dsh"}>
