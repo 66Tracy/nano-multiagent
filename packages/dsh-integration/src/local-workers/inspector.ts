@@ -104,6 +104,7 @@ function projectDshSession(
   const items: TraceItem[] = [];
   const toolByCallId = new Map<string, TraceItem>();
   let updatedAt: number | undefined;
+  let activeTurn: string | undefined;
 
   for (const event of events) {
     if (event.seq < inheritedEventCount) continue;
@@ -112,17 +113,24 @@ function projectDshSession(
       updatedAt = updatedAt === undefined ? event.time : Math.max(updatedAt, event.time);
     }
 
+    if (event.type === 'turn/start') activeTurn = String(event.data.turn);
+    if (event.type === 'turn/end') activeTurn = undefined;
     if (event.type === 'user/message') {
       const source = event.data.source;
       // Nested-agent mail and settlement notices belong to the worker only.
       if (source.kind !== 'user' && !(source.kind === 'agent-message' && source.senderSessionId === rootId)) continue;
+      const rpc = 'rpcId' in source && typeof source.rpcId === 'string' ? source.rpcId : '';
+      const threadInput = /^thread:.+:user_message$/.test(rpc);
+      const notice = /^thread:.+:fallback_notice$/.test(rpc);
       const text = renderBlocks(event.data.content);
       if (!text) continue;
       items.push({
         item_id: `dsh:${event.seq}`,
         seq: event.seq,
         time: isoTime(event.time),
-        kind: 'message', role: 'parent',
+        kind: notice ? 'system' : 'message',
+        ...(threadInput ? { threadInput: true } : notice ? {} : { role: 'parent' as const }),
+        turnId: activeTurn,
         text,
       });
     } else if (event.type === 'tool/call') {

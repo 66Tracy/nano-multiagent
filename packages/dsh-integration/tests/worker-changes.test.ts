@@ -52,3 +52,24 @@ it('returns an earlier native tool once at the position of its settlement, even 
     await expect(inspector.read(root, { workerId: 'worker', itemId })).rejects.toThrow(/not found/);
   }
 });
+
+it('distinguishes thread input from fallback and does not assign late output to a correction', async () => {
+  const events: unknown[] = [];
+  const root = { id: 'r', session: { header: {} } } as unknown as Agent;
+  const ctx = { sessions: { get: () => ({ snapshotEvents: () => events, inheritedEventCount: 0 }) } } as unknown as Context;
+  const inspector = new WorkerInspector(ctx, {
+    getRecord: async (rootId, workerId) => ({ workerId, rootId, state: 'completed', runtime: 'dsh', label: 'test' }),
+    listRecords: async () => [], getCliHistory: async () => undefined,
+  }, () => true);
+  const add = (type: string, data: object) => events.push({ seq: events.length, time: 1, type, data });
+  const input = (rpcId: string) => add('user/message', { source: { kind: 'user', rpcId }, content: [{ type: 'text', text: rpcId }] });
+  add('turn/start', { turn: 4 });
+  input('original');
+  input('thread:123:user_message');
+  input('thread:123:fallback_notice');
+  add('assistant/message', { turn: 4, message: { content: [{ type: 'text', text: 'late' }] } });
+  const status = await inspector.summary(root, 'worker');
+  expect(status.current_assignment).toMatchObject({ item_id: 'dsh:2', source: 'thread' });
+  expect(status.latest_report).toBeUndefined();
+  expect(status.result_available).toBe(false);
+});

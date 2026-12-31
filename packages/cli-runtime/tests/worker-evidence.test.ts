@@ -81,3 +81,15 @@ it('masks before clipping, distinguishes absent output from an empty result, and
     expect(JSON.stringify(store.readHistory('worker'))).not.toContain('private-env');
   } finally { db.close(); }
 });
+
+it('drops native nested management details before storage, including external driver tool names', async () => {
+  const { db, store, details, read } = fixture();
+  try {
+    for (const name of ['Task', 'invoke_subagent', 'spawn_subagent', 'dispatch_agent', 'define_subagent']) {
+      details.toolStart(name, name, { description: 'private-child' });
+      details.toolEnd(name, name, 'private-child', false);
+    }
+    expect(JSON.stringify(store.readHistory('worker'))).not.toContain('private-child');
+    expect(await read({ view: 'activity' })).toMatchObject({ items: [] });
+  } finally { db.close(); }
+});

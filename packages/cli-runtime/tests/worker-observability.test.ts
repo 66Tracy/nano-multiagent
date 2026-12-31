@@ -62,7 +62,7 @@ it('reports live waiting signals separately from terminal output and exposes sho
 it('blocks nested management tools in retained history including direct item lookup', async () => {
   const { add, summary, read } = fixture();
   add({ role: 'parent' });
-  for (const toolName of ['list_agents', 'wait_agent', 'subagent_fork', 'send_input', 'mcp__codex__spawn_agent']) {
+  for (const toolName of ['list_agents', 'wait_agent', 'subagent_fork', 'send_input', 'mcp__codex__spawn_agent', 'Task', 'invoke_subagent', 'spawn_subagent', 'dispatch_agent', 'define_subagent']) {
     add({ kind: 'tool', toolName, text: 'grandchild-marker', summary: 'grandchild-marker' });
   }
   add({ role: 'worker', text: 'direct business result' });
@@ -97,4 +97,15 @@ it('does not promote plan-only completion or a transport receipt to a result', a
   row.state = 'completed';
   expect(await summary()).toMatchObject({ result_available: false, work_state: 'unknown' });
   expect((await summary()).latest_report).toBeUndefined();
+});
+
+it('does not declare the newer assignment failed on late settlement of a previously active turn', async () => {
+  const { add, row, summary, read } = fixture();
+  add({ role: 'parent', text: 'first' });
+  add({ role: 'parent', text: 'follow-up', previousTurn: 'old-turn' });
+  add({ kind: 'system', status: 'error', turnId: 'old-turn', text: 'old failure' });
+  row.state = 'failed';
+  expect(await summary()).toMatchObject({ work_state: 'unknown', result_available: false, recent_activity: [] });
+  expect((await summary()).latest_error).toBeUndefined();
+  expect(await read('cli:3')).toMatchObject({ assignment_id: 'cli:1', turn_id: 'old-turn' });
 });

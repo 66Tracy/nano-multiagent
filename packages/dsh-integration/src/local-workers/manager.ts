@@ -1320,13 +1320,13 @@ export class LocalWorkers {
             const sanitized = sanitizeWorkerValue(rawText, MAX_STORED_ENTRY_CHARS);
             if (
               sanitized.trim() &&
-              !(lastEntry?.kind === 'system' && lastEntry.text.trim() === sanitized.trim())
+              !(lastEntry?.kind === 'system' && lastEntry.turnId === item.turnId && lastEntry.text.trim() === sanitized.trim())
             ) {
               await this.upsertCliHistoryLocked(current.workerId, current.rootId, {
                 dedupeKey: `end:${item.eventId}`,
                 time: now,
                 kind: 'system',
-                status: 'error',
+                status: 'error', turnId: item.turnId,
                 text: sanitized,
               });
             }
@@ -1706,7 +1706,7 @@ export class LocalWorkers {
               await this.upsertCliHistoryLocked(row.workerId, row.rootId, {
                 dedupeKey: eventId,
                 time: now,
-                kind: 'system',
+                kind: 'system', turnId: detail.turnId,
                 text: sanitizeWorkerValue(text, MAX_STORED_ENTRY_CHARS),
               });
             }
@@ -1748,7 +1748,7 @@ export class LocalWorkers {
                 dedupeKey: `turn_error:${detail.turnId}`,
                 time: now,
                 kind: 'system',
-                status: 'error',
+                status: 'error', turnId: detail.turnId,
                 text: sanitizeWorkerValue(errMsg, MAX_STORED_ENTRY_CHARS),
               });
             }

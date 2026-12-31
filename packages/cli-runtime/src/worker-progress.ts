@@ -1,19 +1,19 @@
+import { isNativeSubagentToolName } from './drivers/auth-probe.js';
 import type { InspectionWorker, TraceItem } from './worker-inspection.js';
 
 // A child may itself collaborate. Its management wire belongs to that child,
 // including old history written before capture-time filtering was introduced.
 const internalTools = new Set([
-  'subagent', 'subagent_fork', 'subagent_start', 'subagent_send', 'subagent_wait',
-  'spawn_agent', 'list_agents', 'list_agent_models', 'wait_agent', 'interrupt_agent',
+  'list_agents', 'list_agent_models', 'wait_agent', 'interrupt_agent',
   'send_input', 'send_message', 'agent_message', 'followup_task', 'resume_agent',
-  'close_agent', 'delegate_worker', 'read_worker', 'collabagenttoolcall', 'agent',
+  'close_agent', 'delegate_worker', 'read_worker', 'collabagenttoolcall', 'taskoutput', 'taskstop',
 ]);
 
 /** Identify internal collaboration tools independent of host namespace. */
 export function internalWorkerTool(name: string | undefined): boolean {
   if (name === 'agent/message') return true;
-  const tool = name?.toLowerCase().split(/__|[./:]/).at(-1);
-  return !!tool && (internalTools.has(tool) || tool.startsWith('subagent_'));
+  const tool = name?.trim().toLowerCase().split(/__|[./:]/).at(-1);
+  return !!tool && (isNativeSubagentToolName(tool) || internalTools.has(tool) || tool.startsWith('subagent_'));
 }
 
 /** Exclude provider lifecycle receipts that carry no worker answer. */
@@ -52,7 +52,9 @@ export function currentWork(row: InspectionWorker, items: ReturnType<typeof visi
   const waiting = row.waitingFor;
   const terminal = row.state === 'completed' && !waiting && !!input && lastReply?.final === true
     && scope.at(-1) === lastReply;
-  const state = failed ? row.state : waiting ? 'waiting_for_' + waiting
+  const lateFailure = failed && items.some(item => item.is_error && item.assignment_id !== input?.item_id
+    && input && item.seq > input.seq) && !error;
+  const state = lateFailure ? 'unknown' : failed ? row.state : waiting ? 'waiting_for_' + waiting
     : terminal ? 'result_available' : row.state === 'completed' ? 'unknown' : 'working';
   return { input, scope, report, error, state, terminal, resultId: terminal ? lastReply.item_id : undefined };
 }

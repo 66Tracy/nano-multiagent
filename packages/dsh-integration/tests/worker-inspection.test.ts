@@ -201,6 +201,7 @@ it('persists CLI worker history across confirmWork and restart, supports summary
   await launch1.onDetail('t2-end', { turnId: 't2', fact: { type: 'turn_end', payload: { status: 'failed', error: { message: longCliErr } } } });
   await launch1.onEnd('t2', 'failed', longCliErr);
   const failedSummary = await restarted.inspector.summary(rootA, w1.workerId);
+  expect(failedSummary.latest_error_turn_id).toBe('t2');
   expect(failedSummary.tokens_partial).toBe(true);
   expect(failedSummary.latest_error_truncated).toBe(true);
   expect(failedSummary.latest_error_total_chars).toBe(longCliErr.length);
