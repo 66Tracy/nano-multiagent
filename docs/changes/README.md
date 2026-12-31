@@ -14,6 +14,23 @@ python3 /path/to/dev-workflow-skills/skills/change-spec-author/scripts/next_unit
 
 脚本在当前 Git clone 的 worktree 间原子保留编号，迁移后继续尊重已有的 `<git-common-dir>/nano-multiagent/change-unit-ids` 记录。跨机器碰撞按 [通用编号约定](https://github.com/Mrchen116/dev-workflow-skills/blob/main/docs/changes/README.md#命名与编号) 处理。
 
+### 唯一编号登记（Git 冲突防重）
+
+每个位于 `docs/changes/`（active）、`docs/changes/archive/` 或 `docs/changes/retired/` 下的 unit 目录都必须在 `docs/changes/ids/<type>-<num>.md` 拥有唯一对应的登记文件，内容为单行完整目录名（例如 `docs/changes/ids/bugfix-1252.md` 内写 `bugfix-1252-crewden-agent-knowledge`）。
+
+- **防重机制**：同一逻辑编号 `<type>-<num>` 独占固定路径且内容为各自完整目录名。两条并发重号 PR 先后或同时合入 `develop` 时，Git 会在该登记文件路径触发 `add/add` 冲突阻止自动合入；不同编号的并发 PR 互不冲突，无需强制重跑全量 CI。unit 在 `active` / `archive` / `retired` 之间迁移且目录名不变时，原登记文件无需修改。
+- **本仓命令**：新建 unit 目录后（或改名/补齐时），从 Nano 仓库根目录运行：
+
+```bash
+python3 scripts/change_unit_ids.py register <type>-<num>-<slug>
+# 或批量同步全部 unit 并清理孤立登记文件：
+python3 scripts/change_unit_ids.py sync
+# 校验 1 对 1 登记一致性（加 --tracked-only 对齐 CI 仅查已追踪文件口径）：
+python3 scripts/change_unit_ids.py check
+```
+
+该 1 对 1 约束由 [`scripts/check_change_unit_archived.py`](../../scripts/check_change_unit_archived.py)（PR 阶段 `Change unit is archived` 快速检查）与 [`scripts/docs_check.py`](../../scripts/docs_check.py)（PR 与合入后 `Develop tooling`）共同执行。
+
 ## 一次性部署提示词
 
 需要由部署 Agent 将旧数据、配置或目录状态一次性迁移到新设计时，固定使用 unit 根目录的 `deployment-prompt.md`，从 `design.md`（lite 为 `fix.md`）链接。无迁移需要不创建空文件；归档时随整个 unit 保留，不因进入 archive 而失效。

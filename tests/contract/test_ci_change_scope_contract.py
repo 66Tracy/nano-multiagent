@@ -105,6 +105,7 @@ def test_non_pr_events_always_run_full_ci(event_name: str) -> None:
     "path",
     [
         "docs/development/change-workflow.md",
+        "docs/changes/ids/bugfix-1252.md",
         "AGENTS.md",
         "evals/README.md",
         "evals/RUN_REPORT_TEMPLATE.md",

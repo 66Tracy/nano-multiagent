@@ -59,6 +59,8 @@ def _create_unit(
     scope: str,
     unit_dir: str,
     files: dict[str, str] | None = None,
+    *,
+    register_id: bool = True,
 ) -> Path:
     root = repo_root / "docs/changes"
     if scope != "active":
@@ -77,6 +79,13 @@ def _create_unit(
     )
     for name, content in payloads.items():
         (target / name).write_text(content, encoding="utf-8")
+    if register_id:
+        parts = unit_dir.split("-")
+        unit_id = f"{parts[0]}-{parts[1]}"
+        reg = repo_root / "docs/changes/ids" / f"{unit_id}.md"
+        reg.parent.mkdir(parents=True, exist_ok=True)
+        with reg.open("w", encoding="utf-8", newline="\n") as handle:
+            handle.write(f"{unit_dir}\n")
     return target
 
 
@@ -505,6 +514,28 @@ def test_non_unit_docs_only_and_chinese_paths_pass_but_runtime_assets_fail(
     asset_blocked = _run_archive_check(tmp_path, "docs/cleanup", base_ref="develop")
     assert asset_blocked.returncode == 1
     assert "No-Unit-Reason" in asset_blocked.stderr
+
+
+def test_archive_gate_blocks_missing_registry_on_unit_and_docs_only_prs(
+    tmp_path: Path,
+) -> None:
+    _create_unit(tmp_path, "archive", "feat-910-no-registry", register_id=False)
+    unit_res = _run_archive_check(tmp_path, "unit/feat-910-no-registry")
+    assert unit_res.returncode == 1
+    assert "UNIT_ID_REGISTRY_MISSING" in unit_res.stderr
+    assert "scripts/change_unit_ids.py sync" in unit_res.stderr
+
+    docs_repo = tmp_path / "docs-pr"
+    docs_repo.mkdir()
+    _init_git_repo(docs_repo, {"README.md": "hello\n"}, head_branch="docs/new-spec")
+    _commit_changes(docs_repo, {"docs/changes/feat-911-spec-only/spec.md": "# spec\n"})
+    docs_res = _run_archive_check(docs_repo, "docs/new-spec", base_ref="develop")
+    assert docs_res.returncode == 1
+    assert "UNIT_ID_REGISTRY_MISSING" in docs_res.stderr
+
+    _commit_changes(docs_repo, {"docs/changes/ids/feat-911.md": "feat-911-spec-only\n"})
+    docs_ok = _run_archive_check(docs_repo, "docs/new-spec", base_ref="develop")
+    assert docs_ok.returncode == 0, docs_ok.stderr
 
 
 def test_non_unit_narrow_exemption_pass_and_threshold_rejections(
