@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import sharp from 'sharp';
+import { RelayDeliveryError } from '@nano/channels';
 import { ExternalChannels, GlobalAgent, InboxStore, NodeStore } from '@nano/personal-assistant';
 import type { AgentConfiguration, RuntimePort } from '@nano/product-contracts';
 import { personalFixture } from './personal-fixture.js';
@@ -208,9 +209,14 @@ describe('PA external channel file boundaries (owner DM vs non-owner DM vs group
       onError: () => {},
     });
 
+    let failNextFeishuPhase1 = false;
     external.add('a', {
       config: { appId: 'app_pa', botOpenId: 'ou_bot', ownerOpenId: 'ou_owner' },
       send: async (chatId, text, _op, _card, _imgs, files) => {
+        if (failNextFeishuPhase1) {
+          failNextFeishuPhase1 = false;
+          throw new RelayDeliveryError('Feishu upload denied: missing im:resource', 'not-sent', 'feishu_missing_resource_scope');
+        }
         sentFeishu.push({ chatId, text, files });
         return `om_pa_${sentFeishu.length}`;
       },
@@ -293,7 +299,7 @@ describe('PA external channel file boundaries (owner DM vs non-owner DM vs group
       await external.recover('a');
       expect(JSON.stringify(shadowStreamFrames)).not.toContain(csvPath);
 
-      // 3. PA -> non-owner Feishu DM blocks binary PDF deterministically (status=not_sent, NOT unknown)
+      // 3. PA -> non-owner Feishu DM blocks binary PDF deterministically (status=not_sent, actionable reason, NOT unknown)
       const peerPdfRes = await globalAgent.call({
         ...callBase,
         operationId: 'op_pa_peer_pdf',
@@ -302,8 +308,48 @@ describe('PA external channel file boundaries (owner DM vs non-owner DM vs group
       }) as { status: string; reason?: string };
       expect(peerPdfRes.status).toBe('not_sent');
       expect(peerPdfRes.reason).toContain('attachment_content_review_unavailable');
+      expect(peerPdfRes.reason).toMatch(/UTF-8 text/i);
 
-      // 4. PA -> non-owner Feishu DM when reviewer returns deny -> status=deny (NOT unknown)
+      // 4. PA -> non-owner Feishu DM Phase 1 not-sent cleans up verified staging BLOB (G1-F3)
+      failNextFeishuPhase1 = true;
+      const peerPhase1Fail = await globalAgent.call({
+        ...callBase,
+        operationId: 'op_pa_peer_p1_fail',
+        callId: 'c3b',
+        args: { target: 'external:a:feishu:app_pa:dm:ou_peer', text: '上传失败', local_files: [csvPath] },
+      }) as { status: string; reason?: string };
+      expect(peerPhase1Fail.status).toBe('not_sent');
+      const extStoreAny = (external as unknown as { state: { image(url: string, agent: string): unknown } }).state;
+      expect(extStoreAny.image('external:out:op_pa_peer_p1_fail:file:verified:0', 'a')).toBeUndefined();
+
+      // 5. PA -> owner DM pre-send 0-byte validation fails immediately (never settles unknown — G1-F1)
+      const emptyPath = join(dir, 'empty.csv');
+      await writeFile(emptyPath, Buffer.alloc(0));
+      await expect(globalAgent.call({
+        ...callBase,
+        operationId: 'op_pa_empty_fail',
+        callId: 'c3c',
+        args: { target: 'external:a:feishu:app_pa:dm:ou_owner', text: '空文件', local_files: [emptyPath] },
+      })).rejects.toThrow(/empty/i);
+      expect(inbox.publication('op_pa_empty_fail')?.state).toBe('rejected');
+
+      // 6. PA -> owner DM fallback: if local owner_recipient probe misses, owner_dm upload is still fetched & sent (G1-F4)
+      const origQuery = (external as unknown as { request: typeof external.request }).request.bind(external);
+      (external as unknown as { request: typeof external.request }).request = async (t, p) => {
+        if (t === 'conversation.query') return { type: 'ack', payload: { ok: false, error: 'transient_info_miss' } };
+        return origQuery(t, p);
+      };
+      const ownerFallbackRes = await globalAgent.call({
+        ...callBase,
+        operationId: 'op_pa_owner_fallback',
+        callId: 'c3d',
+        args: { target: 'external:a:feishu:app_pa:dm:ou_owner', text: '兜底发PDF', local_files: [pdfPath] },
+      }) as { status: string };
+      (external as unknown as { request: typeof external.request }).request = origQuery;
+      expect(ownerFallbackRes.status).toBe('sent');
+      expect(sentFeishu.at(-1)?.files?.[0]?.fileName).toBe('binary-secret.pdf');
+
+      // 7. PA -> non-owner Feishu DM when reviewer returns deny -> status=deny (NOT unknown)
       reviewDecision = 'deny';
       const peerDeniedRes = await globalAgent.call({
         ...callBase,
@@ -313,13 +359,13 @@ describe('PA external channel file boundaries (owner DM vs non-owner DM vs group
       }) as { status: string };
       expect(peerDeniedRes.status).toBe('deny');
 
-      // 5. PA -> Feishu group is rejected before upload
+      // 8. PA -> Feishu group is rejected before upload with accurate PA boundary error (G2-CTX-02)
       await expect(globalAgent.call({
         ...callBase,
         operationId: 'op_pa_grp',
         callId: 'c5',
         args: { target: 'external:a:feishu:app_pa:group:oc_g1', text: '群里发文件', local_files: [csvPath] },
-      })).rejects.toThrow(/writable Crewden IM conversation/i);
+      })).rejects.toThrow(/external group chats are not supported/i);
     } finally {
       await external.stop();
       inbox.close();

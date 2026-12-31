@@ -27,6 +27,19 @@ export const screenshotMessageParameters = {
   anyOf:[...publicMessageParameters.anyOf, {required:['receipt_of']}],
 };
 
+/** PA-scoped message attachment properties reflecting external DM-only and non-owner text/image boundaries. */
+export const personalScreenshotMessageProperties = {
+  ...screenshotMessageProperties,
+  local_images: {type:'array' as const, minItems:1, maxItems:5, items:{type:'string' as const},
+    description:'Absolute paths of PNG, JPEG or WebP images (<= 10 MiB each, <= 4096x4096) to attach to this Crewden IM or authorized external 1:1 DM (Feishu DM, WeChat owner DM; external groups unsupported for PA). Existing attachments come first, followed by local_images, then local_files. Combined limit: five attachments.'},
+  local_files: {type:'array' as const, minItems:1, maxItems:5, items:{type:'string' as const},
+    description:'Absolute paths of non-empty local files (<= 25 MiB each, or <= 10 MiB for raster images) to upload and attach to Crewden IM or owner external DM (Feishu/WeChat). On non-owner Feishu DMs, only reviewable UTF-8 text (<= 256 KiB) and static raster images are permitted (unreadable binaries are blocked); external groups are unsupported for PA. Combined limit: five attachments.'},
+};
+export const personalScreenshotMessageParameters = {
+  ...publicMessageParameters, properties:personalScreenshotMessageProperties,
+  anyOf:[...publicMessageParameters.anyOf, {required:['receipt_of']}],
+};
+
 /** Thread-delegated worker reply schema (host locks destination thread_target). */
 export const threadReplyProperties = {
   text: publicMessageProperties.text,

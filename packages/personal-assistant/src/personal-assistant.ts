@@ -3,7 +3,7 @@ import { externalTaskCardText } from './external-task-cards.js';
 import { sortedJsonAscii } from '@nano/product-contracts/serialization';
 import type { ExternalDelivery } from './external.js';
 import { randomUUID } from 'node:crypto';
-import { chatTaskCards, formatStickerForAgent, interactiveResponse, workObject, type AgentConfiguration, type ChatAttachment, type RelayInput, type RuntimePort, type SessionBinding } from '@nano/product-contracts';
+import { chatTaskCards, formatStickerForAgent, interactiveResponse, isRasterImageMime, workObject, type AgentConfiguration, type ChatAttachment, type RelayInput, type RuntimePort, type SessionBinding } from '@nano/product-contracts';
 import { RelayDeliveryError, type ProtocolFrame } from '@nano/channels';
 import type { ProductCall } from './global-agent.js';
 import { prepareLocalAttachments, unknownScreenshotReceipt, type AttachmentUploader, type ScreenshotUploader } from './screenshot-delivery.js';
@@ -643,7 +643,9 @@ export class PersonalAssistant {
     const canHandleExternalImages = !paths?.length || Boolean(this.options.stageExternalImage || this.options.uploadScreenshot);
     const canHandleExternalFiles = !filePaths?.length || Boolean(this.options.stageExternalFile || this.options.uploadAttachment);
     const allowsExternalMedia = isExternalDm && canHandleExternalImages && canHandleExternalFiles;
-    if (hasLocalMedia && deliveryTarget.startsWith('external:') && !allowsExternalMedia) throw new Error('Local attachments require a writable Crewden IM conversation');
+    if (hasLocalMedia && deliveryTarget.startsWith('external:') && !allowsExternalMedia) {
+      throw new Error('Local attachments for a Personal Assistant require a writable Crewden IM conversation or an authorized external 1:1 DM (Feishu DM or WeChat owner DM); external group chats are not supported.');
+    }
     if(deliveryTarget.startsWith('external:')&&representation==='owner')throw new Error('Owner representation requires a native IM conversation');
     if((replyTo || inThread) && deliveryTarget.startsWith('external:'))throw new Error('Quotes and topics require a Crewden IM destination');
     const publicationBody = sortedJsonAscii({text, attachments:call.args.attachments ?? [], interactive:interactive ?? null, representation, ...(paths ? {local_images:paths} : {}), ...(filePaths ? {local_files:filePaths} : {}), ...(replyTo ? {reply_to_message_id:replyTo} : {}), ...(inThread ? {in_thread_of:inThread} : {}), ...(taskCards?.length ? {task_cards:taskCards} : {})});
@@ -722,11 +724,13 @@ export class PersonalAssistant {
       const isOwnerExternalDm = infoFrame?.payload.ok === true
         && (infoFrame.payload.result as { owner_recipient?: unknown } | undefined)?.owner_recipient === true;
       inbox.preparePublication(operationId, target, publicationBody, binding.agentId, source);
+      let extAttachments: Array<ChatAttachment & { local_path?: string }> | undefined;
+      let externalText = text;
+      // Pre-send validation, scope preflight, and attachment staging stay outside the post-dispatch unknown catch.
       try {
         if ((config.collaborationScope ?? 'team') !== 'team' && shadowId) {
           await this.request(config, 'pa.action.status', { request_key: operationId, conversation_id: shadowId, check_scope: true });
         }
-        let extAttachments: Array<ChatAttachment & { local_path?: string }> | undefined;
         if (hasLocalMedia) {
           if (isOwnerExternalDm) {
             extAttachments = await prepareLocalAttachments(this.options.stageExternalImage, this.options.stageExternalFile, {
@@ -754,8 +758,18 @@ export class PersonalAssistant {
             return held;
           }
         }
-        const externalText = taskCards?.length ? await externalTaskCardText(this.options, config.agentId, text, taskCards) : text;
-        inbox.settlePublication(operationId, 'sending');
+        externalText = taskCards?.length ? await externalTaskCardText(this.options, config.agentId, text, taskCards) : text;
+      } catch (error) {
+        if (this.isScopeRestricted(error)) {
+          const restricted = this.scopeRestrictedResult(target);
+          inbox.settlePublication(operationId, 'rejected', restricted);
+          return restricted;
+        }
+        inbox.settlePublication(operationId, 'rejected');
+        throw error;
+      }
+      inbox.settlePublication(operationId, 'sending');
+      try {
         const response=await this.options.relay.request('agent.message',{node_id:this.options.nodeId,to:`conversation:${deliveryTarget}`,text:externalText,
           ...(extAttachments?.length ? {attachments: extAttachments} : {}),
           ...(taskCards?.length ? {task_cards: taskCards} : {}),
@@ -784,7 +798,12 @@ export class PersonalAssistant {
             if (status !== 'unavailable') inbox.settlePublication(operationId, 'held', verdictResult);
             return verdictResult;
           }
-          const rejected = {status:'not_sent',target,reason:error.message};
+          const isUnreviewableExternal = error.code === 'attachment_content_review_unavailable'
+            || error.message.includes('attachment_content_review_unavailable');
+          const reason = isUnreviewableExternal
+            ? 'attachment_content_review_unavailable: Non-owner external DMs only permit reviewable UTF-8 text files (<= 256 KiB) and static raster images (PNG/JPEG/WebP); unreadable binary files (such as PDF, Office documents, or archives) cannot be sent to non-owner external DMs. Deliver via Crewden IM or provide a UTF-8 text summary instead.'
+            : error.message;
+          const rejected = {status:'not_sent',target,reason};
           inbox.settlePublication(operationId,'rejected',rejected);
           return rejected;
         }
@@ -962,7 +981,23 @@ export class PersonalAssistant {
         ?? (error as { code?: string } | undefined)?.code;
       throw new RelayDeliveryError(errMsg, 'not-sent', errCode);
     }
-    if(proposal.owner_private===true)return delivery.dispatch(delivery.text,delivery.card);
+    if(proposal.owner_private===true) {
+      // Fallback if local owner_recipient probe missed while server classified as owner_external_dm:
+      // forward any owner_dm-uploaded /im/v1/ attachments so dispatch fetches and sends them instead of dropping them.
+      const imUploaded = delivery.attachments?.filter(
+        (att): att is ChatAttachment & { url: string } => typeof att.url === 'string' && att.url.startsWith('/im/v1/'),
+      );
+      const ownerFallback = imUploaded?.length
+        ? imUploaded.map(att => ({
+          url: att.url,
+          content_type: att.content_type || 'application/octet-stream',
+          file_name: att.file_name || 'attachment.bin',
+          isImage: isRasterImageMime(att.content_type || ''),
+          ownerPrivateFallback: true,
+        }))
+        : undefined;
+      return delivery.dispatch(delivery.text, delivery.card, ownerFallback);
+    }
     if(proposal.state==='confirmed' && typeof proposal.message_id==='string')return proposal.message_id;
     if(['sending','unknown'].includes(String(proposal.state)))throw new Error('External outcome unknown; no automatic resend');
     const selfGoverned = !hasIndependentGuardrail(config);

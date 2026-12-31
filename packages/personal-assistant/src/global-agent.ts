@@ -2145,7 +2145,9 @@ export class GlobalAgent {
       (!paths?.length || allowsExternalImages) &&
       (!filePaths?.length || allowsExternalFiles);
     if((replyTo || inThread) && info?.channel && info.channel!=='web')throw new Error('Quoted replies and topics require a Crewden IM destination');
-    if (hasLocalMedia && (!reviewConversation || (info?.channel !== 'web' && !allowsExternalMedia))) throw new Error('Local attachments require a writable Crewden IM conversation');
+    if (hasLocalMedia && (!reviewConversation || (info?.channel !== 'web' && !allowsExternalMedia))) {
+      throw new Error('Local attachments require a writable Crewden IM conversation or an authorized external channel (Feishu DM/team group or WeChat owner DM).');
+    }
     let outboundText = text;
     if (isExternalChannel && taskCards?.length) {
       outboundText = await externalTaskCardText(this.options, binding.agentId, text, taskCards);
@@ -2231,7 +2233,7 @@ export class GlobalAgent {
         to: conversation ? `conversation:${conversation}` : targetBase, from_session_id: `${binding.agentId}|tool_call:${call.operationId}` });
       return finalizeSendResult(confirm(response.payload,source));
     } catch (error) {
-      if (hasLocalMedia && error instanceof RelayDeliveryError && error.delivery === 'not-sent') {
+      if (error instanceof RelayDeliveryError && error.delivery === 'not-sent') {
         const result = {status:'not_sent',target,reason:error.message};
         inbox.settlePublication(call.operationId, 'rejected', result);
         return result;

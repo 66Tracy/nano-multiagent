@@ -52,10 +52,12 @@ interface Connection {
 
 export interface VerifiedExternalAttachment {
   url: string;
-  sha256: string;
+  sha256?: string;
   content_type: string;
   file_name: string;
   isImage: boolean;
+  /** Set only when IM server classified destination as owner_private after a local owner_recipient miss. */
+  ownerPrivateFallback?: boolean;
 }
 
 export interface ExternalDelivery {
@@ -723,7 +725,8 @@ export class ExternalChannels {
       delivery_status: 'completed',
     };
     try {
-      await this.finish(output, complete);
+      // Gateway-authored deterministic inbound failure notices contain no owner private data and must not be dropped by PA review or pending shadowId sync.
+      await this.finish(output, complete, undefined, undefined, { bypassPersonalReview: true });
     } catch (error) {
       this.options.onError(error);
     }
@@ -1075,6 +1078,7 @@ export class ExternalChannels {
     payload: CompletedMessage,
     taskCards?: TaskCardRef[],
     rawDeliveryAttachments?: Array<ChatAttachment & { local_path?: string }>,
+    options?: { bypassPersonalReview?: boolean },
   ): Promise<void> {
     const chat = this.state.chat(output.chatId)!;
     const provider = chatProvider(chat);
@@ -1097,6 +1101,7 @@ export class ExternalChannels {
           platformPayload,
           taskCards,
           rawDeliveryAttachments,
+          options,
         );
       }
       if (stagedShadowAttachments?.length) {
@@ -1184,10 +1189,11 @@ export class ExternalChannels {
     metadata?: CompletedMessage,
     taskCards?: TaskCardRef[],
     rawDeliveryAttachments?: Array<ChatAttachment & { local_path?: string }>,
+    options?: { bypassPersonalReview?: boolean },
   ): Promise<ChatAttachment[] | undefined> {
     const agentId = this.state.chat(output.chatId)!.agentId;
     return this.options.store.lifecycle.run(agentId, output.lifecycle_revision, () =>
-      this.publishAdmitted(output, text, metadata, taskCards, rawDeliveryAttachments),
+      this.publishAdmitted(output, text, metadata, taskCards, rawDeliveryAttachments, options),
     );
   }
 
@@ -1197,6 +1203,7 @@ export class ExternalChannels {
     metadata?: CompletedMessage,
     taskCards?: TaskCardRef[],
     rawDeliveryAttachments?: Array<ChatAttachment & { local_path?: string }>,
+    options?: { bypassPersonalReview?: boolean },
   ): Promise<ChatAttachment[] | undefined> {
     const active = this.dispatches.get(output.id);
     if (active) return active;
@@ -1247,6 +1254,13 @@ export class ExternalChannels {
         this.options.store.lifecycle.assert(chat.agentId, output.lifecycle_revision);
         let dispatchImages = stagedImages;
         let dispatchFiles = stagedFiles;
+        const verifiedStagingUrls: string[] = [];
+        const cleanupVerifiedStaging = () => {
+          for (const url of verifiedStagingUrls) {
+            this.state.deleteOutboundStagingImage(url, chat.agentId);
+          }
+          verifiedStagingUrls.length = 0;
+        };
         if (verifiedAttachments?.length) {
           if (!this.options.fetchAttachmentBytes) {
             throw new RelayDeliveryError('Attachment byte fetcher is unavailable for reviewed external delivery', 'not-sent', 'attachment_fetch_unavailable');
@@ -1254,25 +1268,36 @@ export class ExternalChannels {
           dispatchImages = [];
           dispatchFiles = [];
           const shadowCopies: ChatAttachment[] = [];
-          for (const [index, snap] of verifiedAttachments.entries()) {
-            const fetched = await this.options.fetchAttachmentBytes(snap.url, chat.agentId);
-            const actualSha = createHash('sha256').update(fetched.data).digest('hex');
-            if (actualSha !== snap.sha256) {
-              throw new RelayDeliveryError('Reviewed attachment bytes changed before external dispatch', 'not-sent', 'attachment_snapshot_changed');
+          try {
+            for (const [index, snap] of verifiedAttachments.entries()) {
+              const fetched = await this.options.fetchAttachmentBytes(snap.url, chat.agentId);
+              if (!snap.ownerPrivateFallback) {
+                if (!snap.sha256) {
+                  throw new RelayDeliveryError('Reviewed attachment snapshot missing sha256', 'not-sent', 'attachment_snapshot_changed');
+                }
+                const actualSha = createHash('sha256').update(fetched.data).digest('hex');
+                if (actualSha !== snap.sha256) {
+                  throw new RelayDeliveryError('Reviewed attachment bytes changed before external dispatch', 'not-sent', 'attachment_snapshot_changed');
+                }
+              }
+              const fileName = snap.file_name || fetched.fileName || (snap.isImage ? 'image.png' : 'attachment.bin');
+              const mediaType = snap.content_type || fetched.mediaType || 'application/octet-stream';
+              // Persist verified bytes into ExternalStore before sending so crash recovery mirrors cleanly to shadowId without local_path.
+              const stagingUrl = snap.isImage
+                ? `external:out:${output.operationId}:verified:${index}`
+                : `external:out:${output.operationId}:file:verified:${index}`;
+              this.state.saveImage(stagingUrl, chat.agentId, fetched.data, mediaType, fileName);
+              verifiedStagingUrls.push(stagingUrl);
+              shadowCopies.push({ url: stagingUrl, content_type: mediaType, file_name: fileName });
+              if (snap.isImage) {
+                dispatchImages.push({ data: fetched.data, mediaType });
+              } else {
+                dispatchFiles.push({ data: fetched.data, mediaType, fileName });
+              }
             }
-            const fileName = snap.file_name || fetched.fileName || (snap.isImage ? 'image.png' : 'attachment.bin');
-            const mediaType = snap.content_type || fetched.mediaType || 'application/octet-stream';
-            // Persist verified bytes into ExternalStore before sending so crash recovery mirrors cleanly to shadowId without local_path.
-            const stagingUrl = snap.isImage
-              ? `external:out:${output.operationId}:verified:${index}`
-              : `external:out:${output.operationId}:file:verified:${index}`;
-            this.state.saveImage(stagingUrl, chat.agentId, fetched.data, mediaType, fileName);
-            shadowCopies.push({ url: stagingUrl, content_type: mediaType, file_name: fileName });
-            if (snap.isImage) {
-              dispatchImages.push({ data: fetched.data, mediaType });
-            } else {
-              dispatchFiles.push({ data: fetched.data, mediaType, fileName });
-            }
+          } catch (error) {
+            cleanupVerifiedStaging();
+            throw error;
           }
           resolvedShadowAttachments = shadowCopies;
         }
@@ -1290,13 +1315,14 @@ export class ExternalChannels {
           return id;
         } catch (error) {
           if (error instanceof RelayDeliveryError && error.delivery === 'not-sent') {
+            cleanupVerifiedStaging();
             throw error;
           }
           this.state.settle(output.id, 'unknown');
           throw new RelayDeliveryError('External send outcome is unknown; it will not be automatically repeated', 'unknown');
         }
       };
-      if (this.options.personalAgent?.(chat.agentId)) {
+      if (this.options.personalAgent?.(chat.agentId) && !options?.bypassPersonalReview) {
         if (!this.options.personalDelivery) throw new Error('Personal delivery adapter unavailable');
         const deliveryAttachments = rawDeliveryAttachments?.length ? rawDeliveryAttachments : metadata?.attachments;
         const id = await this.options.personalDelivery({

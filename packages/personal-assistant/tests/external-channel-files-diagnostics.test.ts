@@ -3,7 +3,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { ChannelKey, FEISHU_RESOURCE_MISSING_CHECK } from '@nano/channels';
+import { ChannelKey, FEISHU_RESOURCE_MISSING_CHECK, FeishuPermissionError, RelayDeliveryError } from '@nano/channels';
 import { ExternalChannels, GlobalAgent, InboxStore, ManagedChannels, NodeStore } from '../src/index.js';
 import type { AgentConfiguration, RuntimePort } from '@nano/product-contracts';
 
@@ -155,6 +155,30 @@ describe('External channel files: WeChat outbound owner DM, internal_shadow_only
       expect(imOnly.status).toBe('sent');
       expect(wechatSent).toHaveLength(1);
       expect(shadowFrames.slice(shadowBefore).some(f => f.type === 'node.streaming_delta' && f.payload.kind === 'message_completed' && String(f.payload.final_content ?? '').includes('仅在IM内补充一份PDF'))).toBe(true);
+
+      // 3. Text-only Phase 1 deterministic not-sent (e.g. missing WeChat context_token) settles rejected, not unknown (G1-F5)
+      external.add('g1', {
+        config: { appId: 'wx_bot_1', ownerOpenId: 'wx_owner_1' },
+        send: async () => {
+          throw new RelayDeliveryError('Missing WeChat context_token', 'not-sent', 'wechat_missing_context_token');
+        },
+        reaction: async () => 'rx',
+        image: async () => ({ data: Buffer.alloc(0), mediaType: 'image/png' }),
+        updateCard: async () => {},
+      }, 'wechat');
+      const textNotSent = await globalAgent.call({
+        method: 'send_message',
+        args: { target, text: '纯文字缺上下文' },
+        operationId: 'op_wx_text_not_sent',
+        callId: 'c3',
+        sessionId: 'sess-g1',
+        rootSessionId: 'sess-g1',
+        agentId: 'g1',
+        ownerId: 'owner-1',
+      }) as { status: string; reason?: string };
+      expect(textNotSent.status).toBe('not_sent');
+      expect(textNotSent.reason).toContain('context_token');
+      expect(inbox.publication('op_wx_text_not_sent')?.state).toBe('rejected');
     } finally {
       await external.stop();
       inbox.close();
@@ -236,6 +260,73 @@ describe('External channel files: WeChat outbound owner DM, internal_shadow_only
       });
     } finally {
       await managed.stop();
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('delivers deterministic Feishu inbound file failure notice to both Feishu and IM shadow even on PA first message without shadowId (G1-F2)', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'nano-pa-in-fail-'));
+    const store = new NodeStore(join(dir, 'node.sqlite3'), 'owner-1');
+    const feishuReplies: string[] = [];
+    const shadowFrames: Array<{ type: string; payload: Record<string, unknown> }> = [];
+    let personalDeliveryCalls = 0;
+
+    const external = new ExternalChannels(join(dir, 'external.sqlite3'), {
+      nodeId: 'node-1',
+      ownerId: 'owner-1',
+      store,
+      personalAgent: () => true,
+      personalDelivery: async () => {
+        personalDeliveryCalls += 1;
+        throw new RelayDeliveryError('Should not route deterministic system notice through PA review', 'not-sent');
+      },
+      relay: {
+        ready: true,
+        request: async (type, payload) => {
+          shadowFrames.push({ type, payload });
+          if (type === 'node.streaming_delta' && payload.kind === 'turn_start') {
+            return { type: 'ack', payload: { message_id: `sh_${shadowFrames.length}` } };
+          }
+          return { type: 'ack', payload: {} };
+        },
+      },
+      im: async path => {
+        if (path.startsWith('/im/v1/conversations/external/find-or-create')) return { id: 'c_pa_first_shadow' };
+        return { id: 'im_in_1' };
+      },
+      receive: async () => {},
+      permission: async () => {},
+      onError: err => { throw err; },
+    });
+
+    external.add('pa1', {
+      config: { appId: 'app_pa1', botOpenId: 'ou_bot', ownerOpenId: 'ou_owner' },
+      send: async (_chatId, text) => {
+        feishuReplies.push(text);
+        return `om_err_${feishuReplies.length}`;
+      },
+      reaction: async () => 'rx',
+      image: async () => ({ data: Buffer.alloc(0), mediaType: 'image/png' }),
+      file: async () => { throw new FeishuPermissionError('im:resource', 99991672); },
+      updateCard: async () => {},
+    }, 'feishu');
+
+    try {
+      await external.receive('pa1', {
+        messageId: 'om_first_file',
+        chatId: 'oc_first_dm',
+        chatType: 'p2p',
+        senderId: 'ou_peer_1',
+        text: '',
+        parts: [{ type: 'file', key: 'fk_first', fileName: 'secret.xlsx' }],
+      }, 'feishu');
+      await external.recover('pa1');
+      expect(personalDeliveryCalls).toBe(0);
+      expect(feishuReplies.some(t => t.includes('im:resource'))).toBe(true);
+      expect(shadowFrames.some(f => f.type === 'node.streaming_delta' && f.payload.kind === 'message_completed' && String(f.payload.final_content ?? '').includes('im:resource'))).toBe(true);
+    } finally {
+      await external.stop();
+      store.close();
       await rm(dir, { recursive: true, force: true });
     }
   });
