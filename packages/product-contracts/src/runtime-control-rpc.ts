@@ -274,7 +274,7 @@ export const nodeControl = {
   'session.recovery.mark':rpc(input({...agent,...session}),z.object({marked:z.literal(true)})),
   'model.check':rpc(input({...session,turn:count,turns:z.array(count).optional()}),z.object({published:bool})),
   'knowledge.role.workspace':rpc(input(agent),z.object({workspace:text.nullable()})),
-  'product.handoff.prepare':rpc(input({...agent,...session,inputIds:ids,currentBytes:count,windowTokens:count.optional(),usedTokens:count.optional(),
+  'product.handoff.prepare':rpc(input({...agent,...session,inputIds:ids,currentBytes:count,scopeOnly:bool.optional(),windowTokens:count.optional(),usedTokens:count.optional(),
     images:count.optional(),files:count.optional(),inboxTarget:id.optional(),inboxMessageIds:ids.optional()}),
     z.object({managed:bool,content:text.optional(),token:id.optional(),fromRuntime:id.optional()})),
   'product.handoff.commit':rpc(input({...agent,...session,token:id}),ok),
