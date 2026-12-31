@@ -191,7 +191,7 @@ export function useThreadScroll({
     messages: replyMessages,
     hasMoreOlder: Boolean(nextCursor) && !olderError,
     isLoadingOlder: fetchingOlder,
-    onLoadOlder: () => onLoadOlder(),
+    onLoadOlder: () => onLoadOlderRef.current(),
     maxAutoPages: 6,
     containerRef: scrollerRef,
     elementIdPrefix: "thread-message-",
@@ -229,6 +229,12 @@ export function useThreadScroll({
       if (reason === "no-unread") reportReadBoundaryRef.current();
     },
   });
+  const { tripUserScroll, clearBookmark } = unreadAnchor;
+  const onLocatedTargetRef = useRef(onLocatedTarget);
+  onLocatedTargetRef.current = onLocatedTarget;
+  const onLoadOlderRef = useRef(onLoadOlder);
+  onLoadOlderRef.current = onLoadOlder;
+  const handleScrollRef = useRef<() => void>(() => {});
   const hasPendingAnchorRef = useRef(false);
   hasPendingAnchorRef.current = unreadAnchor.hasPendingAnchor;
 
@@ -490,14 +496,14 @@ export function useThreadScroll({
         writeThreadScrollTop(node, node.scrollHeight);
         syncScrollUI(0);
       } else {
-        unreadAnchor.tripUserScroll();
+        tripUserScroll();
         state.mode = "browsing";
         recordThreadGeometry(node);
         syncScrollUI(distanceFromBottom);
       }
     } else {
       // Manual scroll during cached/initial paint immediately cancels pending unread anchor.
-      unreadAnchor.tripUserScroll();
+      tripUserScroll();
       state.mode = atBottom ? "following" : "browsing";
       if (atBottom) state.unseenDuringJump = 0;
       recordThreadGeometry(node);
@@ -514,8 +520,9 @@ export function useThreadScroll({
     scheduleJumpSettle,
     scheduleScrollReadBoundary,
     writeThreadScrollTop,
-    unreadAnchor,
+    tripUserScroll,
   ]);
+  handleScrollRef.current = handleScroll;
 
   useIncomingUnseenTracker(
     `${conversationId}:${rootId}`,
@@ -529,7 +536,7 @@ export function useThreadScroll({
       } else if (state.mode === "jumping") {
         state.unseenDuringJump += incomingCount;
       }
-      if (firstIncomingId && (state.mode !== "following" || !isForegroundAndFocused())) {
+      if (firstIncomingId && (state.mode !== "following" || (Boolean(onRead) && !isForegroundAndFocused()))) {
         unreadAnchor.recordLiveBookmark(firstIncomingId);
       }
     },
@@ -566,12 +573,12 @@ export function useThreadScroll({
     if (pendingTarget && pendingTarget !== locatedRef.current) {
       if (locateMessage(pendingTarget)) {
         locatedRef.current = hasRouteTarget ? pendingTarget : null;
-        onLocatedTarget();
+        onLocatedTargetRef.current();
         prependAnchorRef.current = null;
         return;
       }
       if (nextCursor && !olderError) {
-        if (!fetchingOlder) onLoadOlder();
+        if (!fetchingOlder) onLoadOlderRef.current();
         return;
       }
     }
@@ -595,7 +602,7 @@ export function useThreadScroll({
       && !unreadAnchor.entryFirstUnreadId
       && restoreDesktopReadingAnchor(desktopHistory, node, conversationId, rootId, true)
     ) {
-      handleScroll();
+      handleScrollRef.current();
       return;
     }
     if (node && scrollStateRef.current.mode === "following") {
@@ -622,10 +629,7 @@ export function useThreadScroll({
     desktopHistory,
     scrollerRef,
     locateMessage,
-    onLocatedTarget,
-    onLoadOlder,
     writeThreadScrollTop,
-    handleScroll,
     syncScrollUI,
     reportReadBoundary,
   ]);
@@ -692,15 +696,15 @@ export function useThreadScroll({
   }, [scrollerRef, rootId, pageCount, unreadAnchor.phaseRef]);
 
   const forceFollowTail = useCallback(() => {
-    unreadAnchor.tripUserScroll();
-    unreadAnchor.clearBookmark();
+    tripUserScroll();
+    clearBookmark();
     cancelJumpTracking();
     scrollStateRef.current.mode = "following";
     scrollStateRef.current.unseenDuringJump = 0;
     setUnseenWhileScrolledUp(0);
     setIsScrolledUp(false);
     setRemainingUnreadBelow(0);
-  }, [unreadAnchor, cancelJumpTracking]);
+  }, [tripUserScroll, clearBookmark, cancelJumpTracking]);
 
   const flushReadOnClose = useCallback(() => {
     if (slot3Superseded) return;

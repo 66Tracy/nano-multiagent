@@ -191,6 +191,7 @@ export function MessagePane({
     openThread,
     closeThread,
     handlePaneEscape,
+    handleThreadRead,
     visibleUnreadThreads,
   } = useMessagePaneThread({
     initialThreadId,
@@ -203,6 +204,8 @@ export function MessagePane({
     onThreadOpenChange,
     onOpenThreadIdChange,
     registerFlushThreadReadOnClose,
+    onReadThreadMessage,
+    onReadMessage,
   });
   useEffect(() => {
     if (!artifactWorkspace) return;
@@ -733,7 +736,7 @@ export function MessagePane({
           readOnlyNotice={threadReadOnlyNotice} threadInputRef={threadInputRef}
           activeMenuMessageId={activeMessageAction?.source === "thread" ? activeMessageAction.messageId : null}
           onDismissMenu={dismissActionSurface}
-          onRead={onReadThreadMessage ? (messageId) => onReadThreadMessage(openThreadId, messageId) : onReadMessage}
+          onRead={handleThreadRead}
           registerFlushReadOnClose={registerThreadFlush}
           onPickerOpenChange={setThreadPickerOpen}
           workHrefFor={workHrefFor}

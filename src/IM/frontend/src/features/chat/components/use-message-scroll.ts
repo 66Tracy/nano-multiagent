@@ -601,7 +601,7 @@ export function useMessageScroll({
       } else if (state.mode === "jumping") {
         state.unseenDuringJump += incomingCount;
       }
-      if (firstIncomingId && (state.mode !== "following" || !isForegroundAndFocused())) {
+      if (firstIncomingId && (state.mode !== "following" || (Boolean(onReadMessage) && !isForegroundAndFocused()))) {
         unreadAnchor.recordLiveBookmark(firstIncomingId);
       }
     },

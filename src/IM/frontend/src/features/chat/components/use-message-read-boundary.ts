@@ -58,6 +58,9 @@ export function useMessageReadBoundary({
   const lastReadRef = useRef<string | null>(null);
   const inFlightRef = useRef<string | null>(null);
   const lastRetriedTokenRef = useRef<string | null>(null);
+  const onReadMessageRef = useRef(onReadMessage);
+  onReadMessageRef.current = onReadMessage;
+  const hasReadHandler = Boolean(onReadMessage);
   const generationRef = useRef(0);
   const scrollReadRafRef = useRef<number | null>(null);
 
@@ -87,8 +90,9 @@ export function useMessageReadBoundary({
   }
 
   function reportReadBoundary(options?: { ignoreFocus?: boolean }) {
+    const readHandler = onReadMessageRef.current;
     if (
-      !onReadMessage
+      !readHandler
       || (!options?.ignoreFocus && !isForegroundAndFocused())
       || (isMobile && openThreadId)
       || suppressInitialRead?.()
@@ -105,7 +109,7 @@ export function useMessageReadBoundary({
     }
     const generation = generationRef.current;
     inFlightRef.current = id;
-    const outcome = onReadMessage(id);
+    const outcome = readHandler(id);
     if (outcome && typeof (outcome as Promise<boolean | void>).then === "function") {
       void (outcome as Promise<boolean | void>).then(
         ok => {
@@ -128,6 +132,10 @@ export function useMessageReadBoundary({
   }
   const reportReadBoundaryRef = useRef(reportReadBoundary);
   reportReadBoundaryRef.current = reportReadBoundary;
+  const stableReportReadBoundary = useCallback(
+    (options?: { ignoreFocus?: boolean }) => reportReadBoundaryRef.current(options),
+    [],
+  );
 
   const cancelScheduledScrollReadBoundary = useCallback(() => {
     if (scrollReadRafRef.current !== null && typeof cancelAnimationFrame === "function") {
@@ -149,7 +157,7 @@ export function useMessageReadBoundary({
     };
   }, [conversationId, cancelScheduledScrollReadBoundary]);
 
-  function scheduleScrollReadBoundary() {
+  const scheduleScrollReadBoundary = useCallback(() => {
     if (scrollReadRafRef.current !== null) return;
     if (typeof requestAnimationFrame === "function") {
       scrollReadRafRef.current = requestAnimationFrame(() => {
@@ -159,7 +167,7 @@ export function useMessageReadBoundary({
     } else {
       reportReadBoundaryRef.current();
     }
-  }
+  }, []);
 
   useEffect(() => {
     const check = () => reportReadBoundaryRef.current();
@@ -172,7 +180,7 @@ export function useMessageReadBoundary({
       window.removeEventListener("focus", check);
       window.removeEventListener("online", check);
     };
-  }, [conversationId, messages, onReadMessage, directReadThroughId, isMobile, openThreadId, unreadRetryToken]);
+  }, [conversationId, messages, hasReadHandler, directReadThroughId, isMobile, openThreadId, unreadRetryToken]);
 
-  return { reportReadBoundary, scheduleScrollReadBoundary, lastReadRef };
+  return { reportReadBoundary: stableReportReadBoundary, scheduleScrollReadBoundary, lastReadRef };
 }

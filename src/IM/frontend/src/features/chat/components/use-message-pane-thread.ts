@@ -17,6 +17,8 @@ interface UseMessagePaneThreadOptions {
   onThreadOpenChange?: (open: boolean) => void;
   onOpenThreadIdChange?: (rootId: string | null) => void;
   registerFlushThreadReadOnClose?: (fn: (() => void) | null) => void;
+  onReadThreadMessage?: (rootId: string, messageId: string) => void | Promise<boolean | void>;
+  onReadMessage?: (messageId: string) => void | Promise<boolean | void>;
 }
 
 /** Manage the active side thread open/close lifecycle, close read flush, Escape handling, and unread filtering. */
@@ -31,6 +33,8 @@ export function useMessagePaneThread({
   onThreadOpenChange,
   onOpenThreadIdChange,
   registerFlushThreadReadOnClose,
+  onReadThreadMessage,
+  onReadMessage,
 }: UseMessagePaneThreadOptions) {
   const [openThreadId, setOpenThreadId] = useState<string | null>(initialThreadId ?? null);
   const flushThreadReadOnCloseRef = useRef<(() => void) | null>(null);
@@ -119,6 +123,20 @@ export function useMessagePaneThread({
     [openThreadId, closeThread],
   );
 
+  const onReadThreadRef = useRef(onReadThreadMessage);
+  onReadThreadRef.current = onReadThreadMessage;
+  const onReadMainRef = useRef(onReadMessage);
+  onReadMainRef.current = onReadMessage;
+  const handleThreadRead = useCallback(
+    (messageId: string) => {
+      if (onReadThreadRef.current && openThreadId) {
+        return onReadThreadRef.current(openThreadId, messageId);
+      }
+      return onReadMainRef.current?.(messageId);
+    },
+    [openThreadId],
+  );
+
   const visibleUnreadThreads = useMemo(
     () =>
       unreadThreads?.filter(
@@ -134,6 +152,7 @@ export function useMessagePaneThread({
     openThread,
     closeThread,
     handlePaneEscape,
+    handleThreadRead: onReadThreadMessage || onReadMessage ? handleThreadRead : undefined,
     visibleUnreadThreads,
   };
 }
