@@ -12,7 +12,7 @@
 python3 scripts/change_unit_ids.py new <type> <short-desc>
 ```
 
-该命令与独立共享 Skill 库 [change-spec-author](https://github.com/Mrchen116/dev-workflow-skills/blob/main/skills/change-spec-author/SKILL.md) 中的 `next_unit_id.py` 共用同一个 `<git-common-dir>/nano-multiagent/change-unit-ids` 锁与计数器，跨 worktree 并发混用也不会撞号。若通过外部 `next_unit_id.py <type>` 仅拿号后手工建目录，需补跑下方 `register` 或 `sync` 生成登记文件；跨机器碰撞按 [通用编号约定](https://github.com/Mrchen116/dev-workflow-skills/blob/main/docs/changes/README.md#命名与编号) 及下方 Git 冲突机制处理。
+该命令应在目标 worktree/分支根目录执行（保持主仓工作区干净），提交 unit 时需将 `docs/changes/<type>-<num>-<slug>/` 与 `docs/changes/ids/<type>-<num>.md` 一并纳入提交。它与独立共享 Skill 库 [change-spec-author](https://github.com/Mrchen116/dev-workflow-skills/blob/main/skills/change-spec-author/SKILL.md) 中的 `next_unit_id.py` 共用同一个 `<git-common-dir>/nano-multiagent/change-unit-ids` 锁与计数器，跨 worktree 并发混用也不会撞号。若通过外部 `next_unit_id.py <type>` 仅拿号后手工建目录，需补跑下方 `register` 或 `sync` 生成登记文件；跨机器碰撞按 [通用编号约定](https://github.com/Mrchen116/dev-workflow-skills/blob/main/docs/changes/README.md#命名与编号) 及下方 Git 冲突机制处理。
 
 ### 唯一编号登记（Git 冲突防重）
 
