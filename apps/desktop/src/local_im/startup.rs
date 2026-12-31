@@ -58,9 +58,21 @@ fn pick_solo_im_port(
         let socket = tokio::net::TcpSocket::new_v4().map_err(|e| e.to_string())?;
         if socket.bind((bind_host, candidate).into()).is_ok() {
             let port = socket.local_addr().map_err(|e| e.to_string())?.port();
-            if !skip_ports.contains(&port) {
-                return Ok(port);
+            if skip_ports.contains(&port) {
+                continue;
             }
+            // Winsock permits same-user wildcard and specific binds on the
+            // same port even without SO_REUSEADDR. Check each address directly.
+            #[cfg(windows)]
+            {
+                drop(socket);
+                let other = if bind_all_interfaces { Ipv4Addr::LOCALHOST } else { Ipv4Addr::UNSPECIFIED };
+                let probe = tokio::net::TcpSocket::new_v4().map_err(|e| e.to_string())?;
+                if probe.bind((other, port).into()).is_err() {
+                    continue;
+                }
+            }
+            return Ok(port);
         }
     }
     Err(format!(
@@ -280,7 +292,7 @@ pub(super) async fn start_and_rebootstrap_solo_im_process_with_timeout(
                 started_proc = Some(proc);
                 break;
             }
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", windows))]
             HealthOutcome::LoopbackConflict => {
                 last_err = format!("本机回环端口 {port} 已被其他服务占用。");
                 let paths = state.paths.clone();

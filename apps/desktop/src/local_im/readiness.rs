@@ -65,19 +65,21 @@ pub(super) fn read_log_tail(path: &Path, start: u64, max_lines: usize) -> String
 
 pub(super) enum HealthOutcome {
     Ready,
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", windows))]
     LoopbackConflict,
     Cancelled,
     Exited { addr_in_use: bool, error: String },
     TimedOut,
 }
 
-// macOS permits a wildcard listener and an exact listener to coexist. With
-// address reuse, binding (not listening) on loopback succeeds over our wildcard
-// alone, but fails if a more specific listener would receive the bootstrap.
-#[cfg(target_os = "macos")]
+// macOS and Windows allow a wildcard and a specific listener to coexist.
+// Bind without listening to distinguish our wildcard alone from a second
+// listener that would receive the loopback bootstrap.
+#[cfg(any(target_os = "macos", windows))]
 fn loopback_available_over_wildcard(port: u16) -> std::io::Result<()> {
     let probe = tokio::net::TcpSocket::new_v4()?;
+    // Only macOS requires reuse here. On Windows it can steal an active port.
+    #[cfg(target_os = "macos")]
     probe.set_reuseaddr(true)?;
     probe.bind((std::net::Ipv4Addr::LOCALHOST, port).into())
 }
@@ -128,7 +130,7 @@ pub(super) async fn wait_for_health(
                 .is_some_and(|output| output.lines().any(|line| line == listening));
         }
         if announced {
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", windows))]
             if proc.lan_enabled && loopback_available_over_wildcard(proc.port).is_err() {
                 return HealthOutcome::LoopbackConflict;
             }
@@ -153,7 +155,7 @@ pub(super) async fn wait_for_health(
             if let Some(Ok(resp)) = health_res {
                 if resp.status().is_success() && matches!(proc.child.try_wait(), Ok(None)) {
                     // A more specific listener may have appeared during the HTTP round trip.
-                    #[cfg(target_os = "macos")]
+                    #[cfg(any(target_os = "macos", windows))]
                     if proc.lan_enabled && loopback_available_over_wildcard(proc.port).is_err() {
                         return HealthOutcome::LoopbackConflict;
                     }

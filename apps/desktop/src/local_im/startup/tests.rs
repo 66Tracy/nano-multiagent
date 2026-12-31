@@ -297,9 +297,9 @@ setTimeout(() => {
     );
     stop_active_solo_im(&host.state).await;
 
-    // On macOS an exact listener can claim loopback after preflight and the
+    // An exact listener can claim loopback after preflight and the
     // managed IM can still successfully listen on all interfaces.
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", windows))]
     {
         let port = std::net::TcpListener::bind("127.0.0.1:0")
             .unwrap()
