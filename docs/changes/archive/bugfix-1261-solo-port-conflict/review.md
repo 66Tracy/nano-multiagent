@@ -3,9 +3,9 @@
 ## 范围与版本
 
 - 需求、复现、修复及可复跑的测试命令见 [fix.md](fix.md)。独立审查者为 `solo_port_review`，按 `change-code-review` 审查 Desktop 选址、等待、重试和模拟 IM 监听行为。
-- `executed_base` 为 `1f1fde243b5d3ec67b1a9d1b1e3670a96741a5d6`，首轮受审 `ee137f7e1`，F1 在 `8b87d2de1` 复验关闭。CI 补丁的 `effective_base` 为 `789376dd7bb5f9368df159aa12c1454197a4256b`。
+- `executed_base` 为 `1f1fde243b5d3ec67b1a9d1b1e3670a96741a5d6`，首轮受审 `ee137f7e1`，F1 在 `8b87d2de1` 复验关闭。CI 补丁受审基线为 `789376dd7bb5f9368df159aa12c1454197a4256b`，最终 `effective_base` 为 `44700255fe66e436b6ac992f1ae1b238a4b95892`。
 - validated_at: `7c6545f5204b009b81c1b05ae3d5df936ec4fe80`
-- effective_through: `7c6545f5204b009b81c1b05ae3d5df936ec4fe80`。此后只补归档记录。
+- effective_through: `b81abd5988d6a4071a5182e02e9414681797850f`。此后只补归档记录。
 - 整体结论为 **Approved**。
 
 ## 审查结果
@@ -26,7 +26,7 @@ F1（高，已关闭）。首轮只等待本次子进程成功监听并检查健
 - 重要目标和关键设计覆盖：端口避让、会话与节点身份、本机和 LAN 监听边界、冲突重试、超时退出与取消。
 - 开放问题 / pending / inconclusive：无
 - 最终 delta 校对：行为恢复至现有要求，无需更改长期契约。由 `322271cd3` 同步至目标分支后，#1046 主要更新 Agent 知识与名称。核对 Node 连接调用、IM 入口和桌面代码，未改变选端口、监听、初始化、运行时路径与就绪条件。宿主实测使用合并前构建的 IM 与 Node，相关路径无行为差异。后续 #1052 只改 Web 侧边栏与档案，未改宿主启动和网络边界。
-- CI 增量：原失败与修改见 [fix.md](fix.md)。拆分后的 15 项 macOS 测试重新通过。Windows 分支增量不改变 macOS 的选端口或监听策略，保留原宿主实测证据，Windows 原生结果以该 PR 最新检查为准。
+- CI 增量：原失败与修改见 [fix.md](fix.md)。拆分后的 15 项 macOS 测试重新通过。Windows 分支增量不改变 macOS 的选端口或监听策略，保留原宿主实测证据，第二轮 CI 两个 Windows Rust 作业都已验证选端口与启动抢占用例，各 283 通过、0 失败、2 忽略。该轮文档检查被上游重复编号阻断，另有 IM 导出和密钥文件权限用例超时。同步 #1060 的归档编号修正和 #1055 的 Worker 查看、运行时交互更新后，核对未修改 Desktop、IM 监听或节点启动入口，保留代码与对应实测结论。完整组合 CI 以最新 PR 检查为准。
 - 测试与原始证据：`desktop-final.log`、`host-race.mjs`、`host-race.log`、`host.mjs`、`host-final.log` 在实施机的临时证据目录 `/tmp/nano-bugfix-1261` 内。测试步骤与结果已记入 fix，未提交任何凭据及日志。
 - 关键旅程录屏：不适用。headless 宿主进程无窗口，按请求计数、实际监听和节点状态判断。
 - 测试资源回收结果：隔离宿主、模拟端口、子进程和临时账号目录均已回收。保留开发 worktree 供 PR 复核。
