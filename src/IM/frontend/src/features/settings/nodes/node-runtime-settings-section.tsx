@@ -350,9 +350,10 @@ export function NodeRuntimeSettingsSection({
     },
   });
 
+  const pendingEnv = useRef<CustomAcpWorkerUpsertInput['env_updates']>(undefined);
   const upsertAcpMutation = useMutation({
     mutationFn: ({ runtimeId, payload }: { runtimeId: CustomAcpWorkerRuntime; payload: CustomAcpWorkerUpsertInput }) =>
-      upsertNodeAcpWorker(nodeId, runtimeId, payload),
+      upsertNodeAcpWorker(nodeId, runtimeId, payload.env_updates ? { ...payload, env_updates: pendingEnv.current } : payload),
     onSuccess: (res, variables) => {
       setAcpModalError(null);
       setEngineSaveError(null);
@@ -686,6 +687,7 @@ export function NodeRuntimeSettingsSection({
       )}
 
       <CustomAcpWorkerModal
+        nodeId={nodeId}
         open={acpModalOpen}
         editingItem={editingAcpItem}
         existingIds={existingCustomIds}
@@ -699,8 +701,16 @@ export function NodeRuntimeSettingsSection({
         }}
         onProbe={async (payload, signal) => (await probeNodeAcpWorker(nodeId, payload, signal)).probe}
         onSubmit={async (runtimeId, payload) => {
-          const res = await upsertAcpMutation.mutateAsync({ runtimeId, payload });
-          return res.catalog_item;
+          pendingEnv.current = payload.env_updates;
+          try {
+            const redacted = payload.env_updates
+              ? { ...payload, env_updates: payload.env_updates.map(({ key }) => ({ key, value: null })) }
+              : payload;
+            const res = await upsertAcpMutation.mutateAsync({ runtimeId, payload: redacted });
+            return res.catalog_item;
+          } finally {
+            pendingEnv.current = undefined;
+          }
         }}
       />
     </div>
