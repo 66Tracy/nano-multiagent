@@ -6,20 +6,20 @@
 
 ## 命名与编号
 
-先 `git fetch origin`，按 [Nano 分支规则](../development/change-workflow.md#开发基线与-pr-目标) 核对本地与远端现有 unit。定位已安装的 [change-spec-author](https://github.com/Mrchen116/dev-workflow-skills/blob/main/skills/change-spec-author/SKILL.md) 实际源码目录，从 Nano 仓库根目录执行：
+先 `git fetch origin`，按 [Nano 分支规则](../development/change-workflow.md#开发基线与-pr-目标) 核对本地与远端现有 unit。在本仓优先直接运行本仓一步式创建命令，原子预留编号、创建 `docs/changes/<type>-<num>-<slug>/` 并**同时自动生成** `docs/changes/ids/<type>-<num>.md`：
 
 ```bash
-python3 /path/to/dev-workflow-skills/skills/change-spec-author/scripts/next_unit_id.py <type>
+python3 scripts/change_unit_ids.py new <type> <short-desc>
 ```
 
-脚本在当前 Git clone 的 worktree 间原子保留编号，迁移后继续尊重已有的 `<git-common-dir>/nano-multiagent/change-unit-ids` 记录。跨机器碰撞按 [通用编号约定](https://github.com/Mrchen116/dev-workflow-skills/blob/main/docs/changes/README.md#命名与编号) 处理。
+该命令与独立共享 Skill 库 [change-spec-author](https://github.com/Mrchen116/dev-workflow-skills/blob/main/skills/change-spec-author/SKILL.md) 中的 `next_unit_id.py` 共用同一个 `<git-common-dir>/nano-multiagent/change-unit-ids` 锁与计数器，跨 worktree 并发混用也不会撞号。若通过外部 `next_unit_id.py <type>` 仅拿号后手工建目录，需补跑下方 `register` 或 `sync` 生成登记文件；跨机器碰撞按 [通用编号约定](https://github.com/Mrchen116/dev-workflow-skills/blob/main/docs/changes/README.md#命名与编号) 及下方 Git 冲突机制处理。
 
 ### 唯一编号登记（Git 冲突防重）
 
 每个位于 `docs/changes/`（active）、`docs/changes/archive/` 或 `docs/changes/retired/` 下的 unit 目录都必须在 `docs/changes/ids/<type>-<num>.md` 拥有唯一对应的登记文件，内容为单行完整目录名（例如 `docs/changes/ids/bugfix-1252.md` 内写 `bugfix-1252-crewden-agent-knowledge`）。
 
 - **防重机制**：同一逻辑编号 `<type>-<num>` 独占固定路径且内容为各自完整目录名。两条并发重号 PR 先后或同时合入 `develop` 时，Git 会在该登记文件路径触发 `add/add` 冲突阻止自动合入；不同编号的并发 PR 互不冲突，无需强制重跑全量 CI。unit 在 `active` / `archive` / `retired` 之间迁移且目录名不变时，原登记文件无需修改。
-- **本仓命令**：新建 unit 目录后（或改名/补齐时），从 Nano 仓库根目录运行：
+- **本仓命令**：新建 unit 时优先用上方的 `new` 一步自动建目录并登记；改名、手工建目录或批量补齐时从 Nano 仓库根目录运行：
 
 ```bash
 python3 scripts/change_unit_ids.py register <type>-<num>-<slug>

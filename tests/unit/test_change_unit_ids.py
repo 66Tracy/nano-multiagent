@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path, PurePosixPath
 import subprocess
 import sys
@@ -337,6 +338,56 @@ def test_ids_directory_excluded_from_parity_and_matrix_discovery(
     )
     assert not docs_check._requires_platform_parity_matrix(fake_design, {fake_design})
     assert fake_design not in docs_check.maintained_markdown_sources({fake_design})
+
+
+def test_cli_new_atomically_allocates_creates_dir_and_registers_id(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _init_repo(tmp_path)
+    _write_files(tmp_path, {"docs/changes/archive/feat-500-old/spec.md": "# old\n"})
+    state = tmp_path / ".git/nano-multiagent/change-unit-ids"
+
+    def run(*a: str) -> int:
+        return change_unit_ids.main(["--repo-root", str(tmp_path), *a])
+
+    assert run("new", "feat", "Bad_Slug") == 1
+    assert not (state / "last-number").exists()
+
+    assert run("new", "feat", "auto-reg", "--json") == 0
+    assert json.loads(capsys.readouterr().out) == {
+        "unit_id": "feat-501",
+        "unit_dir": "feat-501-auto-reg",
+        "unit_path": "docs/changes/feat-501-auto-reg",
+        "registry_path": "docs/changes/ids/feat-501.md",
+    }
+    assert (tmp_path / "docs/changes/feat-501-auto-reg").is_dir()
+    assert (
+        tmp_path / "docs/changes/ids/feat-501.md"
+    ).read_bytes() == b"feat-501-auto-reg\n"
+    assert (state / "last-number").read_text(encoding="utf-8") == "501\n"
+
+    _write_files(tmp_path, {"docs/changes/ids/feat-502.md": "feat-502-ext\n"})
+    assert run("new", "bugfix", "skip-ids") == 0
+    assert (
+        tmp_path / "docs/changes/ids/bugfix-503.md"
+    ).read_bytes() == b"bugfix-503-skip-ids\n"
+    (state / "last-number").write_text("510\n", encoding="utf-8")
+    assert run("new", "chore", "after-lock") == 0
+    assert (
+        tmp_path / "docs/changes/ids/chore-511.md"
+    ).read_bytes() == b"chore-511-after-lock\n"
+
+    (tmp_path / "docs/changes/ids/feat-502.md").unlink()
+    _write_files(
+        tmp_path,
+        {
+            "docs/changes/ids/feat-500.md": "feat-500-old\n",
+            "docs/changes/feat-501-auto-reg/spec.md": "# s\n",
+            "docs/changes/bugfix-503-skip-ids/spec.md": "# s\n",
+            "docs/changes/chore-511-after-lock/spec.md": "# s\n",
+        },
+    )
+    assert run("check") == 0
 
 
 def _write_files_and_path(repo: Path, rel: str, content: str) -> docs_check.RepoPath:

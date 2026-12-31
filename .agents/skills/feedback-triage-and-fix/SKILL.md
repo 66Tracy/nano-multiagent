@@ -58,7 +58,7 @@ output/triage/<YYYYMMDD>-<topic>.md
 
 按 [仓库约束](../../../AGENTS.md) 与 [Crewden 开发流程](../../../docs/development/change-workflow.md) 推进所有待修分组：
 
-1. **统一对齐基线并原子拿号**：先在主仓 `git fetch origin`，以最新 `origin/develop` 为基线；按 [命名与编号](../../../docs/changes/README.md#命名与编号) 在主仓依次运行 `next_unit_id.py <type>` 为各待修分组预留唯一 Change Unit 编号，避免并行撞号。
+1. **统一对齐基线并原子建 Unit + 登记编号**：先在主仓 `git fetch origin`，以最新 `origin/develop` 为基线；按 [命名与编号](../../../docs/changes/README.md#命名与编号) 在主仓依次运行 `python3 scripts/change_unit_ids.py new <type> <short-desc>` 为各待修分组原子预留唯一 Change Unit 编号、建目录并自动生成 `docs/changes/ids/<type>-<num>.md` 登记文件，避免并行撞号。
 2. **独立 Worktree 并行派发**：为每个待修分组基于 `origin/develop` 建立独立 worktree，并行派发子 Agent 分别交付（模式二仅派发纯修复分组）。若两个分组会改动同一批热点文件且大概率冲突，显式安排串行或注明合并顺序。
 3. **每组严格走完本仓闭环**：
    - 按改动性质分流 **Bugfix lite** 或 **Full**（涉及产品语义、多端同步或跨包契约的走 Full，补齐 `design.md` 与五端对齐矩阵等），默认走 `change-orchestrator-simple`。

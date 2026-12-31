@@ -4,6 +4,8 @@
 
 ## Changelog
 
+- 2026-12-31 (M1): 补齐本仓一步式建 unit 并自动生成登记文件的 `scripts/change_unit_ids.py new <type> <slug>`（与外部 `next_unit_id.py` 共用 `<git-common-dir>/nano-multiagent/change-unit-ids` 锁与计数器），并同步更新本仓入口 `docs/changes/README.md` 与 `.agents/skills/feedback-triage-and-fix/SKILL.md`。
+
 ## 现状分析
 
 ### 涉及范围
@@ -123,7 +125,7 @@ flowchart LR
     - 解析 unit 目录名（接受 `<unit_dir>` 或相对路径），拒绝 `docs/changes/ids/` 等越界路径，校验目标目录存在、命名匹配 `UNIT_DIR_RE` 且该 `unit_id` 在各生命周期目录下仅对应唯一目录（发现重复目录直接抛 `ValueError`）；若 `docs/changes/ids/<unit_id>.md` 已存在且内容指向不同目录名则抛 `ValueError` 拒绝覆盖；写入时显式使用 `encoding="utf-8", newline="\n"` 写出 `f"{unit_dir}\n"`。
   - `sync_unit_id_registry(repo_root: Path) -> SyncResult`
     - 使用 `include_untracked=True` 发现本地单元；若存在 `UNIT_NAME` 或 `UNIT_ID_DUPLICATE` 则拒绝写入并抛 `ValueError`；否则以 `encoding="utf-8", newline="\n"` 写入/更新全部单元的 `docs/changes/ids/<unit_id>.md` 并清理孤立文件。
-- CLI：`python3 scripts/change_unit_ids.py {check|sync|register <unit>}`（默认 `--repo-root` 为脚本上级目录；`check` / `sync` 默认 `include_untracked=True`，并支持 `--tracked-only` 对齐 CI 口径）。
+- CLI：`python3 scripts/change_unit_ids.py {new <type> <slug>|check|sync|register <unit>}`（默认 `--repo-root` 为脚本上级目录；`new` 共用 `<git-common-dir>/nano-multiagent/change-unit-ids` 锁原子拿号、建 `docs/changes/<unit>/` 并自动写入 `docs/changes/ids/<unit_id>.md`；`check` / `sync` 默认 `include_untracked=True`，并支持 `--tracked-only` 对齐 CI 口径）。
 
 ### 并发合入与冲突处理时序
 

@@ -4,16 +4,22 @@
 from __future__ import annotations
 
 import argparse
+from contextlib import contextmanager
 from dataclasses import dataclass
+import json
 import os
 from pathlib import Path, PurePosixPath
 import re
 import subprocess
 import sys
+import tempfile
 
 
 REGISTRY_REL_DIR = PurePosixPath("docs/changes/ids")
 NON_UNIT_TOP_DIRS = frozenset({"archive", "retired", "ids"})
+CHANGE_TYPES = ("feat", "bugfix", "refactor", "perf", "chore")
+SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]*$")
+ALLOC_NUMBER_RE = re.compile(r"^(?:feat|bugfix|refactor|perf|docs|chore)-(\d+)(?:-|$)")
 UNIT_ID_RE = re.compile(r"^(?:feat|bugfix|refactor|perf|chore)-\d+$")
 UNIT_DIR_RE = re.compile(
     r"^(?P<unit_id>(?:feat|bugfix|refactor|perf|chore)-\d+)(?:-[a-z0-9][a-z0-9-]*)?$"
@@ -41,6 +47,16 @@ class SyncResult:
     updated: int
     removed: int
     unchanged: int
+
+
+@dataclass(frozen=True)
+class CreateResult:
+    """Outcome of atomically creating and registering a new change unit."""
+
+    unit_id: str
+    unit_dir: str
+    unit_path: PurePosixPath
+    registry_path: PurePosixPath
 
 
 def is_git_checkout_root(repo_root: Path) -> bool:
@@ -574,9 +590,173 @@ def sync_unit_id_registry(repo_root: Path) -> SyncResult:
     )
 
 
+@contextmanager
+def _allocation_lock(path: Path):
+    """Serialize unit ID reservations across concurrent worktrees and processes."""
+    with path.open("a+b") as lock:
+        if os.name == "nt":
+            import msvcrt
+
+            if lock.seek(0, os.SEEK_END) == 0:
+                lock.write(b"0")
+                lock.flush()
+            lock.seek(0)
+            msvcrt.locking(lock.fileno(), msvcrt.LK_LOCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+        yield
+
+
+def _existing_allocated_numbers(changes_dir: Path) -> set[int]:
+    """Collect unit numbers from active, archive, retired, and ids/ entries."""
+    numbers: set[int] = set()
+    for parent in (changes_dir, changes_dir / "archive", changes_dir / "retired"):
+        if not parent.is_dir():
+            continue
+        for child in parent.iterdir():
+            if not child.is_dir() or child.name in NON_UNIT_TOP_DIRS:
+                continue
+            match = ALLOC_NUMBER_RE.match(child.name)
+            if match:
+                numbers.add(int(match.group(1)))
+    ids_dir = changes_dir / "ids"
+    if ids_dir.is_dir():
+        for child in ids_dir.iterdir():
+            if child.is_file() and child.name.endswith(".md"):
+                match = ALLOC_NUMBER_RE.match(child.name[:-3])
+                if match:
+                    numbers.add(int(match.group(1)))
+    return numbers
+
+
+def _default_state_dir(repo_root: Path) -> Path:
+    """Return the clone-shared reservation state dir matching next_unit_id.py."""
+    proc = subprocess.run(
+        [
+            "git",
+            "-C",
+            str(repo_root),
+            "rev-parse",
+            "--path-format=absolute",
+            "--git-common-dir",
+        ],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=False,
+    )
+    if proc.returncode != 0 or not proc.stdout.strip():
+        detail = proc.stderr.strip() or "not inside a Git repository"
+        raise ValueError(detail)
+    return Path(proc.stdout.strip()) / "nano-multiagent" / "change-unit-ids"
+
+
+def _write_last_reservation(counter_path: Path, number: int) -> None:
+    with tempfile.NamedTemporaryFile(
+        "w",
+        encoding="utf-8",
+        newline="\n",
+        dir=counter_path.parent,
+        prefix=f".{counter_path.name}.",
+        delete=False,
+    ) as temporary:
+        temporary.write(f"{number}\n")
+        temporary.flush()
+        os.fsync(temporary.fileno())
+        temporary_path = Path(temporary.name)
+    os.replace(temporary_path, counter_path)
+
+
+def create_change_unit(
+    repo_root: Path,
+    change_type: str,
+    slug: str,
+    *,
+    state_dir: Path | None = None,
+) -> CreateResult:
+    """Atomically allocate a new unit ID, create its folder, and write its ID registry.
+
+    Shares the exact ``<git-common-dir>/nano-multiagent/change-unit-ids`` lock
+    and counter protocol with ``dev-workflow-skills`` ``next_unit_id.py`` so
+    concurrent worktrees cannot collide even across mixed invocations.
+
+    Args:
+        repo_root: Repository root directory.
+        change_type: One of ``feat``, ``bugfix``, ``refactor``, ``perf``, ``chore``.
+        slug: Lowercase ASCII kebab-case short description.
+        state_dir: Optional override for the shared reservation state directory.
+
+    Returns:
+        :class:`CreateResult` with allocated unit ID, directory, and registry path.
+
+    Raises:
+        ValueError: If ``change_type`` or ``slug`` is invalid, state is corrupt,
+            or the target directory/registry file unexpectedly already exists.
+    """
+    if change_type not in CHANGE_TYPES:
+        raise ValueError(
+            f"unsupported change type {change_type!r}; expected one of {CHANGE_TYPES}"
+        )
+    cleaned_slug = slug.strip()
+    if SLUG_RE.fullmatch(cleaned_slug) is None:
+        raise ValueError(
+            f"invalid unit slug {slug!r}; expected lowercase ASCII kebab-case "
+            "matching ^[a-z0-9][a-z0-9-]*$"
+        )
+
+    resolved = repo_root.resolve()
+    changes_dir = resolved / "docs" / "changes"
+    changes_dir.mkdir(parents=True, exist_ok=True)
+    effective_state_dir = (
+        state_dir.resolve() if state_dir is not None else _default_state_dir(resolved)
+    )
+    effective_state_dir.mkdir(parents=True, exist_ok=True)
+    lock_path = effective_state_dir / "allocation.lock"
+    counter_path = effective_state_dir / "last-number"
+
+    with _allocation_lock(lock_path):
+        last_reserved = 0
+        if counter_path.exists():
+            raw = counter_path.read_text(encoding="utf-8").strip()
+            if not raw.isdecimal():
+                raise ValueError(f"invalid reservation state: {counter_path}")
+            last_reserved = int(raw)
+
+        next_number = (
+            max(max(_existing_allocated_numbers(changes_dir), default=0), last_reserved)
+            + 1
+        )
+        unit_id = f"{change_type}-{next_number}"
+        unit_dir = f"{unit_id}-{cleaned_slug}"
+        unit_rel = PurePosixPath("docs/changes") / unit_dir
+        reg_rel = REGISTRY_REL_DIR / f"{unit_id}.md"
+        unit_abs = resolved / unit_rel
+        reg_abs = resolved / reg_rel
+        if unit_abs.exists() or reg_abs.exists() or reg_abs.is_symlink():
+            raise ValueError(
+                f"target unit or registry already exists for {unit_id}: "
+                f"{unit_rel} / {reg_rel}"
+            )
+
+        _write_last_reservation(counter_path, next_number)
+        unit_abs.mkdir(parents=True, exist_ok=False)
+        reg_abs.parent.mkdir(parents=True, exist_ok=True)
+        with reg_abs.open("w", encoding="utf-8", newline="\n") as handle:
+            handle.write(f"{unit_dir}\n")
+
+    return CreateResult(
+        unit_id=unit_id,
+        unit_dir=unit_dir,
+        unit_path=unit_rel,
+        registry_path=reg_rel,
+    )
+
+
 def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Check, register, or sync docs/changes/ids/<unit-id>.md files."
+        description="Create, check, register, or sync docs/changes/ids/<unit-id>.md files."
     )
     parser.add_argument(
         "--repo-root",
@@ -585,6 +765,25 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="Repository root directory (defaults to checkout containing this script).",
     )
     sub = parser.add_subparsers(dest="command", required=True)
+
+    new_cmd = sub.add_parser(
+        "new",
+        help="Atomically allocate the next unit ID, create docs/changes/<unit>/, and write its ID registry.",
+    )
+    new_cmd.add_argument("change_type", choices=CHANGE_TYPES)
+    new_cmd.add_argument("slug", help="Lowercase ASCII kebab-case short description.")
+    new_cmd.add_argument(
+        "--state-dir",
+        type=Path,
+        default=None,
+        help="Optional override for the clone-shared reservation state directory.",
+    )
+    new_cmd.add_argument(
+        "--json",
+        action="store_true",
+        dest="as_json",
+        help="Emit structured JSON with unit_id, unit_dir, unit_path, and registry_path.",
+    )
 
     check_cmd = sub.add_parser("check", help="Validate 1:1 unit-id registry invariant.")
     check_cmd.add_argument(
@@ -614,6 +813,33 @@ def main(argv: list[str] | None = None) -> int:
     """CLI entry point for Change Unit ID registry operations."""
     args = _parse_args(argv)
     repo_root = args.repo_root.resolve()
+
+    if args.command == "new":
+        try:
+            created = create_change_unit(
+                repo_root,
+                args.change_type,
+                args.slug,
+                state_dir=args.state_dir,
+            )
+        except ValueError as exc:
+            print(str(exc), file=sys.stderr)
+            return 1
+        if args.as_json:
+            print(
+                json.dumps(
+                    {
+                        "unit_id": created.unit_id,
+                        "unit_dir": created.unit_dir,
+                        "unit_path": str(created.unit_path),
+                        "registry_path": str(created.registry_path),
+                    },
+                    ensure_ascii=False,
+                )
+            )
+        else:
+            print(f"created {created.unit_path} and registered {created.registry_path}")
+        return 0
 
     if args.command == "check":
         problems = validate_unit_id_registry(
