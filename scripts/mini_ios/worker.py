@@ -594,6 +594,19 @@ def prepare_desktop_slot():
                 old.rename(BASE / name)
 
 
+def interrupted_by_guard(job):
+    """Recognize an explicit infrastructure stop only after the process group is gone."""
+    nonce = job["nonce"]
+    reason = OUT / (nonce + ".reason")
+    return (
+        (ROOT / ("stop-" + nonce)).exists()
+        and reason.is_file()
+        and reason.read_text() == "policy"
+        and not (STATE / "group").exists()
+        and not (OUT / nonce).exists()
+    )
+
+
 def main():
     global BASE
     if (
@@ -670,6 +683,9 @@ def main():
                         result = "fail"
                     if request() == job:
                         publish(nonce, result)
+                elif interrupted_by_guard(job):
+                    # launchd restarted the worker between the guard stop and result write.
+                    publish(nonce, "cloud")
             elif idle and healthy():
                 if TASK != "ios" or (STATE / "template-26.4").is_file():
                     publish("ready", str(int(time.time())))

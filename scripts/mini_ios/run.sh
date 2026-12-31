@@ -66,6 +66,10 @@ case "$NANO_TASK" in
       [[ $(base64 -D < ../commit | git hash-object -w -t commit --stdin) == "$1" ]]
       git update-ref --no-deref HEAD "$1"
       [[ $(git rev-parse HEAD) == "$1" ]]
+      # Node packages tracked assets via git ls-files. Rebuild and verify the
+      # index before any install step can generate additional files.
+      git add -f .
+      [[ $(git write-tree) == "$(git rev-parse 'HEAD^{tree}')" ]]
       MACOSX_DEPLOYMENT_TARGET=$(jq -er '.bundle.macOS.minimumSystemVersion' apps/desktop/tauri.conf.json)
       export MACOSX_DEPLOYMENT_TARGET
       python3 -m venv ../python
