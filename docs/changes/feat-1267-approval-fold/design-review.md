@@ -123,3 +123,46 @@
 ### Recommendations
 
 无。
+
+## Round 4
+
+### Metadata
+
+- reviewer: Codex /root/approval_gate（独立复审）
+- target: feat-1267-approval-fold，HEAD 2491dfc73（spec v3），含工作区 design.md、prototype.html、specs/im/tool-timeline.md。设计和原型 SHA-256 前缀为 2118d8ff085a、82812bc7bb3f，原型与 v3/prototype.html 一致。
+- review_mode: full
+- mode_reason: S5 改为核对实际收到的审批摘要，新增 S6/S7 跨引擎与扩展工具，D/E 及验收样本随之调整。重新核查需求、数据依据、产品接线、契约和全部主交互。
+- started_at: 2026-12-31T15:20:11+09:00
+- completed_at: 2026-12-31T15:22:11+09:00
+- duration: 120s
+
+### Verdict
+
+**Approved** · 0 CRITICAL / 0 WARNING。可供用户评审统一卡片设计。第二版原文与替换文本预览的结论不再适用。本轮没有验证真实产品实现或实际批准任何请求。
+
+### Coverage 与证据
+
+**输入边界与产品职责**　cli-runtime 的 drivers.ts:139–179、311–355 筛选字段，Codex 的文件集合和命令来自不同方法。acp-driver.ts:479–494、535–552 将动作、名称、位置与筛选过的输入组装为摘要，缺少目标或入参时可直接拒绝。cli-main-runtime.ts:2582、2784 与 dsh-integration 的 policy/approval.ts:586、index.ts:233–274 交接摘要，worker-approvals.ts:98–136 传入审批。worker-permission-cards.ts 和 im-chat-http.ts 保存独立请求及其已有信息。由此不能承诺拿到原始正文、补丁或完整调用。permission-presentation.ts 的类别判定可识别 ACP 动作，replay.json 两个 Codex 方法均落入 generic_tool。主聊天在现有类别、状态和来源之上补足可核实的文件集合与命令范围即可，按引擎分别维护卡片会重复决策、失败处理和终态逻辑。
+
+**采集与模拟边界**　查看了 v3/data.py、data.json、native.mjs、bash-cli.mjs、replay.mjs 及对应 JSON。Claude Code 两份采集记录和 Codex、示例 ACP 四份回放记录的工具、动作、位置与摘要字段逐项比对一致。Antigravity 四份为作者按历史记录整理并替换字段值的样本，文件目标可与用户截图对照。本轮未访问生产、未重跑 CLI，未独立验证原始历史字段或未生成审批卡的 CLI 试验。来源说明明确区分 IM 历史、本机受控采集、协议回放和交互模拟，未把本机未触发人工审批的请求展示为实发卡片。
+
+**独立原型走查**　Chromium 打开本轮 HTML，实点标注、来源说明、并排对比、技术详情、审批状态与长列表。以下截图位于 `~/.codex/visualizations/2026/12/31/01a2ca58-fbf1-76f0-8ddc-be8883ed6443/v3/`，文件名统一加 `gate2-r4-` 前缀。浏览器已关闭，无常驻服务。
+
+- D/E · S5–S7 pass。1368×840 的 initial.png、src.png、files.png、cmds.png、cmdDetail.png、ext.png。演示栏标出来源与模拟决策，产品区按相同顺序读派工、引擎和范围。文件路径下有缺失提示，多文件可逐条核对。英文说明与等宽命令分开，有工作目录时单列。陌生名称有明确删除动作时标红目标，无此依据时保留查询标题及资源。默认无需读 JSON，浅底细线、米黄主按钮与原图邻近聊天协调。
+- 390×844 实点十份记录的技术详情，解析每份可见 JSON，与 data.json 中对应 tool_input 全部相等。长命令及路径折行，页面宽度保持 390。tech8.png 中 input 为空、locations 单列在摘要内，没有伪造路径参数。见 narrow1.png、narrow3.png、narrow6.png、narrow8.png、narrow9.png、tech9.png。切换标注保留已展开详情，模拟允许后仍可回看相同命令和说明，见 bashAfter.png。
+- A/B/C · S1–S4 pass（设计表达）。fold.png、closed.png 呈现 3/30 项各一行，上下消息可同读。1100×720 的 mixed.png、retry.png、denied.png、confirmed.png 显示未读分界、普通消息和四种未放行结果单列。模拟第三次审批，提交失败保留说明，重试拒绝仍为两项，重置并允许后仅增为三项。折叠与定位闭环见下。
+
+**契约与实施验证**　主列表 MessagePane 保留分隔与单项消息身份，MessageContents、PermissionCard 复用原有独立审批识别及操作。分组仅针对已确认连续同源许可，不涉及服务端聚合、模型输入或权限扩展。delta 命中 canonical tool-timeline 的独立审批条款，保留旧卡、五终态与历史要求，允许按实际数据采用不同展示形式。M1 单一范围覆盖 A–E，实际搜索、逐项回执、刷新、已读、定位与滚动仍需真实私聊及录屏验证。隔离 IM 补种输入形态只用于核对字段和分支，未替代真实链路。后续前端体验、产品旅程和代码审查安排与影响相称，无一次性迁移。
+
+### 历史问题闭环
+
+- R2-W1 · accepted，仍 closed。pin1368.png 与 pin.png 中第 18 项同时可见许可结果、派工、引擎、文件和缺失提示。
+- R1-R1 · 首轮 rejected，后续版本采纳，仍 closed。滚至 30 项末尾实点收起，焦点回摘要，见 closed.png。
+
+### Issues
+
+无。
+
+### Recommendations
+
+无。
