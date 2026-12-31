@@ -3,6 +3,33 @@ import type { Agent } from '@deepseek-ai/dsh-agent';
 import { expect, it } from 'vitest';
 import { WorkerInspector } from '../src/local-workers/inspector.js';
 
+it.each(['Direct result', 'Done.'])('retains a direct result when the assistant closes with %s', async closing => {
+  const events: unknown[] = [];
+  const root = { id: 'r', session: { header: {} } } as unknown as Agent;
+  const ctx = { sessions: { get: () => ({ snapshotEvents: () => events, inheritedEventCount: 0 }) } } as unknown as Context;
+  const inspector = new WorkerInspector(ctx, {
+    getRecord: async (rootId, workerId) => ({ workerId, rootId, state: 'completed', runtime: 'dsh', label: 'test' }),
+    listRecords: async () => [], getCliHistory: async () => undefined,
+  }, () => true);
+  const add = (type: string, data: object) => events.push({ seq: events.length, time: 1, type, data: { turn: 1, ...data } });
+  add('turn/start', {});
+  add('user/message', { source: { kind: 'user' }, content: [{ type: 'text', text: 'inspect' }] });
+  add('tool/call', { name: 'pwsh', arguments: '{}', callId: 'shell' });
+  add('tool/result', { message: { toolCallId: 'shell', content: [{ type: 'text', text: '[exit code: 3]' }], isError: false } });
+  add('tool/call', { name: 'send_message', arguments: '{"agent_id":"r","message":"Direct result"}', callId: 'report' });
+  const before = await inspector.summary(root, 'worker');
+  expect(before.result_available).toBe(false);
+  add('assistant/message', { message: { content: [{ type: 'text', text: closing }] } });
+  add('turn/end', { reason: { kind: 'completed' } });
+  expect(await inspector.summary(root, 'worker')).toMatchObject({
+    work_state: 'result_available', latest_report_item_id: 'dsh:4', result_item_id: 'dsh:4',
+  });
+  const changes = await inspector.read(root, { workerId: 'worker', view: 'activity', sinceCursor: before.activity_cursor });
+  expect(changes.items).toMatchObject([{ item_id: closing === 'Done.' ? 'dsh:5' : 'dsh:4' }]);
+  expect((await inspector.read(root, { workerId: 'worker', view: 'activity' })).items).toContainEqual(
+    expect.objectContaining({ item_id: 'dsh:2', status: 'error' }));
+});
+
 it('returns an earlier native tool once at the position of its settlement, even after another call', async () => {
   const events: unknown[] = [];
   const root = { id: 'r', session: { header: {} } } as unknown as Agent;

@@ -20,6 +20,25 @@ export const READ_MESSAGES_ITEM_CAP = 2_400;
 export const READ_ACTIVITY_ITEM_CAP = 1_200;
 export const READ_SLICE_CHARS = 4_000;
 
+/** Scrub complete non-tool fields before a storage boundary can split a secret. */
+export function workerHistoryText(raw: string, redact?: (text: string) => string) {
+  const { text, redacted } = redactSecrets(sanitizeWorkerValue(redact?.(raw) ?? raw, Infinity));
+  const suffix = '… [storage limit reached]';
+  return {
+    ...(redacted || text !== raw || /\[redacted/i.test(text) ? { redacted: true } : {}),
+    ...(text.length > MAX_STORED_ENTRY_CHARS
+      ? { text: text.slice(0, MAX_STORED_ENTRY_CHARS - suffix.length) + suffix, storageTruncated: true }
+      : { text }),
+  };
+}
+
+/** Only coalesce an adjacent receipt of the same turn. A clipped prefix is not proof of equality. */
+export function sameWorkerReply(prior: WorkerHistoryEntry | undefined, entry: Omit<WorkerHistoryEntry, 'seq'>) {
+  return !!entry.final && entry.role === 'worker' && prior?.role === 'worker' &&
+    !!entry.turnId && entry.turnId === prior.turnId && !entry.storageTruncated && !prior.storageTruncated &&
+    prior.text.trim() === entry.text.trim();
+}
+
 export interface WorkerUsageSnapshot {
   turnCount: number;
   totalTokens?: number;

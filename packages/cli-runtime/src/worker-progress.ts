@@ -56,7 +56,7 @@ export function currentWork(row: InspectionWorker, items: ReturnType<typeof visi
     && input && item.seq > input.seq) && !error;
   const state = lateFailure ? 'unknown' : failed ? row.state : waiting ? 'waiting_for_' + waiting
     : terminal ? 'result_available' : row.state === 'completed' ? 'unknown' : 'working';
-  return { input, scope, report, error, state, terminal, resultId: terminal ? lastReply.item_id : undefined };
+  return { input, scope, report, error, state, terminal, resultId: terminal ? report?.item_id : undefined };
 }
 
 /** Track only live waits, never action details or a child's internal identifiers in the result. */

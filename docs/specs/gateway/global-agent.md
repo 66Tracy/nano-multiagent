@@ -1,6 +1,6 @@
 # gateway (personal_assistant) - Global Agent Specification
 
-> 对齐: feat-1263
+> 对齐: feat-1269
 > 上级: [gateway (personal_assistant) Specification](spec.md)
 
 ## Purpose

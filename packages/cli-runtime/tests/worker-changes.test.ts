@@ -1,4 +1,6 @@
 import { DatabaseSync } from 'node:sqlite';
+import { CliWorkerInspection } from '../src/runtime/cli-worker-inspection.js';
+import { CliWorkerPersistenceAdapter } from '../src/runtime/cli-worker-persistence.js';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { CliWorkerLedgerStore } from '../src/ledger/worker-ledger.js';
 import { WorkerInspection, type WorkerHistoryEntry } from '../src/worker-inspection.js';
@@ -26,6 +28,28 @@ beforeEach(() => {
 });
 afterEach(() => db.close());
 
+it.each(['progress', 'answer'])('retains the settled CLI response following a report of %s', async text => {
+  const hot = new Map();
+  const persistence = new CliWorkerPersistenceAdapter({
+    rootSessionId: root.id, nowMs: Date.now, ledger: { cliWorkers: store } as never,
+  });
+  const worker = persistence.create(hot, {
+    workerId: 'w', agentId: 'g', activeCallId: 'dispatch', runtime: 'codex', label: 'test', cwd: '.', hadThreadOrigin: false,
+  });
+  const service = new CliWorkerInspection(root.id, hot, persistence, Date.now);
+  service.assignment(worker, 'check');
+  service.detail(worker, { turnId: 't', fact: { type: 'message', payload: { role: 'user', text: 'check', message_id: 'u' } } });
+  service.report(worker, 'm', text);
+  worker.state = 'completed';
+  persistence.persist(worker);
+  service.finish(worker, 'answer');
+  const id = text === 'answer' ? 'cli:2' : 'cli:3';
+  expect(await service.read({ action: 'summary', worker_id: 'w' })).toMatchObject({
+    result_available: true, latest_report: 'answer', result_item_id: id,
+  });
+  expect(store.readHistory('w')?.entries.filter(e => e.text === 'answer')).toHaveLength(1);
+});
+
 const tool = { dedupeKey: 'turn1:42', callId: '42', toolName: 'shell', kind: 'tool', time: 5, text: '' } as const;
 function add(entry: Omit<WorkerHistoryEntry, 'seq'>) {
   store.appendHistory('w', entry);
@@ -33,6 +57,23 @@ function add(entry: Omit<WorkerHistoryEntry, 'seq'>) {
 function note(i: number, text = 'note') {
   add({ kind: 'message', role: 'worker', dedupeKey: 'n' + i, time: 5, text });
 }
+
+it('preserves pre-clock evictions on the first in-place settlement', async () => {
+  note(0);
+  const checkpoint = (await read()).since_cursor;
+  for (let i = 1; i < 449; i++) note(i);
+  add({ ...tool, status: 'running' });
+  db.exec("UPDATE cli_worker_history SET entry_json=json_remove(entry_json, '$.changeClock', '$.changeSeq')");
+  add({ ...tool, status: 'error' });
+  expect(store.readHistory('w')?.changeClock).toEqual({ through: 451, evictedThrough: 50 });
+  await expect(read({ since_cursor: checkpoint })).rejects.toThrow(/history gap/);
+});
+
+it('keeps the reserved gap when materializing a legacy worker on first append', () => {
+  db.exec("UPDATE cli_workers SET history_seq=NULL WHERE worker_id='w'");
+  note(1);
+  expect(store.readHistory('w')?.changeClock?.evictedThrough).toBe(1);
+});
 
 it('resumes in change order across in-place settlement, reused call IDs and replay', async () => {
   add({ ...tool, status: 'running' });

@@ -34,7 +34,7 @@ import {
   ThreadConsumptionTracker,
   WorkerWarmPool,
   type WorkerWarmEvictionReason,
-  cliInspectionTool, internalWorkerTool, workerEvidenceSchema,
+  cliInspectionTool, internalWorkerTool, workerEvidenceSchema, sameWorkerReply, workerHistoryText,
   type WorkerWarmPoolPolicy,
   type WorkerWarmTier,
 } from '@nano/cli-runtime';
@@ -43,9 +43,7 @@ import {
   computeDshUsage,
   formatWorkerUsage,
   MAX_HISTORY_ENTRIES,
-  MAX_STORED_ENTRY_CHARS,
   redactSecrets,
-  sanitizeWorkerValue,
   SUMMARY_PREVIEW_CHARS,
   WorkerInspector,
   type WorkerHistoryEntry,
@@ -878,12 +876,11 @@ export class LocalWorkers {
 
   private async recordInput(row: WorkerRecord, text: string, mode?: 'user_message' | 'fallback_notice') {
     if (!mode) this.waits.report(row.workerId, undefined);
-    const clean = redactSecrets(this.redactTextForWorker(row.workerId, text)).text;
     await this.serialize(this.changes, row.workerId, () => this.upsertCliHistoryLocked(row.workerId, row.rootId, {
       previousTurn: this.activeTurns.get(row.workerId),
       time: Date.now(), dedupeKey: randomUUID(), kind: mode === 'fallback_notice' ? 'system' : 'message',
       ...(mode ? { threadInput: mode === 'user_message' } : { role: 'parent' }),
-      text: sanitizeWorkerValue(clean, MAX_STORED_ENTRY_CHARS),
+      text,
     }));
   }
 
@@ -892,6 +889,9 @@ export class LocalWorkers {
     rootId: string,
     item: Omit<WorkerHistoryEntry, 'seq'>,
   ): Promise<void> {
+    if (item.kind !== 'tool') {
+      item = { ...item, ...workerHistoryText(item.text, text => this.redactTextForWorker(workerId, text)) };
+    }
     const table = (await this.domain).table('history');
     const existing: WorkerHistoryRecord = table.get(workerId) ?? {
       rootId,
@@ -906,6 +906,15 @@ export class LocalWorkers {
       through: (existing.changeClock?.through ?? nextSeq - 1) + 1,
       evictedThrough: existing.changeClock?.evictedThrough ?? truncatedBefore ?? -1,
     };
+    const last = entries.at(-1);
+    if (last && sameWorkerReply(last, item)) {
+      if (last.final) return;
+      entries[entries.length - 1] = { ...last, final: true, changeSeq: changeClock.through };
+      await table.put(workerId, { ...existing, changeClock, entries });
+      return;
+    }
+    if (last?.status === 'error' && last.kind === 'system' && item.kind === 'system' && item.status === 'error'
+        && last.turnId === item.turnId && last.text === item.text) return;
     // A call ID may be reused in a later turn. Only settle the matching open call.
     const index = entries.findIndex(entry => entry.dedupeKey === item.dedupeKey);
     const prior = entries[index];
@@ -931,6 +940,31 @@ export class LocalWorkers {
       truncatedBefore = (truncatedBefore ?? 0) + dropped;
     }
     await table.put(workerId, { rootId, nextSeq, changeClock, ...(truncatedBefore ? { truncatedBefore } : {}), entries });
+  }
+
+  private async recordCliEndLocked(
+    row: WorkerRecord, state: NonNullable<WorkerReport['state']>, text: string, turnId: string | undefined, eventId: string,
+  ) {
+    if (state === 'completed' && !workerAnswer(text)) return;
+    await this.upsertCliHistoryLocked(row.workerId, row.rootId, {
+      dedupeKey: 'end:' + eventId, time: Date.now(), turnId, text: text.trim() ? text : state,
+      ...(state === 'completed'
+        ? { kind: 'message', role: 'worker', final: true }
+        : { kind: 'system', status: 'error' }),
+    });
+  }
+
+  // Delegated threads and failed dispatches have no parent wake to persist the settlement.
+  private async settleWithoutWake(
+    row: WorkerRecord, state: NonNullable<WorkerReport['state']>, text: string,
+    turnId?: string, eventId: string = randomUUID(),
+  ) {
+    const safe = this.redactTextForWorker(row.workerId, text);
+    await this.serialize(this.changes, row.workerId, () => this.recordCliEndLocked(row, state, safe, turnId, eventId));
+    await this.change(row, {
+      state,
+      ...(state === 'completed' ? { latestReport: clipPreview(safe) } : { latestError: clipPreview(safe || state) }),
+    });
   }
 
   private async publishTurns(row: StoredWorker, turns: EndedTurn[], nativeThrough?: number) {
@@ -1236,6 +1270,7 @@ export class LocalWorkers {
         return table.get(workerId)!;
       } catch (error) {
         this.releaseDshSeat(workerId, true);
+        const failedTurn = this.activeTurns.get(workerId);
         await this.close(workerId);
         this.ctx.nanoComputer.releaseWorkerSeat?.(workerId, { clearAuth: true });
         if (binding) {
@@ -1251,10 +1286,9 @@ export class LocalWorkers {
           workerId,
           error instanceof Error ? error.message : String(error),
         );
-        await this.change(row, {
-          state: exec.signal.aborted ? 'interrupted' : 'failed',
-          latestError: clipPreview(errText),
-        });
+        const state = exec.signal.aborted ? 'interrupted' : 'failed';
+        if (runtime === 'dsh') await this.change(row, { state, latestError: clipPreview(errText) });
+        else await this.settleWithoutWake(row, state, errText, failedTurn);
         if (error instanceof Error && errText !== error.message) {
           throw new Error(errText);
         }
@@ -1295,41 +1329,15 @@ export class LocalWorkers {
             kind: 'message',
             role: 'worker',
             via: 'report', turnId: item.turnId,
-            text: sanitizeWorkerValue(rawText, MAX_STORED_ENTRY_CHARS),
+            text: rawText,
           });
           if (rawText.trim()) patch.latestReport = clipPreview(rawText);
         } else if (source === 'turn-end') {
-          const hist = domain.table('history').get(current.workerId);
-          const lastEntry = hist?.entries.at(-1);
-          if (item.state === 'completed') {
-            if (workerAnswer(rawText)) patch.latestReport = clipPreview(rawText);
-            if (
-              workerAnswer(rawText) &&
-              !(lastEntry?.kind === 'message' && lastEntry.role === 'worker' && lastEntry.text.trim() === rawText.trim())
-            ) {
-              await this.upsertCliHistoryLocked(current.workerId, current.rootId, {
-                dedupeKey: `end:${item.eventId}`,
-                time: now,
-                kind: 'message',
-                role: 'worker', final: true, turnId: item.turnId,
-                text: sanitizeWorkerValue(rawText, MAX_STORED_ENTRY_CHARS),
-              });
-            }
-          } else if (item.state === 'failed' || item.state === 'interrupted') {
-            if (rawText.trim()) patch.latestError = clipPreview(rawText);
-            const sanitized = sanitizeWorkerValue(rawText, MAX_STORED_ENTRY_CHARS);
-            if (
-              sanitized.trim() &&
-              !(lastEntry?.kind === 'system' && lastEntry.turnId === item.turnId && lastEntry.text.trim() === sanitized.trim())
-            ) {
-              await this.upsertCliHistoryLocked(current.workerId, current.rootId, {
-                dedupeKey: `end:${item.eventId}`,
-                time: now,
-                kind: 'system',
-                status: 'error', turnId: item.turnId,
-                text: sanitized,
-              });
-            }
+          if (item.state) {
+            await this.recordCliEndLocked(current, item.state, rawText, item.turnId, item.eventId);
+            if (item.state === 'completed') {
+              if (workerAnswer(rawText)) patch.latestReport = clipPreview(rawText);
+            } else if (rawText.trim()) patch.latestError = clipPreview(rawText);
           }
         } else if (source === 'recovery') {
           if (rawText.trim()) patch.latestError = clipPreview(rawText);
@@ -1338,7 +1346,7 @@ export class LocalWorkers {
             time: now,
             kind: 'system',
             status: 'error',
-            text: sanitizeWorkerValue(rawText, MAX_STORED_ENTRY_CHARS),
+            text: rawText,
           });
         }
         // source === 'system-notice': already captured in history by onDetail, do not overwrite latestReport.
@@ -1540,9 +1548,10 @@ export class LocalWorkers {
         if (!this.exportedPluginSchemas(root).some(item => item.name === toolName)) {
           throw new Error(`Plugin tool "${toolName}" is not currently enabled for this worker`);
         }
-        if (!currentPluginApproval) throw new Error('Worker plugin approval is unavailable');
+        const approve = currentPluginApproval;
+        if (!approve) throw new Error('Worker plugin approval is unavailable');
         const safeArgs = redactor ? redactJson(args) : args;
-        const verdict = await currentPluginApproval(toolName, safeArgs, boundSignal);
+        const verdict = await this.waits.permission(row.workerId, () => approve(toolName, safeArgs, boundSignal));
         if (!verdict.allow) throw new Error(verdict.reason || `Plugin tool "${toolName}" was denied`);
         boundSignal.throwIfAborted();
         // Re-check live allowlist after approval yield in case configuration changed mid-review.
@@ -1700,14 +1709,14 @@ export class LocalWorkers {
                 time: now,
                 kind: 'message',
                 role: 'worker', turnId: detail.turnId, final: !fact.payload.message_id?.startsWith('commentary:'),
-                text: sanitizeWorkerValue(text, MAX_STORED_ENTRY_CHARS),
+                text,
               });
             } else if (role === 'system' && text) {
               await this.upsertCliHistoryLocked(row.workerId, row.rootId, {
                 dedupeKey: eventId,
                 time: now,
                 kind: 'system', turnId: detail.turnId,
-                text: sanitizeWorkerValue(text, MAX_STORED_ENTRY_CHARS),
+                text,
               });
             }
           } else if (fact.type === 'tool_start' || fact.type === 'tool_end') {
@@ -1749,7 +1758,7 @@ export class LocalWorkers {
                 time: now,
                 kind: 'system',
                 status: 'error', turnId: detail.turnId,
-                text: sanitizeWorkerValue(errMsg, MAX_STORED_ENTRY_CHARS),
+                text: errMsg,
               });
             }
           }
@@ -1761,25 +1770,19 @@ export class LocalWorkers {
           if (this.muted.has(row.workerId)) return;
           const turnActivationId = (await this.domain).table('workers').get(row.workerId)?.activationId;
           const isDelegated = this.isThreadDelegated(row.workerId);
+          if (this.activeTurns.get(row.workerId) === inspectedTurn) this.activeTurns.delete(row.workerId);
           const suppressedHandback = this.suppressNextCliTurnEnd.delete(row.workerId);
           let reportDeliveryFailed = false;
           try {
-            if (isDelegated) {
-              if (state === 'completed') {
+            if (isDelegated || (suppressedHandback && state === 'completed')) {
+              if (isDelegated && state === 'completed') {
                 this.flushCliThreadConsumed(row.workerId);
                 this.cliThreadConsumption.promoteQueued(row.workerId);
-                await this.change(row, {
-                  state: 'completed',
-                  ...(text.trim() ? { latestReport: clipPreview(text) } : {}),
-                });
-                return;
               }
+              await this.settleWithoutWake(row, state, text, inspectedTurn, id);
+              if (state === 'completed') return;
               this.cliThreadConsumption.clear(row.workerId);
               const delegated = this.threadTargets.get(row.workerId);
-              await this.change(row, {
-                state,
-                ...(text.trim() ? { latestError: clipPreview(text) } : {}),
-              });
               if (delegated && !this.mutedThreadStop.has(row.workerId)) {
                 this.clearThreadTarget(row.workerId);
                 await this.clearStoredThreadBinding(row.workerId);
@@ -1792,13 +1795,6 @@ export class LocalWorkers {
                   reason: text.trim() || state,
                 });
               }
-              return;
-            }
-            if (suppressedHandback && state === 'completed') {
-              await this.change(row, {
-                state: 'completed',
-                ...(text.trim() ? { latestReport: clipPreview(text) } : {}),
-              });
               return;
             }
             const ending = state === 'completed' ? 'This turn ended. The worker will do no further work unless you send it more.'
@@ -1975,18 +1971,17 @@ export class LocalWorkers {
           this.isThreadDelegated(id) ? row.threadDispatch : undefined,
         );
         await this.change(row, { state: 'running', updatedAt: Date.now() });
+        const previousTurn = this.activeTurns.get(id);
         try {
           await this.recordInput(row, text);
           const turnId = await cli.send(text);
           if (turnId) await this.change(row, {}, {callId:dispatchCallId, turnId});
         } catch (error) {
+          const failedTurn = this.activeTurns.get(id);
           await this.close(id);
           const rawMessage = error instanceof Error ? error.message : String(error);
           const safeMessage = this.redactTextForWorker(id, rawMessage);
-          await this.change(row, {
-            state: 'failed',
-            latestError: clipPreview(safeMessage),
-          });
+          await this.settleWithoutWake(row, 'failed', safeMessage, failedTurn !== previousTurn ? failedTurn : undefined);
           throw safeMessage === rawMessage ? error : new Error(safeMessage);
         }
         return { ...receipt, workerId: id, accepted: true, ...(computerDeferred ? { computerDeferred: true } : {}) };
@@ -2093,6 +2088,7 @@ export class LocalWorkers {
       const wasRunning = row.state === 'running' || row.state === 'starting';
       const queuedForNextTurn = wasRunning && row.runtime !== 'codex';
       const trackMessageId = mode === 'user_message' ? messageId : undefined;
+      const previousTurn = this.activeTurns.get(workerId);
       try {
         const { cli } = await this.activate(root, row, text, `thread:${messageId}`, signal, true, frozen);
         await this.change(row, { state: 'running', updatedAt: Date.now() });
@@ -2107,13 +2103,10 @@ export class LocalWorkers {
       } catch (error) {
         if (trackMessageId) this.cliThreadConsumption.removePending(workerId, trackMessageId);
         this.cliThreadConsumption.clear(workerId);
+        const failedTurn = this.activeTurns.get(workerId);
         await this.close(workerId);
         const rawMessage = error instanceof Error ? error.message : String(error);
-        const safeMessage = this.redactTextForWorker(workerId, rawMessage);
-        await this.change(row, {
-          state: 'failed',
-          latestError: clipPreview(safeMessage),
-        });
+        await this.settleWithoutWake(row, 'failed', rawMessage, failedTurn !== previousTurn ? failedTurn : undefined);
         return { delivered: false, state: 'failed' };
       }
     });
@@ -2181,6 +2174,7 @@ export class LocalWorkers {
   }
 
   private async close(id: string) {
+    this.activeTurns.delete(id);
     this.warmPool.cancel(id);
     this.releaseDshSeat(id);
     const active = this.active.get(id);

@@ -1,6 +1,6 @@
 import type { DatabaseSync } from 'node:sqlite';
 import {
-  MAX_HISTORY_ENTRIES, MAX_STORED_ENTRY_CHARS, redactSecrets, sanitizeWorkerValue,
+  MAX_HISTORY_ENTRIES, sameWorkerReply, workerHistoryText,
   type WorkerHistoryEntry, type WorkerHistoryRecord,
 } from '../worker-inspection.js';
 
@@ -22,18 +22,6 @@ function readHead(db: DatabaseSync, workerId: string): HistoryHead | undefined {
   `).get(workerId) as HistoryHead | undefined;
 }
 
-function retainedText(text: string) {
-  if (text.length <= MAX_STORED_ENTRY_CHARS) return { text };
-  const suffix = '… [storage limit reached]';
-  return { text: text.slice(0, MAX_STORED_ENTRY_CHARS - suffix.length) + suffix, storageTruncated: true };
-}
-
-function legacyText(text: string) {
-  // Redact before applying the storage limit so a credential crossing the boundary is still recognizable.
-  const clean = redactSecrets(sanitizeWorkerValue(text, Infinity));
-  return { ...retainedText(clean.text), redacted: clean.redacted || clean.text !== text };
-}
-
 function legacyHistory(db: DatabaseSync, workerId: string, head: HistoryHead): WorkerHistoryRecord {
   const entries: Fact[] = [];
   const reportIds = new Set<string>();
@@ -44,7 +32,7 @@ function legacyHistory(db: DatabaseSync, workerId: string, head: HistoryHead): W
     reportIds.add(String(report.report_id));
     entries.push({
       kind: 'message', role: 'worker', via: 'report', time: Number(report.time),
-      dedupeKey: `legacy:report:${report.seq}`, ...legacyText(String(report.text)),
+      dedupeKey: `legacy:report:${report.seq}`, ...workerHistoryText(String(report.text)),
     });
   }
   const messages = db.prepare(`
@@ -71,13 +59,13 @@ function legacyHistory(db: DatabaseSync, workerId: string, head: HistoryHead): W
     }
     if (text) entries.push({
       ...(input ? { kind: 'system' as const } : { kind: 'message' as const, role: 'worker' as const }),
-      time: Number(event.time), dedupeKey: `legacy:event:${event.seq}`, ...legacyText(text),
+      time: Number(event.time), dedupeKey: `legacy:event:${event.seq}`, ...workerHistoryText(text),
     });
   }
   if (head.last_summary && ['completed', 'failed', 'interrupted'].includes(head.state)) {
     entries.push({
       kind: 'system', status: head.state === 'completed' ? 'ok' : 'error',
-      time: head.updated_at, dedupeKey: 'legacy:settlement', ...legacyText(head.last_summary),
+      time: head.updated_at, dedupeKey: 'legacy:settlement', ...workerHistoryText(head.last_summary),
     });
   }
   // Reserve sequence 1 for unknown earlier activity, including when no old messages survived.
@@ -126,13 +114,24 @@ function advanceClock(db: DatabaseSync, workerId: string, through: number, inser
   const dropped = inserting && through >= MAX_HISTORY_ENTRIES ? lookup(through + 1 - MAX_HISTORY_ENTRIES) : undefined;
   return {
     through: (prior?.through ?? through) + 1,
-    evictedThrough: Math.max(prior?.evictedThrough ?? -1, dropped?.changeSeq ?? dropped?.seq ?? -1),
+    evictedThrough: Math.max(prior?.evictedThrough ?? legacyBoundary(db, workerId, through), dropped?.changeSeq ?? dropped?.seq ?? -1),
   };
 }
 
+function legacyBoundary(db: DatabaseSync, workerId: string, through: number) {
+  if (!through) return -1;
+  const row = db.prepare('SELECT COUNT(*) AS kept FROM cli_worker_history WHERE worker_id = ?').get(workerId);
+  return (through - Number(row!.kept)) || -1;
+}
+
 function appendFact(db: DatabaseSync, workerId: string, entry: Fact, nextSeq: number) {
-  const existing = db.prepare('SELECT entry_json FROM cli_worker_history WHERE worker_id = ? AND dedupe_key = ?')
+  let existing = db.prepare('SELECT entry_json FROM cli_worker_history WHERE worker_id = ? AND dedupe_key = ?')
     .get(workerId, entry.dedupeKey);
+  if (!existing && entry.final) {
+    const row = db.prepare('SELECT entry_json FROM cli_worker_history WHERE worker_id = ? AND seq = ?')
+      .get(workerId, nextSeq - 1);
+    if (row && sameWorkerReply(JSON.parse(String(row.entry_json)), entry)) existing = row;
+  }
   if (!existing) {
     const changeClock = advanceClock(db, workerId, nextSeq - 1, true);
     const stored: StoredEntry = { ...entry, seq: nextSeq, changeSeq: changeClock.through, changeClock };
@@ -140,9 +139,12 @@ function appendFact(db: DatabaseSync, workerId: string, entry: Fact, nextSeq: nu
     return true;
   }
   // A replay must neither duplicate a message nor reopen an already settled tool.
-  if (entry.kind !== 'tool' || entry.status === 'running') return false;
   const prior = JSON.parse(String(existing.entry_json)) as WorkerHistoryEntry;
-  if (prior.kind !== 'tool' || prior.status !== 'running') return false;
+  if (sameWorkerReply(prior, entry) && !prior.final) {
+    entry = { ...prior, final: true };
+  } else if (entry.kind !== 'tool' || entry.status === 'running' || prior.kind !== 'tool' || prior.status !== 'running') {
+    return false;
+  }
   const tail = nextSeq - 1;
   const changeClock = advanceClock(db, workerId, tail, false);
   const updated: StoredEntry = {
@@ -194,5 +196,5 @@ export function preserveLegacyHistory(db: DatabaseSync, workerId: string): void 
 
 /** Append one sanitized fact without advancing the child's independent Work stream. */
 export function appendHistory(db: DatabaseSync, workerId: string, entry: Fact): void {
-  writeHistory(db, workerId, { ...entry, ...retainedText(entry.text) });
+  writeHistory(db, workerId, { ...entry, ...workerHistoryText(entry.text) });
 }

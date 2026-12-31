@@ -181,13 +181,13 @@ function projectDshSession(
       if (!existing) continue;
       const text = renderBlocks(event.data.message.content);
       if (existing.status === 'running') {
-        const nonZeroBash =
-          existing.tool_name === 'bash' && /\[exit code:\s*[1-9]\d*\]/.test(text);
-        existing.status = event.data.message.isError || nonZeroBash ? 'error' : 'ok';
+        const shell = existing.tool_name === 'bash' || existing.tool_name === 'pwsh';
+        const nonZeroExit = shell && /\[exit code:\s*-?[1-9]\d*\]/.test(text);
+        existing.status = event.data.message.isError || nonZeroExit ? 'error' : 'ok';
         existing.text = text;
         if (!text) existing.output_state = 'empty';
         // Only the executor's presentation records the exit. Terminal text is untrusted.
-        if (existing.tool_name === 'bash' || existing.tool_name === 'pwsh') {
+        if (shell) {
           existing.readExitCode = () => commandExit(event);
         }
         const started = existing.time && Date.parse(existing.time);
@@ -198,7 +198,12 @@ function projectDshSession(
       const text = renderBlocks(event.data.message.content);
       if (!text) continue;
       const prev = items.at(-1);
-      if (prev?.kind === 'message' && prev.role === 'worker' && prev.text.trim() === text.trim()) {
+      if (prev?.kind === 'message' && prev.role === 'worker' && prev.turnId === String(event.data.turn)
+          && prev.text.trim() === text.trim()) {
+        if (!prev.final) {
+          prev.final = true;
+          prev.changeSeq = event.seq;
+        }
         continue;
       }
       items.push({

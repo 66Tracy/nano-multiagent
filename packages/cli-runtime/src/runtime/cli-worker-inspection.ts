@@ -16,7 +16,6 @@ export class CliWorkerInspection<H extends PersistableWorkerHandle> {
   private readonly inspector: WorkerInspection<{ id: string }>;
   readonly waits = new WorkerWaits();
   private readonly currentTurn = new WeakMap<H, string>();
-  private readonly hasReply = new WeakSet<H>();
 
   constructor(
     private readonly rootId: string,
@@ -88,14 +87,12 @@ export class CliWorkerInspection<H extends PersistableWorkerHandle> {
 
   /** Capture the actual assignment before a driver wraps it in instructions or replays it. */
   assignment(worker: H, prompt: string) {
-    this.hasReply.delete(worker);
     this.waits.report(worker.workerId, undefined);
     this.append(worker, { kind: 'message', role: 'parent', previousTurn: this.currentTurn.get(worker), dedupeKey: randomUUID(), text: prompt });
   }
 
   /** A host fallback is a system notice. Preserve the sender context of routed thread text. */
   threadInput(worker: H, mode: 'user_message' | 'fallback_notice', text: string) {
-    if (mode === 'user_message') this.hasReply.delete(worker);
     this.append(worker, {
       threadInput: mode === 'user_message', previousTurn: this.currentTurn.get(worker),
       kind: mode === 'fallback_notice' ? 'system' : 'message',
@@ -105,7 +102,6 @@ export class CliWorkerInspection<H extends PersistableWorkerHandle> {
 
   report(worker: H, id: string, text: string) {
     this.append(worker, { kind: 'message', role: 'worker', via: 'report', turnId: this.currentTurn.get(worker), dedupeKey: 'report:' + id, text });
-    this.hasReply.add(worker);
   }
 
   finish(worker: H, text: string) {
@@ -114,12 +110,10 @@ export class CliWorkerInspection<H extends PersistableWorkerHandle> {
     if (worker.state !== 'completed') {
       this.waits.report(worker.workerId, undefined);
       this.append(worker, { kind: 'system', turnId, status: 'error', dedupeKey: randomUUID(), text: text || worker.state });
-    } else if (workerAnswer(text) && !this.hasReply.has(worker)) {
-      // A driver may finish with a transport status after an explicit report. Only use
-      // the settlement as a fallback when no worker response was emitted this turn.
+    } else if (workerAnswer(text)) {
+      // Only the ledger can tell whether the last report already contains this answer.
       this.append(worker, { kind: 'message', role: 'worker', turnId, final: true, dedupeKey: randomUUID(), text });
     }
-    this.hasReply.delete(worker);
   }
 
   /** Consume normalized details only. Raw provider payloads and private reasoning stay out. */
@@ -136,7 +130,6 @@ export class CliWorkerInspection<H extends PersistableWorkerHandle> {
         kind: 'message', role: 'worker', text, turnId, final: !fact.payload.message_id?.startsWith('commentary:'),
         dedupeKey: JSON.stringify(['message', turnId, fact.payload.message_id ?? randomUUID()]),
       });
-      if (!fact.payload.message_id?.startsWith('commentary:')) this.hasReply.add(worker);
       return;
     }
     if (fact.type !== 'tool_start' && fact.type !== 'tool_end') return;
