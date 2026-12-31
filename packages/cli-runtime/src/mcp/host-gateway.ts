@@ -228,7 +228,7 @@ const CORE_HOST_TOOL_SCHEMAS: readonly HostMcpToolSchema[] = [
   },
   {
     name: 'download_attachment',
-    description: 'Download an authorized file or image using its short attachment_id from a message. Returns local_path.',
+    description: 'Download an authorized Crewden IM or external channel (Feishu/WeChat) file or image using its short attachment_id (e.g. a_xxxxxx) from inbox, read_messages, search_messages, or an inbound message. Returns local_path, file_name, content_type, byte_size, and sha256.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -240,7 +240,7 @@ const CORE_HOST_TOOL_SCHEMAS: readonly HostMcpToolSchema[] = [
   },
   {
     name: 'send_message',
-    description: 'Send as this agent to a chat, thread (chat:root), user or agent. Use target="user:<id>" to start or continue a private chat with a user you may contact; no existing chat is required. Only status=sent confirms delivery. On held_for_revalidation, read new messages and reconsider. For unknown local attachment delivery check receipt_of with operation_id and the same target. Do not resend blindly.',
+    description: 'Send as this agent to a writable Crewden IM chat, thread (chat:root), user, agent, or authorized external channel (Feishu DM/team group, WeChat owner DM). Use target="user:<id>" to start or continue a private chat with a user you may contact; no existing chat is required. Pass absolute paths in local_images (<= 10 MiB) or local_files (<= 25 MiB, combined limit 5) to attach local media on Crewden IM or authorized external channels. Only status=sent confirms delivery. On held_for_revalidation, read new messages and reconsider. For unknown local attachment delivery check receipt_of with operation_id and the same target. Do not resend blindly.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -248,8 +248,8 @@ const CORE_HOST_TOOL_SCHEMAS: readonly HostMcpToolSchema[] = [
         text: { type: 'string' },
         reply_to_message_id: { type: 'string' },
         incident_ref: { type: 'string' },
-        local_images: { type: 'array', items: { type: 'string' } },
-        local_files: { type: 'array', items: { type: 'string' } },
+        local_images: { type: 'array', items: { type: 'string' }, description: 'Absolute paths of PNG, JPEG, or WebP images (<= 10 MiB each, <= 4096x4096) to attach to Crewden IM or authorized external channels (Feishu DM/team group, WeChat owner DM). Combined limit: 5.' },
+        local_files: { type: 'array', items: { type: 'string' }, description: 'Absolute paths of non-empty local files (<= 25 MiB each, or <= 10 MiB for raster images) to upload and attach to Crewden IM or authorized external channels (Feishu DM/team group, WeChat owner DM). Combined limit: 5.' },
         attachments: { type: 'array', items: { type: 'object', properties: { url: { type: 'string' } }, required: ['url'] } },
         receipt_of: { type: 'string' },
         interactive,
@@ -740,6 +740,27 @@ export class HostMcpGateway {
       if (!this.options.dynamicMcp && tool.name === 'dynamic_mcp') return false;
       if (!this.options.onMemoryMaintenance && tool.name === 'memory_maintenance') return false;
       return this.options.isToolAllowed(tool.name);
+    }).map(tool => {
+      if (!this.options.personal || tool.name !== 'send_message') return tool;
+      const props = (tool.inputSchema.properties ?? {}) as Record<string, Record<string, unknown>>;
+      return {
+        ...tool,
+        description: 'Send as this PA to a writable Crewden IM chat, thread (chat:root), user, agent, or authorized external 1:1 DM (Feishu DM, WeChat owner DM; external groups are unsupported for PA). Use target="user:<id>" to start or continue a private chat with a user you may contact; no existing chat is required. Pass absolute paths in local_images (<= 10 MiB) or local_files (<= 25 MiB on Crewden IM or owner external DM; non-owner Feishu DM permits only reviewable UTF-8 text <= 256 KiB and static raster images; combined limit 5). Only status=sent confirms delivery. On held_for_revalidation, read new messages and reconsider. For unknown local attachment delivery check receipt_of with operation_id and the same target. Do not resend blindly.',
+        inputSchema: {
+          ...tool.inputSchema,
+          properties: {
+            ...props,
+            local_images: {
+              ...(props.local_images ?? {}),
+              description: 'Absolute paths of PNG, JPEG, or WebP images (<= 10 MiB each, <= 4096x4096) to attach to Crewden IM or authorized external 1:1 DM (Feishu DM, WeChat owner DM; external groups unsupported for PA). Combined limit: 5.',
+            },
+            local_files: {
+              ...(props.local_files ?? {}),
+              description: 'Absolute paths of non-empty local files (<= 25 MiB each, or <= 10 MiB for raster images) to attach to Crewden IM or owner external DM (Feishu/WeChat). On non-owner Feishu DMs, only reviewable UTF-8 text (<= 256 KiB) and static raster images are permitted (unreadable binaries are blocked); external groups unsupported for PA. Combined limit: 5.',
+            },
+          },
+        },
+      };
     });
 
     if (!base.some(tool => tool.name === 'dynamic_mcp')) return base;

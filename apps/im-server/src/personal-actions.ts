@@ -231,9 +231,13 @@ export class PersonalActions {
     if (args.check_scope) this.requireWritableScope(b, id);
     if (!this.pa.sourceAllowed(b,id)) fail(403,'destination_not_accessible');
     if (args.prepare_screenshot || args.prepare_attachment) {
-      this.destination(b,id,{representation:'self'});
-      if (one(this.db,'SELECT external_source FROM conversations WHERE id=?',id)?.external_source)
-        fail(422,'native_screenshot_destination_required');
+      const chat = one(this.db, 'SELECT type, external_source FROM conversations WHERE id=?', id);
+      if (chat?.external_source) {
+        if (chat.type === 'group') fail(409, 'external_group_audience_unavailable');
+        this.destination(b, id, { representation: 'self', transport: { kind: chat.external_source } });
+      } else {
+        this.destination(b, id, { representation: 'self' });
+      }
     }
     const op = one(this.db, "SELECT message_id,conversation_id FROM pa_operations WHERE binding_id=? AND request_key=? AND conversation_id=? AND state='confirmed'",
       b.binding_id,args.request_key,id);
@@ -313,8 +317,10 @@ export class PersonalActions {
       if(args.attachments!==undefined && (!Array.isArray(args.attachments) || args.attachments.length>MAX_MESSAGE_ATTACHMENTS))fail(422,'invalid_attachments');
       return {owner_private:true,conversation_id:args.conversation_id};
     }
-    if(args.transport&&args.attachments?.length)fail(409,'external_attachment_adapter_unavailable');
     const {payload, previous, oldPayload, hash, securityNotice} = this.freezePublication(b, args, taskCards, images);
+    if (args.transport && (payload.attachment_snapshots as Row[]).some(row => row.content_review === 'unreadable')) {
+      fail(409, 'attachment_content_review_unavailable');
+    }
     this.destination(b,args.conversation_id,payload);
     if(previous) {
       const samePayload=previous.payload_digest===hash || oldPayload.representation===undefined && digest({representation:'self',...oldPayload})===hash;
@@ -696,12 +702,13 @@ export class PersonalActions {
   complete(principal:Row,args:Row) {
     const b=this.pa.authority(principal,args),op=this.operation(b,args.proposal_ref);
     const payload=JSON.parse(op.payload_json);
-    if(!payload.transport || !['sending','unknown','confirmed'].includes(op.state))fail(409,'external_send_not_started');
+    if(!payload.transport || !['sending','unknown','confirmed','not_sent'].includes(op.state))fail(409,'external_send_not_started');
     if(op.state==='confirmed')return {state:'confirmed',provider_message_id:op.message_id};
-    if(!['confirmed','unknown'].includes(args.state)||(args.state==='confirmed'&&!args.provider_message_id))fail(422,'provider_receipt_required');
-    this.db.prepare('UPDATE pa_operations SET state=?,message_id=? WHERE operation_id=?').run(args.state,args.provider_message_id??null,op.operation_id);
+    if(op.state==='not_sent' && args.state==='not_sent')return {state:'not_sent',provider_message_id:null};
+    if(!['confirmed','unknown','not_sent'].includes(args.state)||(args.state==='confirmed'&&!args.provider_message_id))fail(422,'provider_receipt_required');
+    this.db.prepare('UPDATE pa_operations SET state=?,message_id=? WHERE operation_id=?').run(args.state,args.state==='confirmed'?args.provider_message_id:null,op.operation_id);
     const incident=JSON.parse(op.payload_json).incident_ref;
     if(incident&&args.state==='confirmed')this.db.prepare('UPDATE pa_incidents SET peer_notice_message_id=? WHERE id=?').run(args.provider_message_id,incident);
-    return {state:args.state,provider_message_id:args.provider_message_id??null};
+    return {state:args.state,provider_message_id:args.state==='confirmed'?args.provider_message_id:null};
   }
 }

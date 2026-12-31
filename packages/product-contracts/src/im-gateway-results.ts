@@ -73,7 +73,7 @@ const paResults = {
   'pa.action.review-result':z.object({state:z.enum(['confirmed','allowed','deny','needs_owner','unavailable']),verdict_ref:text.nullable()}),
   'pa.action.commit':z.union([confirmed,paResult.extend({state:z.literal('unknown')}),paResult.extend({state:z.literal('sending'),payload:record}),
     z.object({state:z.literal('not_sent'),changed_reason:text,proposal_ref:id})]),
-  'pa.action.complete':z.object({state:z.enum(['confirmed','unknown']),provider_message_id:text.nullable()}),
+  'pa.action.complete':z.object({state:z.enum(['confirmed','unknown','not_sent']),provider_message_id:text.nullable()}),
   'pa.incident.report':z.object({id,binding_id:id,actor_id:id,conversation_id:id,source_message_id:id,category:text,reason:text,status:text}),
   'pa.incidents.pending':z.object({items:z.array(incidentNotice)}),
   'pa.incident.read':incidentNotice,

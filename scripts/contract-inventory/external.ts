@@ -46,7 +46,7 @@ const contracts: Record<string, string[]> = {
   [wechat + 'outbound.ts']: ['fetch POST uploadUrl'],
   [feishu]: [
     'GET /open-apis/bot/v3/info', 'im.v1.chat.get', 'im.v1.message.get', 'im.v1.message.list',
-    'im.v1.image.create', 'im.v1.message.create', 'im.v1.message.patch', 'im.v1.messageReaction.create',
+    'im.v1.file.create', 'im.v1.image.create', 'im.v1.message.create', 'im.v1.message.patch', 'im.v1.messageReaction.create',
     'im.v1.messageReaction.delete', 'im.v1.messageResource.get', 'event im.message.receive_v1', 'event card.action.trigger',
     'socket.start', 'socket.close',
   ],
