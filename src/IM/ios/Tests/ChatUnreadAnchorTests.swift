@@ -343,4 +343,45 @@ final class ChatUnreadAnchorTests: XCTestCase {
         XCTAssertEqual(window.latestUnreadCount, 1)
         XCTAssertEqual(window.unreadRefreshEpoch, 1)
     }
+
+    func testThreadIncomingReplyTrackerIgnoresPreHydrationAndPrependedOlderPages() {
+        var tracker = ThreadIncomingReplyTracker()
+        let old1 = sampleMessage(id: "r-old-1", senderUserID: "u-peer")
+        let old2 = sampleMessage(id: "r-old-2", senderUserID: "u-peer")
+        let r1 = sampleMessage(id: "r1", senderUserID: "u-peer")
+        let r2 = sampleMessage(id: "r2", senderUserID: "u-peer")
+        let selfReply = sampleMessage(id: "r3-self", senderUserID: "u-self")
+        let liveNew = sampleMessage(id: "r4-new", senderUserID: "u-peer")
+
+        // Cached replies arriving before server hydration must not initialize or trigger live bookmarks.
+        XCTAssertTrue(tracker.observe(replies: [r1], serverHydrated: false, selfUserID: "u-self").isEmpty)
+        XCTAssertFalse(tracker.initialized)
+
+        // First server-hydrated snapshot establishes seen baseline without fabricating live incoming.
+        XCTAssertTrue(tracker.observe(replies: [r1, r2], serverHydrated: true, selfUserID: "u-self").isEmpty)
+        XCTAssertTrue(tracker.initialized)
+
+        // Prepending older history pages while scrolled up must NOT report older messages as live incoming.
+        let afterPrepend = tracker.observe(
+            replies: [old1, old2, r1, r2],
+            serverHydrated: true,
+            selfUserID: "u-self"
+        )
+        XCTAssertTrue(afterPrepend.isEmpty)
+
+        // Own tail reply is ignored; subsequent peer tail reply is reported as the first live incoming message.
+        let afterSelf = tracker.observe(
+            replies: [old1, old2, r1, r2, selfReply],
+            serverHydrated: true,
+            selfUserID: "u-self"
+        )
+        XCTAssertTrue(afterSelf.isEmpty)
+
+        let afterLive = tracker.observe(
+            replies: [old1, old2, r1, r2, selfReply, liveNew],
+            serverHydrated: true,
+            selfUserID: "u-self"
+        )
+        XCTAssertEqual(afterLive.map(\.id), ["r4-new"])
+    }
 }

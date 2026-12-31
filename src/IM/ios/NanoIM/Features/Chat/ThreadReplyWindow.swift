@@ -115,3 +115,39 @@ struct ThreadReplyWindow {
         }
     }
 }
+
+/// Tracks strictly tail-appended peer replies in a side thread so prepending older pages
+/// or hydrating cached history before initial unread capture never fabricates live bookmarks.
+struct ThreadIncomingReplyTracker {
+    private(set) var seenReplyIDs: Set<String> = []
+    private(set) var lastKnownTailReplyID: String?
+    private(set) var initialized = false
+
+    mutating func observe(
+        replies: [ChatMessage],
+        serverHydrated: Bool,
+        selfUserID: String
+    ) -> [ChatMessage] {
+        guard serverHydrated, !replies.isEmpty else { return [] }
+        if !initialized {
+            seenReplyIDs = Set(replies.map(\.id))
+            lastKnownTailReplyID = replies.last?.id
+            initialized = true
+            return []
+        }
+        var incoming: [ChatMessage] = []
+        if let prevTail = lastKnownTailReplyID,
+           let prevIdx = replies.lastIndex(where: { $0.id == prevTail }),
+           prevIdx + 1 < replies.count {
+            incoming = replies[(prevIdx + 1)...].filter { msg in
+                !seenReplyIDs.contains(msg.id)
+                    && !msg.isSystemMessage
+                    && msg.sender_user_id != selfUserID
+                    && msg.sender.id != selfUserID
+            }
+        }
+        seenReplyIDs.formUnion(replies.map(\.id))
+        lastKnownTailReplyID = replies.last?.id
+        return incoming
+    }
+}

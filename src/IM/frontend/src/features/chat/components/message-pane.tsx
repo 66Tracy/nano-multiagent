@@ -304,7 +304,7 @@ export function MessagePane({
     handleRetryProcessing, handleInteractionSend
   } = useBubbleActions({
     historyProcess, onComposeMessage, onCredentialConverged, onRetryProcessing, onFork,
-    onSendRef
+    onSendRef, forceScrollToBottomRef
   });
   function workHrefFor(message: Message) {
     const { sender } = message;

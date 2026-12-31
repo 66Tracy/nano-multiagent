@@ -12,7 +12,7 @@ import {
 import { listMessages, type ListMessagesResult } from "./chat-api";
 import { emptyConversationState } from "./chat-stream-reducer";
 import { createDeltaBatcher, type DeltaBatcher } from "./delta-batcher";
-import { createThreadRefresh, UNREAD_METADATA_PATCHED_PAGES } from "./chat-event-refresh";
+import { createThreadRefresh, isUnreadMetadataPatchedSnapshot } from "./chat-event-refresh";
 import { pruneContextMessage, pruneDiscardedHistory, retireChatReadCache } from "./chat-read-cache";
 import type { UnreadThreadJumpOutcome } from "./components/thread-unread-jump-pill";
 import type { Conversation, Message, TimelineItem, UnreadThreadSummary, WsEvent } from "./chat-types";
@@ -248,7 +248,7 @@ export function useChatHistory({
   useEffect(() => {
     if (!conversationId || !activeConversation || !messagesQuery.data) return;
     if (
-      UNREAD_METADATA_PATCHED_PAGES.has(messagesQuery.data)
+      isUnreadMetadataPatchedSnapshot(messagesQuery.data, messagesQuery.dataUpdatedAt)
       && streamState.conversation_id === conversationId
       && hasMoreHistory !== null
     ) {
@@ -301,7 +301,7 @@ export function useChatHistory({
   // transitions (`isFetching` / `dataUpdatedAt`) never re-dispatch `reset` on the live timeline.
   useEffect(() => {
     if (!conversationId || !activeConversation || !messagesQuery.data) return;
-    if (UNREAD_METADATA_PATCHED_PAGES.has(messagesQuery.data)) return;
+    if (isUnreadMetadataPatchedSnapshot(messagesQuery.data, messagesQuery.dataUpdatedAt)) return;
     const isFreshForVisit =
       !messagesQuery.isPlaceholderData
       && (messagesQuery.dataUpdatedAt > visitUnreadBaselineRef.current.dataUpdatedAt

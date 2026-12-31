@@ -3,7 +3,8 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { authFetchJson } from "../../auth/auth-fetch";
 import { useAuthStore } from "../../auth/auth-store";
-import { patchSettledChatReads, UNREAD_METADATA_PATCHED_PAGES } from "../chat-event-refresh";
+import { isUnreadMetadataPatchedSnapshot, patchSettledChatReads } from "../chat-event-refresh";
+import { setActiveOpenThreadUnreadProjection, useProjectedConversationsForOpenThread } from "../open-thread-unread-projection";
 import { projectSidebarConversationForOpenThread } from "../chat-workspace-page";
 import type { Conversation, Message, UnreadThreadSummary } from "../chat-types";
 import { MessagePane } from "./message-pane";
@@ -360,7 +361,32 @@ describe("feat-1268: open thread unread suppression, scroll-follow guard, and re
     );
     const query = qc.getQueryCache().find({ queryKey: ["chat", "messages", "c-pa"] })!;
     expect(query.state.dataUpdatedAt).toBe(initialUpdatedAt);
-    expect(UNREAD_METADATA_PATCHED_PAGES.has(query.state.data as object)).toBe(true);
-    expect((query.state.data as { unread_threads: UnreadThreadSummary[] }).unread_threads.map((r) => r.root_message_id)).toEqual(["root-b"]);
+    expect(isUnreadMetadataPatchedSnapshot(query.state.data, query.state.dataUpdatedAt)).toBe(true);
+    const patchedRef = query.state.data as { items: unknown[]; unread_threads: UnreadThreadSummary[] };
+    expect(patchedRef.unread_threads.map((r) => r.root_message_id)).toEqual(["root-b"]);
+
+    // Structural-sharing refetch returning deeply equal data bumps dataUpdatedAt and reuses patchedRef;
+    // snapshot check must unlock so re-entry can still latch initialUnreadAnchor.
+    const nextUpdatedAt = initialUpdatedAt + 5_000;
+    qc.setQueryData(
+      ["chat", "messages", "c-pa"],
+      { items: [], unread_threads: [unreadThreads[1]!] },
+      { updatedAt: nextUpdatedAt },
+    );
+    expect(query.state.data).toBe(patchedRef);
+    expect(query.state.dataUpdatedAt).toBe(nextUpdatedAt);
+    expect(isUnreadMetadataPatchedSnapshot(query.state.data, query.state.dataUpdatedAt)).toBe(false);
+
+    // Outer AppShell nav rail badge projection mirrors active open-thread suppression and clears cleanly.
+    function BadgeProbe({ items }: { items: Conversation[] }) {
+      const projected = useProjectedConversationsForOpenThread(items);
+      return <span data-testid="nav-total">{projected.reduce((s, c) => s + c.unread_count, 0)}</span>;
+    }
+    setActiveOpenThreadUnreadProjection({ conversationId: "c-pa", unreadCount: 3, mainUnreadCount: 1, unreadThreadCount: 1 });
+    const { rerender } = render(<BadgeProbe items={[conv]} />);
+    expect(screen.getByTestId("nav-total")).toHaveTextContent("3");
+    setActiveOpenThreadUnreadProjection(null);
+    rerender(<BadgeProbe items={[conv]} />);
+    expect(screen.getByTestId("nav-total")).toHaveTextContent("4");
   });
 });

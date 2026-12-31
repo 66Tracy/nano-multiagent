@@ -118,8 +118,7 @@ struct ThreadView: View {
     @State private var lastWatermarkMessageID: String?
     @State private var lastRetriedUnreadEpoch: Int = 0
     @State private var unseenWhileScrolledUp = 0
-    @State private var seenReplyIDs: Set<String> = []
-    @State private var seenRepliesInitialized = false
+    @State private var replyTracker = ThreadIncomingReplyTracker()
     @State private var jumpingToBottom = false
     @State private var isCurrentlyNearTail = false
     @State private var jumpSettleTask: Task<Void, Never>?
@@ -830,6 +829,11 @@ struct ThreadView: View {
         .onChange(of: replies.map(\.id), initial: true) { _, _ in
             trackUnseenThreadReplies(replies)
         }
+        .onChange(of: window.hasCapturedInitialUnread, initial: true) { _, hydrated in
+            if hydrated {
+                trackUnseenThreadReplies(replies)
+            }
+        }
         .onChange(of: window.root == nil ? nil : targetReply, initial: true) { _, id in
             if let id { locate(id) }
         }
@@ -870,11 +874,13 @@ struct ThreadView: View {
         .task(id: threadWatermarkTrigger) {
             let trigger = threadWatermarkTrigger
             guard trigger.canMark, let messageID = trigger.messageID else { return }
-            if let retryEpoch = trigger.retryEpoch {
-                lastRetriedUnreadEpoch = retryEpoch
-            }
-            if await store.readStatus.markRead(conversation.id, messageID: messageID, receiptMessageIDs: []) {
+            let succeeded = await store.readStatus.markRead(conversation.id, messageID: messageID, receiptMessageIDs: [])
+            guard !Task.isCancelled else { return }
+            if succeeded {
                 lastWatermarkMessageID = messageID
+                if let retryEpoch = trigger.retryEpoch {
+                    lastRetriedUnreadEpoch = retryEpoch
+                }
             }
         }
         .onChange(of: cardIdentities(in: visibleMessages)) { _, identities in cardPresentations.prune(identities) }
@@ -962,19 +968,11 @@ struct ThreadView: View {
     }
 
     private func trackUnseenThreadReplies(_ replies: [ChatMessage]) {
-        guard !replies.isEmpty else { return }
-        if !seenRepliesInitialized {
-            seenReplyIDs = Set(replies.map(\.id))
-            seenRepliesInitialized = true
-            return
-        }
-        let added = replies.filter { msg in
-            !seenReplyIDs.contains(msg.id)
-                && !msg.isSystemMessage
-                && msg.sender_user_id != store.user.id
-                && msg.sender.id != store.user.id
-        }
-        for msg in replies { seenReplyIDs.insert(msg.id) }
+        let added = replyTracker.observe(
+            replies: replies,
+            serverHydrated: window.hasCapturedInitialUnread,
+            selfUserID: store.user.id
+        )
         if !added.isEmpty {
             if !followsTail {
                 unseenWhileScrolledUp += added.count

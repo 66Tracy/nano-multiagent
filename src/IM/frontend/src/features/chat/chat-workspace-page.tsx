@@ -42,6 +42,7 @@ import { PublicGroupsModal } from "./components/public-groups-modal";
 import { NewChatModal } from "./components/new-chat-modal";
 import { retryOfflineSessionNow } from "../auth/auth-session";
 import { useChatHistory } from "./use-chat-history";
+import { setActiveOpenThreadUnreadProjection } from "./open-thread-unread-projection";
 import { isAccessDenied, useChatVisit } from "./use-chat-visit";
 import { useChatList } from "./use-chat-list";
 import { type ChatWorkspaceError, useChatStream } from "./use-chat-stream";
@@ -481,6 +482,30 @@ export function ChatWorkspacePage() {
       pendingReadThreadIds,
     });
   }, [personalBinding, localConversations, conversationId, historyReady, unreadThreads, effectiveOpenThreadId, pendingReadThreadIds]);
+  useEffect(() => {
+    if (!activeConversation || !conversationId) {
+      setActiveOpenThreadUnreadProjection(null);
+      return;
+    }
+    const projected = projectSidebarConversationForOpenThread(activeConversation, {
+      activeConversationId: conversationId,
+      historyReady,
+      unreadThreads,
+      openThreadId: effectiveOpenThreadId,
+      pendingReadThreadIds,
+    });
+    if (projected === activeConversation) {
+      setActiveOpenThreadUnreadProjection(null);
+      return;
+    }
+    setActiveOpenThreadUnreadProjection({
+      conversationId: projected.id,
+      unreadCount: projected.unread_count,
+      mainUnreadCount: projected.main_unread_count ?? 0,
+      unreadThreadCount: projected.unread_thread_count ?? 0,
+    });
+  }, [activeConversation, conversationId, historyReady, unreadThreads, effectiveOpenThreadId, pendingReadThreadIds]);
+  useEffect(() => () => setActiveOpenThreadUnreadProjection(null), []);
   const {
     handleComposeMessage, composerStore, draftPreviews, replacementDialog
   } = useChatDrafts({

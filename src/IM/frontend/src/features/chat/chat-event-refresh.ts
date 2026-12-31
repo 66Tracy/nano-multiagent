@@ -52,8 +52,21 @@ export function scheduleChatList(client: QueryClient, immediate = true) {
   }
 }
 
-/** Marks settled `messagesQuery` snapshots patched only for thread unread metadata so active visits skip full reset. */
-export const UNREAD_METADATA_PATCHED_PAGES = new WeakSet<object>();
+/**
+ * Tracks settled `messagesQuery` snapshots patched only for thread unread metadata, keyed by object
+ * reference to the exact `dataUpdatedAt` preserved during patching so a later network refetch that
+ * reuses the same structurally shared object reference with a newer `dataUpdatedAt` is not skipped.
+ */
+export const UNREAD_METADATA_PATCHED_PAGES = new WeakMap<object, number>();
+
+/** True only when `data` is still at the exact `dataUpdatedAt` recorded by `patchSettledChatReads`. */
+export function isUnreadMetadataPatchedSnapshot(data: unknown, dataUpdatedAt: number): boolean {
+  return Boolean(
+    data
+      && typeof data === "object"
+      && UNREAD_METADATA_PATCHED_PAGES.get(data as object) === dataUpdatedAt,
+  );
+}
 
 /** Reapply a live read only to snapshots already underway when it arrived. */
 export function patchPendingChatReads<T>(client: QueryClient, filters: QueryFilters, patch: (data: T) => T) {
@@ -81,11 +94,12 @@ export function patchSettledChatReads<T extends object>(
     if (!current || typeof current !== "object") continue;
     const updated = patch(current);
     if (updated === current) continue;
-    UNREAD_METADATA_PATCHED_PAGES.add(updated);
-    client.setQueryData<T>(query.queryKey, updated, { updatedAt: query.state.dataUpdatedAt });
+    const preservedUpdatedAt = query.state.dataUpdatedAt;
+    UNREAD_METADATA_PATCHED_PAGES.set(updated, preservedUpdatedAt);
+    client.setQueryData<T>(query.queryKey, updated, { updatedAt: preservedUpdatedAt });
     // TanStack Query's structural sharing may store a freshly merged reference rather than `updated`.
     if (query.state.data && typeof query.state.data === "object") {
-      UNREAD_METADATA_PATCHED_PAGES.add(query.state.data as object);
+      UNREAD_METADATA_PATCHED_PAGES.set(query.state.data as object, preservedUpdatedAt);
     }
   }
 }
