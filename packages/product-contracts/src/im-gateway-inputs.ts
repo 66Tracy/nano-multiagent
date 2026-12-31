@@ -70,7 +70,8 @@ export const personalGatewayInputs = {
     verdict:z.object({decision:z.enum(['allow','deny','needs_owner','unavailable']),reason:text.optional()})}),
   'pa.action.commit':personal.extend({...proposal,verdict_ref:id}),
   'pa.action.complete':z.discriminatedUnion('state',[personal.extend({...proposal,state:z.literal('confirmed'),provider_message_id:id}),
-    personal.extend({...proposal,state:z.literal('unknown')})]),
+    personal.extend({...proposal,state:z.literal('unknown')}),
+    personal.extend({...proposal,state:z.literal('not_sent')})]),
 };
 
 const graph=z.object({graph_id:id});

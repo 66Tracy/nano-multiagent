@@ -6,7 +6,7 @@ import { parseEnv } from 'node:util';
 import { createInterface } from 'node:readline';
 import { AgentDeletionLedger } from './agent-deletion.js';
 import { type NodeAgentLifecycle } from './agent-lifecycle.js';
-import { uploadAttachment, uploadScreenshot, downloadAttachment, fetchAuthorizedImageBase64 } from './file-transfer.js';
+import { uploadAttachment, uploadScreenshot, downloadAttachment, fetchAuthorizedAttachmentBytes, fetchAuthorizedImageBase64 } from './file-transfer.js';
 import { readFile, mkdir } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { RuntimePartitions } from './runtime-partitions.js';
@@ -327,6 +327,15 @@ const { external, managed, managedEventSources, wechatLogin } = createChannelHos
   store,
   eventInbox,
   deletionLedger,
+  fetchAttachmentBytes: (url, agentId) =>
+    fetchAuthorizedAttachmentBytes(
+      {
+        authorize: authorizeLan,
+        baseUrl: config.im_service.url,
+        token: () => relay.registration?.gateway_access_token ?? config.im_service.token,
+      },
+      { url, agentId },
+    ),
   admitted,
   reportError,
   get product() {
@@ -348,6 +357,7 @@ paRuntime = assemblePersonalAssistantRuntime({
   image: downloadImage,
   uploadScreenshot: (input) => uploadScreenshot(im, input),
   stageExternalImage: (input) => external.stageOutboundImage(input),
+  stageExternalFile: (input) => external.stageOutboundFile(input),
   uploadAttachment: (input) => uploadAttachment(im, input),
   downloadAttachment: (input) =>
     downloadAttachment(

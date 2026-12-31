@@ -3,7 +3,7 @@ import { externalTaskCardText } from './external-task-cards.js';
 import { sortedJsonAscii } from '@nano/product-contracts/serialization';
 import type { ExternalDelivery } from './external.js';
 import { randomUUID } from 'node:crypto';
-import { chatTaskCards, formatStickerForAgent, interactiveResponse, workObject, type AgentConfiguration, type RelayInput, type RuntimePort, type SessionBinding } from '@nano/product-contracts';
+import { chatTaskCards, formatStickerForAgent, interactiveResponse, workObject, type AgentConfiguration, type ChatAttachment, type RelayInput, type RuntimePort, type SessionBinding } from '@nano/product-contracts';
 import { RelayDeliveryError, type ProtocolFrame } from '@nano/channels';
 import type { ProductCall } from './global-agent.js';
 import { prepareLocalAttachments, unknownScreenshotReceipt, type AttachmentUploader, type ScreenshotUploader } from './screenshot-delivery.js';
@@ -28,6 +28,7 @@ interface Options {
   queryConversation(binding: SessionBinding, args: Data): Promise<ProtocolFrame>;
   uploadScreenshot?: ScreenshotUploader;
   stageExternalImage?: ScreenshotUploader;
+  stageExternalFile?: AttachmentUploader;
   uploadAttachment?: AttachmentUploader;
   flushConversation?: (config: AgentConfiguration, binding: SessionBinding, conversationId?: string) => Promise<void>;
   clockNow?: () => number;
@@ -636,9 +637,13 @@ export class PersonalAssistant {
     if(representation==='owner' && (call.sessionId!==binding.sessionId || !config.personal))throw new Error('Only the bound main PA may represent its owner');
     const rawTarget = targetBase.replace(/^conversation:/, '');
     const deliveryTarget = this.options.store.canonicalConversation(config.agentId, rawTarget);
-    const allowsExternalImages = (deliveryTarget.startsWith(`external:${config.agentId}:wechat:`) || deliveryTarget.startsWith(`external:${config.agentId}:feishu:`))
-      && deliveryTarget.includes(':dm:') && !filePaths?.length && !!this.options.stageExternalImage;
-    if (hasLocalMedia && deliveryTarget.startsWith('external:') && !allowsExternalImages) throw new Error('Local attachments require a writable Crewden IM conversation');
+    const isExternalDm =
+      (deliveryTarget.startsWith(`external:${config.agentId}:wechat:`) || deliveryTarget.startsWith(`external:${config.agentId}:feishu:`))
+      && deliveryTarget.includes(':dm:');
+    const canHandleExternalImages = !paths?.length || Boolean(this.options.stageExternalImage || this.options.uploadScreenshot);
+    const canHandleExternalFiles = !filePaths?.length || Boolean(this.options.stageExternalFile || this.options.uploadAttachment);
+    const allowsExternalMedia = isExternalDm && canHandleExternalImages && canHandleExternalFiles;
+    if (hasLocalMedia && deliveryTarget.startsWith('external:') && !allowsExternalMedia) throw new Error('Local attachments require a writable Crewden IM conversation');
     if(deliveryTarget.startsWith('external:')&&representation==='owner')throw new Error('Owner representation requires a native IM conversation');
     if((replyTo || inThread) && deliveryTarget.startsWith('external:'))throw new Error('Quotes and topics require a Crewden IM destination');
     const publicationBody = sortedJsonAscii({text, attachments:call.args.attachments ?? [], interactive:interactive ?? null, representation, ...(paths ? {local_images:paths} : {}), ...(filePaths ? {local_files:filePaths} : {}), ...(replyTo ? {reply_to_message_id:replyTo} : {}), ...(inThread ? {in_thread_of:inThread} : {}), ...(taskCards?.length ? {task_cards:taskCards} : {})});
@@ -713,18 +718,34 @@ export class PersonalAssistant {
       const internalShadowOnly = !rawTarget.startsWith('external:')
         && !!shadowId
         && inbox.latestHumanTriggerIsInternalIm(config.agentId, shadowId, deliveryTarget);
+      const infoFrame = await this.options.queryConversation(binding, { action: 'info', target: deliveryTarget }).catch(() => undefined);
+      const isOwnerExternalDm = infoFrame?.payload.ok === true
+        && (infoFrame.payload.result as { owner_recipient?: unknown } | undefined)?.owner_recipient === true;
       inbox.preparePublication(operationId, target, publicationBody, binding.agentId, source);
       try {
         if ((config.collaborationScope ?? 'team') !== 'team' && shadowId) {
           await this.request(config, 'pa.action.status', { request_key: operationId, conversation_id: shadowId, check_scope: true });
         }
-        const extAttachments = hasLocalMedia
-          ? await prepareLocalAttachments(this.options.stageExternalImage, undefined, {
+        let extAttachments: Array<ChatAttachment & { local_path?: string }> | undefined;
+        if (hasLocalMedia) {
+          if (isOwnerExternalDm) {
+            extAttachments = await prepareLocalAttachments(this.options.stageExternalImage, this.options.stageExternalFile, {
               agentId: config.agentId, conversationId: deliveryTarget, operationId,
               lifecycleRevision: this.options.store.lifecycle.assert(config.agentId), signal,
-            }, paths, undefined, call.args.attachments)
-          : undefined;
-        if (hasLocalMedia) {
+            }, paths, filePaths, call.args.attachments);
+          } else {
+            if (!shadowId) throw new Error('External source has not yet synchronized');
+            await this.request(config, 'pa.action.status', {
+              request_key: operationId,
+              conversation_id: shadowId,
+              prepare_screenshot: !!paths?.length,
+              prepare_attachment: true,
+            });
+            extAttachments = await prepareLocalAttachments(this.options.uploadScreenshot, this.options.uploadAttachment, {
+              agentId: config.agentId, conversationId: config.personal!.conversationId, operationId,
+              lifecycleRevision: this.options.store.lifecycle.assert(config.agentId), signal,
+            }, paths, filePaths, call.args.attachments, { includeLocalPath: true });
+          }
           signal.throwIfAborted();
           await this.options.flushConversation?.(config, binding, shadowId);
           if (shadowId && inbox.blocking(config.agentId, joinThreadTarget(shadowId, inThread))) {
@@ -750,7 +771,19 @@ export class PersonalAssistant {
           inbox.settlePublication(operationId, 'rejected', restricted);
           return restricted;
         }
-        if (hasLocalMedia && error instanceof RelayDeliveryError && error.delivery === 'not-sent') {
+        if (error instanceof RelayDeliveryError && error.delivery === 'not-sent') {
+          const verdictDetail = error.detail as { verdict_decision?: string; reason?: string } | undefined;
+          if (verdictDetail?.verdict_decision) {
+            const status = verdictDetail.verdict_decision === 'allow' ? 'unavailable' : verdictDetail.verdict_decision;
+            const verdictResult = {
+              status,
+              target,
+              reason: verdictDetail.reason ?? error.message,
+              message: 'Nothing was sent. Continue safe work; use a different, reduced disclosure if possible. Ask the owner only for a necessary new decision, and state your recommendation or question directly without claiming a send attempt failed or that the channel is locked.',
+            };
+            if (status !== 'unavailable') inbox.settlePublication(operationId, 'held', verdictResult);
+            return verdictResult;
+          }
           const rejected = {status:'not_sent',target,reason:error.message};
           inbox.settlePublication(operationId,'rejected',rejected);
           return rejected;
@@ -912,14 +945,23 @@ export class PersonalAssistant {
 
   /** Freeze and consume a provider permit immediately before the real channel send. */
   async external(config:AgentConfiguration,binding:SessionBinding,delivery:ExternalDelivery):Promise<string> {
-    if(!delivery.shadowId)throw new Error('External source has not yet synchronized');
+    if(!delivery.shadowId)throw new RelayDeliveryError('External source has not yet synchronized', 'not-sent', 'external_source_not_synchronized');
     await this.options.flushConversation?.(config, binding, delivery.shadowId);
     const kind=delivery.provider ?? 'feishu';
     const destination=kind==='wechat'
       ? {bot_id:delivery.appId,chat_id:delivery.chatId,source_id:delivery.sourceId}
       : {app_id:delivery.appId,chat_id:delivery.chatId,source_id:delivery.sourceId};
-    const proposal=await this.request(config,'pa.action.prepare',{request_key:delivery.operationId,incident_ref:delivery.incidentRef,
-      conversation_id:delivery.shadowId,content:delivery.text,...(delivery.attachments?.length?{attachments:delivery.attachments}:{}),...(delivery.taskCards?.length?{task_cards:delivery.taskCards}:{}),transport:{kind,destination,card:delivery.card}});
+    let proposal: Data;
+    try {
+      proposal=await this.request(config,'pa.action.prepare',{request_key:delivery.operationId,incident_ref:delivery.incidentRef,
+        conversation_id:delivery.shadowId,content:delivery.text,...(delivery.attachments?.length?{attachments:delivery.attachments}:{}),...(delivery.taskCards?.length?{task_cards:delivery.taskCards}:{}),transport:{kind,destination,card:delivery.card}});
+    } catch (error) {
+      if (this.isScopeRestricted(error)) throw error;
+      const errMsg = error instanceof Error ? error.message : String(error);
+      const errCode = (error as { code?: string; detail?: { code?: string } } | undefined)?.detail?.code
+        ?? (error as { code?: string } | undefined)?.code;
+      throw new RelayDeliveryError(errMsg, 'not-sent', errCode);
+    }
     if(proposal.owner_private===true)return delivery.dispatch(delivery.text,delivery.card);
     if(proposal.state==='confirmed' && typeof proposal.message_id==='string')return proposal.message_id;
     if(['sending','unknown'].includes(String(proposal.state)))throw new Error('External outcome unknown; no automatic resend');
@@ -931,16 +973,41 @@ export class PersonalAssistant {
       proposal_ref:proposal.proposal_ref,payload_digest:proposal.payload_digest,evidence_digest:proposal.evidence_digest,verdict,
       ...(selfGoverned ? { review_mode: 'external_cli_self_governed' } : {}),
     });
-    if(verdict.decision!=='allow'||!checked.verdict_ref)throw new Error(`Personal delivery ${verdict.decision}: ${verdict.reason}`);
+    if(verdict.decision!=='allow'||!checked.verdict_ref) {
+      throw new RelayDeliveryError(
+        `Personal delivery ${verdict.decision}: ${verdict.reason}`,
+        'not-sent',
+        'personal_review_rejected',
+        { verdict_decision: verdict.decision, reason: verdict.reason },
+      );
+    }
     const claim=await this.request(config,'pa.action.commit',{proposal_ref:proposal.proposal_ref,verdict_ref:checked.verdict_ref});
+    if(claim.state==='not_sent') {
+      throw new RelayDeliveryError(String(claim.changed_reason ?? 'External delivery permit was not consumed'), 'not-sent', 'commit_not_sent');
+    }
     if(claim.state!=='sending')throw new Error('External delivery permit was not consumed');
-    const payload=claim.payload as {content:string;transport:{card?:Data}};
+    const payload=claim.payload as {
+      content: string;
+      transport: { card?: Data };
+      attachment_snapshots?: Array<{ url: string; sha256: string; content_type: string; file_name: string; image?: boolean }>;
+    };
+    const verifiedAttachments = payload.attachment_snapshots?.map(snap => ({
+      url: snap.url,
+      sha256: snap.sha256,
+      content_type: snap.content_type,
+      file_name: snap.file_name,
+      isImage: snap.image === true,
+    }));
     try {
-      const id=await delivery.dispatch(payload.content,payload.transport.card);
+      const id=await delivery.dispatch(payload.content,payload.transport.card,verifiedAttachments);
       await this.request(config,'pa.action.complete',{proposal_ref:proposal.proposal_ref,state:'confirmed',provider_message_id:id});
       return id;
     } catch(error) {
-      await this.request(config,'pa.action.complete',{proposal_ref:proposal.proposal_ref,state:'unknown'});
+      if (error instanceof RelayDeliveryError && error.delivery === 'not-sent') {
+        await this.request(config,'pa.action.complete',{proposal_ref:proposal.proposal_ref,state:'not_sent'}).catch(this.options.onError);
+        throw error;
+      }
+      await this.request(config,'pa.action.complete',{proposal_ref:proposal.proposal_ref,state:'unknown'}).catch(this.options.onError);
       throw error;
     }
   }
