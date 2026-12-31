@@ -483,18 +483,21 @@ export function ChatWorkspacePage() {
     });
   }, [personalBinding, localConversations, conversationId, historyReady, unreadThreads, effectiveOpenThreadId, pendingReadThreadIds]);
   useEffect(() => {
-    if (!activeConversation || !conversationId) {
+    const rawActive =
+      (conversationId ? localConversations.find((c) => c.id === conversationId) : undefined)
+      ?? activeConversation;
+    if (!rawActive || !conversationId) {
       setActiveOpenThreadUnreadProjection(null);
       return;
     }
-    const projected = projectSidebarConversationForOpenThread(activeConversation, {
+    const projected = projectSidebarConversationForOpenThread(rawActive, {
       activeConversationId: conversationId,
       historyReady,
       unreadThreads,
       openThreadId: effectiveOpenThreadId,
       pendingReadThreadIds,
     });
-    if (projected === activeConversation) {
+    if (projected === rawActive) {
       setActiveOpenThreadUnreadProjection(null);
       return;
     }
@@ -504,7 +507,7 @@ export function ChatWorkspacePage() {
       mainUnreadCount: projected.main_unread_count ?? 0,
       unreadThreadCount: projected.unread_thread_count ?? 0,
     });
-  }, [activeConversation, conversationId, historyReady, unreadThreads, effectiveOpenThreadId, pendingReadThreadIds]);
+  }, [localConversations, activeConversation, conversationId, historyReady, unreadThreads, effectiveOpenThreadId, pendingReadThreadIds]);
   useEffect(() => () => setActiveOpenThreadUnreadProjection(null), []);
   const {
     handleComposeMessage, composerStore, draftPreviews, replacementDialog
