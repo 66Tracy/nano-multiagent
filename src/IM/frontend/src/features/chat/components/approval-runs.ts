@@ -50,24 +50,28 @@ export function approvalRuns(rows: ReadingItem[], times: ReadonlyMap<string, str
   const positions = new Map<string, number>();
   const deferred = new Set<string>();
   let waitingFor: string | undefined;
+  let previewSource: Message | undefined;
   let current: Message[] = [];
   for (const row of rows) {
     const m = row.type === "message" ? row.message : null;
     const previous = current.at(-1);
-    const held = previous && local.get(previous.id);
-    const prior = previous?.permission_requests?.[0];
-    // A worker may request several permissions before the first receipt fades.
-    // Keep their order, stopping at the first unrelated row or divider.
+    const source: Message | undefined = previewSource ?? previous;
+    previewSource = undefined;
+    const held = source && local.get(source.id);
+    const prior = source?.permission_requests?.[0];
     const clickedTail = held?.atTail && held.requestId === prior?.request_id;
-    const handingOff = previous && (deferred.has(previous.id) || clickedTail);
-    // The next request can arrive before the previous decision. Bound that wait
-    // from the arrival of the successor, not from the user's click.
-    if (m && previous && clickedTail && !held.confirmed && prior.status !== "resolved") waitingFor = previous.id;
-    // The IM publishes message.created with a generated preview one frame before permission.request.
-    // Only defer the new neighbour of a local confirmation. Never infer permission from that text.
-    if (handingOff && m && !m.permission_requests?.length && m.sender.type === "agent"
-      && m.sender.id === previous?.sender.id && /^\[(权限审批 · 等待确认|Approval · Action needed)\]/.test(m.content)) {
+    const adjacent = source && m && !times.has(m.id) && firstUnread !== m.id;
+    const handingOff = adjacent && (deferred.has(source.id) || clickedTail);
+    // Start the bounded wait on arrival of a successor, not on the user's click.
+    if (adjacent && clickedTail && !held.confirmed && prior.status !== "resolved") waitingFor = source.id;
+    // A preview can sort ahead of another already hydrated request. Carry only
+    // the handoff source across it, never membership in a group of allowed actions.
+    if (handingOff && !m.permission_requests?.length && m.sender.type === "agent"
+      && m.sender.id === source.sender.id && /^\[(权限审批 · 等待确认|Approval · Action needed)\]/.test(m.content)) {
       deferred.add(m.id);
+      previewSource = source;
+      current = [];
+      continue;
     }
     if (!m || m.delivery_status !== "completed" || m.permission_requests?.length !== 1 || !isStandaloneApproval(m) ||
         m.thread || topics.has(m.id) || m.reply_to || m.sticker || m.system_notice || m.interaction_reply ||
@@ -75,12 +79,12 @@ export function approvalRuns(rows: ReadingItem[], times: ReadonlyMap<string, str
       current = [];
       continue;
     }
-    const consecutive = previous && !times.has(m.id) && firstUnread !== m.id && sameDispatch(previous, m);
+    const consecutive = adjacent && sameDispatch(source, m);
     if (consecutive) {
-      positions.set(m.id, (positions.get(previous.id) ?? 1) + 1);
+      if (previous) positions.set(m.id, (positions.get(previous.id) ?? 1) + 1);
       if (handingOff && m.permission_requests[0]!.status === "pending") deferred.add(m.id);
     }
-    if (!consecutive || !canFold(previous, local) || !canFold(m, local)) current = [];
+    if (!previous || !consecutive || !canFold(previous, local) || !canFold(m, local)) current = [];
     current.push(m);
     runs.set(m.id, current);
   }

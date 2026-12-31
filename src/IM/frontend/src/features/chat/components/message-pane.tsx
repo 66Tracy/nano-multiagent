@@ -503,7 +503,9 @@ export function MessagePane({
                 const previous = rows[index - 1];
                 const repeatedTime = timeDividers.has(m.id) || Boolean(previous && previous.type !== "agent_config_changed"
                   && rowFormattedHM[index - 1] === rowFormattedHM[index]);
-                const grouped = groupReadingRow(previous, item, timeDividers.has(m.id) || entryFirstUnreadId === m.id);
+                const afterApproval = previous?.type === "message" &&
+                  (approvals.runs.has(previous.message.id) || approvals.defer(previous.message.id));
+                const grouped = !afterApproval && groupReadingRow(previous, item, timeDividers.has(m.id) || entryFirstUnreadId === m.id);
                 if (approvals.defer(m.id)) return null;
                 const run = approvals.runs.get(m.id);
                 if (run && run[0]!.id !== m.id) return null;

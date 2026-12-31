@@ -1,3 +1,4 @@
+import { approvalRuns } from "./approval-runs";
 import { findBottomEdgeVisibleMessageId } from "./use-unread-anchor";
 import { restoredScrollTop } from "./message-scroll-geometry";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -314,4 +315,44 @@ it("does not hide a subsequent request forever or pull it back when confirmation
     rerender(pane(chat,{messages:[three[0]!,next]}));
     expect(screen.getByRole("button",{name:"Allow once"})).toBeEnabled();
   } finally {post.mockRestore()}
+});
+
+it("starts a fresh sender group after a compact approval or the last hidden member", () => {
+  const text = (id: string) => completedMessage({id, conversation_id:chat.id, sender, content:id});
+  const {rerender} = render(pane(chat,{messages:[]}));
+  for (const approvals of [[pending("one")], [approval("denied",{decision:"deny"})], three]) {
+    rerender(pane(chat,{messages:[...approvals,text("reply"),text("more")]}));
+    expect(screen.getByTestId("message-avatar-reply")).toBeVisible();
+    expect(document.getElementById("chat-message-reply")).not.toHaveClass("chat-bubble--grouped");
+    expect(document.getElementById("chat-message-more")).toHaveClass("chat-bubble--grouped");
+  }
+  fireEvent.click(summary());
+  expect(screen.getByTestId("message-avatar-reply")).toBeVisible();
+});
+
+const preview = (id: string): Message => ({
+  ...pending(id), content:"[权限审批 · 等待确认] 申请修改文件", permission_requests:[],
+});
+
+function handoff(messages: Message[], time?: string, unread: string | null = null) {
+  return approvalRuns(messages.map(message => ({type:"message", message})),
+    time ? new Map([[time,"13:25"]]) : new Map(), new Map(), unread,
+    new Map([["one",{requestId:"req-one",atTail:true,confirmed:true}]]));
+}
+
+it("defers adjacent previews and later pending cards until the receipt clears, without folding through a preview", () => {
+  const first = three[0]!;
+  expect([...handoff([first,preview("two"),pending("three")]).deferred]).toEqual(["two","three"]);
+  expect([...handoff([first,preview("two"),preview("three"),pending("four")]).deferred]).toEqual(["two","three","four"]);
+  expect([...handoff([first,preview("two"),pending("other",{worker:{...worker,workerId:"w2"}})]).deferred]).toEqual(["two"]);
+  expect(handoff([first,preview("two"),three[2]!]).runs.get("three")).toEqual([three[2]]);
+});
+
+it("stops the preview handoff at a time divider, unread boundary or normal message", () => {
+  const rows = [three[0]!,preview("two"),pending("three")];
+  expect([...handoff(rows,"two").deferred]).toEqual([]);
+  expect([...handoff(rows,undefined,"two").deferred]).toEqual([]);
+  expect([...handoff(rows,"three").deferred]).toEqual(["two"]);
+  const reply = completedMessage({id:"reply",conversation_id:chat.id,sender,content:"More context"});
+  expect([...handoff([three[0]!,preview("two"),reply,pending("three")]).deferred]).toEqual(["two"]);
 });
