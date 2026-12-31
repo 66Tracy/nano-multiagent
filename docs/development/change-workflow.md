@@ -12,7 +12,12 @@
 
 ## PR 归档与产物门禁
 
-本仓 CI 的 `Change unit is archived` job（[`scripts/check_change_unit_archived.py`](../../scripts/check_change_unit_archived.py)）对**所有修改代码的 PR** 生效，面向项目维护者与所有开源贡献者统一执行：
+本仓对**所有 PR** 执行两层秒级快速检查，面向项目维护者与所有开源贡献者统一执行：
+
+- 独立 workflow [`.github/workflows/change-unit-id-registry.yml`](../../.github/workflows/change-unit-id-registry.yml) 的 `Change unit ID registry` job（无 `paths` 过滤、无跳过条件，浅克隆运行 `python3 scripts/change_unit_ids.py check --tracked-only`），与 `ci.yml` 并行校验全局 Change Unit 数字编号登记 1 对 1（`docs/changes/ids/<num>.md` 与 active / archive / retired 目录按全局递增数字严格一一对应，阻止漏登记、孤立登记、同 type/跨 type 重复编号或冲突手动解错留双目录；启用前已归档的 13 组跨 type 历史共享数字以冻结条目保留）；
+- `CI` 的 `Change unit is archived` job（[`scripts/check_change_unit_archived.py`](../../scripts/check_change_unit_archived.py)）同样前置执行上述登记 1 对 1 校验（避免缺登记的 PR 继续启动重型构建），并对**所有修改代码的 PR** 校验归档闭环产物或极窄豁免。
+
+- **仓库外 GitHub 分支保护前提**：仓库内脚本与 Git `add/add` 冲突负责定义并验证编号唯一性；要使该检查在合入 `develop` 时不可跳过且在切换窗口机械淘汰旧 PR 上的同名旧绿灯，还需仓库管理员在 GitHub `develop` 分支保护或 Ruleset 中开启：① 要求通过 PR 合入（禁止直接 `git push`）；② 将独立新身份 **`Change unit ID registry`** 与 **`Change unit is archived`** 均设为必过状态检查（Required Status Check），且**不勾选** `Require branches to be up to date before merging`（避免无关 PR 被迫反复重跑全量 CI）；③ 勾选 `Do not allow bypassing the above settings`（约束管理员）。该配置仅绝对看护编号唯一与归档门禁，不等同于全量 CI 在最新合并组合上重跑；由于历史开放 PR 从未产生过 `Change unit ID registry` 检查，启用后所有旧 PR 将被 GitHub 机械阻断，直到其一次性同步 `develop`、补齐对应 `docs/changes/ids/<num>.md` 并推送新提交（点击旧 Run 的 Re-run 无法伪造该新检查）。
 
 1. **常规代码 PR（必须走 change unit）**：
    - 分支名使用 `unit/<type>-<num>-<slug>`（兼容 `codex/<type>-<num>-<slug>`，其中 `<type>` 为 `feat` / `bugfix` / `refactor` / `perf` / `chore`），且唯一归档目录位于 `docs/changes/archive/<type>-<num>[-<slug>]/`。
