@@ -126,7 +126,7 @@ describe("WorkerPolicyField progressive disclosure & validation", () => {
 
   it("keeps disabled main engines out of inheritance and blocks known empty Super catalogs", async () => {
     const {rerender} = render(<Harness mainRuntime="claude" />);
-    expect(screen.getByText(/默认引擎：Codex CLI · 共 2 个引擎/)).toBeVisible();
+    expect(screen.getByText(/默认引擎：Codex · 共 2 个引擎/)).toBeVisible();
     await userEvent.click(screen.getByRole("button", { name: "自定义引擎与模型" }));
     expect(screen.queryByTestId("worker-row-claude")).toBeNull();
     rerender(<Harness mainRuntime="claude" catalog={SAMPLE_CATALOG.slice(0, 1)} />);
@@ -145,7 +145,7 @@ describe("WorkerPolicyField progressive disclosure & validation", () => {
     const cleanup = screen.getByRole("button", {name:"移除失效引擎"});
     expect(cleanup).toBeDisabled();
     expect(screen.getByTestId("validation-state")).not.toHaveTextContent("valid");
-    await userEvent.click(screen.getByRole("checkbox", {name:"Codex CLI"}));
+    await userEvent.click(screen.getByRole("checkbox", {name:"Codex"}));
     await userEvent.click(cleanup);
     expect(JSON.parse(screen.getByTestId("policy-json").textContent!)).toEqual({
       allowed_runtimes: ["codex"], default_runtime: "codex",
@@ -191,7 +191,7 @@ describe("WorkerPolicyField progressive disclosure & validation", () => {
     expect(onRefresh).toHaveBeenCalledTimes(1);
 
     // Uncheck antigravity and set codex as default
-    await user.click(within(editor).getByRole("checkbox", { name: "Antigravity CLI" }));
+    await user.click(within(editor).getByRole("checkbox", { name: "Antigravity" }));
     const codexRow = within(editor).getByTestId("worker-row-codex");
     await user.click(within(codexRow).getByRole("button", { name: "设为默认" }));
 
@@ -282,7 +282,7 @@ describe("WorkerPolicyField progressive disclosure & validation", () => {
     expect(screen.getByText(/当前节点离线/)).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "自定义引擎与模型" }));
     expect(screen.getByRole("button", { name: "刷新节点引擎与模型" })).toBeDisabled();
-    expect(screen.getByRole("checkbox", { name: "内置默认引擎" })).toBeDisabled();
+    expect(screen.getByRole("checkbox", { name: "Crewden 内置引擎" })).toBeDisabled();
   });
 
   it("surfaces stale saved models for cleanup in both catalog-ready and catalog-empty states without manual inputs, and validates DSH against agent base model", async () => {

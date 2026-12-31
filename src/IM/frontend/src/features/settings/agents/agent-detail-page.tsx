@@ -53,7 +53,7 @@ import {
 } from "./model-reasoning-field";
 import { AgentSignatureField, supportsSignatureGeneration, invalidSignature, type SignatureIntent } from "./agent-signature-field";
 import { normalizedAgentFields, patchForMainRuntimeChange } from "./agent-draft-fields";
-import { useRuntimeVerification, RuntimeFeedback, runtimeLabel, knownRuntimeRecoveryReason } from "./runtime-verification";
+import { AgentRuntimeSummaryBar, useRuntimeVerification, RuntimeFeedback, runtimeLabel, knownRuntimeRecoveryReason } from "./runtime-verification";
 import { AgentModelField } from "./agent-model-field";
 import { AgentPluginsPanel } from "./agent-plugins-panel";
 import { BrowserPairingSection } from "../nodes/browser-pairing-section";
@@ -1909,7 +1909,7 @@ function AgentDetailPageContent({agentId, personal=false}: EditorProps & {agentI
         className="flex items-center gap-3"
       >
         <span
-          className="h-5 w-5 shrink-0 animate-spin rounded-full border-2 border-slate-200 border-t-[var(--im-accent)]"
+          className="h-5 w-5 shrink-0 animate-spin rounded-full border-2 border-slate-200 border-t-[var(--im-action)]"
           aria-hidden="true"
         />
         <p className="m-0 text-sm font-medium text-slate-600">{t("agents.detail.loading")}</p>
@@ -2334,13 +2334,15 @@ function AgentDetailPageContent({agentId, personal=false}: EditorProps & {agentI
         <section className="im-agent-card" tabIndex={-1} data-group="model">
           <div><h3 className="im-agent-card-title">{zh?"模型与推理":t("agents.redesign.model")}</h3></div>
           {globalEngine && <>
-            <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600">
-              <span className="[overflow-wrap:anywhere]">{zh ? "当前配置" : "Current"} · {current}</span>
-              {!closed && !deleting && !testingModel &&
-                <button type="button" className="text-[var(--im-accent)] hover:underline" disabled={testDisabled || mutation.isPending || check.busy} onClick={() => setTestingModel(true)}>
-                  {zh ? "测试模型" : "Test model"}
-                </button>}
-            </div>
+            <AgentRuntimeSummaryBar
+              candidate={savedConfig}
+              entries={mainRuntimes}
+              platformDefault={platformDefaultModel}
+              showTestButton={!closed && !deleting && !testingModel}
+              testDisabled={testDisabled || mutation.isPending || check.busy}
+              onStartTest={() => setTestingModel(true)}
+              zh={zh}
+            />
             {testingModel && !closed && !deleting && <div className="space-y-2">
               <RuntimeFeedback check={modelTest} intent="test" target={current}/>
               {!modelTest.busy && <div className="flex items-center gap-3">

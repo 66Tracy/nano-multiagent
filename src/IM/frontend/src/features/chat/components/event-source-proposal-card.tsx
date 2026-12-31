@@ -63,7 +63,7 @@ export function EventSourceProposalCard({
         ? { text: t("agents.eventSources.proposal.statusCancelled"), className: "bg-slate-100 text-slate-600" }
         : effective.status === "expired"
           ? { text: t("agents.eventSources.proposal.statusExpired"), className: "bg-amber-50 text-amber-700" }
-          : { text: t("agents.eventSources.proposal.statusPending"), className: "bg-purple-50 text-purple-700" };
+          : { text: t("agents.eventSources.proposal.statusPending"), className: "bg-[var(--im-tint)] text-[var(--im-text)]" };
 
   const confirmLabel =
     effective.action === "delete"
@@ -178,7 +178,7 @@ export function EventSourceProposalCard({
             data-testid={`proposal-confirm-${effective.proposal_id}`}
             onClick={() => void handleConfirm()}
             className={`rounded-lg px-3.5 py-1.5 text-[12px] font-medium text-white transition hover:opacity-95 disabled:opacity-50 ${
-              effective.action === "delete" ? "bg-rose-600" : "bg-[var(--im-accent)]"
+              effective.action === "delete" ? "bg-rose-600" : "bg-[var(--im-action)]"
             }`}
           >
             {busy === "confirm" ? t("agents.eventSources.proposal.processing") : confirmLabel}
@@ -197,7 +197,7 @@ export function EventSourceProposalCard({
         <div className="mt-3">
           <Link
             to={settingsLink}
-            className="text-[12px] font-medium text-[var(--im-accent)] hover:underline"
+            className="text-[12px] font-medium text-[var(--im-action)] hover:underline"
           >
             {t("agents.eventSources.proposal.viewInSettings")}
           </Link>
