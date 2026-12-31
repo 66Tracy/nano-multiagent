@@ -81,8 +81,7 @@ def _create_unit(
         (target / name).write_text(content, encoding="utf-8")
     if register_id:
         parts = unit_dir.split("-")
-        unit_id = f"{parts[0]}-{parts[1]}"
-        reg = repo_root / "docs/changes/ids" / f"{unit_id}.md"
+        reg = repo_root / "docs/changes/ids" / f"{parts[1]}.md"
         reg.parent.mkdir(parents=True, exist_ok=True)
         with reg.open("w", encoding="utf-8", newline="\n") as handle:
             handle.write(f"{unit_dir}\n")
@@ -533,7 +532,7 @@ def test_archive_gate_blocks_missing_registry_on_unit_and_docs_only_prs(
     assert docs_res.returncode == 1
     assert "UNIT_ID_REGISTRY_MISSING" in docs_res.stderr
 
-    _commit_changes(docs_repo, {"docs/changes/ids/feat-911.md": "feat-911-spec-only\n"})
+    _commit_changes(docs_repo, {"docs/changes/ids/911.md": "feat-911-spec-only\n"})
     docs_ok = _run_archive_check(docs_repo, "docs/new-spec", base_ref="develop")
     assert docs_ok.returncode == 0, docs_ok.stderr
 

@@ -105,7 +105,7 @@ def test_non_pr_events_always_run_full_ci(event_name: str) -> None:
     "path",
     [
         "docs/development/change-workflow.md",
-        "docs/changes/ids/bugfix-1252.md",
+        "docs/changes/ids/1252.md",
         "AGENTS.md",
         "evals/README.md",
         "evals/RUN_REPORT_TEMPLATE.md",
@@ -727,7 +727,7 @@ def test_macos_wire_prepares_tauri_inputs_and_keeps_native_checks() -> None:
 def test_change_unit_id_registry_files_do_not_expand_build_scope() -> None:
     """Registry files and the standalone registry workflow stay tooling-only in ci.yml."""
     for path in (
-        "docs/changes/ids/feat-1264.md",
+        "docs/changes/ids/1264.md",
         ".github/workflows/change-unit-id-registry.yml",
     ):
         proc = subprocess.run(

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Manage and validate 1:1 Change Unit ID registry files under docs/changes/ids/."""
+"""Manage and validate 1:1 global Change Unit ID registry files under docs/changes/ids/."""
 
 from __future__ import annotations
 
@@ -19,11 +19,101 @@ REGISTRY_REL_DIR = PurePosixPath("docs/changes/ids")
 NON_UNIT_TOP_DIRS = frozenset({"archive", "retired", "ids"})
 CHANGE_TYPES = ("feat", "bugfix", "refactor", "perf", "chore")
 SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]*$")
-ALLOC_NUMBER_RE = re.compile(r"^(?:feat|bugfix|refactor|perf|docs|chore)-(\d+)(?:-|$)")
-UNIT_ID_RE = re.compile(r"^(?:feat|bugfix|refactor|perf|chore)-\d+$")
-UNIT_DIR_RE = re.compile(
-    r"^(?P<unit_id>(?:feat|bugfix|refactor|perf|chore)-\d+)(?:-[a-z0-9][a-z0-9-]*)?$"
+ALLOC_NUMBER_RE = re.compile(
+    r"^(?:(?:feat|bugfix|refactor|perf|docs|chore)-)?([1-9]\d*)(?:-|$)"
 )
+REGISTRY_NUM_RE = re.compile(r"^[1-9]\d*$")
+UNIT_ID_RE = re.compile(r"^(?:feat|bugfix|refactor|perf|chore)-[1-9]\d*$")
+UNIT_DIR_RE = re.compile(
+    r"^(?P<unit_id>(?:feat|bugfix|refactor|perf|chore)-(?P<num>[1-9]\d*))"
+    r"(?:-[a-z0-9][a-z0-9-]*)?$"
+)
+
+# Frozen historical archived units that already shared a global number across
+# different change types before global-number registry enforcement.
+# Never add new entries here; all newly allocated units must own a unique
+# global integer number across every change type.
+LEGACY_SHARED_NUMBER_UNITS: dict[int, frozenset[str]] = {
+    383: frozenset(
+        {
+            "bugfix-383-im-watchdog-kills-active-relays",
+            "feat-383-prompt-preview-fidelity",
+        }
+    ),
+    446: frozenset(
+        {
+            "bugfix-446-gateway-im-resilience",
+            "feat-446-skill-view-tool",
+        }
+    ),
+    457: frozenset(
+        {
+            "feat-457-architecture-review-skill-suite",
+            "refactor-457-evergreen-spec-area-split",
+        }
+    ),
+    458: frozenset(
+        {
+            "perf-458-ci-speed",
+            "refactor-458-change-unit-archival",
+        }
+    ),
+    850: frozenset(
+        {
+            "bugfix-850-retire-work-permission-shell",
+            "feat-850-remote-node-worker-runtimes",
+        }
+    ),
+    1089: frozenset(
+        {
+            "bugfix-1089-gateway-state-mismatch-recovery",
+            "perf-1089-cloud-desktop-ci",
+        }
+    ),
+    1134: frozenset(
+        {
+            "bugfix-1134-im-secret",
+            "feat-1134-desktop-four-pane-workspace",
+        }
+    ),
+    1217: frozenset(
+        {
+            "bugfix-1217-node-rpc-clock-skew-recovery-and-deleted-agent",
+            "feat-1217-chat-deletion",
+        }
+    ),
+    1218: frozenset(
+        {
+            "bugfix-1218-runtime-settings-hot-update-timeout",
+            "feat-1218-computer-use-upgrade-and-windows",
+        }
+    ),
+    1219: frozenset(
+        {
+            "feat-1219-windows-taskbar-highlight-and-app-name",
+            "perf-1219-desktop-direct-local-bridge-fast-path",
+        }
+    ),
+    1220: frozenset(
+        {
+            "bugfix-1220-anchored-popover-clipping",
+            "feat-1220-resizable-agents-and-people-rails",
+        }
+    ),
+    1251: frozenset(
+        {
+            "bugfix-1251-docs-check-windows",
+            "feat-1251-harness-handoff",
+            "refactor-1251-global-interaction",
+        }
+    ),
+    1252: frozenset(
+        {
+            "bugfix-1252-crewden-agent-knowledge",
+            "feat-1252-node-credential-privacy",
+        }
+    ),
+}
 
 
 @dataclass(frozen=True)
@@ -57,6 +147,21 @@ class CreateResult:
     unit_dir: str
     unit_path: PurePosixPath
     registry_path: PurePosixPath
+
+
+def _is_valid_legacy_shared_group(
+    number: int, locations: list[tuple[str, str]]
+) -> bool:
+    """Return True only when ``locations`` is a frozen historical archived shared-number set."""
+    allowed = LEGACY_SHARED_NUMBER_UNITS.get(number)
+    if allowed is None:
+        return False
+    dirs = [directory for _, directory in locations]
+    return (
+        len(dirs) == len(set(dirs))
+        and all(scope == "archive" for scope, _ in locations)
+        and frozenset(dirs) <= allowed
+    )
 
 
 def is_git_checkout_root(repo_root: Path) -> bool:
@@ -184,11 +289,11 @@ def collect_unit_directories(
 
 def _read_registry_entry(
     repo_root: Path, rel_path: PurePosixPath
-) -> tuple[str | None, str | None, str | None]:
-    """Read and validate one ``docs/changes/ids/<unit_id>.md`` file.
+) -> tuple[int | None, tuple[str, ...] | None, str | None]:
+    """Read and validate one ``docs/changes/ids/<num>.md`` file.
 
     Returns:
-        Tuple ``(unit_id, unit_dir_value, error_message)``. When
+        Tuple ``(unit_number, unit_dir_values, error_message)``. When
         ``error_message`` is not ``None``, the entry is invalid.
     """
     parts = rel_path.parts
@@ -196,51 +301,74 @@ def _read_registry_entry(
         return (
             None,
             None,
-            "registry directory may only contain top-level <type>-<num>.md files",
+            "registry directory may only contain top-level <num>.md files",
         )
     filename = parts[3]
     if not filename.endswith(".md"):
-        return (None, None, "registry file must use the <type>-<num>.md naming format")
+        return (None, None, "registry file must use the <num>.md naming format")
     stem = filename[:-3]
-    if UNIT_ID_RE.fullmatch(stem) is None:
-        return (None, None, "registry filename stem must match <type>-<num>")
+    if REGISTRY_NUM_RE.fullmatch(stem) is None:
+        return (None, None, "registry filename stem must be a positive integer <num>")
+    number = int(stem)
 
     abs_path = repo_root / rel_path
     if abs_path.is_symlink():
-        return (stem, None, "registry file must be a regular file, not a symlink")
+        return (number, None, "registry file must be a regular file, not a symlink")
     if not abs_path.is_file():
-        return (stem, None, "registry file is missing or not a regular file")
+        return (number, None, "registry file is missing or not a regular file")
     try:
         raw_bytes = abs_path.read_bytes()
     except OSError as exc:
-        return (stem, None, f"cannot read registry file: {exc}")
+        return (number, None, f"cannot read registry file: {exc}")
     try:
         raw_text = raw_bytes.decode("utf-8")
     except UnicodeDecodeError as exc:
-        return (stem, None, f"registry file must be valid UTF-8: {exc}")
+        return (number, None, f"registry file must be valid UTF-8: {exc}")
 
     normalized = raw_text.replace("\r\n", "\n")
-    content = normalized[:-1] if normalized.endswith("\n") else normalized
-    if not content or "\n" in content or content != content.strip():
+    body = normalized[:-1] if normalized.endswith("\n") else normalized
+    if not body:
         return (
-            stem,
+            number,
             None,
-            "registry file must contain exactly one unit directory name on a single line",
+            "registry file must contain a unit directory name on a single line",
         )
-    match = UNIT_DIR_RE.fullmatch(content)
-    if match is None:
-        return (
-            stem,
-            None,
-            f"registry value {content!r} must match <type>-<num>[-<short-desc>]",
-        )
-    if match.group("unit_id") != stem:
-        return (
-            stem,
-            None,
-            f"registry value {content!r} does not belong to unit id {stem!r}",
-        )
-    return (stem, content, None)
+    lines = body.split("\n")
+    for line in lines:
+        if not line or line != line.strip():
+            return (
+                number,
+                None,
+                "registry file must not contain blank lines or surrounding whitespace",
+            )
+        match = UNIT_DIR_RE.fullmatch(line)
+        if match is None:
+            return (
+                number,
+                None,
+                f"registry value {line!r} must match <type>-<num>[-<short-desc>]",
+            )
+        if int(match.group("num")) != number:
+            return (
+                number,
+                None,
+                f"registry value {line!r} does not belong to unit number {number}",
+            )
+
+    if len(lines) > 1:
+        allowed = LEGACY_SHARED_NUMBER_UNITS.get(number)
+        if (
+            allowed is None
+            or len(set(lines)) != len(lines)
+            or lines != sorted(lines)
+            or not (frozenset(lines) <= allowed)
+        ):
+            return (
+                number,
+                None,
+                "registry file must contain exactly one unit directory name on a single line",
+            )
+    return (number, tuple(lines), None)
 
 
 def validate_unit_id_registry(
@@ -249,16 +377,18 @@ def validate_unit_id_registry(
     tracked_paths: set[PurePosixPath] | None = None,
     include_untracked: bool = False,
 ) -> list[RegistryProblem]:
-    """Validate Change Unit directory names, uniqueness, and 1:1 ID registry.
+    """Validate Change Unit directory names, global number uniqueness, and 1:1 ID registry.
 
     Checks six deterministic error codes:
       - ``UNIT_NAME``: unit directory does not match ``<type>-<num>[-<slug>]``.
-      - ``UNIT_ID_DUPLICATE``: multiple unit directories share one ``<type>-<num>``.
+      - ``UNIT_ID_DUPLICATE``: multiple unit directories share one global
+        ``<num>`` (across same or different change types), outside the frozen
+        historical ``LEGACY_SHARED_NUMBER_UNITS`` archived pairs.
       - ``UNIT_ID_REGISTRY_INVALID_FILE``: unexpected, symlinked, unreadable,
         non-UTF-8, or malformed file under ``docs/changes/ids/``.
-      - ``UNIT_ID_REGISTRY_MISSING``: unit exists without ``docs/changes/ids/<id>.md``.
+      - ``UNIT_ID_REGISTRY_MISSING``: unit exists without ``docs/changes/ids/<num>.md``.
       - ``UNIT_ID_REGISTRY_MISMATCH``: registry file content does not match the
-        unique unit directory name (or collides with duplicate unit directories).
+        unit directory name(s) (or collides with duplicate unit directories).
       - ``UNIT_ID_REGISTRY_ORPHAN``: registry file has no matching unit directory.
 
     Args:
@@ -278,7 +408,7 @@ def validate_unit_id_registry(
         else tracked_paths
     )
     problems: list[RegistryProblem] = []
-    by_id: dict[str, list[tuple[str, str]]] = {}
+    by_num: dict[int, list[tuple[str, str]]] = {}
 
     for scope, directory in collect_unit_directories(paths):
         unit_path = (
@@ -296,86 +426,88 @@ def validate_unit_id_registry(
                 )
             )
             continue
-        by_id.setdefault(match.group("unit_id"), []).append((scope, directory))
+        by_num.setdefault(int(match.group("num")), []).append((scope, directory))
 
-    registry: dict[str, tuple[PurePosixPath, str]] = {}
-    invalid_ids: set[str] = set()
+    registry: dict[int, tuple[PurePosixPath, tuple[str, ...]]] = {}
+    invalid_nums: set[int] = set()
     for path in sorted(paths):
         if len(path.parts) >= 3 and path.parts[:3] == ("docs", "changes", "ids"):
-            stem, value, err = _read_registry_entry(resolved, path)
+            number, values, err = _read_registry_entry(resolved, path)
             if err is not None:
                 problems.append(
                     RegistryProblem("UNIT_ID_REGISTRY_INVALID_FILE", path, err)
                 )
-                if stem is not None:
-                    invalid_ids.add(stem)
+                if number is not None:
+                    invalid_nums.add(number)
                 continue
-            assert stem is not None and value is not None
-            registry[stem] = (path, value)
+            assert number is not None and values is not None
+            registry[number] = (path, values)
 
-    for unit_id, locations in sorted(by_id.items()):
-        if len(locations) > 1:
+    for number, locations in sorted(by_num.items()):
+        if len(locations) > 1 and not _is_valid_legacy_shared_group(number, locations):
             detail = ", ".join(f"{scope}:{directory}" for scope, directory in locations)
             problems.append(
                 RegistryProblem(
                     "UNIT_ID_DUPLICATE",
                     PurePosixPath("docs/changes"),
-                    f"{unit_id} resolves to multiple locations: {detail}",
+                    f"unit number {number} resolves to multiple locations: {detail}",
                 )
             )
-            if unit_id in registry:
-                reg_path, reg_value = registry[unit_id]
+            if number in registry:
+                reg_path, reg_values = registry[number]
                 problems.append(
                     RegistryProblem(
                         "UNIT_ID_REGISTRY_MISMATCH",
                         reg_path,
-                        f"registry records {reg_value!r}, but {unit_id} exists in "
-                        f"multiple locations ({detail})",
+                        f"registry records {list(reg_values)!r}, but unit number "
+                        f"{number} exists in multiple locations ({detail})",
                     )
                 )
-            elif unit_id not in invalid_ids:
+            elif number not in invalid_nums:
                 problems.append(
                     RegistryProblem(
                         "UNIT_ID_REGISTRY_MISSING",
-                        REGISTRY_REL_DIR / f"{unit_id}.md",
-                        f"missing unit-id registry file for {unit_id}; deduplicate "
+                        REGISTRY_REL_DIR / f"{number}.md",
+                        f"missing unit-id registry file for #{number}; deduplicate "
                         "the unit directories then run "
                         "'python3 scripts/change_unit_ids.py sync'",
                     )
                 )
             continue
 
-        scope, directory = locations[0]
-        if unit_id in invalid_ids:
+        expected_values = tuple(sorted(directory for _, directory in locations))
+        if number in invalid_nums:
             continue
-        if unit_id not in registry:
+        if number not in registry:
+            detail = ", ".join(f"{scope}:{directory}" for scope, directory in locations)
             problems.append(
                 RegistryProblem(
                     "UNIT_ID_REGISTRY_MISSING",
-                    REGISTRY_REL_DIR / f"{unit_id}.md",
-                    f"missing unit-id registry file for {scope}:{directory}; run "
+                    REGISTRY_REL_DIR / f"{number}.md",
+                    f"missing unit-id registry file for {detail}; run "
                     "'python3 scripts/change_unit_ids.py sync'",
                 )
             )
             continue
-        reg_path, reg_value = registry[unit_id]
-        if reg_value != directory:
+        reg_path, reg_values = registry[number]
+        if reg_values != expected_values:
             problems.append(
                 RegistryProblem(
                     "UNIT_ID_REGISTRY_MISMATCH",
                     reg_path,
-                    f"registry records {reg_value!r}, expected {directory!r}; run "
+                    f"registry records {list(reg_values)!r}, expected "
+                    f"{list(expected_values)!r}; run "
                     "'python3 scripts/change_unit_ids.py sync'",
                 )
             )
 
-    for unit_id, (reg_path, reg_value) in sorted(registry.items()):
-        if unit_id not in by_id:
+    for number, (reg_path, reg_values) in sorted(registry.items()):
+        if number not in by_num:
             problems.append(
                 RegistryProblem(
                     "UNIT_ID_REGISTRY_ORPHAN",
                     reg_path,
-                    f"orphan unit-id registry file for absent unit {reg_value!r}; "
+                    f"orphan unit-id registry file for absent unit {list(reg_values)!r}; "
                     "remove it or run 'python3 scripts/change_unit_ids.py sync'",
                 )
             )
@@ -419,11 +551,12 @@ def _extract_unit_dir_name(unit_ref: str) -> str:
 
 
 def register_unit_id(repo_root: Path, unit_ref: str) -> PurePosixPath:
-    """Create or verify ``docs/changes/ids/<unit_id>.md`` for one unit.
+    """Create or verify ``docs/changes/ids/<num>.md`` for one unit.
 
     Refuses to overwrite an existing registry file pointing to a different unit
-    directory, and refuses when ``<unit_id>`` already resolves to multiple unit
-    directories across ``active`` / ``archive`` / ``retired``.
+    directory, and refuses when global ``<num>`` already resolves to multiple
+    unit directories (same-type or cross-type) across ``active`` / ``archive``
+    / ``retired``.
 
     Args:
         repo_root: Repository root directory.
@@ -440,16 +573,16 @@ def register_unit_id(repo_root: Path, unit_ref: str) -> PurePosixPath:
     unit_dir = _extract_unit_dir_name(unit_ref)
     match = UNIT_DIR_RE.fullmatch(unit_dir)
     assert match is not None
-    unit_id = match.group("unit_id")
+    number = int(match.group("num"))
 
     paths = discover_change_paths(resolved, include_untracked=True)
     discovered = [
         (scope, directory)
         for scope, directory in collect_unit_directories(paths)
         if (m := UNIT_DIR_RE.fullmatch(directory)) is not None
-        and m.group("unit_id") == unit_id
+        and int(m.group("num")) == number
     ]
-    # Only when no tracked/unignored unit files exist for this unit_id, accept a
+    # Only when no tracked/unignored unit files exist for this number, accept a
     # freshly created empty unit directory before its first file is written.
     # Never treat a non-empty directory whose contents were filtered out by
     # .gitignore (e.g. leftover archive evidence/*.png) as an active unit.
@@ -467,7 +600,7 @@ def register_unit_id(repo_root: Path, unit_ref: str) -> PurePosixPath:
                 if any(child.iterdir()):
                     continue
                 m = UNIT_DIR_RE.fullmatch(child.name)
-                if m is not None and m.group("unit_id") == unit_id:
+                if m is not None and int(m.group("num")) == number:
                     pair = (scope, child.name)
                     if pair not in discovered:
                         discovered.append(pair)
@@ -479,25 +612,25 @@ def register_unit_id(repo_root: Path, unit_ref: str) -> PurePosixPath:
     if len(discovered) > 1:
         detail = ", ".join(f"{scope}:{directory}" for scope, directory in discovered)
         raise ValueError(
-            f"unit id {unit_id} exists in multiple locations: {detail}; "
+            f"unit number {number} exists in multiple locations: {detail}; "
             "resolve duplicates before registering"
         )
     actual_scope, actual_dir = discovered[0]
     if actual_dir != unit_dir:
         raise ValueError(
-            f"unit id {unit_id} already belongs to {actual_scope}:{actual_dir}, "
+            f"unit number {number} already belongs to {actual_scope}:{actual_dir}, "
             f"cannot register {unit_dir!r}"
         )
 
-    reg_rel = REGISTRY_REL_DIR / f"{unit_id}.md"
+    reg_rel = REGISTRY_REL_DIR / f"{number}.md"
     reg_abs = resolved / reg_rel
     if reg_abs.exists() or reg_abs.is_symlink():
-        _, existing_value, err = _read_registry_entry(resolved, reg_rel)
+        _, existing_values, err = _read_registry_entry(resolved, reg_rel)
         if err is not None:
             raise ValueError(f"existing registry file {reg_rel} is invalid: {err}")
-        if existing_value != unit_dir:
+        if existing_values != (unit_dir,):
             raise ValueError(
-                f"unit id {unit_id} is already registered to {existing_value!r} "
+                f"unit number {number} is already registered to {list(existing_values or ())!r} "
                 f"at {reg_rel}; refusing to overwrite with {unit_dir!r}"
             )
         return reg_rel
@@ -509,10 +642,10 @@ def register_unit_id(repo_root: Path, unit_ref: str) -> PurePosixPath:
 
 
 def sync_unit_id_registry(repo_root: Path) -> SyncResult:
-    """Synchronize ``docs/changes/ids/*.md`` to match all change unit directories.
+    """Synchronize ``docs/changes/ids/<num>.md`` to match all change unit directories.
 
-    Refuses to modify any files when duplicate unit IDs or invalid unit
-    directory names exist.
+    Refuses to modify any files when non-legacy duplicate unit numbers or
+    invalid unit directory names exist.
 
     Args:
         repo_root: Repository root directory.
@@ -522,26 +655,28 @@ def sync_unit_id_registry(repo_root: Path) -> SyncResult:
         registry files.
 
     Raises:
-        ValueError: If any ``UNIT_NAME`` or ``UNIT_ID_DUPLICATE`` errors exist.
+        ValueError: If any ``UNIT_NAME`` or non-legacy ``UNIT_ID_DUPLICATE``
+            errors exist.
     """
     resolved = repo_root.resolve()
     paths = discover_change_paths(resolved, include_untracked=True)
 
-    expected: dict[str, str] = {}
+    by_num: dict[int, list[tuple[str, str]]] = {}
     blocking: list[str] = []
-    seen_locations: dict[str, list[str]] = {}
     for scope, directory in collect_unit_directories(paths):
         match = UNIT_DIR_RE.fullmatch(directory)
         if match is None:
             blocking.append(f"UNIT_NAME {scope}:{directory}")
             continue
-        unit_id = match.group("unit_id")
-        seen_locations.setdefault(unit_id, []).append(f"{scope}:{directory}")
-        expected[unit_id] = directory
+        by_num.setdefault(int(match.group("num")), []).append((scope, directory))
 
-    for unit_id, locs in sorted(seen_locations.items()):
-        if len(locs) > 1:
-            blocking.append(f"UNIT_ID_DUPLICATE {unit_id}: {', '.join(locs)}")
+    expected: dict[int, tuple[str, ...]] = {}
+    for number, locations in sorted(by_num.items()):
+        if len(locations) > 1 and not _is_valid_legacy_shared_group(number, locations):
+            detail = ", ".join(f"{scope}:{directory}" for scope, directory in locations)
+            blocking.append(f"UNIT_ID_DUPLICATE #{number}: {detail}")
+            continue
+        expected[number] = tuple(sorted(directory for _, directory in locations))
 
     if blocking:
         raise ValueError(
@@ -553,9 +688,9 @@ def sync_unit_id_registry(repo_root: Path) -> SyncResult:
     reg_dir.mkdir(parents=True, exist_ok=True)
 
     created = updated = removed = unchanged = 0
-    for unit_id, directory in sorted(expected.items()):
-        target = reg_dir / f"{unit_id}.md"
-        desired = f"{directory}\n"
+    for number, dirs in sorted(expected.items()):
+        target = reg_dir / f"{number}.md"
+        desired = "\n".join(dirs) + "\n"
         if target.exists() and not target.is_symlink() and target.is_file():
             try:
                 current = target.read_bytes().decode("utf-8")
@@ -572,7 +707,7 @@ def sync_unit_id_registry(repo_root: Path) -> SyncResult:
         with target.open("w", encoding="utf-8", newline="\n") as handle:
             handle.write(desired)
 
-    expected_filenames = {f"{unit_id}.md" for unit_id in expected}
+    expected_filenames = {f"{number}.md" for number in expected}
     for path in sorted(paths):
         if len(path.parts) >= 3 and path.parts[:3] == ("docs", "changes", "ids"):
             if len(path.parts) == 4 and path.parts[3] in expected_filenames:
@@ -676,11 +811,11 @@ def create_change_unit(
     *,
     state_dir: Path | None = None,
 ) -> CreateResult:
-    """Atomically allocate a new unit ID, create its folder, and write its ID registry.
+    """Atomically allocate a new global unit number, create its folder, and write ids/<num>.md.
 
     Shares the exact ``<git-common-dir>/nano-multiagent/change-unit-ids`` lock
-    and counter protocol with ``dev-workflow-skills`` ``next_unit_id.py`` so
-    concurrent worktrees cannot collide even across mixed invocations.
+    and counter protocol with ``dev-workflow-skills`` ``next_unit_id.py`` and
+    produces byte-for-byte identical ``docs/changes/ids/<num>.md`` files.
 
     Args:
         repo_root: Repository root directory.
@@ -731,12 +866,12 @@ def create_change_unit(
         unit_id = f"{change_type}-{next_number}"
         unit_dir = f"{unit_id}-{cleaned_slug}"
         unit_rel = PurePosixPath("docs/changes") / unit_dir
-        reg_rel = REGISTRY_REL_DIR / f"{unit_id}.md"
+        reg_rel = REGISTRY_REL_DIR / f"{next_number}.md"
         unit_abs = resolved / unit_rel
         reg_abs = resolved / reg_rel
         if unit_abs.exists() or reg_abs.exists() or reg_abs.is_symlink():
             raise ValueError(
-                f"target unit or registry already exists for {unit_id}: "
+                f"target unit or registry already exists for #{next_number}: "
                 f"{unit_rel} / {reg_rel}"
             )
 
@@ -756,7 +891,7 @@ def create_change_unit(
 
 def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Create, check, register, or sync docs/changes/ids/<unit-id>.md files."
+        description="Create, check, register, or sync docs/changes/ids/<num>.md files."
     )
     parser.add_argument(
         "--repo-root",
@@ -768,7 +903,7 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
     new_cmd = sub.add_parser(
         "new",
-        help="Atomically allocate the next unit ID, create docs/changes/<unit>/, and write its ID registry.",
+        help="Atomically allocate the next global unit number, create docs/changes/<unit>/, and write ids/<num>.md.",
     )
     new_cmd.add_argument("change_type", choices=CHANGE_TYPES)
     new_cmd.add_argument("slug", help="Lowercase ASCII kebab-case short description.")
@@ -794,12 +929,12 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
     sub.add_parser(
         "sync",
-        help="Generate/update docs/changes/ids/*.md for all change units and prune orphans.",
+        help="Generate/update docs/changes/ids/<num>.md for all change units and prune orphans.",
     )
 
     reg_cmd = sub.add_parser(
         "register",
-        help="Register one change unit without overwriting conflicting IDs.",
+        help="Register one change unit without overwriting conflicting numbers.",
     )
     reg_cmd.add_argument(
         "unit",

@@ -196,7 +196,7 @@ def test_change_unit_check_requires_unique_id_and_registry(tmp_path: Path) -> No
 
     assert codes == {"UNIT_ID_DUPLICATE", "UNIT_ID_REGISTRY_MISSING"}
 
-    reg = _write(tmp_path, "docs/changes/ids/feat-7.md", "feat-7-one\n")
+    reg = _write(tmp_path, "docs/changes/ids/7.md", "feat-7-one\n")
     valid = docs_check.check_change_units(tmp_path, {active, reg})
     assert valid == []
     assert reg not in docs_check.maintained_markdown_sources({active, reg})
