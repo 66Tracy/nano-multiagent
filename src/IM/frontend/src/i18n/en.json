@@ -1,5 +1,6 @@
 {
   "app": {
+    "legacyNodeConnection": "This connection uses an older version. End-to-end encryption will turn on automatically after the upgrade.",
     "routeError": {
       "title": "Something went wrong",
       "descriptionReloadOnly": "This page could not be displayed. Reload the page to try again.",
@@ -695,7 +696,7 @@
         "token": "Token: {{preview}}",
         "rejected": "Rejected {{count}} invalid requests",
         "cwd": "Working dir: {{cwd}}",
-        "secretConfigured": "Encrypted environment secrets configured",
+        "secretConfigured": "Environment secrets configured",
         "lastActivity": "Last activity: {{time}}"
       },
       "actions": {
@@ -755,7 +756,7 @@
         "secretModeLabel": "Environment secrets",
         "secretKeep": "Keep existing secrets",
         "secretReplace": "Replace or clear secrets",
-        "secretLabel": "Environment secrets (optional, KEY=VALUE per line, sealed end-to-end for your node)",
+        "secretLabel": "Environment secrets (optional, KEY=VALUE per line)",
         "defaultGmailName": "Personal Gmail",
         "defaultWebhookName": "Shortcuts Webhook",
         "defaultPluginName": "Local custom listener",
@@ -2759,6 +2760,17 @@
     "bindSceneFoot": "This node joins your account only after you confirm.",
     "bindComputer": "Node to connect",
     "bindLoading": "Loading node details…",
+    "bindUnavailableLabel": "Connection link",
+    "bindUnavailableNode": "Link invalid or expired",
+    "bindUnavailablePhase": "Link unavailable",
+    "bindRecoveryHint": "Return to the computer you want to connect and start again, or switch accounts above if you used another account.",
+    "bindRecoveryHintNoSwitch": "Return to the computer you want to connect and start a new connection.",
+    "bindAccountMismatch": "This connection link is already locked to another account. Switch accounts above or start a new connection on your computer.",
+    "bindPollError": "Temporarily unable to refresh connection status while waiting for local confirmation. Retry checking or cancel this binding.",
+    "bindRetryCheck": "Check again",
+    "bindRechecking": "Checking…",
+    "bindGoOnboarding": "Connection guide",
+    "bindBackHome": "Back to home",
     "bindConfirmLabel": "Confirm connection",
     "bindConnectingLabel": "Connecting",
     "bindConnectedLabel": "Binding complete",

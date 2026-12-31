@@ -190,6 +190,11 @@ export function apply(ctx) {
     const computerSkill = await readFile(join(builtinRoot, 'computer', 'nano-computer-use', 'SKILL.md'), 'utf8');
     const docsRef = await readFile(join(builtinRoot, 'root', 'nanoassistant-docs', 'references', 'skills-tools-memory.md'), 'utf8');
     expect(ongoingSkill).not.toMatch(/let the worker post the first reply|worker_id, message|label, message/);
+    for (const tool of ['read_handoff', 'external_credential', 'dynamic_mcp', 'mcp__*']) {
+      expect(rootOut.system).toContain(tool);
+      expect(ongoingSkill).toContain(tool);
+      expect(docsRef).toContain(tool);
+    }
     expect(ongoingSkill).not.toContain('computer_request_ref');
     expect(ongoingSkill).toContain('never split the author and reviewer');
     expect(computerSkill).not.toContain('computer_request_ref');

@@ -45,7 +45,7 @@ describe('external main instructions', () => {
         expect(prompt.includes('sole owner')).toBe(personal);
         expect(prompt).not.toContain('list_runtimes');
         if (native) expect(prompt).not.toMatch(/delegate_worker|read_worker/);
-        else expect(prompt).toContain(personal ? 'Owner 1:1 DM threads' : 'Nano IM web DM and group threads');
+        else expect(prompt).toContain(personal ? 'Owner 1:1 DM threads' : 'Crewden IM web DM and group threads');
       }
     }
   });

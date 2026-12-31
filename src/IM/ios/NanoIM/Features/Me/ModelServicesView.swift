@@ -319,6 +319,7 @@ struct ModelServicesView: View {
     @ViewBuilder private var editor: some View {
         if let draft = state.draft {
             ModelServiceEditorFields(
+                client: state.client, nodeID: state.nodeID,
                 draft: Binding(get: { state.draft ?? draft }, set: { state.draft = $0; state.discoverError = nil }),
                 catalog: draft.provider == nil ? state.availableCatalog : state.catalog,
                 discovering: state.discovering,
@@ -508,6 +509,8 @@ struct ModelServicesView: View {
 }
 
 private struct ModelServiceEditorFields: View {
+    let client: IMClient
+    let nodeID: String
     @Binding var draft: ModelServiceDraft
     let catalog: [ModelServiceCatalog]
     let discovering: Bool
@@ -522,8 +525,8 @@ private struct ModelServiceEditorFields: View {
         CrewdenSection(
             L("服务连接", "Service connection"),
             footer: draft.provider == nil
-                ? L("先测试连接，验证成功后才保存。密钥只保存在所选节点，不会回显。", "Connections are tested before saving. Keys stay on the selected node and are never shown again.")
-                : L("只改名称无需测试。新增或修改模型时只测试相关模型，更改连接设置时测试全部模型。密钥只保存在所选节点，不会回显。", "Renaming needs no test. Only new or changed models are tested unless connection settings change, which tests all models. Keys stay on the selected node and are never shown again.")
+                ? L("先测试连接，验证成功后才保存。", "Connections are tested before saving.")
+                : L("只改名称无需测试。新增或修改模型时只测试相关模型，更改连接设置时测试全部模型。", "Renaming needs no test. Only new or changed models are tested unless connection settings change, which tests all models.")
         ) {
             if draft.provider == nil {
                 Menu {
@@ -588,6 +591,7 @@ private struct ModelServiceEditorFields: View {
                 text: $draft.api_key,
                 secure: true
             )
+            .modifier(NodeCredentialNotice(client: client, nodeID: nodeID, purpose: .model))
             Text(
                 draft.credential_stored
                     ? L("已保存 · 留空保留，输入新密钥则替换。", "Key saved · leave blank to keep it, or enter a replacement.")
@@ -684,7 +688,7 @@ private struct ModelServiceEditorFields: View {
                                 .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(NanoTheme.border, lineWidth: 1))
                         }
                         Toggle(L("支持图片输入", "Supports image input"), isOn: Binding(get: { model.input?.contains("image") == true }, set: { model.input = $0 ? ["text", "image"] : ["text"] }))
-                            .tint(NanoTheme.accent)
+                            .tint(NanoTheme.toggleOn)
                         if isCustom {
                             Divider()
                             Toggle(L("推理等级", "Reasoning levels"), isOn: Binding(
@@ -694,7 +698,7 @@ private struct ModelServiceEditorFields: View {
                                     model.reasoningRows = enabled ? ModelServiceModel.defaultRows(for: draft.protocolName) : nil
                                 }
                             ))
-                                .tint(NanoTheme.accent)
+                                .tint(NanoTheme.toggleOn)
                             if let rows = model.reasoningRows {
                                 let used = Set(rows.map(\.level))
                                 Text(

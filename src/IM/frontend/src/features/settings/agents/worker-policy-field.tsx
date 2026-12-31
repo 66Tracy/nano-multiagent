@@ -12,14 +12,16 @@ import {
 } from "@nano/product-contracts/worker-runtimes";
 import { useEffect, useId, useMemo, useState } from "react";
 import { useTranslation } from "../../../i18n";
+import { humanizeModelLabel } from "../models/humanize-model-label";
+import { RuntimeBrandTile } from "../shared/brand-logo";
 import { superWorkerRequirement } from "./execution-mode-field";
 import type { ModelOption } from "./im-agent-config-api";
 
 const RUNTIME_LABELS: Record<string, { zh: string; en: string }> = {
-  dsh: { zh: "内置默认引擎", en: "Built-in default engine" },
-  codex: { zh: "Codex CLI", en: "Codex CLI" },
+  dsh: { zh: "Crewden 内置引擎", en: "Crewden Built-in" },
+  codex: { zh: "Codex", en: "Codex" },
   claude: { zh: "Claude Code", en: "Claude Code" },
-  antigravity: { zh: "Antigravity CLI", en: "Antigravity CLI" },
+  antigravity: { zh: "Antigravity", en: "Antigravity" },
 };
 
 export function runtimeDisplayName(
@@ -539,6 +541,9 @@ export function WorkerPolicyField({
 
               const isCustomAcp = isCustomAcpWorkerRuntime(rt);
               const customDetail = isCustomAcp ? catalogEntry?.detail?.trim() : "";
+              const shownCatalogDefault = catalogDefaultModel
+                ? humanizeModelLabel(catalogDefaultModel) || catalogDefaultModel
+                : null;
               const modelSummaryLine = isRevoked
                 ? text("该引擎已停用或与主引擎不兼容", "Disabled or incompatible with the main engine")
                 : isOfflineStale
@@ -551,8 +556,8 @@ export function WorkerPolicyField({
                           : text("未启用", "Disabled"))
                       : probeStatus === "ready" || probeStatus === "cached"
                         ? text(
-                            `已发现 ${models.length} 个可用模型${catalogDefaultModel ? ` · 引擎默认 ${catalogDefaultModel}` : ""}${savedEffort ? ` · 推理强度 ${savedEffort}` : ""}${isRestricted ? ` · 已收紧至 ${modelPolicy!.allowed_models!.length} 个` : ""}`,
-                            `${models.length} models available${catalogDefaultModel ? ` · default ${catalogDefaultModel}` : ""}${savedEffort ? ` · effort ${savedEffort}` : ""}${isRestricted ? ` · allowlist (${modelPolicy!.allowed_models!.length})` : ""}`,
+                            `已发现 ${models.length} 个可用模型${shownCatalogDefault ? ` · 引擎默认 ${shownCatalogDefault}` : ""}${savedEffort ? ` · 推理强度 ${savedEffort}` : ""}${isRestricted ? ` · 已收紧至 ${modelPolicy!.allowed_models!.length} 个` : ""}`,
+                            `${models.length} models available${shownCatalogDefault ? ` · default ${shownCatalogDefault}` : ""}${savedEffort ? ` · effort ${savedEffort}` : ""}${isRestricted ? ` · allowlist (${modelPolicy!.allowed_models!.length})` : ""}`,
                           )
                         : customDetail
                           ? `${customDetail}${savedEffort ? text(` · 推理强度 ${savedEffort}`, ` · effort ${savedEffort}`) : ""}`
@@ -629,12 +634,16 @@ export function WorkerPolicyField({
                         aria-label={runtimeDisplayName(rt, zh, nodeCatalog)}
                         onChange={() => handleToggleRuntime(rt)}
                       />
+                      <RuntimeBrandTile
+                        runtime={rt}
+                        displayName={catalogEntry?.display_name}
+                        command={catalogEntry?.acp?.command}
+                        size="xs"
+                        muted={!isChecked || !isAvailable}
+                      />
                       <div className="im-worker-row-meta">
                         <div className="im-worker-row-title-line">
                           <span className="im-worker-row-title">{runtimeDisplayName(rt, zh, nodeCatalog)}</span>
-                          {isCustomAcpWorkerRuntime(rt) && (
-                            <span className="im-worker-chip muted">{rt}</span>
-                          )}
                           <span className={`im-worker-chip ${isRevoked ? "err" : isOfflineStale ? "muted" : isAvailable ? "ok" : "warn"}`}>
                             {isRevoked
                               ? text("已失效", "Unavailable")
@@ -705,8 +714,8 @@ export function WorkerPolicyField({
                           >
                             {!whitelistExcludesRuntimeDefault && (
                               <option value="">
-                                {catalogDefaultModel
-                                  ? text(`跟随引擎默认（${catalogDefaultModel}）`, `Follow engine default (${catalogDefaultModel})`)
+                                {shownCatalogDefault
+                                  ? text(`跟随引擎默认（${shownCatalogDefault}）`, `Follow engine default (${shownCatalogDefault})`)
                                   : text("跟随引擎默认（不显式传参）", "Follow engine default (omit parameter)")}
                               </option>
                             )}
