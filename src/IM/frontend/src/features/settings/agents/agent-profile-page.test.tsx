@@ -1,6 +1,6 @@
 import { httpFixture } from "../../../test/http-fixture";
 import { createTestQueryClient, withMemoryDataRouter } from "../../../test/query-providers";
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, expect, it, onTestFinished, vi } from "vitest";
@@ -322,18 +322,21 @@ it.each(["access removed", "account switched"])("keeps the owner's WeChat code a
   }));
   const {client} = view(<AgentProfilePage />, "/settings/agents/colleague-agent?view=channels");
   const user = userEvent.setup();
-  await user.click(await screen.findByRole("button", {name:"Add connection"}));
-  await user.click(screen.getByRole("button", {name:/WeChat/}));
-  const pin = await screen.findByLabelText(/numeric verification code/);
+  const panel = within(await screen.findByTestId("agent-channels-panel"));
+  await user.click(panel.getByRole("button", {name:"Add connection"}));
+  await user.click(panel.getByRole("button", {name:/WeChat/}));
+  const pin = await panel.findByLabelText(/numeric verification code/);
+  const confirm = panel.getByRole("button", {name:"Confirm binding"});
   await user.type(pin, "123456");
 
   // contacts.changed without a delta resets this query before the replacement arrives.
   await act(async () => { client.getQueryCache().find({queryKey})!.reset(); });
-  await waitFor(() => expect(screen.getByRole("button", {name:"Confirm binding"})).toBeDisabled());
+  await waitFor(() => expect(confirm).toBeDisabled());
   expect(pin).toBeVisible();
   expect(screen.getByRole("button", {name: "Message"})).toBeDisabled();
   await act(async () => { client.setQueryData(queryKey, [own]); });
-  await waitFor(() => expect(screen.getByRole("button", {name:"Confirm binding"})).toBeEnabled());
+  await waitFor(() => expect(confirm).toBeEnabled());
+  expect(pin).toBeVisible();
   expect(pin).toHaveValue("123456");
   expect(setup.mock.calls.map(([,req]) => req.action)).toEqual(["start"]);
 
