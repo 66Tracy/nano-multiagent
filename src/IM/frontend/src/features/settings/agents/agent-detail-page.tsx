@@ -1275,7 +1275,7 @@ function AgentDetailPageContent({agentId, personal=false, checkingChannelOwner}:
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
   const selfOwner = useAuthStore(s => ownerIdForUser(s.user));
   const settings = useAgentSettingsState(agentId);
-  const canManageOwner = Boolean(selfOwner && settings.query.data?.config.owner_id === selfOwner);
+  const canManageOwner = !checkingChannelOwner && Boolean(selfOwner && settings.query.data?.config.owner_id === selfOwner);
   const deletion = useAgentDeletion(agentId, canManageOwner, true);
   const hasDeletionOperation = Boolean(deletion.query.data?.operation);
   const deleting = isBlockingAgentDeletionOperation(deletion.query.data?.operation);
@@ -2215,7 +2215,7 @@ function AgentDetailPageContent({agentId, personal=false, checkingChannelOwner}:
               <button
                 type="button"
                 className="im-settings-action agent-chat"
-                disabled={saving || openDirectChatMutation.isPending}
+                disabled={checkingChannelOwner || saving || openDirectChatMutation.isPending}
                 onClick={openChat}
               >
                 <MessageCircle size={17} aria-hidden="true"/>{openDirectChatMutation.isPending ? t("agents.detail.openChatPending") : t("chat.contacts.message")}

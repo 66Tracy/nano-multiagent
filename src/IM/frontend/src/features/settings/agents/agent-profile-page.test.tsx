@@ -310,7 +310,7 @@ it.each(["access removed", "account switched"])("keeps the owner's WeChat code a
     setup_id: "scan-1", state: "need_verify_code",
   });
   vi.spyOn(agentApi, "getAgentDetailState").mockResolvedValue({
-    config: savedAgentConfig({agent_id: own.agent_id, owner_id: visitor.id}),
+    config: { ...savedAgentConfig({agent_id: own.agent_id, owner_id: visitor.id}), model_fallbacks: [], reasoning_effort: null },
     capabilities: nodeCapabilities(),
     ...confirmedSettingsRead(),
   });
@@ -331,6 +331,7 @@ it.each(["access removed", "account switched"])("keeps the owner's WeChat code a
   await act(async () => { client.getQueryCache().find({queryKey})!.reset(); });
   await waitFor(() => expect(screen.getByRole("button", {name:"Confirm binding"})).toBeDisabled());
   expect(pin).toBeVisible();
+  expect(screen.getByRole("button", {name: "Message"})).toBeDisabled();
   await act(async () => { client.setQueryData(queryKey, [own]); });
   await waitFor(() => expect(screen.getByRole("button", {name:"Confirm binding"})).toBeEnabled());
   expect(pin).toHaveValue("123456");
