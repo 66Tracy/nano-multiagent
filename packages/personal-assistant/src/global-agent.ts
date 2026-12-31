@@ -27,6 +27,7 @@ interface Options {
   image(url: string, agentId: string): Promise<string>;
   uploadScreenshot?: ScreenshotUploader;
   stageExternalImage?: ScreenshotUploader;
+  stageExternalFile?: AttachmentUploader;
   uploadAttachment?: AttachmentUploader;
   downloadAttachment?: AttachmentDownloader;
   onError(error: unknown): void;
@@ -2134,16 +2135,26 @@ export class GlobalAgent {
     }
     const info = reviewConversation ? await this.query(binding, { action: 'info', target: reviewConversation }) : undefined;
     const isExternalChannel = info?.channel === 'feishu' || info?.channel === 'wechat' || info?.channel === 'external' || targetBase.startsWith('external:');
-    const allowsExternalImages = (info?.channel === 'wechat' || info?.channel === 'feishu') && info?.type === 'direct' && !filePaths?.length && !!this.options.stageExternalImage;
+    const eligibleExternalTarget =
+      (info?.channel === 'feishu' && (info?.type === 'direct' || info?.type === 'group')) ||
+      (info?.channel === 'wechat' && info?.type === 'direct');
+    const allowsExternalImages = eligibleExternalTarget && !!this.options.stageExternalImage;
+    const allowsExternalFiles = eligibleExternalTarget && !!this.options.stageExternalFile;
+    const allowsExternalMedia =
+      hasLocalMedia &&
+      (!paths?.length || allowsExternalImages) &&
+      (!filePaths?.length || allowsExternalFiles);
     if((replyTo || inThread) && info?.channel && info.channel!=='web')throw new Error('Quoted replies and topics require a Crewden IM destination');
-    if (hasLocalMedia && (!reviewConversation || (info?.channel !== 'web' && !allowsExternalImages))) throw new Error('Local attachments require a writable Crewden IM conversation');
+    if (hasLocalMedia && (!reviewConversation || (info?.channel !== 'web' && !allowsExternalMedia))) {
+      throw new Error('Local attachments require a writable Crewden IM conversation or an authorized external channel (Feishu DM/team group or WeChat owner DM).');
+    }
     let outboundText = text;
     if (isExternalChannel && taskCards?.length) {
       outboundText = await externalTaskCardText(this.options, binding.agentId, text, taskCards);
     }
-    if (isExternalChannel && !outboundText.trim() && !(allowsExternalImages && hasLocalMedia)) throw new Error('This destination requires a text answer; interactive UI is not supported');
+    if (isExternalChannel && !outboundText.trim() && !(allowsExternalMedia && hasLocalMedia)) throw new Error('This destination requires a text answer; interactive UI is not supported');
     const baseTargets = [reviewConversation, info?.target, reviewConversation && store.imConversation(binding.agentId, reviewConversation)];
-    const reviewTargets = info?.type === 'direct' || info?.type === 'group' && info.channel === 'web'
+    const reviewTargets = info?.type === 'direct' || (info?.type === 'group' && (info.channel === 'web' || info.channel === 'feishu'))
       ? [...new Set(baseTargets)].filter((id): id is string => typeof id === 'string').map(id => joinThreadTarget(id, inThread)) : [];
     const saved = savedCall();
     const position = global
@@ -2181,8 +2192,9 @@ export class GlobalAgent {
     const held = revalidate();
     if (held) return held;
 
-    const imageUploader = allowsExternalImages ? this.options.stageExternalImage : this.options.uploadScreenshot;
-    const attachments = hasLocalMedia ? await prepareLocalAttachments(imageUploader, allowsExternalImages ? undefined : this.options.uploadAttachment, {
+    const imageUploader = isExternalChannel ? this.options.stageExternalImage : this.options.uploadScreenshot;
+    const fileUploader = isExternalChannel ? this.options.stageExternalFile : this.options.uploadAttachment;
+    const attachments = hasLocalMedia ? await prepareLocalAttachments(imageUploader, fileUploader, {
       agentId:binding.agentId, conversationId:reviewConversation!, operationId:call.operationId,
       lifecycleRevision:store.lifecycle.assert(binding.agentId), signal,
     }, paths, filePaths, call.args.attachments) : call.args.attachments === undefined ? undefined : chatAttachments(call.args.attachments);
@@ -2221,7 +2233,7 @@ export class GlobalAgent {
         to: conversation ? `conversation:${conversation}` : targetBase, from_session_id: `${binding.agentId}|tool_call:${call.operationId}` });
       return finalizeSendResult(confirm(response.payload,source));
     } catch (error) {
-      if (hasLocalMedia && error instanceof RelayDeliveryError && error.delivery === 'not-sent') {
+      if (error instanceof RelayDeliveryError && error.delivery === 'not-sent') {
         const result = {status:'not_sent',target,reason:error.message};
         inbox.settlePublication(call.operationId, 'rejected', result);
         return result;
