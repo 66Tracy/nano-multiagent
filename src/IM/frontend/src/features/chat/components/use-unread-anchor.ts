@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import type { Message } from "../chat-types";
+import { collapsedApprovalAnchor } from "./message-scroll-geometry";
 import { isSystemMessage } from "./message-actions";
 
 export type UnreadAnchorPhase = "idle" | "paging" | "anchored" | "skipped";
@@ -21,7 +22,7 @@ function findMessageElement(
   for (let i = 0; i < rows.length; i += 1) {
     if (rows[i]?.dataset.messageId === messageId) return rows[i]!;
   }
-  return null;
+  return elementIdPrefix === "chat-message-" ? collapsedApprovalAnchor(container, messageId) ?? null : null;
 }
 
 /** Check whether a scroll container is genuinely pinned to the bottom including its last readable row.

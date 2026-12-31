@@ -1,7 +1,9 @@
 import React from "react";
 import { desktopWindowEvents } from "@nano/product-contracts/window-bridge";
 import { ReadTextMessage } from "./message-frame";
-import { shouldGroupWithPreviousMessage, type GroupableMessage } from "./message-grouping";
+import { groupReadingRow } from "./message-grouping";
+import { useApprovalTimeline } from "./approval-timeline";
+import type { PermissionCardProps } from "./permission-card";
 import { ThreadColumn } from "./thread-column";
 import { WorkspaceSplitter } from "./workspace-splitter";
 import { isImeComposing } from "../ime-guard";
@@ -115,7 +117,7 @@ export function MessagePane({
   teamDiscoveryEnabled = true,
   onStartDirectChat,
   onComposeMessage,
-  onCredentialConverged,
+  onCredentialConverged, onApprovalConfirmed,
   slashSkills = [],
   slashCommands = [],
   singleThreadAgentIds,
@@ -210,6 +212,8 @@ export function MessagePane({
     isMobile, sendError, selfUserId, hasMoreHistory, isLoadingHistory, onLoadOlder,
     onReadMessage, messages, hasSavedRows: rows.length > 0, tailOptimistic, openThreadId
   });
+  const approvals = useApprovalTimeline(conversation.type === "direct", rows, timeDividers, topics,
+    entryFirstUnreadId, focusMessageId, onApprovalConfirmed);
   useVisibleReadReceipts({
     containerRef: messagesContainerRef,
     messages,
@@ -504,23 +508,54 @@ export function MessagePane({
                 const previous = rows[index - 1];
                 const repeatedTime = timeDividers.has(m.id) || Boolean(previous && previous.type !== "agent_config_changed"
                   && rowFormattedHM[index - 1] === rowFormattedHM[index]);
-                const prevGroupable: GroupableMessage | null =
-                  previous && previous.type !== "agent_config_changed"
-                    ? previous.type === "text"
-                      ? { kind: "history", message: previous.message }
-                      : { kind: "live", message: previous.message }
-                    : null;
-                const currGroupable: GroupableMessage =
-                  item.type === "text"
-                    ? { kind: "history", message: item.message }
-                    : { kind: "live", message: item.message };
-                const grouped = shouldGroupWithPreviousMessage(
-                  prevGroupable,
-                  currGroupable,
-                  timeDividers.has(m.id) || entryFirstUnreadId === m.id,
-                );
+                const grouped = groupReadingRow(previous, item, timeDividers.has(m.id) || entryFirstUnreadId === m.id);
+                const run = approvals.runs.get(m.id);
+                if (run && run[0]!.id !== m.id) return null;
                 const thread = item.type === "message" ? item.message.thread : undefined;
                 const topic = topics.get(m.id);
+                const renderLive = (message: Message, approval?: PermissionCardProps["timeline"]) => (
+                  <MessageBubble
+                    hasTopic={Boolean(topic)}
+                    topicPreview={topic?.preview}
+                    onOpenThreadEntry={openThread}
+                    key={visualMessageKey(optimisticOwner, message)}
+                    approval={approval}
+                    revealApproval={approvals.reveal}
+                    message={message}
+                    repeatedTime={repeatedTime}
+                    grouped={!!approval || grouped}
+                    threadSelected={openThreadId === message.id}
+                    historyProcess={stableHistoryProcess}
+                    selfUserId={selfUserId}
+                    workHref={workHrefFor(message)}
+                    renderTimelineAvatar={renderTimelineAvatar}
+                    avatarIdentityExpanded={identityAnchor?.element.dataset.identityAnchor === `timeline:${message.id}`}
+                    onActorClick={handleActorClick}
+                    onMentionClick={handleMentionChipClick}
+                    onQuickMentionMessage={!isMobile && Boolean(quickMentionTargetFor(message, "timeline")) ? handleQuickMentionTimelineSender : undefined}
+                    conversationId={conversation.id}
+                    readOnly={conversation.can_write === false}
+                    participants={conversation.participants}
+                    isDirectChat={isDirectChat}
+                    isGroup={isGroup}
+                    showSender={isGroup || Boolean(conversation.is_observer)}
+                    agentOnline={agentOnline}
+                    onReply={composerBusy ? undefined : replyToMessage}
+                    onOpenThread={canStartThread(message) || Boolean(message.thread) ? openThread : undefined}
+                    onFork={onFork ? handleForkMessage : undefined}
+                    forkPending={forkPending}
+                    onCopyRequest={requestCopy}
+                    onCopyLink={requestCopyLink}
+                    onForward={openForwardModal}
+                    onMenuRequest={requestMessageMenu}
+                    interactiveReadOnly={conversation.can_write === false || Boolean(message.interactive?.read_only || message.interactive?.superseded_by || replacedIds.has(message.id))}
+                    interactiveSubmissionId={submittedMessages.get(message.id)}
+                    onComposeMessage={onComposeMessage ? handleComposeFromBubble : undefined}
+                    onCredentialConverged={onCredentialConverged ? handleCredentialConverged : undefined}
+                    onRetryProcessing={onRetryProcessing ? handleRetryProcessing : undefined}
+                    onInteractionSend={handleInteractionSend}
+                  />
+                );
 
                 return (
                   <React.Fragment key={renderKey}>
@@ -553,45 +588,7 @@ export function MessagePane({
                         )}
                       </ReadTextMessage>
                     ) : (
-                      <MessageBubble
-                        hasTopic={Boolean(topic)}
-                        topicPreview={topic?.preview}
-                        onOpenThreadEntry={openThread}
-                        key={renderKey}
-                        message={item.message}
-                        repeatedTime={repeatedTime}
-                        grouped={grouped}
-                        threadSelected={openThreadId === item.message.id}
-                        historyProcess={stableHistoryProcess}
-                        selfUserId={selfUserId}
-                        workHref={workHrefFor(item.message)}
-                        renderTimelineAvatar={renderTimelineAvatar}
-                        avatarIdentityExpanded={identityAnchor?.element.dataset.identityAnchor === `timeline:${item.message.id}`}
-                        onActorClick={handleActorClick}
-                        onMentionClick={handleMentionChipClick}
-                        onQuickMentionMessage={!isMobile && Boolean(quickMentionTargetFor(item.message, "timeline")) ? handleQuickMentionTimelineSender : undefined}
-                        conversationId={conversation.id}
-                        readOnly={conversation.can_write === false}
-                        participants={conversation.participants}
-                        isDirectChat={isDirectChat}
-                        isGroup={isGroup}
-                        showSender={isGroup || Boolean(conversation.is_observer)}
-                        agentOnline={agentOnline}
-                        onReply={composerBusy ? undefined : replyToMessage}
-                        onOpenThread={canStartThread(item.message) || Boolean(item.message.thread) ? openThread : undefined}
-                        onFork={onFork ? handleForkMessage : undefined}
-                        forkPending={forkPending}
-                        onCopyRequest={requestCopy}
-                        onCopyLink={requestCopyLink}
-                        onForward={openForwardModal}
-                        onMenuRequest={requestMessageMenu}
-                        interactiveReadOnly={conversation.can_write === false || Boolean(item.message.interactive?.read_only || item.message.interactive?.superseded_by || replacedIds.has(item.message.id))}
-                        interactiveSubmissionId={submittedMessages.get(item.message.id)}
-                        onComposeMessage={onComposeMessage ? handleComposeFromBubble : undefined}
-                        onCredentialConverged={onCredentialConverged ? handleCredentialConverged : undefined}
-                        onRetryProcessing={onRetryProcessing ? handleRetryProcessing : undefined}
-                        onInteractionSend={handleInteractionSend}
-                      />
+                      run ? approvals.renderRun(run, renderLive) : renderLive(item.message)
                     )}
                   </React.Fragment>
                 );
@@ -618,6 +615,7 @@ export function MessagePane({
                         message={projected}
                         onSend={async () => undefined}
                         onNavigateMessage={id => {
+                          approvals.reveal(id);
                           const target = document.getElementById(`chat-message-${id}`);
                           if (!target) return;
                           notifyMessageScrollerNavigation(target);

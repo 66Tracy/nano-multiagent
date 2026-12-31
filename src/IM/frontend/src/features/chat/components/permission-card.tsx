@@ -1,14 +1,17 @@
 import { presentPermissionRequest } from "@nano/product-contracts/permission-presentation";
 import { chatRelayHttp } from "@nano/product-contracts/im-chat-http";
 import { workHttp } from "@nano/product-contracts/im-work-http";
+import type { TFunction } from "i18next";
 import { AlertCircle, CheckCircle2, ChevronDown, ChevronRight, Clock, ShieldAlert, Slash } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import { authFetch } from "../../auth/auth-fetch";
 import { useTranslation } from "../../../i18n";
 import { formatWorkerRuntimeName } from "../../settings/agents/agent-work-api";
-
 import type { PermissionOption, PermissionRequest } from "../chat-types";
+import { PermissionTimeline, type PermissionTimelineProps } from "./permission-timeline";
+
+export { PermissionSource } from "./permission-timeline";
 
 export interface PermissionCardProps {
   request: PermissionRequest;
@@ -19,6 +22,8 @@ export interface PermissionCardProps {
   readOnly?: boolean;
   /** True for standalone worker/CLI permission cards that remain visible as settled audit cards in terminal states. */
   standalone?: boolean;
+  /** Opt in only for an isolated approval on the private chat timeline. */
+  timeline?: PermissionTimelineProps;
   /** Called with the chosen decision string after a successful POST. */
   onResolved(decision: string): void;
   /** Test seam: override fetch. Defaults to authFetch (injects Authorization header). */
@@ -28,8 +33,7 @@ export interface PermissionCardProps {
 type TransientState =
   | { kind: "idle" }
   | { kind: "submitting"; chosenId: string }
-  | { kind: "submitted"; chosenId: string }
-  | { kind: "resolved"; chosenId: string }
+  | { kind: "submitted" | "resolved"; chosenId: string; decisionReason?: string }
   | { kind: "error"; chosenId: string; message: string };
 
 const OPTION_LABEL_KEYS: Record<string, string> = {
@@ -51,7 +55,7 @@ function formatToolInput(input: unknown): string | null {
   }
 }
 
-function formatExpiryCountdown(expiresAt: number, nowMs: number, en: boolean): { text: string; expired: boolean } {
+function formatExpiryCountdown(expiresAt: number, nowMs: number, en: boolean, timelineT?: TFunction): { text: string; expired: boolean } {
   const remainingMs = expiresAt - nowMs;
   if (remainingMs <= 0) {
     return {
@@ -62,13 +66,13 @@ function formatExpiryCountdown(expiresAt: number, nowMs: number, en: boolean): {
   if (remainingMs < 60_000) {
     const seconds = Math.max(1, Math.ceil(remainingMs / 1000));
     return {
-      text: en ? `Expires in ~${seconds}s` : `约 ${seconds} 秒内有效`,
+      text: timelineT ? timelineT("chat.permission.remainingSeconds", { count: seconds }) : en ? `Expires in ~${seconds}s` : `约 ${seconds} 秒内有效`,
       expired: false,
     };
   }
   const minutes = Math.max(1, Math.ceil(remainingMs / 60_000));
   return {
-    text: en ? `Expires in ~${minutes}m` : `约 ${minutes} 分钟内有效`,
+    text: timelineT ? timelineT("chat.permission.remainingMinutes", { count: minutes }) : en ? `Expires in ~${minutes}m` : `约 ${minutes} 分钟内有效`,
     expired: false,
   };
 }
@@ -105,6 +109,7 @@ export function PermissionCard({
   disabled = false,
   readOnly = false,
   standalone,
+  timeline,
   onResolved,
   fetchFn = authFetch,
 }: PermissionCardProps) {
@@ -140,21 +145,23 @@ export function PermissionCard({
   }, [effectiveStatus, request.expires_at]);
 
   // Single-thread embedded approvals fold into the ToolCallsPanel gate region once resolved.
-  if (effectiveStatus === "resolved" && !isStandalone) {
+  if (effectiveStatus === "resolved" && !isStandalone && !timeline) {
     return null;
   }
 
-  const presentation = presentPermissionRequest(
-    {
-      ...request,
-      status: effectiveStatus,
-      decision: effectiveDecision,
-      decision_reason:
-        request.decision_reason ??
-        (effectiveStatus === "submitted" && effectiveDecision === "deny" && reason.trim() ? reason.trim() : undefined),
-    },
-    locale,
-  );
+  const localReason = timeline
+    ? (transient.kind === "resolved" || transient.kind === "submitted" ? transient.decisionReason : undefined)
+    : (effectiveStatus === "submitted" && effectiveDecision === "deny" ? reason.trim() || undefined : undefined);
+  const effectiveRequest: PermissionRequest = {
+    ...request,
+    status: effectiveStatus,
+    decision: effectiveDecision ?? undefined,
+    decided_by: request.decided_by ?? undefined,
+    decision_reason: request.decision_reason ?? localReason,
+    // The relay can retain the original trigger in reason when a denial has no note.
+    reason: timeline && request.reason === request.request_reason ? undefined : request.reason,
+  };
+  const presentation = presentPermissionRequest(effectiveRequest, locale);
 
   const workerMeta = request.worker;
   const workerBadge = workerMeta?.runtime
@@ -167,7 +174,7 @@ export function PermissionCard({
 
   const expiry =
     effectiveStatus === "pending" && typeof request.expires_at === "number"
-      ? formatExpiryCountdown(request.expires_at, nowMs, en)
+      ? formatExpiryCountdown(request.expires_at, nowMs, en, timeline ? t : undefined)
       : null;
 
   const isSubmitting = transient.kind === "submitting";
@@ -210,16 +217,118 @@ export function PermissionCard({
         onResolved(option.id);
       } else {
         const result = chat!.decode(value);
-        setTransient({
-          kind: result.status === "resolved" ? "resolved" : "submitted",
-          chosenId: result.decision,
-        });
+        const decisionReason = result.decision === "deny"
+          ? typeof result.decision_reason === "string" ? result.decision_reason : body.reason
+          : undefined;
+        setTransient({ kind: result.status, chosenId: result.decision, decisionReason });
+        if (timeline && result.status === "resolved") {
+          timeline.onConfirmed({
+            ...request,
+            status: "resolved",
+            decision: result.decision,
+            decided_by: result.decided_by,
+            decision_reason: decisionReason,
+          });
+        }
         onResolved(result.decision);
       }
     } catch (err) {
       const message = err instanceof Error ? err.message : t("chat.permission.submitError");
       setTransient({ kind: "error", chosenId: option.id, message });
     }
+  }
+
+  const submittedNote = effectiveStatus === "submitted" && (
+    <p className="chat-permission-submitted-note" data-testid="permission-submitted-note">
+      {t("chat.permission.submitted")}
+      {effectiveDecision
+        ? ` · ${OPTION_LABEL_KEYS[effectiveDecision] ? t(OPTION_LABEL_KEYS[effectiveDecision]) : effectiveDecision}`
+        : ""}
+    </p>
+  );
+  const controls = (
+    <>
+      {errorMessage && (
+        <div role="alert" className="chat-permission-error">
+          {errorMessage}
+        </div>
+      )}
+
+      {effectiveStatus === "pending" && !readOnly && (
+        <>
+          {showReasonInput && (
+            <input
+              type="text"
+              data-testid="permission-reason-input"
+              className="chat-permission-reason"
+              value={reason}
+              onChange={(e) => setReason(e.target.value)}
+              onKeyDown={(e) => {
+                // Prevent accidental Enter submit during IME composition; user clicks the explicit Deny button.
+                if (e.key === "Enter") e.preventDefault();
+              }}
+              disabled={disabled || isSubmitting || isLocallyExpired}
+              placeholder={t("chat.permission.reasonPlaceholder")}
+              aria-label={t("chat.permission.reasonLabel")}
+            />
+          )}
+          <div className="chat-permission-actions-row">
+            <div className="chat-permission-options" role="group" aria-label={t("chat.permission.ariaOptions")}>
+              {(request.options ?? []).map((opt) => {
+                const isChosen = isSubmitting && transient.kind === "submitting" && transient.chosenId === opt.id;
+                const variant =
+                  opt.id === "allow_once"
+                    ? " chat-permission-btn--primary"
+                    : opt.id === "deny"
+                      ? " chat-permission-btn--danger"
+                      : "";
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    className={`chat-permission-btn${variant}`}
+                    onClick={() => handleChoice(opt)}
+                    disabled={disabled || isSubmitting || isLocallyExpired}
+                    aria-busy={isChosen}
+                    title={opt.description}
+                  >
+                    {OPTION_LABEL_KEYS[opt.id] ? t(OPTION_LABEL_KEYS[opt.id]) : opt.label ?? opt.id}
+                  </button>
+                );
+              })}
+            </div>
+            {(request.options ?? []).some((opt) => opt.id === "deny") && (
+              <button
+                type="button"
+                className="chat-permission-reason-toggle"
+                data-testid="permission-reason-toggle"
+                aria-expanded={showReasonInput}
+                disabled={disabled || isSubmitting || isLocallyExpired}
+                onClick={() => setShowReasonInput((prev) => !prev)}
+              >
+                {showReasonInput ? t("chat.permission.hideReasonInput") : t("chat.permission.addReasonInput")}
+              </button>
+            )}
+          </div>
+        </>
+      )}
+    </>
+  );
+
+  if (timeline) {
+    return (
+      <PermissionTimeline
+        request={effectiveRequest}
+        presentation={presentation}
+        timeline={timeline}
+        expiry={expiry}
+        icon={<StatusIcon tone={presentation.statusTone} />}
+        formattedInput={formattedInput}
+      >
+        {submittedNote}
+        {effectiveStatus === "pending" && controls}
+      </PermissionTimeline>
+    );
   }
 
   const cardStateClass = isTerminal
@@ -297,14 +406,7 @@ export function PermissionCard({
         </p>
       )}
 
-      {effectiveStatus === "submitted" && (
-        <p className="chat-permission-submitted-note" data-testid="permission-submitted-note">
-          {t("chat.permission.submitted")}
-          {effectiveDecision
-            ? ` · ${OPTION_LABEL_KEYS[effectiveDecision] ? t(OPTION_LABEL_KEYS[effectiveDecision]) : effectiveDecision}`
-            : ""}
-        </p>
-      )}
+      {submittedNote}
 
       {hasDetails && (
         <div className="chat-permission-details">
@@ -342,70 +444,7 @@ export function PermissionCard({
         </div>
       )}
 
-      {errorMessage && (
-        <div role="alert" className="chat-permission-error">
-          {errorMessage}
-        </div>
-      )}
-
-      {effectiveStatus === "pending" && !readOnly && (
-        <>
-          {showReasonInput && (
-            <input
-              type="text"
-              data-testid="permission-reason-input"
-              className="chat-permission-reason"
-              value={reason}
-              onChange={(e) => setReason(e.target.value)}
-              onKeyDown={(e) => {
-                // Prevent accidental Enter submit during IME composition; user clicks the explicit Deny button.
-                if (e.key === "Enter") e.preventDefault();
-              }}
-              disabled={disabled || isSubmitting || isLocallyExpired}
-              placeholder={t("chat.permission.reasonPlaceholder")}
-              aria-label={t("chat.permission.reasonLabel")}
-            />
-          )}
-          <div className="chat-permission-actions-row">
-            <div className="chat-permission-options" role="group" aria-label={t("chat.permission.ariaOptions")}>
-              {(request.options ?? []).map((opt) => {
-                const isChosen = isSubmitting && transient.kind === "submitting" && transient.chosenId === opt.id;
-                const variant =
-                  opt.id === "allow_once"
-                    ? " chat-permission-btn--primary"
-                    : opt.id === "deny"
-                      ? " chat-permission-btn--danger"
-                      : "";
-                return (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    className={`chat-permission-btn${variant}`}
-                    onClick={() => handleChoice(opt)}
-                    disabled={disabled || isSubmitting || isLocallyExpired}
-                    aria-busy={isChosen}
-                    title={opt.description}
-                  >
-                    {OPTION_LABEL_KEYS[opt.id] ? t(OPTION_LABEL_KEYS[opt.id]) : opt.label ?? opt.id}
-                  </button>
-                );
-              })}
-            </div>
-            {(request.options ?? []).some((opt) => opt.id === "deny") && (
-              <button
-                type="button"
-                className="chat-permission-reason-toggle"
-                data-testid="permission-reason-toggle"
-                aria-expanded={showReasonInput}
-                disabled={disabled || isSubmitting || isLocallyExpired}
-                onClick={() => setShowReasonInput((prev) => !prev)}
-              >
-                {showReasonInput ? t("chat.permission.hideReasonInput") : t("chat.permission.addReasonInput")}
-              </button>
-            )}
-          </div>
-        </>
-      )}
+      {controls}
     </div>
   );
 }

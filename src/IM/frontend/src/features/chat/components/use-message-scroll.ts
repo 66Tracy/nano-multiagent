@@ -8,6 +8,7 @@ import {
   type HistoryScrollAnchor,
   type ViewportReadingAnchor,
   captureViewportReadingAnchor,
+  collapsedApprovalAnchor,
   historyAnchorAt,
   restoredScrollTop,
   viewportReadingAnchorDelta,
@@ -667,7 +668,7 @@ export function useMessageScroll({
       } else {
         const saved = returnPosition.current;
         if (!hasFocusedMessage && latest?.id === saved.latestId && latestAt <= saved.latestAt) {
-          const row = messageRows().find(item => item.dataset.messageId === saved.anchorId);
+          const row = messageRows().find(item => item.dataset.messageId === saved.anchorId) ?? collapsedApprovalAnchor(el, saved.anchorId);
           if (row) {
             writeScrollTop(el, el.scrollTop + row.getBoundingClientRect().top - el.getBoundingClientRect().top - saved.offset);
             lastMessageIdRef.current = saved.latestId;

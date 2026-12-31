@@ -639,6 +639,15 @@ export function ChatWorkspacePage() {
             }) : undefined}
             onHide={displayConversation.type === "direct" && displayConversation.id !== personalConversationId && !displayConversation.is_hidden ? () => handleHideConversation(displayConversation) : undefined}
             hideDisabled={!isOnlineAuth || isOffline}
+            onApprovalConfirmed={(messageId, request) => {
+              if (request.status !== "resolved" || !request.decision) return;
+              // The POST may beat the stream. Merge its confirmed decision by the same request identity.
+              dispatch({type: "event", event: {
+                type: "permission.resolved", conversation_id: displayConversation.id, message_id: messageId,
+                request_id: request.request_id, decision: request.decision, permission_request: request,
+              }});
+              if (hasContextWindow) void queryClient.invalidateQueries({queryKey: ["chat", "message-context", displayConversation.id]});
+            }}
             onCredentialConverged={(messageId, credentialRequest) => {
               const cid = displayConversation.id;
               dispatch({ type: "converge_credential_request", conversationId: cid, messageId, credentialRequest });

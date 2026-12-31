@@ -2,7 +2,7 @@ import React from "react";
 import type { MessageSticker } from "@nano/product-contracts/default-emojis";
 import type { UnreadThreadJumpOutcome } from "./thread-unread-jump-pill";
 import type { CooperationGuideAgent } from "./cooperation-guide";
-import type { Attachment, Conversation, MentionCandidate, Message, TimelineItem } from "../chat-types";
+import type { Attachment, Conversation, MentionCandidate, Message, PermissionRequest, TimelineItem } from "../chat-types";
 import type { NodeUpdateView } from "../../settings/im-settings-api";
 import type { SlashCommandCandidate, SlashSkillCandidate } from "./slash-candidates";
 import type { Contact } from "../contacts-api";
@@ -47,6 +47,7 @@ export interface MessagePaneProps {
   messages?: Message[];
   mentionCandidates: MentionCandidate[];
   onComposeMessage?(target: string, text: string): Promise<void>;
+  onApprovalConfirmed?(messageId: string, request: PermissionRequest): void;
   onCredentialConverged?(messageId: string, updated: import("@nano/product-contracts/credential-requests").ChatCredentialRequest): void;
   draftSeed?: { id: string; conversationId?: string; text: string; focusOnly?: boolean } | null;
   contacts?: Contact[];
