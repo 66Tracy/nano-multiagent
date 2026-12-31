@@ -2058,7 +2058,7 @@ export class CliMainRuntime {
 
   private async prepareHandoff(
     slot: LiveSessionSlot,
-    current: Pick<ControlInput<'product.handoff.prepare'>, 'currentBytes' | 'images' | 'files' | 'inboxTarget' | 'inboxMessageIds'>,
+    current: Pick<ControlInput<'product.handoff.prepare'>, 'scopeOnly' | 'currentBytes' | 'images' | 'files' | 'inboxTarget' | 'inboxMessageIds'>,
   ): Promise<ControlResult<'product.handoff.prepare'>> {
     const prepare = this.reverseHandlers.get('product.handoff.prepare');
     if (!prepare) return { managed: false };
@@ -2150,11 +2150,13 @@ export class CliMainRuntime {
       let prepared: ControlResult<'product.handoff.prepare'> = { managed: false };
       if (this.reverseHandlers.has('product.handoff.prepare')) {
         const pending = ledger.pendingHandoff(slot.sessionId);
-        prepared = pending && !await this.commitHandoff(slot, pending)
-          ? { managed: true }
-          : await this.prepareHandoff(slot, {
-              currentBytes: Buffer.byteLength(current), images, files: turnInput.stagedMedia.length - images,
-            });
+        const scopeOnly = !!pending && !await this.commitHandoff(slot, pending);
+        const result = await this.prepareHandoff(slot, {
+          currentBytes: Buffer.byteLength(current), images, files: turnInput.stagedMedia.length - images,
+          ...(scopeOnly ? { scopeOnly } : {}),
+        });
+        // A lost ACK blocks another projection, not lookup in the new wake.
+        prepared = scopeOnly ? { managed: true } : result;
       }
       if (slot.interrupting || slot.activeTurn !== turn) throw new Error('CLI turn interrupted');
       // Discard any pre-upgrade snapshot for a linked root, including an empty preparation.
