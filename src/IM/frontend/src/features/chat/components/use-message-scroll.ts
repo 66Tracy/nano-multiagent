@@ -12,7 +12,7 @@ import {
   restoredScrollTop,
   viewportReadingAnchorDelta,
 } from "./message-scroll-geometry";
-import { useMessageReadBoundary } from "./use-message-read-boundary";
+import { isForegroundAndFocused, useMessageReadBoundary } from "./use-message-read-boundary";
 import {
   countUnreadBelowViewport,
   isScrollerAtTrueBottom,
@@ -594,12 +594,15 @@ export function useMessageScroll({
     messages,
     selfUserId,
     isHistoryContext,
-    (incomingCount) => {
+    (incomingCount, firstIncomingId) => {
       const state = scrollStateRef.current;
       if (state.mode === "browsing") {
         setUnseenWhileScrolledUp((prev) => prev + incomingCount);
       } else if (state.mode === "jumping") {
         state.unseenDuringJump += incomingCount;
+      }
+      if (firstIncomingId && (state.mode !== "following" || !isForegroundAndFocused())) {
+        unreadAnchor.recordLiveBookmark(firstIncomingId);
       }
     },
     () => refreshRemainingUnreadRef.current(),
@@ -641,6 +644,7 @@ export function useMessageScroll({
     if (forceSendFollow) {
       // Sending a message always overrides in-flight history anchors, returnPosition, and skipNextAutoScroll.
       unreadAnchor.tripUserScroll();
+      unreadAnchor.clearBookmark();
       cancelJumpTracking();
       invalidateHistoryAnchor();
       lastMessageIdRef.current = lastMessageId;

@@ -52,6 +52,9 @@ export function scheduleChatList(client: QueryClient, immediate = true) {
   }
 }
 
+/** Marks settled `messagesQuery` snapshots patched only for thread unread metadata so active visits skip full reset. */
+export const UNREAD_METADATA_PATCHED_PAGES = new WeakSet<object>();
+
 /** Reapply a live read only to snapshots already underway when it arrived. */
 export function patchPendingChatReads<T>(client: QueryClient, filters: QueryFilters, patch: (data: T) => T) {
   const cache = client.getQueryCache();
@@ -62,6 +65,28 @@ export function patchPendingChatReads<T>(client: QueryClient, filters: QueryFilt
         client.setQueryData<T>(query.queryKey, data => data && patch(data));
       }
     }, () => {});
+  }
+}
+
+/** Patch already-settled cached pages without bumping `dataUpdatedAt` or triggering a full active reset. */
+export function patchSettledChatReads<T extends object>(
+  client: QueryClient,
+  filters: QueryFilters,
+  patch: (data: T) => T,
+) {
+  const cache = client.getQueryCache();
+  for (const query of cache.findAll(filters)) {
+    if (query.state.fetchStatus === "fetching") continue;
+    const current = query.state.data as T | undefined;
+    if (!current || typeof current !== "object") continue;
+    const updated = patch(current);
+    if (updated === current) continue;
+    UNREAD_METADATA_PATCHED_PAGES.add(updated);
+    client.setQueryData<T>(query.queryKey, updated, { updatedAt: query.state.dataUpdatedAt });
+    // TanStack Query's structural sharing may store a freshly merged reference rather than `updated`.
+    if (query.state.data && typeof query.state.data === "object") {
+      UNREAD_METADATA_PATCHED_PAGES.add(query.state.data as object);
+    }
   }
 }
 

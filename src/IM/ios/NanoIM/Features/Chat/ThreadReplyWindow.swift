@@ -19,6 +19,8 @@ struct ThreadReplyWindow {
     private(set) var nextBefore: String?
     private(set) var initialFirstUnreadMessageID: String?
     private(set) var initialUnreadCount: Int = 0
+    private(set) var latestUnreadCount: Int = 0
+    private(set) var unreadRefreshEpoch: Int = 0
     private(set) var hasCapturedInitialUnread = false
     private(set) var range = LiveRange.latest
     private var earlier: [ChatMessage] = []
@@ -58,12 +60,17 @@ struct ThreadReplyWindow {
             title = rootTitle
             titleSource = head.root.thread?.title_source
         }
+        let freshUnreadCount = max(0, head.unread_count ?? 0)
+        latestUnreadCount = freshUnreadCount
+        if freshUnreadCount > 0 {
+            unreadRefreshEpoch += 1
+        }
         if range == .latest {
             nextBefore = head.next_before
             if !hasCapturedInitialUnread {
                 hasCapturedInitialUnread = true
                 initialFirstUnreadMessageID = head.first_unread_message_id
-                initialUnreadCount = max(0, head.unread_count ?? 0)
+                initialUnreadCount = freshUnreadCount
             }
         } else if let lower = head.next_before {
             earlier += bridge

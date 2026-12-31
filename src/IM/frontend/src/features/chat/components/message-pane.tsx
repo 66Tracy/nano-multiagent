@@ -102,6 +102,7 @@ export function MessagePane({
   threadMessageId,
   threadVisitKey,
   unreadThreads,
+  pendingReadThreadIds,
   onJumpToUnreadThread,
   onOpenThread,
   onCloseLocatedThread,
@@ -144,6 +145,8 @@ export function MessagePane({
   onOpenTasks,
   tasksOpen,
   onThreadOpenChange,
+  onOpenThreadIdChange,
+  registerFlushThreadReadOnClose,
   onRename,
   sendError,
   selfUserId = null,
@@ -157,6 +160,7 @@ export function MessagePane({
   onLoadOlder,
   uploadAttachment,
   onReadMessage,
+  onReadThreadMessage,
   configLabel,
   onPreferenceChange, onHide, hideDisabled,
   globalAgentIds = [],
@@ -178,11 +182,20 @@ export function MessagePane({
 
   const composerSnapshots = composerStore ?? composerStoreFor(selfUserId);
   const [openThreadId, setOpenThreadId] = useState<string | null>(initialThreadId ?? null);
+  const flushThreadReadOnCloseRef = useRef<(() => void) | null>(null);
+  const registerThreadFlush = useCallback((fn: (() => void) | null) => {
+    flushThreadReadOnCloseRef.current = fn;
+    registerFlushThreadReadOnClose?.(fn);
+  }, [registerFlushThreadReadOnClose]);
   useEffect(() => { setOpenThreadId(initialThreadId ?? null); }, [initialThreadId]);
   useEffect(() => {
     onThreadOpenChange?.(Boolean(openThreadId));
-    return () => onThreadOpenChange?.(false);
-  }, [openThreadId, onThreadOpenChange]);
+    onOpenThreadIdChange?.(openThreadId);
+    return () => {
+      onThreadOpenChange?.(false);
+      onOpenThreadIdChange?.(null);
+    };
+  }, [openThreadId, onThreadOpenChange, onOpenThreadIdChange]);
   const artifactWorkspace = useOptionalArtifactWorkspace();
   const workspaceLayout = useOptionalWorkspaceLayout();
   const openThread = useCallback((id: string) => {
@@ -305,6 +318,7 @@ export function MessagePane({
 
   function closeThread() {
     if (!openThreadId) return;
+    flushThreadReadOnCloseRef.current?.();
     const origin = document.getElementById(`chat-message-${openThreadId}`);
     setOpenThreadId(null);
     if (initialThreadId) onCloseLocatedThread?.();
@@ -441,16 +455,19 @@ export function MessagePane({
       {joinError && <p role="alert" className="tasks-notice">{joinError}</p>}
       {(() => {
         const showScrollBottomPill = isScrolledUp || unseenWhileScrolledUp > 0 || Boolean(onExitContext);
+        const visibleUnreadThreads = unreadThreads?.filter(
+          (item) => item.root_message_id !== openThreadId && !pendingReadThreadIds?.has(item.root_message_id),
+        );
         return (
       <div
         className={`chat-pane-messages-stage${
           showScrollBottomPill ? " chat-pane-messages-stage--has-scroll-bottom" : ""
         }`}
       >
-      {unreadThreads && unreadThreads.length > 0 && onJumpToUnreadThread && (
+      {visibleUnreadThreads && visibleUnreadThreads.length > 0 && onJumpToUnreadThread && (
         <ThreadUnreadJumpPill
           conversationId={conversation.id}
-          unreadThreads={unreadThreads}
+          unreadThreads={visibleUnreadThreads}
           loadedRootIds={messages.map(m => m.id)}
           scrollContainerRef={messagesContainerRef}
           onJumpToRoot={onJumpToUnreadThread}
@@ -548,6 +565,7 @@ export function MessagePane({
                             preview={topic?.preview}
                             participants={conversation.participants}
                             expanded={openThreadId === m.id}
+                            suppressUnread={openThreadId === m.id}
                             onOpen={() => openThread(m.id)}
                           />
                         )}
@@ -740,7 +758,9 @@ export function MessagePane({
           readOnlyNotice={threadReadOnlyNotice} threadInputRef={threadInputRef}
           activeMenuMessageId={activeMessageAction?.source === "thread" ? activeMessageAction.messageId : null}
           onDismissMenu={dismissActionSurface}
-          onRead={onReadMessage} onPickerOpenChange={setThreadPickerOpen}
+          onRead={onReadThreadMessage ? (messageId) => onReadThreadMessage(openThreadId, messageId) : onReadMessage}
+          registerFlushReadOnClose={registerThreadFlush}
+          onPickerOpenChange={setThreadPickerOpen}
           workHrefFor={workHrefFor}
           onCopyRequest={requestCopy} onCopyPlainText={requestCopyPlainText} onCopyLink={requestCopyLink} onForward={openForwardModal}
           onMenuRequest={payload => requestMessageMenu({ ...payload, source: "thread" })}

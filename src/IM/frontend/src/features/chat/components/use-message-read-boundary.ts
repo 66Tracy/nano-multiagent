@@ -36,11 +36,14 @@ interface ReadBoundaryOptions {
   isAtBottom?: () => boolean;
   /** When true, advances personal read monotonically while browsing as message bottom edges enter viewport. */
   allowProgressiveBrowsingRead?: boolean;
+  /** Optional fresh server unread token allowing one same-ID re-report (e.g. group streaming late mention). */
+  unreadRetryToken?: string | null;
   /** Notified whenever the confirmed local watermark advances. */
   onWatermarkAdvanced?: (id: string) => void;
 }
 
-function isForegroundAndFocused(): boolean {
+export function isForegroundAndFocused(): boolean {
+  if (typeof document === "undefined") return true;
   if (document.visibilityState !== "visible") return false;
   if (typeof document.hasFocus === "function" && !document.hasFocus()) return false;
   return true;
@@ -50,10 +53,11 @@ function isForegroundAndFocused(): boolean {
 export function useMessageReadBoundary({
   conversationId, isFollowing, messages, directReadThroughId, isMobile, openThreadId, onReadMessage,
   containerRef, elementIdPrefix = "chat-message-", suppressInitialRead, isAtBottom,
-  allowProgressiveBrowsingRead = false, onWatermarkAdvanced,
+  allowProgressiveBrowsingRead = false, unreadRetryToken = null, onWatermarkAdvanced,
 }: ReadBoundaryOptions) {
   const lastReadRef = useRef<string | null>(null);
   const inFlightRef = useRef<string | null>(null);
+  const lastRetriedTokenRef = useRef<string | null>(null);
   const generationRef = useRef(0);
   const scrollReadRafRef = useRef<number | null>(null);
 
@@ -82,15 +86,23 @@ export function useMessageReadBoundary({
     return false;
   }
 
-  function reportReadBoundary() {
+  function reportReadBoundary(options?: { ignoreFocus?: boolean }) {
     if (
       !onReadMessage
-      || !isForegroundAndFocused()
+      || (!options?.ignoreFocus && !isForegroundAndFocused())
       || (isMobile && openThreadId)
       || suppressInitialRead?.()
     ) return;
     const id = resolveCandidateId();
-    if (!id || id === lastReadRef.current || id === inFlightRef.current || isRegressingWatermark(id)) return;
+    if (!id || id === inFlightRef.current) return;
+    const canRetrySameId =
+      id === lastReadRef.current
+      && Boolean(unreadRetryToken)
+      && unreadRetryToken !== lastRetriedTokenRef.current;
+    if (!canRetrySameId && (id === lastReadRef.current || isRegressingWatermark(id))) return;
+    if (canRetrySameId && unreadRetryToken) {
+      lastRetriedTokenRef.current = unreadRetryToken;
+    }
     const generation = generationRef.current;
     inFlightRef.current = id;
     const outcome = onReadMessage(id);
@@ -128,9 +140,11 @@ export function useMessageReadBoundary({
     generationRef.current += 1;
     lastReadRef.current = null;
     inFlightRef.current = null;
+    lastRetriedTokenRef.current = null;
     return () => {
       generationRef.current += 1;
       inFlightRef.current = null;
+      lastRetriedTokenRef.current = null;
       cancelScheduledScrollReadBoundary();
     };
   }, [conversationId, cancelScheduledScrollReadBoundary]);
@@ -158,7 +172,7 @@ export function useMessageReadBoundary({
       window.removeEventListener("focus", check);
       window.removeEventListener("online", check);
     };
-  }, [conversationId, messages, onReadMessage, directReadThroughId, isMobile, openThreadId]);
+  }, [conversationId, messages, onReadMessage, directReadThroughId, isMobile, openThreadId, unreadRetryToken]);
 
   return { reportReadBoundary, scheduleScrollReadBoundary, lastReadRef };
 }
