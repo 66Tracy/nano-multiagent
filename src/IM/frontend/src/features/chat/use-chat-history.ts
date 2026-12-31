@@ -15,7 +15,7 @@ import { createDeltaBatcher, type DeltaBatcher } from "./delta-batcher";
 import { createThreadRefresh, isUnreadMetadataPatchedSnapshot } from "./chat-event-refresh";
 import { pruneContextMessage, pruneDiscardedHistory, retireChatReadCache } from "./chat-read-cache";
 import type { UnreadThreadJumpOutcome } from "./components/thread-unread-jump-pill";
-import type { Conversation, Message, TimelineItem, UnreadThreadSummary, WsEvent } from "./chat-types";
+import type { Conversation, Message, PermissionRequest, TimelineItem, UnreadThreadSummary, WsEvent } from "./chat-types";
 import {
   clearMessageTargetHighlight,
   flashMessageTarget,
@@ -198,6 +198,16 @@ export function useChatHistory({
         dispatch({ type: "event", event: chatEvent, sendersById: sendersByIdRef.current });
       }
     }
+  }
+
+  function confirmApproval(id: string, messageId: string, request: PermissionRequest, hasContextWindow: boolean) {
+    if (request.status !== "resolved" || !request.decision) return;
+    // A detail refresh can beat the stream. Both must converge on the same request.
+    dispatch({type: "event", event: {
+      type: "permission.resolved", conversation_id: id, message_id: messageId,
+      request_id: request.request_id, decision: request.decision, permission_request: request,
+    }});
+    if (hasContextWindow) void queryClient.invalidateQueries({queryKey: ["chat", "message-context", id]});
   }
 
   function appendCreated(created: Message) {
@@ -443,7 +453,7 @@ export function useChatHistory({
   return {
     unreadThreads, setUnreadThreads, streamState, dispatch,
     initialFirstUnreadMessageId,
-    handleJumpToUnreadThread, appendCreated, observeExecutionCleanup,
+    handleJumpToUnreadThread, appendCreated, confirmApproval, observeExecutionCleanup,
     paging: {
       hasMoreHistory, isLoadingHistory, loadOlderMessages, isDiscarded,
       streamState, observeExecutionCleanup,
