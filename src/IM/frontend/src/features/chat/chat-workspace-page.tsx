@@ -42,7 +42,7 @@ import { PublicGroupsModal } from "./components/public-groups-modal";
 import { NewChatModal } from "./components/new-chat-modal";
 import { retryOfflineSessionNow } from "../auth/auth-session";
 import { useChatHistory } from "./use-chat-history";
-import { setActiveOpenThreadUnreadProjection } from "./open-thread-unread-projection";
+import { projectSidebarConversationForOpenThread, useOpenThreadUnreadCoordination } from "./open-thread-unread-projection";
 import { isAccessDenied, useChatVisit } from "./use-chat-visit";
 import { useChatList } from "./use-chat-list";
 import { type ChatWorkspaceError, useChatStream } from "./use-chat-stream";
@@ -59,53 +59,7 @@ import { useChatSidebar } from "./use-chat-sidebar";
 import { useOpenAgentHandoff } from "./use-open-agent-handoff";
 import { openSoloTeamInviteDialog } from "../team-invite/solo-team-invite-store";
 
-import type { Conversation, UnreadThreadSummary } from "./chat-types";
-
-/** Project the active conversation's sidebar unread summary while a side thread is open or flushing read. */
-export function projectSidebarConversationForOpenThread(
-  conversation: Conversation,
-  options: {
-    activeConversationId: string | undefined;
-    historyReady: boolean;
-    unreadThreads: readonly UnreadThreadSummary[];
-    openThreadId: string | null;
-    pendingReadThreadIds: ReadonlySet<string>;
-  },
-): Conversation {
-  const { activeConversationId, historyReady, unreadThreads, openThreadId, pendingReadThreadIds } = options;
-  if (
-    conversation.id !== activeConversationId
-    || !historyReady
-    || (openThreadId === null && pendingReadThreadIds.size === 0)
-  ) {
-    return conversation;
-  }
-  const visibleThreads = unreadThreads.filter(
-    (item) => item.root_message_id !== openThreadId && !pendingReadThreadIds.has(item.root_message_id),
-  );
-  const visibleThreadCount = visibleThreads.length;
-  const visibleThreadReplySum = visibleThreads.reduce((sum, item) => sum + Math.max(0, item.unread_count), 0);
-  const serverThreadReplySum = unreadThreads.reduce((sum, item) => sum + Math.max(0, item.unread_count), 0);
-  const mainUnread =
-    conversation.main_unread_count !== undefined
-      ? Math.max(0, conversation.main_unread_count)
-      : Math.max(0, conversation.unread_count - serverThreadReplySum);
-  const nextUnread = mainUnread + visibleThreadReplySum;
-  if (
-    conversation.unread_count === nextUnread
-    && conversation.main_unread_count === mainUnread
-    && conversation.unread_thread_count === visibleThreadCount
-  ) {
-    return conversation;
-  }
-  return {
-    ...conversation,
-    unread_count: nextUnread,
-    main_unread_count: mainUnread,
-    unread_thread_count: visibleThreadCount,
-  };
-}
-
+export { projectSidebarConversationForOpenThread };
 export { mergeMessageWithExisting } from "./workspace-timeline";
 /**
  * Top-level chat workspace — composes ConversationSidebar (left) and
@@ -244,12 +198,6 @@ export function ChatWorkspacePage() {
   const registerFlushThreadReadOnClose = useCallback((fn: (() => void) | null) => {
     flushThreadReadOnCloseRef.current = fn;
   }, []);
-  const pendingReadThreadCountsRef = useRef(new Map<string, number>());
-  const [pendingReadThreadIds, setPendingReadThreadIds] = useState<ReadonlySet<string>>(() => new Set());
-  useEffect(() => {
-    pendingReadThreadCountsRef.current.clear();
-    setPendingReadThreadIds(new Set());
-  }, [conversationId]);
   const {
     browserOffline, retireConversationReads, closeDeniedConversation, recheckActiveMembership
   } = useChatStream({
@@ -432,83 +380,24 @@ export function ChatWorkspacePage() {
     }
     toggleConversationTasks();
   }, [showGroupSettings, isTasksRailVisible, threadLocator, toggleConversationTasks]);
-  const handleReadThreadMessage = useCallback(
-    async (rootId: string, messageId: string) => {
-      if (!activeConversation || !canTrackLiveReading) return false;
-      if (activeConversation.is_member === false || activeConversation.is_observer === true) return false;
-      const targetConversationId = activeConversation.id;
-      const counts = pendingReadThreadCountsRef.current;
-      counts.set(rootId, (counts.get(rootId) ?? 0) + 1);
-      setPendingReadThreadIds(new Set(counts.keys()));
-      try {
-        await markConversationRead(targetConversationId, messageId, []);
-        void queryClient.invalidateQueries({ queryKey: ["chat", "conversations"] });
-        return true;
-      } catch {
-        return false;
-      } finally {
-        if (conversationIdRef.current === targetConversationId) {
-          const next = (counts.get(rootId) ?? 1) - 1;
-          if (next <= 0) counts.delete(rootId);
-          else counts.set(rootId, next);
-          setPendingReadThreadIds(new Set(counts.keys()));
-        }
-      }
-    },
-    [activeConversation, canTrackLiveReading, queryClient, conversationIdRef],
-  );
-  const projectedOrdinaryConversations = useMemo(
-    () =>
-      ordinaryConversations.map((conv) =>
-        projectSidebarConversationForOpenThread(conv, {
-          activeConversationId: conversationId,
-          historyReady,
-          unreadThreads,
-          openThreadId: effectiveOpenThreadId,
-          pendingReadThreadIds,
-        }),
-      ),
-    [ordinaryConversations, conversationId, historyReady, unreadThreads, effectiveOpenThreadId, pendingReadThreadIds],
-  );
-  const projectedPersonalConversation = useMemo(() => {
-    if (!personalBinding) return undefined;
-    const raw = localConversations.find((c) => c.id === personalBinding.conversation_id);
-    if (!raw) return undefined;
-    return projectSidebarConversationForOpenThread(raw, {
-      activeConversationId: conversationId,
-      historyReady,
-      unreadThreads,
-      openThreadId: effectiveOpenThreadId,
-      pendingReadThreadIds,
-    });
-  }, [personalBinding, localConversations, conversationId, historyReady, unreadThreads, effectiveOpenThreadId, pendingReadThreadIds]);
-  useEffect(() => {
-    const rawActive =
-      (conversationId ? localConversations.find((c) => c.id === conversationId) : undefined)
-      ?? activeConversation;
-    if (!rawActive || !conversationId) {
-      setActiveOpenThreadUnreadProjection(null);
-      return;
-    }
-    const projected = projectSidebarConversationForOpenThread(rawActive, {
-      activeConversationId: conversationId,
-      historyReady,
-      unreadThreads,
-      openThreadId: effectiveOpenThreadId,
-      pendingReadThreadIds,
-    });
-    if (projected === rawActive) {
-      setActiveOpenThreadUnreadProjection(null);
-      return;
-    }
-    setActiveOpenThreadUnreadProjection({
-      conversationId: projected.id,
-      unreadCount: projected.unread_count,
-      mainUnreadCount: projected.main_unread_count ?? 0,
-      unreadThreadCount: projected.unread_thread_count ?? 0,
-    });
-  }, [localConversations, activeConversation, conversationId, historyReady, unreadThreads, effectiveOpenThreadId, pendingReadThreadIds]);
-  useEffect(() => () => setActiveOpenThreadUnreadProjection(null), []);
+  const {
+    pendingReadThreadIds,
+    handleReadThreadMessage,
+    projectedOrdinaryConversations,
+    projectedPersonalConversation,
+  } = useOpenThreadUnreadCoordination({
+    conversationId,
+    conversationIdRef,
+    activeConversation,
+    localConversations,
+    ordinaryConversations,
+    personalConversationId: personalBinding?.conversation_id,
+    historyReady,
+    unreadThreads,
+    effectiveOpenThreadId,
+    canTrackLiveReading,
+    queryClient,
+  });
   const {
     handleComposeMessage, composerStore, draftPreviews, replacementDialog
   } = useChatDrafts({

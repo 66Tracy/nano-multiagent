@@ -4,14 +4,13 @@ import { ReadTextMessage } from "./message-frame";
 import { shouldGroupWithPreviousMessage, type GroupableMessage } from "./message-grouping";
 import { ThreadColumn } from "./thread-column";
 import { WorkspaceSplitter } from "./workspace-splitter";
-import { isImeComposing } from "../ime-guard";
-import { hasBlockingOverlayOpen, useOptionalWorkspaceLayout } from "../use-workspace-layout";
+import { useOptionalWorkspaceLayout } from "../use-workspace-layout";
 import { AttachmentDropzone } from "../attachments/attachment-dropzone";
 import { timelineTimeDividers } from "./message-status-meta";
 import { ThreadUnreadJumpPill } from "./thread-unread-jump-pill";
 import { CooperationGuide } from "./cooperation-guide";
 import { IdentityCardPopover, resolveIdentitySubject } from "./identity-card-popover";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { isDesktopClient } from "../../../desktop/desktop-context";
 import { useTranslation } from "../../../i18n";
 import { useOptionalArtifactWorkspace } from "../artifacts/artifact-context";
@@ -51,6 +50,7 @@ import type { ChatComposerHandle } from "./composer-focus-registry";
 import { useMainComposer } from "./use-main-composer";
 import { useMessageActions } from "./use-message-actions";
 import { useBubbleActions } from "./use-bubble-actions";
+import { useMessagePaneThread } from "./use-message-pane-thread";
 import { MessagePaneHeader } from "./message-pane-header";
 import { ConfigurationBoundaryDivider, ScrollToBottomPill, UnreadBoundaryDivider } from "./unread-divider";
 
@@ -181,27 +181,29 @@ export function MessagePane({
   const directory = useMentionDirectory();
 
   const composerSnapshots = composerStore ?? composerStoreFor(selfUserId);
-  const [openThreadId, setOpenThreadId] = useState<string | null>(initialThreadId ?? null);
-  const flushThreadReadOnCloseRef = useRef<(() => void) | null>(null);
-  const registerThreadFlush = useCallback((fn: (() => void) | null) => {
-    flushThreadReadOnCloseRef.current = fn;
-    registerFlushThreadReadOnClose?.(fn);
-  }, [registerFlushThreadReadOnClose]);
-  useEffect(() => { setOpenThreadId(initialThreadId ?? null); }, [initialThreadId]);
-  useEffect(() => {
-    onThreadOpenChange?.(Boolean(openThreadId));
-    onOpenThreadIdChange?.(openThreadId);
-    return () => {
-      onThreadOpenChange?.(false);
-      onOpenThreadIdChange?.(null);
-    };
-  }, [openThreadId, onThreadOpenChange, onOpenThreadIdChange]);
   const artifactWorkspace = useOptionalArtifactWorkspace();
   const workspaceLayout = useOptionalWorkspaceLayout();
-  const openThread = useCallback((id: string) => {
-    setOpenThreadId(id);
-    onOpenThread?.(id);
-  }, [onOpenThread]);
+  const scrollerLookupRef = useRef<() => HTMLDivElement | null>(() => null);
+  const {
+    openThreadId,
+    setOpenThreadId,
+    registerThreadFlush,
+    openThread,
+    closeThread,
+    handlePaneEscape,
+    visibleUnreadThreads,
+  } = useMessagePaneThread({
+    initialThreadId,
+    isMobile,
+    getMessagesContainer: () => scrollerLookupRef.current(),
+    unreadThreads,
+    pendingReadThreadIds,
+    onOpenThread,
+    onCloseLocatedThread,
+    onThreadOpenChange,
+    onOpenThreadIdChange,
+    registerFlushThreadReadOnClose,
+  });
   useEffect(() => {
     if (!artifactWorkspace) return;
     artifactWorkspace.registerThreadOpener(openThread);
@@ -223,6 +225,7 @@ export function MessagePane({
     isMobile, sendError, selfUserId, hasMoreHistory, isLoadingHistory, onLoadOlder,
     onReadMessage, messages, hasSavedRows: rows.length > 0, tailOptimistic, openThreadId
   });
+  scrollerLookupRef.current = () => messagesContainerRef.current;
   useVisibleReadReceipts({
     containerRef: messagesContainerRef,
     messages,
@@ -316,26 +319,6 @@ export function MessagePane({
     return `/settings/agents/${encodeURIComponent(sender.id)}?view=work&message_id=${encodeURIComponent(message.id)}`;
   }
 
-  function closeThread() {
-    if (!openThreadId) return;
-    flushThreadReadOnCloseRef.current?.();
-    const origin = document.getElementById(`chat-message-${openThreadId}`);
-    setOpenThreadId(null);
-    if (initialThreadId) onCloseLocatedThread?.();
-    requestAnimationFrame(() => {
-      const target = origin?.querySelector<HTMLElement>(".chat-thread-entry")
-        ?? origin?.querySelector<HTMLElement>(".chat-bubble-card");
-      target?.focus({ preventScroll: true });
-      if (isMobile && target) {
-        const scroller = messagesContainerRef.current;
-        if (scroller && target.getBoundingClientRect().top < scroller.getBoundingClientRect().top) {
-          notifyMessageScrollerNavigation(target);
-        }
-        target.scrollIntoView?.({ block: "nearest" });
-      }
-    });
-  }
-
   const writeBlockedNotice = conversation.can_write === false && !conversation.is_observer ? (
     <div className="tasks-notice" role="status">
       <span>{t(conversation.dissolved_at ? "tasks.history" : conversation.write_blocked_reason === "agent_private" ? "chat.messagePane.agentPrivateNotice" : conversation.write_blocked_reason === "agent_project_restricted" ? "chat.messagePane.agentProjectRestrictedNotice" : "tasks.readOnly")}</span>
@@ -372,25 +355,20 @@ export function MessagePane({
       openThreadId && !slot3Superseded ? "chat-pane--with-thread" : "",
       slot3Superseded ? "chat-pane--slot3-superseded" : "",
     ].filter(Boolean).join(" ")} aria-label={conversation.title}
-      onKeyDown={event => {
-        if (event.key !== "Escape" || event.defaultPrevented || isImeComposing(event)) return;
-        // Never intercept Escape when targeting a composer with an open mention/slash picker or a portaled menu/dialog.
-        if (
-          (mainPickerOpen && composerRef.current?.contains(event.target)) ||
-          (threadPickerOpen && threadInputRef.current?.contains(event.target))
-        ) return;
-        if (hasBlockingOverlayOpen()) return;
-        if (workspaceLayout && workspaceLayout.isDesktopFourPane && workspaceLayout.focusMode !== "normal") {
-          event.preventDefault();
-          workspaceLayout.exitFocusMode();
-          return;
-        }
-        // When transient GroupSettings occupies Slot 3, let GroupSettings handle Escape without closing the hidden Thread.
-        if (slot3Superseded) return;
-        if (!openThreadId || conversation.external_source) return;
-        event.preventDefault();
-        closeThread();
-      }}>
+      onKeyDown={(event) =>
+        handlePaneEscape(event, {
+          mainPickerOpen,
+          threadPickerOpen,
+          composerRef,
+          threadInputRef,
+          slot3Superseded,
+          externalSource: conversation.external_source,
+          exitFocusMode:
+            workspaceLayout && workspaceLayout.isDesktopFourPane && workspaceLayout.focusMode !== "normal"
+              ? workspaceLayout.exitFocusMode
+              : undefined,
+        })
+      }>
       <AttachmentDropzone
         className="chat-pane-main"
         scopeKey={conversation.id}
@@ -455,9 +433,6 @@ export function MessagePane({
       {joinError && <p role="alert" className="tasks-notice">{joinError}</p>}
       {(() => {
         const showScrollBottomPill = isScrolledUp || unseenWhileScrolledUp > 0 || Boolean(onExitContext);
-        const visibleUnreadThreads = unreadThreads?.filter(
-          (item) => item.root_message_id !== openThreadId && !pendingReadThreadIds?.has(item.root_message_id),
-        );
         return (
       <div
         className={`chat-pane-messages-stage${

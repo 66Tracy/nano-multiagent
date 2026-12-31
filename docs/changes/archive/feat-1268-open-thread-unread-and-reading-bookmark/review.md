@@ -31,7 +31,7 @@ Round 1 发现的 5 项问题（3 CRITICAL / 1 WARNING / 1 INFO）均已在提�
 - 重要目标和关键设计覆盖：已完整覆盖 `spec.md` 全部 5 个用户场景 / 7 条验收 Scenario 与 `design.md` 全部 6 项关键决策及五端对齐矩阵。
 - 开放问题 / pending / inconclusive：无。
 - 最终 delta 校对（适用时）：`specs/im/web-chat-ux.md` 与 `specs/im/ios-client.md` 均获独立审查者 `aligned` 结论，已归并入 `docs/specs/im/web-chat-ux.md` 与 `docs/specs/im/ios-client.md`（均对齐 `feat-1268`）。
-- 版本变化后保留 / 补验的判断与依据：`c2e2c90be` 之后仅提交 canonical spec 归并、`review.md` 与 unit 归档移动，未修改任何实现或测试代码，全部审查与验证结论完全有效。
+- 版本变化后保留 / 补验的判断与依据：`c2e2c90be` 之后仅提交 canonical spec 归并、`review.md`、unit 归档移动，以及为满足 800 行源码门禁将 `chat-workspace-page.tsx` / `message-pane.tsx` 中本单新增的开放话题协调逻辑等价拆出至 `open-thread-unread-projection.ts` 与 `use-message-pane-thread.ts`（行为零变更，已补跑 `message-pane.test.tsx` + `open-thread-unread-and-bookmark.test.tsx` + `chat-workspace.integration.test.tsx` 共 246/246 全绿、`npm run build` 零错误及 `scripts/check_source_size.py` 0 阻断），全部审查与验证结论有效保留。
 - 关键旅程录屏（适用时）：已基于最终受审提交 `c2e2c90be` 在隔离真栈完成 1 条 51.5s 桌面宽屏（`1440×900`）四章节 MP4 录制与自检，位置 `~/.cache/nano-evidence/journeys/feat-1268-open-thread-unread-and-reading-bookmark/feat-1268-journey.mp4`（配套高分截图 `frames/01..08.png` 与 `verification-report.json`；注：该仓库外目录的 `README.md` 因用户审批超时未写入，章节说明已随最终交付消息提供给 owner）。
 - 测试资源回收结果 / 例外保留项、owner 与回收触发（适用时）：隔离 E2E 运行栈已于独立审查收口后通过 `./scripts/e2e-down.sh` 停止并清理临时 SQLite 副作用文件；开发 worktree `.worktrees/feat-1268-open-thread-unread-and-reading-bookmark` 按 PR 保留规则留存至 PR 合入后清理（owner：当前开发交付流程，触发条件：PR 合入 `develop`）。
 - 交付范围与剩余事项：分支 `unit/feat-1268-open-thread-unread-and-reading-bookmark` 推送远端并创建面向 `develop` 的 PR，交由用户审阅合并，不自动 merge。
