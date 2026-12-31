@@ -515,9 +515,12 @@ fn reap_persisted_solo_im_preserves_pid_file_when_termination_cannot_be_confirme
     })
     .unwrap();
     let marker_arg = tmp.path().join("im-server-fake-marker.js");
-    // Trailing `; true` prevents `/bin/sh -c` from exec-ing `sleep` and erasing argv[0] (`marker_arg`).
-    let mut child = Command::new("/bin/sh")
-        .args(["-c", "sleep 30; true", &marker_arg.to_string_lossy()])
+    // macOS /bin/sh can exec another shell between identity checks, making
+    // KERN_PROCARGS2 temporarily fail. Keep one process image and a real argv marker.
+    use std::os::unix::process::CommandExt;
+    let mut child = Command::new("/bin/sleep")
+        .arg0(&marker_arg)
+        .arg("30")
         .spawn()
         .unwrap();
     let pid = child.id();
@@ -532,7 +535,7 @@ fn reap_persisted_solo_im_preserves_pid_file_when_termination_cannot_be_confirme
     };
     write_private_json(&paths.solo_im_pid_path(), &info).unwrap();
 
-    // Wait until the OS stably reports the shell process with `im-server` in its command line.
+    // Wait until the OS stably reports the child process with `im-server` in its command line.
     let observe_deadline = Instant::now() + Duration::from_secs(3);
     while Instant::now() < observe_deadline
         && !process::verify_solo_im_process_identity(&info, &paths)
