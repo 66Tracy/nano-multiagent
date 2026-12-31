@@ -1,6 +1,6 @@
 import { findBottomEdgeVisibleMessageId } from "./use-unread-anchor";
 import { restoredScrollTop } from "./message-scroll-geometry";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { expect, it, vi } from "vitest";
 import "../../../i18n";
@@ -70,6 +70,8 @@ it("reveals the right record on direct navigation, and allows closing it after l
   fireEvent.click(screen.getByTestId("approval-group-close"));
   expect(summary()).toHaveAttribute("aria-expanded","false");
   expect(summary()).toHaveFocus();
+  rerender(pane(chat,{messages,focusMessageId:"m17",threadVisitKey:"new-visit"}));
+  expect(screen.getByTestId("message-bubble-m17")).toHaveTextContent("/work/docs/m17.md");
 });
 
 it("opens the member before the in-place quote scrolls to its original message", () => {
@@ -111,4 +113,23 @@ it("keeps an unresolved reply separate until the authoritative status changes an
     expect(summary()).toHaveTextContent("3");
     expect(screen.getAllByTestId("permission-card")).toHaveLength(3);
   }
+});
+
+it("reconciles an idempotent POST by original request ID without overwriting a prior device's note", async () => {
+  const pending=approval("late",{status:"pending",decision:undefined,options:[{id:"deny"}]});
+  const settled=approval("late",{decision:"deny",decision_reason:"Existing note"});
+  const load=vi.fn().mockResolvedValue(settled);
+  const onApprovalConfirmed=vi.fn();
+  const post=vi.spyOn(globalThis,"fetch").mockResolvedValue(Response.json({
+    status:"resolved", request_id:"req-late", decision:"deny", decided_by:"owner"
+  }));
+  try {
+    render(pane(chat,{messages:[pending],historyProcess:{accountId:"u1",revision:0,load},onApprovalConfirmed}));
+    fireEvent.click(screen.getByTestId("permission-reason-toggle"));
+    fireEvent.change(screen.getByTestId("permission-reason-input"),{target:{value:"Late local note"}});
+    fireEvent.click(screen.getByRole("button",{name:"Deny"}));
+    await waitFor(()=>expect(onApprovalConfirmed).toHaveBeenCalledOnce());
+    expect(onApprovalConfirmed).toHaveBeenCalledWith("late",settled.permission_requests![0]);
+    expect(screen.queryByText("Late local note")).toBeNull();
+  } finally {post.mockRestore()}
 });

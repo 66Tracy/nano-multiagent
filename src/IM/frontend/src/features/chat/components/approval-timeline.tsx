@@ -17,7 +17,8 @@ type Expansion = Map<string, "list" | "detail">;
 /** Keep the user's selection on the original member, even when adjacent requests settle or history prepends. */
 export function useApprovalTimeline(enabled: boolean, rows: Parameters<typeof approvalRuns>[0],
   times: ReadonlyMap<string, string>, topics: ReadonlyMap<string, unknown>, unread: string | null,
-  focusId: MessagePaneProps["focusMessageId"], confirmed: MessagePaneProps["onApprovalConfirmed"]) {
+  {focusMessageId: focusId, threadVisitKey, historyProcess, onApprovalConfirmed}: Pick<MessagePaneProps,
+    "focusMessageId" | "threadVisitKey" | "historyProcess" | "onApprovalConfirmed">) {
   const runs = useMemo(() => enabled ? approvalRuns(rows, times, topics, unread) : new Map<string, Message[]>(),
     [enabled, rows, times, topics, unread]);
   const [open, setOpen] = useState<Expansion>(new Map());
@@ -29,7 +30,16 @@ export function useApprovalTimeline(enabled: boolean, rows: Parameters<typeof ap
   }, []);
   useLayoutEffect(() => {
     if (focusId) setOpen(previous => new Map(previous).set(focusId, "detail"));
-  }, [focusId]);
+  }, [focusId, threadVisitKey]);
+
+  // The POST can replay a decision taken on another device. Only the stored request
+  // (or its stream event) can confirm which note, if any, belonged to that decision.
+  async function reconcile(messageId: string, requestId: string) {
+    if (!historyProcess || !onApprovalConfirmed) return;
+    const detail = await historyProcess.load(messageId, new AbortController().signal).catch(() => null);
+    const request = detail?.permission_requests?.find(item => item.request_id === requestId);
+    if (request?.status === "resolved") onApprovalConfirmed(messageId, request);
+  }
 
   function renderRun(run: Message[], bubble: (m: Message, card: Timeline) => ReactNode) {
     const grouped = run.length > 1;
@@ -48,7 +58,7 @@ export function useApprovalTimeline(enabled: boolean, rows: Parameters<typeof ap
     const renderMember = (m: Message) => bubble(m, {
       grouped, time: formatHM(m.created_at), expanded: open.get(m.id) === "detail",
       onToggle: () => toggle(m.id),
-      onConfirmed: request => confirmed?.(m.id, request),
+      onConfirmed: requestId => void reconcile(m.id, requestId),
     });
     return <ApprovalRun messages={run} expanded={expanded} onToggle={() => toggle()}>
       {(!grouped || expanded) && run.map(renderMember)}

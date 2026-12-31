@@ -2156,6 +2156,8 @@
       "command": "Command",
       "arguments": "Arguments",
       "cwd": "Working directory",
+      "conflictingPaths": "file · Locations differ",
+      "missingFile": "File path was not provided",
       "missingCommand": "Command text was not provided",
       "resource": "Resource",
       "notRun": "Not run",

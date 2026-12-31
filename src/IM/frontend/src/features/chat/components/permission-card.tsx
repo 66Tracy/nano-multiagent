@@ -217,23 +217,15 @@ export function PermissionCard({
         onResolved(option.id);
       } else {
         const result = chat!.decode(value);
-        const decisionReason = result.decision === "deny"
-          ? typeof result.decision_reason === "string" ? result.decision_reason : body.reason
-          : undefined;
-        setTransient({ kind: result.status, chosenId: result.decision, decisionReason });
-        if (timeline && result.status === "resolved") {
-          timeline.onConfirmed({
-            ...request,
-            status: "resolved",
-            decision: result.decision,
-            decided_by: result.decided_by,
-            decision_reason: decisionReason,
-          });
-        }
+        setTransient({
+          kind: result.status, chosenId: result.decision,
+          decisionReason: typeof result.decision_reason === "string" ? result.decision_reason : undefined,
+        });
+        if (result.status === "resolved") timeline?.onConfirmed(result.request_id);
         onResolved(result.decision);
       }
     } catch (err) {
-      const message = err instanceof Error ? err.message : t("chat.permission.submitError");
+      const message = err instanceof Error && !(timeline && err instanceof TypeError) ? err.message : t("chat.permission.submitError");
       setTransient({ kind: "error", chosenId: option.id, message });
     }
   }

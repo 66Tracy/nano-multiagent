@@ -213,7 +213,7 @@ export function MessagePane({
     onReadMessage, messages, hasSavedRows: rows.length > 0, tailOptimistic, openThreadId
   });
   const approvals = useApprovalTimeline(conversation.type === "direct", rows, timeDividers, topics,
-    entryFirstUnreadId, focusMessageId, onApprovalConfirmed);
+    entryFirstUnreadId, {focusMessageId, threadVisitKey, historyProcess, onApprovalConfirmed});
   useVisibleReadReceipts({
     containerRef: messagesContainerRef,
     messages,

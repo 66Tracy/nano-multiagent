@@ -222,3 +222,8 @@
   .permission-timeline .chat-permission-actions-row { gap: 5px; }
   .permission-timeline .chat-permission-btn { padding: 6px 8px; }
 }
+
+.permission-source:lang(en), .permission-facts:lang(en) {
+  grid-template-columns: 82px minmax(0, 1fr);
+  gap: 7px 10px;
+}

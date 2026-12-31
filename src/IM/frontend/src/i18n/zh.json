@@ -2134,6 +2134,8 @@
       "command": "命令",
       "arguments": "参数列表",
       "cwd": "工作目录",
+      "conflictingPaths": "文件 · 位置不一致",
+      "missingFile": "未提供文件路径",
       "missingCommand": "未提供命令文本",
       "resource": "资源",
       "notRun": "未执行",

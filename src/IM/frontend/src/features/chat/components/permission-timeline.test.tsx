@@ -138,10 +138,9 @@ it("keeps the denial note through a failed POST and reports only the confirmed r
   expect(props.timeline.onConfirmed).not.toHaveBeenCalled();
   await userEvent.click(screen.getByRole("button", { name: "拒绝" }));
   const status = within(await screen.findByRole("status"));
-  expect(status.getByTestId("permission-decision-reason")).toHaveTextContent("先暂停");
-  expect(props.timeline.onConfirmed).toHaveBeenCalledExactlyOnceWith({
-    ...props.request, status: "resolved", decision: "deny", decided_by: "owner", decision_reason: "先暂停",
-  });
+  expect(props.fetchFn.mock.calls[1]![1].body).toContain("先暂停");
+  expect(status.queryByTestId("permission-decision-reason")).toBeNull();
+  expect(props.timeline.onConfirmed).toHaveBeenCalledExactlyOnceWith("p");
 });
 
 it("keeps a submitted response out of allowed results, respects read-only mode and follows the actual result", async () => {
@@ -173,4 +172,22 @@ it("does not recycle the trigger or an unsent draft as an actual denial note", a
   view.rerender(<PermissionCard {...props} />);
   expect(screen.getByTestId("permission-description")).toHaveTextContent(trigger);
   expect(screen.queryByText("unsent")).toBeNull();
+});
+
+it("does not turn an ACP execution directory into a file or report conflicting paths as two targets", () => {
+  const props = card({tool_input:{kind:"edit",input:{cwd:"/repo"}}});
+  const view = render(<PermissionCard {...props}/>);
+  expect(screen.getByTestId("permission-title")).not.toHaveTextContent("repo");
+  expect(screen.getByText("工作目录").nextElementSibling).toHaveTextContent("/repo");
+  expect(screen.getByTestId("permission-target")).toHaveTextContent("未提供文件路径");
+  view.rerender(<PermissionCard {...props} request={{...props.request,locations:["/draft/README.md"],tool_input:{path:"/review/README.md"}}}/>);
+  expect(screen.getByTestId("permission-title")).toHaveTextContent("位置不一致");
+  expect(screen.getByTestId("permission-title")).not.toHaveTextContent("2 个文件");
+});
+
+it("never uses an engine description as the command on the collapsed row", () => {
+  render(<PermissionCard {...card({status:"resolved",decision:"allow_once",action_kind:"execute",tool_name:"run_command",
+    tool_input:{input:{toolSummary:"Check release",cwd:"/repo"}}})}/>);
+  expect(screen.getByTestId("permission-title")).not.toHaveTextContent("Check release");
+  expect(screen.getByTestId("permission-title")).toHaveTextContent("未提供命令文本");
 });

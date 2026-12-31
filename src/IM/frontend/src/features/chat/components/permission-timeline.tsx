@@ -12,7 +12,7 @@ export interface PermissionTimelineProps {
   onToggle(): void;
   grouped: boolean;
   time: string;
-  onConfirmed(request: PermissionRequest): void;
+  onConfirmed(requestId: string): void;
 }
 
 function Field({ label, children }: { label: string; children: ReactNode }) {
@@ -77,6 +77,7 @@ function Scope({ request, scope }: { request: PermissionRequest; scope: ReturnTy
       {scope.reason && <Field label={t("chat.permission.trigger")}><span data-testid="permission-description">{scope.reason}</span></Field>}
       {scope.notes.map(note => <Field key={note} label={t("chat.permission.engineNote")}>{note}</Field>)}
       {"files" in scope ? <>
+        {scope.cwd && <Field label={t("chat.permission.cwd")}><code>{scope.cwd}</code></Field>}
         {scope.conflict && <Field label={t("chat.permission.requestLocations")}><Paths paths={scope.locations} /></Field>}
         {(scope.files.length > 0 || scope.hint) && (
           <Field label={scope.conflict ? t("chat.permission.parameterPaths")

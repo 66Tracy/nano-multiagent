@@ -59,24 +59,28 @@ export function permissionScope(request: PermissionRequest, presentation: Permis
       notes: notes.filter(note => note !== command && note !== cwd),
       reason: reason === command || reason === cwd ? null : reason,
       action, title: t("chat.permission.requestAction", { action: action.toLowerCase() }),
-      short: command ?? argv?.[0] ?? notes[0] ?? cwd,
+      short: command ?? argv?.[0] ?? t("chat.permission.missingCommand"),
     } as const;
   }
   if (category === "edit_file" || category === "change_file" || category === "write_file" ||
       category === "read_file" || category === "move_file" || category === "delete_file") {
     const parameters = paths(values("files", "Path", "path", "file_path", "filePath", "target_file", "target", "paths", "Paths", "directory", "move_path"));
     const files = paths([locations, parameters]);
-    if (!files.length && target) files.push(target);
+    // The shared preview may fall back to cwd. A working directory is not a file target.
+    const cwd = pick("cwd", "Cwd", "WorkingDirectory");
+    if (!files.length && target && target !== cwd) files.push(target);
     const conflict = locations.length > 0 && parameters.length > 0 &&
       (locations.length !== parameters.length || parameters.some(path => !locations.includes(path)));
     const action = t(`chat.permission.${category}`);
-    const short = files.length > 1 ? t("chat.permission.fileCount", { count: files.length })
+    const short = conflict ? t("chat.permission.conflictingPaths")
+      : files.length > 1 ? t("chat.permission.fileCount", { count: files.length })
       : files[0]?.split(/[\\/]/).filter(Boolean).pop() ?? files[0] ?? t("chat.permission.file");
     const title = `${t("chat.permission.requestAction", { action: action.toLowerCase() })} ${short}`;
-    const hint = category === "write_file" && !pick("content", "Content", "text") ? t("chat.permission.noWriteContent")
+    const hint = !files.length ? t("chat.permission.missingFile")
+      : category === "write_file" && !pick("content", "Content", "text") ? t("chat.permission.noWriteContent")
       : (category === "edit_file" || category === "change_file") && !pick("patch", "diff", "new_string", "content")
         ? t("chat.permission.noChanges") : null;
-    return { ...common, category, files, parameters, locations, conflict, hint, action, short, title } as const;
+    return { ...common, category, files, parameters, locations, conflict, hint, action, short, title, cwd } as const;
   }
   const generic = category === "generic_tool" || category === "mcp_tool";
   const resource = generic ? pick("resource") : undefined;
