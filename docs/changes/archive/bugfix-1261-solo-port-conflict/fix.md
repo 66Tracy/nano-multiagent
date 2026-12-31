@@ -34,6 +34,7 @@
 
 - `3719720b2` 使用不复用地址、不开始监听的 IPv4 套接字检查候选端口。保持首选端口、候选段与系统分配的顺序。每次启动从子进程日志的新写入位置开始，等待 IM 在成功监听后输出当前端口，再检查 HTTP 健康和进程存活。上次启动的就绪和地址占用记录均不参与新判断。
 - `8b87d2de1` 处理独立审查发现的 macOS 局域网竞争。系统允许通配和更具体的回环监听共用端口，回环请求优先到具体地址。宿主确认通配监听后，在健康检查前后都尝试复用并绑定精确回环地址，不开始监听。若已有具体监听阻止此操作，宿主只停止自己的子进程并继续换端口。
+- `beca3ff3f` 将选址和启动测试归入 `local_im/startup/tests.rs`，保留全部断言。`7c6545f52` 根据 Windows CI 的复现，在 Windows 上依次检查通配与回环地址。两次探测均不启用地址复用，局域网启动时也单独检查具体的回环地址。依据见 [微软 Winsock 的同用户绑定行为](https://learn.microsoft.com/en-us/windows/win32/winsock/using-so-reuseaddr-and-so-exclusiveaddruse)。
 - 不改变网络协议和监听范围。沿用 [IM 启动入口](../../../../apps/im-server/src/main.ts) 自 `ebd3411e4` 起在 `app.listen` 成功后输出的 `IM listening on <port>`。更改该输出时须同步检查桌面启动。这里处理启动阶段的误连，不承诺能防止本机进程在启动完成后主动替换监听。
 
 ## 验证
@@ -41,4 +42,5 @@
 - macOS 的隔离 Rust 复现中，旧逻辑选择了已被占用的 57618。修复后用 `cargo test --locked --offline --manifest-path apps/desktop/Cargo.toml --lib -- local_im:: host_server::tests::solo_network:: host_server::tests::workspace_switch:: --test-threads=1` 运行相关测试，15 项通过。保留原慢启动、取消、超时、退出与工作区断言，并验证过期日志、误响应、地址占用重试与 LAN 抢占。
 - 在隔离目录启动实际 macOS headless host 和本地 IM、Node。双栈占位 62156 时换到回环 18013，回环占位 62236 且启用 LAN 时换到通配 18014，空闲首选 62311 保留。三次的本地用户与节点身份一致，节点已连接，配置地址与进入就绪状态的 IM 一致。
 - 另一次用临时入口脚本在宿主预检结束、实际 IM 模块加载前暂停，独立进程绑定 127.0.0.1 的临时端口 62048，然后继续加载。IM 确实成功监听通配 62048，宿主结束首个自有进程，重试通配 18012 成功。所有受测占位服务均被保留，收到零连接、零 HTTP 请求、零初始化凭据。
-- 只验证源代码构建的 macOS 宿主。未在本地运行 Windows、签名安装包或真实 Tailscale 服务。未访问用户的实际监听服务。
+- [首次 CI](https://github.com/Mrchen116/nano-multiagent/actions/runs/52884062164) 中 Rust 测试文件 894 行超出 800 行，两个 Windows 作业也出现同一通配地址冲突断言失败，各 282 通过、1 失败、2 忽略。拆分后 macOS 相关用例再次 15/15，源码规模检查阻断 0 项。Windows 变更的原生验证以最新 CI 为准。
+- 本机只验证源代码构建的 macOS 宿主。未在本地运行 Windows、签名安装包或真实 Tailscale 服务。未访问用户的实际监听服务。
