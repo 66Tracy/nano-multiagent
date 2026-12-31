@@ -55,7 +55,10 @@ export function approvalRuns(rows: ReadingItem[], times: ReadonlyMap<string, str
     const previous = current.at(-1);
     const held = previous && local.get(previous.id);
     const prior = previous?.permission_requests?.[0];
-    const handingOff = held?.atTail && held.requestId === prior?.request_id && (held.confirmed || prior.status === "resolved");
+    // A worker may request several permissions before the first receipt fades.
+    // Keep their order, stopping at the first unrelated row or divider.
+    const handingOff = previous && (deferred.has(previous.id) ||
+      (held?.atTail && held.requestId === prior?.request_id && (held.confirmed || prior.status === "resolved")));
     // The IM publishes message.created with a generated preview one frame before permission.request.
     // Only defer the new neighbour of a local confirmation. Never infer permission from that text.
     if (handingOff && m && !m.permission_requests?.length && m.sender.type === "agent"

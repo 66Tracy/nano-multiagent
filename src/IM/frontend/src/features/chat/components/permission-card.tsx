@@ -123,17 +123,15 @@ export function PermissionCard({
   const [nowMs, setNowMs] = useState(() => Date.now());
 
   const isStandalone = standalone ?? Boolean(request.worker);
-  const effectiveStatus =
-    request.status === "resolved" || transient.kind === "resolved"
-      ? "resolved"
-      : request.status === "invalidated"
-        ? "invalidated"
-        : request.status === "submitted" || transient.kind === "submitted"
-          ? "submitted"
-          : "pending";
-  const effectiveDecision =
-    request.decision ??
-    (transient.kind === "resolved" || transient.kind === "submitted" ? transient.chosenId : undefined);
+  // Status and decision must come from the same final answer. A submitted choice
+  // can still be cancelled before a duplicate POST returns the stored outcome.
+  const settled = request.status === "resolved" || request.status === "invalidated";
+  const effectiveStatus = settled ? request.status
+    : transient.kind === "resolved" ? "resolved"
+    : request.status === "submitted" || transient.kind === "submitted" ? "submitted" : "pending";
+  const effectiveDecision = settled ? request.decision
+    : transient.kind === "resolved" ? transient.chosenId
+    : request.decision ?? (transient.kind === "submitted" ? transient.chosenId : undefined);
 
   useEffect(() => {
     if (effectiveStatus !== "pending" || typeof request.expires_at !== "number") return;

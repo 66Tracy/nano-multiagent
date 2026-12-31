@@ -244,3 +244,34 @@ it("keeps a failed submission retryable, without replaying a later remote answer
     expect(summary()).toHaveTextContent("3");
   } finally {post.mockRestore()}
 });
+
+it("does not promote a submitted allowance over a resolved cancellation from HTTP", async () => {
+  let resolvePost!: (value: Response) => void;
+  const post=vi.spyOn(globalThis,"fetch").mockReturnValue(new Promise<Response>(r=>{resolvePost=r}));
+  try {
+    const {rerender}=render(pane(chat,{messages:[pending("one")]}));
+    fireEvent.click(screen.getByRole("button",{name:"Allow once"}));
+    rerender(pane(chat,{messages:[approval("one",{status:"submitted",decision:"allow_once"})]}));
+    expect(screen.getByTestId("permission-submitted-note")).toBeInTheDocument();
+    resolvePost(Response.json({status:"resolved",request_id:"req-one",decision:"cancelled",decided_by:"owner"}));
+    await waitFor(()=>expect(screen.queryByTestId("permission-submitted-note")).toBeNull());
+    expect(screen.queryByText("Allowed")).toBeNull();
+    expect(screen.getByTestId("permission-status-badge")).toHaveTextContent("Cancelled · Not run");
+  } finally {post.mockRestore()}
+});
+
+it("keeps an entire new burst behind the local receipt and reveals it in order", async () => {
+  const post=vi.spyOn(globalThis,"fetch").mockResolvedValue(Response.json({
+    status:"submitted",request_id:"req-one",decision:"allow_once",
+  }));
+  try {
+    const {rerender}=render(pane(chat,{messages:[pending("one")]}));
+    fireEvent.click(screen.getByRole("button",{name:"Allow once"}));
+    await screen.findByTestId("permission-submitted-note");
+    rerender(pane(chat,{messages:[three[0]!,pending("two"),pending("three")]}));
+    expect(screen.getByTestId("approval-receipt")).toHaveTextContent("Allowed");
+    expect(screen.queryByRole("button",{name:"Allow once"})).toBeNull();
+    await waitFor(()=>expect(screen.getAllByRole("button",{name:"Allow once"})).toHaveLength(2),{timeout:2000});
+    expect(screen.getAllByTestId("permission-ordinal").map(e=>e.textContent)).toEqual(["Item 2","Item 3"]);
+  } finally {post.mockRestore()}
+});
