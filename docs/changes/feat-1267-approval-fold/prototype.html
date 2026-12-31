@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="zh-CN"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>审批后的聊天 · Crewden 交互原型</title>
+<title>审批记录与改动预览 · Crewden 原型 2</title>
 <style>
 *{box-sizing:border-box}
 :root{--ink:#241d31;--grey:#716982;--line:#e9e6ef;--violet:#7048de;--green:#17734d;--mist:#f6f6f7;--demo:#ffb264}
@@ -96,6 +96,10 @@ footer{padding:10px 13px;border-top:1px solid var(--line)}
 .line[aria-expanded=true]>svg{transform:rotate(90deg)}
 .open{background:white}
 .open>.line{background:#f7f7fa;border-radius:11px 11px 0 0}
+.pin{position:sticky;top:-18px;z-index:1;background:white;border-radius:11px 11px 0 0}
+.pin .context{padding-block:8px}
+.pin+.sheet button{scroll-margin-top:125px}
+@media(max-width:620px){.pin{top:-12px}}
 .sheet{padding:5px 8px 7px}
 .sheet .line{border-radius:7px;font-size:13px;padding:7px 6px}
 .sheet .line .cut{color:var(--ink);font-family:ui-monospace,monospace}
@@ -103,11 +107,43 @@ footer{padding:10px 13px;border-top:1px solid var(--line)}
 .sheet .line>svg{margin-left:4px}
 .sheet .line>svg:first-child{margin:0;color:#887fa0;transform:none}
 .sheet .line[aria-expanded=true]{background:#f1ecfc}
-.meta{font-size:12px;color:var(--grey);padding:6px 7px 5px;overflow-wrap:anywhere}
-.detail,.reason{margin:5px 4px 8px;font-size:12px;line-height:1.7;padding:9px 12px;background:#f8f8fa;border-radius:7px;overflow-wrap:anywhere}
-.detail code,.target code{display:block;background:transparent;padding:2px 0}
-.detail small code{display:inline}.detail small{display:block;margin-top:4px}
-.reason{background:transparent;padding:0 9px;margin-top:-2px}
+.open>.line,.pin>.line{background:#f8f8fb;min-height:44px;padding:10px 14px;border-bottom:1px solid var(--line)}
+.open>.line .cut{color:var(--ink);font-weight:550}
+.open>.line .engine{font-weight:400;color:var(--grey)}
+.context,.facts{display:grid;grid-template-columns:58px minmax(0,1fr);gap:5px 12px;margin:0;padding:12px 15px;align-items:baseline;font-size:13px;line-height:1.55}
+dt{color:var(--grey);font-size:12px}dd{margin:0;overflow-wrap:anywhere;min-width:0}
+
+.context,.sheet>.context{border-bottom:1px solid var(--line)}
+.sheet>.context{margin:-4px -8px 4px}
+.facts{padding-top:12px;row-gap:11px}
+.facts code,.raw code,.path{font:12px/1.6 ui-monospace,SFMono-Regular,Menlo,monospace;color:#373444;background:none;padding:0;overflow-wrap:anywhere;white-space:pre-wrap}
+.writeContent{display:block;background:#f6f5fa!important;padding:8px 10px!important}.diff{border-radius:8px;overflow:hidden;min-width:0}
+.diff>div{display:grid;grid-template-columns:38px minmax(0,1fr);align-items:baseline;padding:7px 9px;gap:4px}
+.diff small{font-size:11px;font-weight:550}
+.from{background:#fff1f1}.to{background:#eaf8f1}
+.from small,.from code{color:#95404a}.to small,.to code{color:#176349}
+.tech{margin:0 15px;border-top:1px solid var(--line)}
+.inspect,.closeAll{display:flex;align-items:center;gap:5px;font-size:12px;font-weight:550;color:#655682;min-height:38px;width:100%;text-align:left}
+.inspect:hover,.closeAll:hover{color:var(--violet)}
+.inspect[aria-expanded=true]>svg{transform:rotate(90deg)}
+.raw{padding-bottom:12px;min-width:0}
+.raw dl{padding:2px 0 8px}
+.raw pre{margin:4px 0 0;border-radius:7px;background:#f5f5f8;padding:10px;white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px}
+.sheet .detail{padding:0 6px 5px}
+.sheet .facts,.card .facts{padding-inline:0}
+.sheet .tech,.card .tech{margin:0}
+.closeAll{justify-content:center;border-top:1px solid var(--line);margin-top:5px}
+.reason{font-size:13px;padding:4px 14px 9px}
+.reason small{margin-right:12px}
+.empty{font-size:12px;color:var(--grey)}
+.raw .empty{display:block;margin-top:4px}
+@media(max-width:620px){
+ .context,.facts{grid-template-columns:50px minmax(0,1fr);gap:7px 8px;padding:11px 12px;font-size:12px}
+ .tech{margin:0 12px}.inspect{min-height:42px}.facts dt{font-size:12px}
+ .diff>div{grid-template-columns:1fr;gap:0}
+ .open>.line{padding:9px 11px}
+ .bar:first-child small:first-of-type{display:none}
+}
 .bad .line b{color:#ab3650}
 .quiet .line b{color:#75667c}
 .old{padding:16px 13px 10px;border-radius:16px 16px 16px 4px;background:var(--mist);width:min(506px,calc(100% - 40px))}
@@ -120,6 +156,15 @@ footer{padding:10px 13px;border-top:1px solid var(--line)}
 .wait .tag{background:#fff4d6;color:#89521d}
 .target{border:1px solid var(--line);padding:7px 10px;border-radius:10px;background:white;margin:9px 0}
 .target small{font-weight:600}
+.target code{display:block;padding:2px 0;background:none}
+.wait .context{padding:10px 0}
+.wait .head{align-items:center}
+.wait .head strong{min-width:0;overflow-wrap:anywhere}
+.wait .actions{border-top:1px solid var(--line);margin-top:0;padding-top:10px}
+.wait textarea,.wait .alert{margin:0 0 8px}
+.wait .tag{font-size:12px}
+.wait [role=status]{font-size:13px;color:#4c597b}
+@media(max-width:620px){.wait .head strong{font-size:13px}.wait .tag{font-size:11px}.wait .actions button:last-child{font-size:11px}}
 .more{font-size:12px;color:var(--grey);font-weight:550}
 .actions{margin-top:12px;gap:8px;flex-wrap:wrap}
 .actions button{border:1px solid #e8bf44;border-radius:8px;background:#ffd966;padding:6px 14px;font-weight:600}
@@ -133,7 +178,7 @@ textarea{width:100%;border:1px solid #ddd6e9;padding:6px 10px;border-radius:8px;
 @media(max-width:1080px){.thread{display:none}}
 @media(max-width:850px){.rail,.list{display:none}.bar .legend{margin:0}.bar{gap:6px}}
 @media(max-width:620px){
- header{padding:8px 10px;font-size:12px}.bar:first-child{gap:2px}.bar+.bar nav{width:100%}nav button{flex:1;white-space:nowrap;font-size:11px}header strong{font-size:13px}header small{font-size:11px}
+ header{padding:8px 10px;font-size:12px}.bar:first-child{gap:2px}.bar+.bar nav{width:100%;display:grid;grid-template-columns:repeat(4,minmax(0,1fr))}nav button{flex:auto;white-space:nowrap;font-size:11px}header strong{font-size:13px}header small{font-size:11px}
  header .util,header select,nav button{padding:4px 3px}.controls{gap:4px}.bar+.bar{margin-top:6px}
  .top{padding:8px 12px;min-height:58px}.top .right svg:first-child{display:none}
  #feed{padding:12px}.flow{gap:14px}.slot{margin-left:36px;max-width:calc(100% - 36px)}.line{gap:5px;font-size:12px;padding:9px 8px;min-height:42px}
@@ -142,7 +187,7 @@ textarea{width:100%;border:1px solid #ddd6e9;padding:6px 10px;border-radius:8px;
 }
 </style>
 <header>
- <div class="bar"><strong>审批后，聊天能留出多少空间？</strong><small>对比原卡片，点摘要查看每一项。试着允许下一项或拒绝它。</small>
+ <div class="bar"><strong>这次申请想改什么？</strong><small>先看拟改内容，再展开工具与参数。可切换到仅有文件位置的申请。</small>
  <small class="legend">白底聊天，周边静态 <i></i> 本次改动　<span class="demo">橙色仅演示，审批为模拟</span></small></div>
  <div class="bar"><nav class="controls" id="scenes"></nav><div class="controls" id="tools">
  <span id="extra" class="controls"></span><button class="util" id="reset">重置</button><label><input type="checkbox" id="mark" checked>标出本次新增</label></div></div>
@@ -182,37 +227,86 @@ $('thread').innerHTML='<div class="top">'+icon('panel',17,'#7048de')+'<span clas
 const root='/Users/demo/Repos/dev-workflow-skills/.worktrees/feat-unit-id-registry/';
 const names=['skills/change-spec-author/scripts/next_unit_id.py','docs/changes/README.md','skills/change-spec-author/SKILL.md','docs/development/change-workflow.md'];
 const files=Array.from({length:30},(_,i)=>names[i]||['skills','docs','tests'][i%3]+'/registry/'+['reserve','validate','resolve','history','next','lookup'][i%6]+'_'+(i+1)+(i%3===1?'.md':'.py'));
-const origin='Antigravity · 复盘 Nano 全仓返工根因与次日取舍';
+const job='复盘 Nano 全仓返工根因与次日取舍';
+const engine='Antigravity', origin=engine+' · '+job;
+const context='<dl class="context"><dt>派工</dt><dd>'+job+'</dd><dt>执行引擎</dt><dd>'+engine+'</dd></dl>';
+let onlyLocation=false;
+function record(i){
+ const path=root+files[i];
+ const tool=i?'edit_file':'write_file';
+ const workerId='worker-demo-042';
+ if(i===5&&onlyLocation) return {tool,workerId,locations:[path],input:{}};
+ if(i===0) return {tool,workerId,input:{file_path:path,content:'def next_unit_id():\n    return reserve_next_id()',overwrite:false}};
+ const [old_string,new_string]=files[i].endsWith('.md')
+  ? ['从当前目录读取最大编号。','从共享登记表申请下一个编号。']
+  : ['next_id = max(local_ids) + 1','next_id = reserve_next_id()'];
+ const args={file_path:path,old_string,new_string,replace_all:false};
+ return {tool,workerId,input:i===2?{kind:'edit',input:args}:args};
+}
 const clean=t=>t.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;');
 const action=i=>i?'修改':'写入', filename=i=>files[i].split('/').pop();
-const controls=['连续 3 项','单项','连续 30 项','再批一项','分隔与异常','原卡片'];
+const controls=['连续 3 项','单项','连续 30 项','再批一项','分隔与异常','原卡片','超时详情'];
 let mode=0, stage='wait', fail=false, note='', showNote=false, timer;
 const opened=new Set();
 const feed=$('feed');
 const msg=(t,mine=false,time='')=>'<div class="msg '+(mine?'mine':'')+'">'+(mine?me:star)+'<div><div class="bubble">'+t+'</div>'+(time?'<time>'+time+(mine?'　✓✓':'')+'</time>':'')+'</div></div>';
 const button=(key,txt,cls='line')=>'<button class="'+cls+'" data-open="'+key+'" aria-expanded="'+opened.has(key)+'">'+txt+(cls==='line'?icon('chev',15):'')+'</button>';
-const info=(i,withTarget=true,group=false)=>'<div class="detail">'+(withTarget?'<small>目标</small><code>'+root+files[i]+'</code>'+(group?'':'<small>'+origin+'</small>'):'')+'<small>工具　<code>'+(i?'edit_file':'write_file')+'</code></small><small>脱敏参数</small><code>'+(i?'{ "replace_all": false }':'{ "overwrite": false }')+'</code></div>';
+function facts(i){
+ const data=record(i), args=data.input.input??data.input;
+ const file=data.locations?.[0]??args.file_path;
+ const row=(label,val,cls)=>'<div class="'+cls+'"><small>'+label+'</small><code>'+clean(val)+'</code></div>';
+ let preview='<span class="empty">申请中未提供具体改动。</span>';
+ if(args.content!==undefined)preview='<div class="diff"><code class="writeContent">'+clean(args.content)+'</code></div>';
+ if(args.old_string!==undefined&&args.new_string!==undefined){
+  preview='<div class="diff">'+row('原文',args.old_string,'from')+row('拟改为',args.new_string,'to')+'</div>';
+ }
+ return '<dl class="facts">'+'<dt>文件路径</dt><dd class="path">'+clean(file)+'</dd>'+
+  '<dt>'+(i?'修改内容':'拟写入')+'</dt><dd>'+preview+'</dd></dl>';
+}
+function raw(i){
+ const {tool,workerId,input,locations}=record(i);
+ const args=Object.keys(input).length?'<pre><code>'+clean(JSON.stringify(input,null,2))+'</code></pre>':'<span class="empty">未提供工具参数。文件路径来自申请附带的位置信息。</span>';
+ return '<div class="raw"><dl class="facts"><dt>工具</dt><dd><code>'+tool+'</code></dd><dt>派工 ID</dt><dd><code>'+workerId+'</code></dd></dl>'+
+  (locations?'<small>申请附带的文件位置</small><pre><code>'+clean(JSON.stringify(locations,null,2))+'</code></pre>':'')+
+  '<small>工具参数（已脱敏）</small>'+args+'</div>';
+}
+function tech(i,id){
+ const key=id+'-tech';
+ return '<div class="tech">'+button(key,icon('chev',14)+'工具与参数','inspect')+(opened.has(key)?raw(i):'')+'</div>';
+}
+function info(i,id){
+ return '<div class="detail">'+facts(i)+tech(i,id)+'</div>';
+}
 function summary(list,key,result='已允许',why=''){
- const group=list.length>1, i=list[0], ok=result==='已允许', expanded=opened.has(key);
+ const long=list.length>10, group=list.length>1, i=list[0], ok=result==='已允许', expanded=opened.has(key);
  const label=ok?(group?'已允许 '+list.length+' 项操作':'已允许'):result+' · 未执行';
- const title='<b>'+icon(ok?'ok':result==='已拒绝'?'no':'clock',16)+label+'</b><span class="cut">'+(group?'Antigravity':action(i)+' '+filename(i))+'</span>';
+ const title='<b>'+icon(ok?'ok':result==='已拒绝'?'no':'clock',16)+label+'</b>'+
+  (group?(expanded?'':'<span class="cut engine">'+engine+'</span>'):'<span class="cut">'+action(i)+' '+filename(i)+'</span>');
+ const noteRow=why?'<div class="reason '+(expanded?'':'cut')+'"><small>拒绝说明</small>'+clean(why)+'</div>':'';
  let body='';
- if(expanded) body=group?'<div class="sheet"><div class="meta">'+origin+'</div>'+list.map(n=>{
+ if(expanded) body=group?'<div class="sheet">'+(long?'':context)+list.map(n=>{
    const id=key+'-'+n;
-   return button(id,icon('file',15)+action(n)+'<span class="cut">'+filename(n)+'</span><time>13:24</time>')+(opened.has(id)?info(n,true,true):'');
- }).join('')+'</div>':info(i);
- return '<div class="slot '+(expanded?'large':'')+'"><div class="summary changed '+(expanded?'open ':'')+(ok?'':result==='已拒绝'?'bad':'quiet')+'">'+button(key,title)+(why?'<div class="reason cut">拒绝说明　'+clean(why)+'</div>':'')+(why&&expanded?'<div class="detail">'+clean(why)+'</div>':'')+body+'</div></div>';
+   return button(id,icon('file',15)+action(n)+'<span class="cut">'+filename(n)+'</span><time>13:24</time>')+(opened.has(id)?info(n,id):'');
+ }).join('')+(long?'<button class="closeAll" data-close="'+key+'">收起 '+list.length+' 项　↑</button>':'')+'</div>':context+info(i,key);
+ return '<div class="slot '+(expanded?'large':'')+'"><div class="summary changed '+(expanded?'open ':'')+(ok?'':result==='已拒绝'?'bad':'quiet')+'">'+(long&&expanded?'<div class="pin">'+button(key,title)+context+'</div>':button(key,title))+noteRow+body+'</div></div>';
 }
 function card(i,wait=false){
  const k='card'+i, busy=stage==='busy';
- return '<div class="slot '+(wait?'large':'old')+'"><div class="card '+(wait?'wait':'')+'"><div class="head">'+icon(wait?'clock':'ok',22,wait?'#aa6b1d':'#1b835b')+'<div><strong>申请'+action(i)+'文件</strong><small>'+origin+'</small></div><span class="tag right">'+(wait?(busy?'已提交':'需要确认'):'已允许')+'</span></div><div class="target"><small>目标</small><code>'+root+files[i]+'</code></div>'+
- button(k,icon(opened.has(k)?'down':'chev',14)+(opened.has(k)?'收起详情':'查看详情'),'more')+(opened.has(k)?info(i,false):'')+
- (wait?(busy?'<div role="status">决定已提交，等待设备确认</div>':'<small class="right">　剩余 8 分钟</small>'+(stage==='error'?'<div role="alert" class="alert">提交失败，请重试</div>':'')+(showNote?'<textarea id="note" aria-label="拒绝说明" placeholder="拒绝说明（选填）">'+clean(note)+'</textarea>':'')+'<div class="actions"><button id="allow">允许本次</button><button id="deny">拒绝</button><button id="add">'+(showNote?'收起说明':'附带拒绝说明')+'</button></div>'):'')+'</div></div>';
+ if(!wait)return '<div class="slot old"><div class="card"><div class="head">'+icon('ok',22,'#1b835b')+'<div><strong>申请'+action(i)+'文件</strong><small>'+origin+'</small></div><span class="tag right">已允许</span></div><div class="target"><small>目标</small><code>'+root+files[i]+'</code></div>'+
+  button(k,icon(opened.has(k)?'down':'chev',14)+(opened.has(k)?'收起详情':'查看详情'),'more')+(opened.has(k)?raw(i):'')+'</div></div>';
+ const head='<div class="head"><strong>申请'+action(i)+' '+filename(i)+'</strong><span class="tag right">'+(busy?'已提交':'剩余 8 分钟')+'</span></div>';
+ const actions=(stage==='error'?'<div role="alert" class="alert">提交失败，请重试</div>':'')+
+  (showNote?'<textarea id="note" aria-label="拒绝说明" placeholder="拒绝说明（选填）">'+clean(note)+'</textarea>':'')+
+  '<div class="actions"><button id="allow">允许本次</button><button id="deny">拒绝</button><button id="add">'+(showNote?'收起说明':'附带拒绝说明')+'</button></div>';
+ return '<div class="slot large"><div class="card wait changed">'+head+context+facts(i)+tech(i,k)+
+  (busy?'<div role="status">决定已提交，等待设备确认</div>':actions)+'</div></div>';
 }
 function paint(){
  const three=[0,1,2];
  let rows=msg('把编号脚本和对应说明一起更新，保留原来的调用方式。',true,'13:23')+msg('我让 Antigravity 来改。先处理编号脚本，再同步文档。',false,'13:24');
- if(mode===5) rows+=three.map(i=>card(i)).join('');
+ if(mode===6)rows=msg('编号查找也要更新，先确认它会怎么改。',true,'13:23')+
+  summary([5],'timeout','已超时')+msg('这个文件还没改。要继续的话，我会重新申请。',false,'13:25');
+ else if(mode===5) rows+=three.map(i=>card(i)).join('');
  else if(mode===4) rows+=summary([0,1],'a')+summary([2],'b','已拒绝','这份说明我来改。')+msg('先保留这份说明，其他文件继续。',true)+summary([3],'c')+'<div class="divider">以下为新消息</div>'+summary([4],'d')+summary([5],'e','已超时')+summary([6],'f','已取消')+summary([7],'g','已失效');
  else {
    const items=mode===1?[0]:mode===2?files.map((_,i)=>i):mode===3&&stage==='allowed'?[0,1,2,3]:three;
@@ -224,15 +318,22 @@ function paint(){
  if($('note'))$('note').oninput=e=>note=e.target.value;
 }
 function init(m){
- clearTimeout(timer);mode=m;opened.clear();note='';showNote=fail=false;stage='wait';
+ clearTimeout(timer);mode=m;opened.clear();onlyLocation=false;if(m===6)opened.add('timeout');note='';showNote=fail=false;stage='wait';
  $('scenes').innerHTML=controls.map((v,i)=>'<button aria-pressed="'+(mode===i)+'" data-scene="'+i+'">'+v+'</button>').join('');
- $('extra').innerHTML=m===3?'<label><input type="checkbox" id="fail">下次提交失败</label>':m===2?'<button class="util" id="locate">定位第 18 项</button>':'';
+ $('extra').innerHTML=m===6?'<label><input type="checkbox" id="onlyPath">仅提供文件位置</label>':m===3?'<label><input type="checkbox" id="fail">下次提交失败</label>':m===2?'<button class="util" id="locate">定位第 18 项</button>':'';
+ if($('onlyPath'))$('onlyPath').onchange=e=>{
+   onlyLocation=e.target.checked;opened.add('timeout');paint();showTimeout();
+ };
  if($('fail'))$('fail').onchange=e=>fail=e.target.checked;
- if($('locate'))$('locate').onclick=()=>{opened.add('a');opened.add('a-17');paint();focusRow('a-17','center')};
+ if($('locate'))$('locate').onclick=()=>{opened.add('a');opened.add('a-17');paint();focusRow('a-17','start')};
  paint();
- if(m===3)feed.scrollTop=feed.scrollHeight;
+ if(m===6)showTimeout();else if(m===3)feed.scrollTop=feed.scrollHeight;
  else if(m===5)feed.scrollTop=feed.querySelector('.old').offsetTop-feed.offsetTop-10;
  else feed.scrollTop=0;
+}
+function showTimeout(){
+ const box=feed.querySelector('.summary').getBoundingClientRect(), win=feed.getBoundingClientRect();
+ if(box.bottom>win.bottom||box.top<win.top)feed.scrollTop+=box.top-win.top-10;
 }
 function focusRow(key,block='nearest'){
  const el=feed.querySelector('[data-open="'+key+'"]');
@@ -243,6 +344,11 @@ $('reset').onclick=()=>init(mode);
 $('mark').onchange=e=>$('app').classList.toggle('mark',e.target.checked);
 feed.onclick=e=>{
  const btn=e.target.closest('button');if(!btn)return;
+ if(btn.dataset.close){
+  const id=btn.dataset.close;
+  for(const k of opened)if(k===id||k.startsWith(id+'-'))opened.delete(k);
+  paint();focusRow(id,'center');return;
+ }
  const key=btn.dataset.open;
  if(key){
   const top=btn.getBoundingClientRect().top;
@@ -251,8 +357,8 @@ feed.onclick=e=>{
   const target=feed.querySelector('[data-open="'+key+'"]');
   feed.scrollTop+=target.getBoundingClientRect().top-top;focusRow(key);
   if(opened.has(key)){
-   const box=target.nextElementSibling;
-   if(box&&box.getBoundingClientRect().bottom>feed.getBoundingClientRect().bottom-10)feed.scrollTop+=Math.min(target.getBoundingClientRect().top-feed.getBoundingClientRect().top-10,box.getBoundingClientRect().bottom-feed.getBoundingClientRect().bottom+15);
+   const box=target.closest('.pin')?.nextElementSibling??target.nextElementSibling;
+   if(box&&box.getBoundingClientRect().bottom>feed.getBoundingClientRect().bottom-10)feed.scrollTop+=Math.min(target.getBoundingClientRect().top-feed.getBoundingClientRect().top-(target.closest('.sheet')?.previousElementSibling?.offsetHeight||0)-10,box.getBoundingClientRect().bottom-feed.getBoundingClientRect().bottom+15);
   }
  }else if(btn.id==='add'){
   showNote=!showNote;paint();feed.scrollTop=feed.scrollHeight;if(showNote)$('note').focus({preventScroll:true});else $('add').focus();
@@ -269,5 +375,5 @@ feed.onclick=e=>{
   },900);
  }
 };
-init(0);
+init(6);
 </script></html>

@@ -47,3 +47,79 @@
 ### Author Resolutions
 
 - R1-R1 · rejected（本稿不采纳）。认可长组读到末尾要返回组头才能收起，见 tail390.png。当前可直接继续读后面的消息，默认状态已达到单行目标。保留组头一个开关，避免在聊天正文前额外插入一行。原型及设计保持受审版本，交付时说明此取舍。
+
+## Round 2
+
+### Metadata
+
+- reviewer: Codex /root/approval_gate（独立复审）
+- target: feat-1267-approval-fold，HEAD 6d0096958，含未暂存的 design.md、prototype.html、specs/im/tool-timeline.md。设计与原型 SHA-256 前缀分别为 08b7731c76bb、2e211bfea697。
+- review_mode: full
+- mode_reason: 用户第二次反馈新增 S5，涉及待决与历史的内容组织、共享数据来源及 M1 D。重新核对全部需求、交互、契约与验收安排。
+- started_at: 2026-12-31T14:55:09+09:00
+- completed_at: 2026-12-31T14:57:18+09:00
+- duration: 129s
+
+### Verdict
+
+**Issues Found** · 0 CRITICAL / 1 WARNING。超时详情和参数关系已清楚。长组直接定位还缺审批结果与来源上下文，见 R2-W1。
+
+### Coverage 与证据
+
+**现状、职责与取值**　对照用户第二张截图和新版原型。首稿样例只有 replace_all，真实 permission-card.tsx:42–51 对非空输入整体格式化。cli-main-runtime.ts:3079–3097 分别脱敏输入与位置，worker-approvals.ts:78–136 分开传递，worker-permission-cards.ts:63–82、106–132 保留同一请求，im-chat-http.ts:90–112 可承载两类字段。permission-presentation.ts:209–242、384–409 将位置与嵌套输入用于目标提取。复用现有动作、目标、来源和审批逻辑，在主聊内从同一条记录提取可对应的文件预览，保留原脱敏输入，避免在服务端另造结果或读取文件。未把原型样例当成某次实际执行的输入。
+
+**原型操作**　独立使用 Chromium 打开新版原型，看过开关标注前后画面并实点各分支。证据在本机 `~/.codex/visualizations/2026/12/31/01a2ca58-fbf1-76f0-8ddc-be8883ed6443/v2/`，以下文件名均加 `gate2-r2-` 前缀。浏览器已关闭，未启动真实服务。
+
+- A / S1、S2 · pass。close390.png、single.png、group.png、back1368.png。三项和三十项保持一行，前后消息可同读。单项展开显示拟写入内容，三项组中先看共同来源，再点 README.md 核对改动。紫色选中与邻近导航协调，详情没有重新挤占收起空间。
+- B / S3、S4 · pass。pending.png、pending390.png、busy390.png、fail390.png、fail1100.png、denied390.png、after390.png、mix1100.png。待决时看得到具体改动、时效和逐项操作。模拟失败后拒绝说明保留，重试后拒绝单列。重置并允许后由三项变四项，回查第四项内容与待决时相同。普通消息、未读分界及四种未放行结果仍可辨。
+- D / S5 · 超时、写入、普通短组与参数核对 pass。1368×840、390×844 的 initial.png、timeout390.png、args.png、params390.png、missing.png、missing390.png、write390.png、nested1368.png、nested390.png。来源两行带标签，修改前后相邻并用文字和浅色区分，文件路径连续可读。点开技术层可核对路径、原文、替换文本及 false，第三项 SKILL.md 的嵌套 input 保留。切换仅位置后明确提示缺少具体改动，位置单列且未伪造路径参数。关闭标注不改变展开状态和按钮位置。
+- C × D / S2、S5 · 长组定位到正确文件，确认结果和来源 fail，见 R2-W1。尾部收起通过。
+
+**架构、契约与 M1**　从 e3c0bf186 到本轮变更仅在该 unit。复核设计涉及的主聊组装、原消息操作、定位、逐条审批、已读与分隔，沿用 Round 1 对 MessagePane、MessageBubble、PermissionCard 与定位及阅读链路的判断。仅允许已确认连续同源请求归组，原消息身份和逐项决策仍归已有模块。delta 在原独立审批条款保留旧场景，新场景允许不同形式的比较和参数展示。M1 为单一前端交付，涵盖 A–D 与 S1–S5，要求对照脱敏消息及位置冲突、缺值、长文本等。实施后安排真实私聊、文件结果与回执、历史、录屏及前端体验和旅程审查，未改模型输入或交付载体，无迁移。原型只验证设计表达。
+
+### 历史问题闭环
+
+- R1-R1 · Author Resolution 为首稿 rejected，本稿已增设尾部收起。实点「连续 30 项」→「定位第 18 项」→滚至末尾→「收起 30 项」，尾部控件轻量，折叠回一行，桌面焦点回到摘要。见 tail390.png、back390.png、back1368.png。closed。
+
+### Issues
+
+- **R2-W1** · design.md:41、prototype.html:276–287。切到「连续 30 项」后直接「定位第 18 项」，关闭标注观察 loc1368.png、loc390.png。落点只见「修改 lookup_18.py」、路径和拟改内容，组头的「已允许」、派工与执行引擎全部在屏外。再展开「工具与参数」也只有派工 ID，见 locparams390.png。由搜索或引用直接进入的人未经过组头，无法在目标位置判断许可结果或识别发起方，须反向滚动跨过十多项，再找回目标。这与 S5 的组内回查目标冲突。建议在长组展开成员处补紧凑的许可结果与有标签的来源，或让组头信息在查看成员时保持可见。保留默认一行，避免给每个收起成员重复加来源。复查宽窄屏定位后能就地辨认结果、派工、引擎与拟改内容。
+
+### Recommendations
+
+无其他建议。
+
+### Author Resolutions
+
+- R2-W1 · accepted。复核 loc390.png 及原型后确认直接定位会丢失来源与结果。在 design.md 关键决策 4、定位数据流、原型对齐 C 及 prototype.html 的长组组头与定位中修正。长清单展开后组头在本组内保持可见，定位第 18 项时避开组头，已重新验证桌面、窄屏、手动打开、技术层、两端收起。见 v2/pinned1368.png、pinned390.png、pinned-tech390.png、manual390.png。短组与默认一行保持原样。
+
+## Round 3
+
+### Metadata
+
+- reviewer: Codex /root/approval_gate（独立复审）
+- target: feat-1267-approval-fold，HEAD 6d0096958，含本地修订。design.md、prototype.html SHA-256 前缀分别为 4d75971ff80b、25a36f0bec88。
+- review_mode: closure
+- mode_reason: 仅 R2-W1 的长组来源可见性和滚动落点修订，核对 C/D 及直接影响的展开和收起。需求、数据流边界、契约和 M1 分工未改。
+- started_at: 2026-12-31T14:58:36+09:00
+- completed_at: 2026-12-31T14:59:10+09:00
+- duration: 34s
+
+### Verdict
+
+**Approved** · 0 CRITICAL / 0 WARNING。仅为设计与原型评审，真实客户端定位与阅读行为仍按 M1 验收。
+
+### Coverage 与历史问题闭环
+
+- R2-W1 · Author Resolution accepted · **closed**。design.md:41、52、71 已明确长组内持续显示结果与来源，定位避开组头，且同屏辨认列入 C。prototype.html:99–102、291、361 将组头限于展开的长组并给成员留出位置。其余判断 retained_from: Round 2。
+- 独立以 Chromium 打开本轮原型，关闭标注，在 1368×840、1100×720、390×844 逐档实点「连续 30 项」→「定位第 18 项」。同屏可见绿色「已允许 30 项操作」、派工标题、执行引擎 Antigravity、浅紫高亮的 lookup_18.py、完整路径及拟改前后文本。组头与成员有细线分隔，用户无需回滚猜来源，目标行没有被遮盖。见 loc1368.png、loc1100.png、loc390.png。
+- 展开「工具与参数」后许可和来源保持可见，完整参数可读。滚至末尾点击「收起 30 项」恢复单行，三档焦点均回到摘要。重新展开、手动滚动点开第 18 项再点组头也能收起。见 tech390.png、tail390.png、closed390.png、manual390.png。
+- 上述独立截图均在 `~/.codex/visualizations/2026/12/31/01a2ca58-fbf1-76f0-8ddc-be8883ed6443/v2/`，文件名统一加 `gate2-r3-` 前缀。浏览器已关闭，未启动产品服务。
+
+### Issues
+
+无。
+
+### Recommendations
+
+无。
