@@ -12,6 +12,10 @@ export interface PermissionTimelineProps {
   onToggle(): void;
   grouped: boolean;
   time: string;
+  ordinal?: number;
+  local?: boolean;
+  onStart?(requestId: string): void;
+  onRelease?(messageId: string, requestId: string): void;
   onConfirmed(requestId: string): void;
 }
 
@@ -121,7 +125,9 @@ export function PermissionTimeline({ request, presentation, timeline, expiry, ic
   const RowIcon = "files" in scope ? FileText : scope.category === "execute_command" ? Terminal : Wrench;
   const cancelled = request.status === "invalidated" && terminalOutcome === "cancelled";
   const result = cancelled ? `${statusLabel} · ${t("chat.permission.notRun")}` : statusLabel;
-  const kind = grouped ? "member" : terminalOutcome ? expanded ? "open" : "compact" : "request";
+  const receipt = timeline.local && (terminalOutcome === "allow_once" || terminalOutcome === "deny");
+  const compact = terminalOutcome && !receipt;
+  const kind = grouped ? "member" : compact ? expanded ? "open" : "compact" : "request";
   return (
     <div
       className={`permission-timeline permission-timeline--${kind}`}
@@ -131,7 +137,7 @@ export function PermissionTimeline({ request, presentation, timeline, expiry, ic
       data-permission-outcome={terminalOutcome ?? request.status}
       aria-label={t("chat.permission.ariaCard", { toolName: scope.title })}
     >
-      {terminalOutcome ? (
+      {compact ? (
         <button type="button" className="permission-row" data-approval-toggle aria-expanded={expanded} onClick={onToggle}>
           {grouped ? <RowIcon size={15} aria-hidden /> : (
             <b className={`permission-result permission-result--${statusTone}`} data-testid="permission-status-badge">
@@ -152,26 +158,33 @@ export function PermissionTimeline({ request, presentation, timeline, expiry, ic
       ) : (
         <div className="permission-request-head">
           <strong data-testid="permission-title" className={scope.category === "delete_file" ? "permission-danger" : undefined}>
+            {timeline.ordinal && <span className="permission-ordinal" data-testid="permission-ordinal">
+              {t("chat.permission.ordinal", {count:timeline.ordinal})}
+            </span>}
             {scope.title}
           </strong>
-          <span data-testid="permission-status-badge">
+          {!receipt && <span data-testid="permission-status-badge">
             {expiry ? <span data-testid="permission-expiry">{expiry.text}</span>
               : request.status === "submitted" ? t("chat.permission.confirmedWait") : statusLabel}
-          </span>
+          </span>}
         </div>
       )}
-      {decisionReason && (
+      {decisionReason && !receipt && (
         <div className="permission-denial" data-testid="permission-decision-reason">
           <small>{t("chat.permission.decisionReasonLabel")}</small>{decisionReason}
         </div>
       )}
-      {(!terminalOutcome || expanded) && <>
+      {(!compact || expanded) && <>
         {!grouped && <PermissionSource request={request} />}
         <div className="permission-range">
           <Scope request={request} scope={scope} />
-          <TechnicalDetails key={request.status} request={request} external={scope.external} formattedInput={formattedInput} />
+          <TechnicalDetails key={request.request_id} request={request} external={scope.external} formattedInput={formattedInput} />
         </div>
-        {children}
+        {receipt ? <div className="chat-permission-actions-row">
+          <b data-testid="approval-receipt" className={`permission-result permission-result--${statusTone} permission-receipt`}>
+            {icon}{result}
+          </b>
+        </div> : children}
       </>}
     </div>
   );

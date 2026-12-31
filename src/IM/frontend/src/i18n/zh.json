@@ -2106,6 +2106,8 @@
       "noMatch": "无匹配结果"
     },
     "permission": {
+      "ordinal": "第 {{count}} 项",
+      "sending": "正在提交…",
       "allowedCount": "已允许 {{count}} 项操作",
       "collapseCount": "收起 {{count}} 项",
       "workerLabel": "派工",

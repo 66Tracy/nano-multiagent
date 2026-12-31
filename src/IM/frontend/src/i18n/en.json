@@ -2128,6 +2128,8 @@
       "noMatch": "No matching agents"
     },
     "permission": {
+      "ordinal": "Item {{count}}",
+      "sending": "Submitting…",
       "allowedCount": "Allowed {{count}} actions",
       "collapseCount": "Collapse {{count}} actions",
       "workerLabel": "Assignment",

@@ -15,16 +15,15 @@ export function isStandaloneApproval(message: Message): boolean {
     isLegacyPermissionFallbackContent(message.content, requests);
 }
 
-function allowedWorker(message: Message) {
+function dispatchWorker(message: Message) {
   const request = message.permission_requests![0]!;
-  if (request.status !== "resolved" || normalizePermissionDecision(request.decision) !== "allow_once" ||
-      !request.agent_id || !request.worker?.workerId.trim() || request.worker.isMainAgent) return;
+  if (!request.agent_id || !request.worker?.workerId.trim() || request.worker.isMainAgent) return;
   return request;
 }
 
 function sameDispatch(previous: Message, current: Message) {
-  const left = allowedWorker(previous);
-  const right = allowedWorker(current);
+  const left = dispatchWorker(previous);
+  const right = dispatchWorker(current);
   return left && right && left.agent_id === right.agent_id && previous.conversation_id === current.conversation_id &&
     left.worker!.workerId === right.worker!.workerId && left.worker!.runtime === right.worker!.runtime &&
     left.worker!.label === right.worker!.label && shouldGroupWithPreviousMessage(
@@ -32,23 +31,51 @@ function sameDispatch(previous: Message, current: Message) {
     );
 }
 
-/** Index the original messages by ID. A singleton gets the compact card without losing its own actions. */
+export interface LocalApproval {
+  requestId: string;
+  atTail: boolean;
+  confirmed: boolean;
+}
+
+function canFold(message: Message, local: ReadonlyMap<string, LocalApproval>) {
+  const request = message.permission_requests![0]!;
+  return request.status === "resolved" && normalizePermissionDecision(request.decision) === "allow_once"
+    && local.get(message.id)?.requestId !== request.request_id;
+}
+
+/** Index the original messages. Number the uninterrupted dispatch independently of allowed-only groups. */
 export function approvalRuns(rows: ReadingItem[], times: ReadonlyMap<string, string>,
-  topics: ReadonlyMap<string, unknown>, firstUnread?: string | null) {
+  topics: ReadonlyMap<string, unknown>, firstUnread: string | null, local: ReadonlyMap<string, LocalApproval>) {
   const runs = new Map<string, Message[]>();
+  const positions = new Map<string, number>();
+  const deferred = new Set<string>();
   let current: Message[] = [];
   for (const row of rows) {
     const m = row.type === "message" ? row.message : null;
+    const previous = current.at(-1);
+    const held = previous && local.get(previous.id);
+    const prior = previous?.permission_requests?.[0];
+    const handingOff = held?.atTail && held.requestId === prior?.request_id && (held.confirmed || prior.status === "resolved");
+    // The IM publishes message.created with a generated preview one frame before permission.request.
+    // Only defer the new neighbour of a local confirmation. Never infer permission from that text.
+    if (handingOff && m && !m.permission_requests?.length && m.sender.type === "agent"
+      && m.sender.id === previous?.sender.id && /^\[(权限审批 · 等待确认|Approval · Action needed)\]/.test(m.content)) {
+      deferred.add(m.id);
+    }
     if (!m || m.delivery_status !== "completed" || m.permission_requests?.length !== 1 || !isStandaloneApproval(m) ||
         m.thread || topics.has(m.id) || m.reply_to || m.sticker || m.system_notice || m.interaction_reply ||
         m.credential_requests?.length || m.event_source_proposals?.length || m.token_usage) {
       current = [];
       continue;
     }
-    const previous = current.at(-1);
-    if (!previous || times.has(m.id) || firstUnread === m.id || !sameDispatch(previous, m)) current = [];
+    const consecutive = previous && !times.has(m.id) && firstUnread !== m.id && sameDispatch(previous, m);
+    if (consecutive) {
+      positions.set(m.id, (positions.get(previous.id) ?? 1) + 1);
+      if (handingOff && m.permission_requests[0]!.status === "pending") deferred.add(m.id);
+    }
+    if (!consecutive || !canFold(previous, local) || !canFold(m, local)) current = [];
     current.push(m);
     runs.set(m.id, current);
   }
-  return runs;
+  return {runs, positions, deferred};
 }

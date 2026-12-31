@@ -144,6 +144,31 @@ export function PermissionCard({
     return () => window.clearInterval(timer);
   }, [effectiveStatus, request.expires_at]);
 
+  // Keep the original member mounted until its own confirmed feedback has been readable.
+  // A submitted POST alone never starts the acknowledgement clock.
+  const [slowPost, setSlowPost] = useState(false);
+  const posting = timeline?.local && transient.kind === "submitting" && effectiveStatus === "pending";
+  useEffect(() => {
+    if (!posting) { setSlowPost(false); return; }
+    const timer = window.setTimeout(() => setSlowPost(true), 180);
+    return () => window.clearTimeout(timer);
+  }, [posting]);
+
+  const release = timeline?.onRelease;
+  const feedback = timeline?.local && (effectiveStatus === "resolved" || effectiveStatus === "invalidated");
+  useEffect(() => {
+    if (!feedback || !messageId || !release) return;
+    const timer = window.setTimeout(() => release(messageId, request.request_id), 620);
+    return () => window.clearTimeout(timer);
+  }, [feedback, release, messageId, request.request_id]);
+  useEffect(() => {
+    if (!timeline?.local || !release || !messageId) return;
+    if (transient.kind === "error" && effectiveStatus === "pending") release(messageId, request.request_id);
+  }, [timeline?.local, release, messageId, request.request_id, transient.kind, effectiveStatus]);
+  useEffect(() => {
+    if (timeline?.local && release && messageId) return () => release(messageId, request.request_id);
+  }, [timeline?.local, release, messageId, request.request_id]);
+
   // Single-thread embedded approvals fold into the ToolCallsPanel gate region once resolved.
   if (effectiveStatus === "resolved" && !isStandalone && !timeline) {
     return null;
@@ -183,7 +208,8 @@ export function PermissionCard({
   const errorMessage = transient.kind === "error" ? transient.message : null;
 
   async function handleChoice(option: PermissionOption) {
-    if (readOnly || disabled || isLocallyExpired) return;
+    if (readOnly || disabled || isLocallyExpired || isSubmitting) return;
+    timeline?.onStart?.(request.request_id);
     setTransient({ kind: "submitting", chosenId: option.id });
     const trimmedReason = reason.trim();
     const carriesReason = option.id === "deny" && trimmedReason.length > 0;
@@ -284,7 +310,7 @@ export function PermissionCard({
                     aria-busy={isChosen}
                     title={opt.description}
                   >
-                    {OPTION_LABEL_KEYS[opt.id] ? t(OPTION_LABEL_KEYS[opt.id]) : opt.label ?? opt.id}
+                    {isChosen && posting && slowPost ? t("chat.permission.sending") : OPTION_LABEL_KEYS[opt.id] ? t(OPTION_LABEL_KEYS[opt.id]) : opt.label ?? opt.id}
                   </button>
                 );
               })}
@@ -317,7 +343,7 @@ export function PermissionCard({
         icon={<StatusIcon tone={presentation.statusTone} />}
         formattedInput={formattedInput}
       >
-        {submittedNote}
+        {submittedNote && <div className="chat-permission-actions-row">{submittedNote}</div>}
         {effectiveStatus === "pending" && controls}
       </PermissionTimeline>
     );

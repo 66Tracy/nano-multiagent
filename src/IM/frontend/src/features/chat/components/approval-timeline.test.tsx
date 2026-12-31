@@ -149,3 +149,98 @@ it("keeps the live reading bookmark between consecutive approvals while browsing
   expect(divider.nextElementSibling).toHaveAttribute("data-message-id", "three");
   expect(screen.getAllByTestId("approval-group-toggle")).toHaveLength(2);
 });
+
+const pending = (id: string, fields: Partial<Pick<PermissionRequest, "tool_name" | "action_kind" | "tool_input" | "worker">> = {}) => approval(id,{
+  status:"pending",decision:undefined,options:[{id:"allow_once"},{id:"deny"}],...fields,
+});
+
+it.each([
+  ["edit_file", {Path:"/work/docs/repeated.md"}],
+  ["run_command", {command:"git status"}],
+  ["archive_lookup", {resource:"reports/1"}],
+] as const)("confirms %s in place, with no target in the receipt and no next clickable request", async (tool_name, input) => {
+  const fields={tool_name,action_kind:undefined,tool_input:input};
+  const second=pending("two",fields);
+  const settled=approval("two",fields);
+  const third=pending("three",fields);
+  const post=vi.spyOn(globalThis,"fetch").mockResolvedValue(Response.json({
+    status:"submitted", request_id:"req-two", decision:"allow_once",
+  }));
+  try {
+    const {rerender}=render(pane(chat,{messages:[three[0]!,second]}));
+    expect(screen.getByTestId("permission-ordinal")).toHaveTextContent("2");
+    fireEvent.click(within(screen.getByTestId("message-bubble-two")).getByTestId("permission-details-toggle"));
+    const button=screen.getByRole("button",{name:"Allow once"});
+    fireEvent.click(button);
+    fireEvent.click(button);
+    expect(post).toHaveBeenCalledTimes(1);
+    await screen.findByTestId("permission-submitted-note");
+    expect(screen.queryByTestId("approval-receipt")).toBeNull();
+    const preview={...third,content:"[权限审批 · 等待确认] 申请写入文件",permission_requests:[]};
+    rerender(pane(chat,{messages:[three[0]!,settled,preview]}));
+    expect(screen.getByTestId("approval-receipt").textContent).toBe("Allowed");
+    expect(screen.getByTestId("permission-details-body")).toBeVisible();
+    expect(screen.queryByText(preview.content)).toBeNull();
+    rerender(pane(chat,{messages:[three[0]!,settled,third]}));
+    expect(screen.queryByRole("button",{name:"Allow once"})).toBeNull();
+    expect(screen.getByTestId("message-bubble-two")).toHaveTextContent("Allowed");
+    expect(screen.queryByTestId("approval-group-toggle")).toBeNull();
+    await screen.findByRole("button",{name:"Allow once"},{timeout:2000});
+    expect(screen.getByTestId("permission-ordinal")).toHaveTextContent("3");
+    expect(summary()).toHaveTextContent("2");
+    expect(screen.queryByTestId("approval-receipt")).toBeNull();
+  } finally {post.mockRestore()}
+});
+
+it("keeps unrelated and pre-existing requests visible and never plays a receipt for a remote approval", async () => {
+  const other=pending("other",{worker:{...worker,workerId:"w2"}});
+  const {rerender}=render(pane(chat,{messages:[three[0]!,pending("two"),other]}));
+  expect(screen.getAllByRole("button",{name:"Allow once"})).toHaveLength(2);
+  expect(screen.getAllByTestId("permission-ordinal")).toHaveLength(1);
+  rerender(pane(chat,{messages:[three[0]!,three[1]!,other]}));
+  expect(screen.queryByTestId("approval-receipt")).toBeNull();
+  expect(screen.queryByTestId("permission-ordinal")).toBeNull();
+  expect(summary()).toHaveTextContent("2");
+  expect(screen.getByRole("button",{name:"Allow once"})).toBeEnabled();
+});
+
+it("uses a resolved HTTP decision once even before the stream, then keeps the original denial", async () => {
+  const post=vi.spyOn(globalThis,"fetch").mockResolvedValue(Response.json({
+    status:"resolved",request_id:"req-one",decision:"deny",decided_by:"owner",
+  }));
+  try {
+    const {rerender}=render(pane(chat,{messages:[pending("one")]}));
+    fireEvent.click(screen.getByRole("button",{name:"Allow once"}));
+    expect(await screen.findByTestId("approval-receipt")).toHaveTextContent("Denied · Not run");
+    rerender(pane(chat,{messages:[approval("one",{decision:"deny",decision_reason:"Other device"})]}));
+    await waitFor(()=>expect(screen.queryByTestId("approval-receipt")).toBeNull(),{timeout:2000});
+    expect(screen.getByTestId("permission-decision-reason")).toHaveTextContent("Other device");
+  } finally {post.mockRestore()}
+});
+
+it("does not delay a pending request that was visible before clicking its neighbour", async () => {
+  const post=vi.spyOn(globalThis,"fetch").mockResolvedValue(Response.json({
+    status:"submitted",request_id:"req-one",decision:"allow_once",
+  }));
+  try {
+    const {rerender}=render(pane(chat,{messages:[pending("one"),pending("two")]}));
+    fireEvent.click(screen.getAllByRole("button",{name:"Allow once"})[0]!);
+    await screen.findByTestId("permission-submitted-note");
+    rerender(pane(chat,{messages:[three[0]!,pending("two")]}));
+    expect(screen.getByTestId("approval-receipt").textContent).toBe("Allowed");
+    expect(within(screen.getByTestId("message-bubble-two")).getByRole("button",{name:"Allow once"})).toBeEnabled();
+  } finally {post.mockRestore()}
+});
+
+it("keeps a failed submission retryable, without replaying a later remote answer", async () => {
+  const post=vi.spyOn(globalThis,"fetch").mockResolvedValue(new Response("permission_decision_failed",{status:409}));
+  try {
+    const {rerender}=render(pane(chat,{messages:[pending("one")]}));
+    fireEvent.click(screen.getByRole("button",{name:"Allow once"}));
+    await screen.findByRole("alert");
+    expect(screen.getByRole("button",{name:"Allow once"})).toBeEnabled();
+    rerender(pane(chat,{messages:three}));
+    expect(screen.queryByTestId("approval-receipt")).toBeNull();
+    expect(summary()).toHaveTextContent("3");
+  } finally {post.mockRestore()}
+});

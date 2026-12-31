@@ -5,7 +5,7 @@ import { useTranslation } from "../../../i18n";
 import { formatWorkerRuntimeName } from "../../settings/agents/agent-work-api";
 import type { Message } from "../chat-types";
 import { formatHM } from "../message-time";
-import { approvalRuns } from "./approval-runs";
+import { approvalRuns, type LocalApproval } from "./approval-runs";
 import { notifyMessageScrollerNavigation } from "./message-navigation";
 import { PermissionSource, type PermissionCardProps } from "./permission-card";
 import type { MessagePaneProps } from "./message-pane-props";
@@ -19,8 +19,17 @@ export function useApprovalTimeline(enabled: boolean, rows: Parameters<typeof ap
   times: ReadonlyMap<string, string>, topics: ReadonlyMap<string, unknown>, unread: string | null,
   {focusMessageId: focusId, threadVisitKey, historyProcess, onApprovalConfirmed}: Pick<MessagePaneProps,
     "focusMessageId" | "threadVisitKey" | "historyProcess" | "onApprovalConfirmed">) {
-  const runs = useMemo(() => enabled ? approvalRuns(rows, times, topics, unread) : new Map<string, Message[]>(),
-    [enabled, rows, times, topics, unread]);
+  const [local, setLocal] = useState(new Map<string, LocalApproval>());
+  const {runs, positions, deferred} = useMemo(() => approvalRuns(enabled ? rows : [], times, topics, unread, local),
+    [enabled, rows, times, topics, unread, local]);
+  const release = useCallback((id: string, requestId: string) => {
+    setLocal(prev => {
+      if (prev.get(id)?.requestId !== requestId) return prev;
+      const next = new Map(prev);
+      next.delete(id);
+      return next;
+    });
+  }, []);
   const [open, setOpen] = useState<Expansion>(new Map());
   const latest = useRef(runs);
   useLayoutEffect(() => { latest.current = runs; }, [runs]);
@@ -35,6 +44,11 @@ export function useApprovalTimeline(enabled: boolean, rows: Parameters<typeof ap
   // The POST can replay a decision taken on another device. Only the stored request
   // (or its stream event) can confirm which note, if any, belonged to that decision.
   async function reconcile(messageId: string, requestId: string) {
+    setLocal(prev => {
+      const entry = prev.get(messageId);
+      if (entry?.requestId !== requestId) return prev;
+      return new Map(prev).set(messageId, {...entry, confirmed:true});
+    });
     if (!historyProcess || !onApprovalConfirmed) return;
     const detail = await historyProcess.load(messageId, new AbortController().signal).catch(() => null);
     const request = detail?.permission_requests?.find(item => item.request_id === requestId);
@@ -58,13 +72,21 @@ export function useApprovalTimeline(enabled: boolean, rows: Parameters<typeof ap
     const renderMember = (m: Message) => bubble(m, {
       grouped, time: formatHM(m.created_at), expanded: open.get(m.id) === "detail",
       onToggle: () => toggle(m.id),
+      ordinal: positions.get(m.id),
+      local: local.get(m.id)?.requestId === m.permission_requests![0]!.request_id,
+      onStart: requestId => {
+        const last = rows.at(-1);
+        const atTail = last?.type === "message" && last.message.id === m.id;
+        setLocal(prev => new Map(prev).set(m.id, {requestId, atTail, confirmed:false}));
+      },
+      onRelease: release,
       onConfirmed: requestId => void reconcile(m.id, requestId),
     });
     return <ApprovalRun messages={run} expanded={expanded} onToggle={() => toggle()}>
       {(!grouped || expanded) && run.map(renderMember)}
     </ApprovalRun>;
   }
-  return { runs, reveal, renderRun };
+  return { runs, reveal, renderRun, defer: (id: string) => deferred.has(id) && focusId !== id && !open.has(id) };
 }
 
 function ApprovalRun({ messages, expanded, onToggle, children }: {
