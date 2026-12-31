@@ -33,3 +33,11 @@
 - red-order.log 复现 F6、F7。并发换项修订 3f1ab2eb1 的 order.log 覆盖 6 个文件 198 项。burst.log 为生产构建的同源并发回放，第 2 项确认后的 620 ms 内没有可点按钮，之后第 3 项命令和第 4 项查询按顺序显示，逐帧检查无临时预览。该次实操与文件回执见 video2.log 和 verified-burst.json，独立体验证据见 ux/。
 - 3f1ab2eb1 的 324 个文件、2777 项测试与 Chromium 成员流程通过。ux/closure/sequence.json 复现下一项先到时按钮曾提前出现约 45 ms。red-delay.log 两项修前失败，2f5df2e2d 的 order2.log 六文件 200 项通过。独立审查 ux/delay2/ 验证确认期间的可见范围及超时后保留后项。
 - 最终构建 release.log，真实审批主旅程 video3.log、verified.json。额外回放起初仅延迟浏览器 WS，无法排除其他回读，未作为慢确认依据。controlled.log 改由隔离测试节点在后项已发出后分别延迟 720 ms、2300 ms 返回前项终态。前者确认停留约 620 ms 再换项，后者约 1.5 秒后展示后项，迟到的结果不再收回按钮。仅回放，无命令执行。
+
+## PR #1069 外部评审第 1、3 条
+
+受审增量 ff03a3974..d0939108a，证据在与 impl/ 同级的 review13/。不变的权限、读写、回查和工具范围契约沿用原验证。
+
+- red.log 在修改前复现首条回复缺头像、预览打断交接及预览越过分界。green.log 中审批时间线 22 项通过。覆盖单卡、折叠和展开、后续普通消息连续分组、相邻预览、不同派工及普通消息、时间和未读分界。
+- 生产构建的禅私聊中，原位确认后按顺序显示后续申请。video.log 和 reply.png 显示结果回复头像，计算样式 margin-top 为 0，桌面间距 10 px。verified.json 核对逐项事件、ACP 回执及隔离文件。ux/desktop.png、ux/group-closed.png、ux/verify.json 为独立复验，含 390 宽度与连续两条普通回复。
+- 隔离协议回放中，浏览器暂扣命令的 permission.request，待查询申请已投递再释放。burst.log 记录反馈期间按钮数为 0，随后第 3、4 项按顺序出现。独立回放见 ux/burst.log。只回放审批消息，未执行命令和查询。
