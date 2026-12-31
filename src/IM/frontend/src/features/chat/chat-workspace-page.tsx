@@ -42,6 +42,7 @@ import { PublicGroupsModal } from "./components/public-groups-modal";
 import { NewChatModal } from "./components/new-chat-modal";
 import { retryOfflineSessionNow } from "../auth/auth-session";
 import { useChatHistory } from "./use-chat-history";
+import { projectSidebarConversationForOpenThread, useOpenThreadUnreadCoordination } from "./open-thread-unread-projection";
 import { isAccessDenied, useChatVisit } from "./use-chat-visit";
 import { useChatList } from "./use-chat-list";
 import { type ChatWorkspaceError, useChatStream } from "./use-chat-stream";
@@ -58,6 +59,7 @@ import { useChatSidebar } from "./use-chat-sidebar";
 import { useOpenAgentHandoff } from "./use-open-agent-handoff";
 import { openSoloTeamInviteDialog } from "../team-invite/solo-team-invite-store";
 
+export { projectSidebarConversationForOpenThread };
 export { mergeMessageWithExisting } from "./workspace-timeline";
 /**
  * Top-level chat workspace — composes ConversationSidebar (left) and
@@ -188,10 +190,18 @@ export function ChatWorkspacePage() {
     }
     return ids;
   }, [displayConversation]);
+  const [activeOpenThreadId, setActiveOpenThreadId] = useState<string | null>(threadLocator);
+  const effectiveOpenThreadId = activeOpenThreadId ?? threadLocator ?? null;
+  const openThreadIdRef = useRef<string | null>(effectiveOpenThreadId);
+  openThreadIdRef.current = effectiveOpenThreadId;
+  const flushThreadReadOnCloseRef = useRef<(() => void) | null>(null);
+  const registerFlushThreadReadOnClose = useCallback((fn: (() => void) | null) => {
+    flushThreadReadOnCloseRef.current = fn;
+  }, []);
   const {
     browserOffline, retireConversationReads, closeDeniedConversation, recheckActiveMembership
   } = useChatStream({
-    conversationId, conversationIdRef, access, events, desktopHistory, readingPositions,
+    conversationId, conversationIdRef, openThreadIdRef, access, events, desktopHistory, readingPositions,
     setShowGroupSettings, setWorkspaceError
   });
   const {
@@ -365,8 +375,29 @@ export function ChatWorkspacePage() {
       setShowGroupSettings(false);
       if (isTasksRailVisible) return;
     }
+    if (threadLocator) {
+      flushThreadReadOnCloseRef.current?.();
+    }
     toggleConversationTasks();
-  }, [showGroupSettings, isTasksRailVisible, toggleConversationTasks]);
+  }, [showGroupSettings, isTasksRailVisible, threadLocator, toggleConversationTasks]);
+  const {
+    pendingReadThreadIds,
+    handleReadThreadMessage,
+    projectedOrdinaryConversations,
+    projectedPersonalConversation,
+  } = useOpenThreadUnreadCoordination({
+    conversationId,
+    conversationIdRef,
+    activeConversation,
+    localConversations,
+    ordinaryConversations,
+    personalConversationId: personalBinding?.conversation_id,
+    historyReady,
+    unreadThreads,
+    effectiveOpenThreadId,
+    canTrackLiveReading,
+    queryClient,
+  });
   const {
     handleComposeMessage, composerStore, draftPreviews, replacementDialog
   } = useChatDrafts({
@@ -455,7 +486,7 @@ export function ChatWorkspacePage() {
         <>
         <ConversationSidebar
           joinRequestsEntry={<><JoinRequestsEntry /><LanEntry mode="sidebar" /></>}
-          conversations={ordinaryConversations}
+          conversations={projectedOrdinaryConversations}
           searchConversations={sidebarConversations}
           savedChats={savedOnlyChats}
           emptyLabel={
@@ -487,7 +518,7 @@ export function ChatWorkspacePage() {
                 status={paDisplayStatus ? avatarDotForStatus(paDisplayStatus) : null}
                 disabled={paDisplayStatus === "disabled"}
                 pending={personalSetupPending}
-                conversation={personalBinding ? localConversations.find(c => c.id === personalBinding.conversation_id) : undefined}
+                conversation={projectedPersonalConversation}
                 active={isPersonalConversation}
                 hasFailedSend={Boolean(personalBinding && failedSendConversationIds.has(personalBinding.conversation_id))}
                 draftPreview={personalBinding ? draftPreviews.get(personalBinding.conversation_id) : undefined}
@@ -570,6 +601,8 @@ export function ChatWorkspacePage() {
             configOpen={isGroupKind ? desktopGroupSettingsDocked : undefined}
             slot3Superseded={desktopGroupSettingsDocked}
             onThreadOpenChange={setHasOpenThread}
+            onOpenThreadIdChange={setActiveOpenThreadId}
+            registerFlushThreadReadOnClose={registerFlushThreadReadOnClose}
             conversation={displayConversation}
             forwardTargets={sidebarConversations}
             historyProcess={activeConversation && selfUserId ? {
@@ -608,6 +641,7 @@ export function ChatWorkspacePage() {
             threadMessageId={explicitLocator}
             threadVisitKey={location.key}
             unreadThreads={hasContextWindow ? undefined : unreadThreads}
+            pendingReadThreadIds={pendingReadThreadIds}
             onJumpToUnreadThread={handleJumpToUnreadThread}
             onOpenThread={handleOpenThreadFromWorkspace}
             onCloseLocatedThread={handleCloseThread}
@@ -633,6 +667,7 @@ export function ChatWorkspacePage() {
                 return false;
               }
             }}
+            onReadThreadMessage={!activeConversation || !canTrackLiveReading ? undefined : handleReadThreadMessage}
             onPreferenceChange={activeConversation && isOnlineAuth && !activeConversation.is_observer && activeConversation.is_member !== false ? patch => updateConversation(activeConversation.id, patch).then(updated => {
               queryClient.setQueryData(["chat", "conversation-detail", activeConversation.id, selfUserId], updated);
               return queryClient.invalidateQueries({ queryKey: ["chat", "conversations"] });

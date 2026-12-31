@@ -335,7 +335,11 @@ struct ConversationView: View {
                         editing: $composerEditing,
                         externalCommand: $composerCommand,
                         operationError: $operationError,
-                        isOccluding: $composerOccluding
+                        isOccluding: $composerOccluding,
+                        onDidEnqueueSend: {
+                            unreadAnchor.tripUserScroll()
+                            unreadAnchor.clearBookmark()
+                        }
                     )
                     .disabled(conversation == nil)
                 }
@@ -888,8 +892,13 @@ struct ConversationView: View {
                     && msg.sender.id != store.user.id
                     && !msg.isSystemMessage
             }
-            if scrollState.showLatest && !incoming.isEmpty {
-                unseenCount += incoming.count
+            if !incoming.isEmpty {
+                if scrollState.showLatest {
+                    unseenCount += incoming.count
+                }
+                if !scrollState.atBottom || phase != .active {
+                    unreadAnchor.recordLiveUnreadBookmark(incoming[0].id)
+                }
             }
         }
         seenLiveMessageIDs.formUnion(liveMessages.map(\.id))
@@ -1380,6 +1389,7 @@ private struct ConversationComposerSection: View {
     @Binding var externalCommand: ComposerExternalCommand?
     @Binding var operationError: String?
     @Binding var isOccluding: Bool
+    let onDidEnqueueSend: () -> Void
 
     @Environment(\.openURL) private var openURL
     @State private var voice = VoiceDraft()
@@ -1520,7 +1530,9 @@ private struct ConversationComposerSection: View {
                     if hasSendable {
                         Button {
                             voice.clearNotice()
-                            _ = store.enqueueSend(conversationID)
+                            if store.enqueueSend(conversationID) != nil {
+                                onDidEnqueueSend()
+                            }
                         } label: {
                             Image(systemName: "arrow.up.circle.fill")
                                 .font(.system(size: 34))
@@ -1564,7 +1576,9 @@ private struct ConversationComposerSection: View {
                 },
                 onSelectSticker: { sticker in
                     voice.clearNotice()
-                    _ = store.enqueueStickerSend(conversationID, sticker: sticker)
+                    if store.enqueueStickerSend(conversationID, sticker: sticker) != nil {
+                        onDidEnqueueSend()
+                    }
                 }
             )
             .presentationDetents([.medium, .large])
@@ -1688,7 +1702,9 @@ private struct ConversationComposerSection: View {
         if !uploading && !voice.busy && !trimmedDraft.isEmpty && uploads.contains(where: { $0.error != nil }) {
             Button(L("仅发送文字，保留附件", "Send text only; keep attachments")) {
                 voice.clearNotice()
-                _ = store.enqueueSend(conversationID, textOnly: true)
+                if store.enqueueSend(conversationID, textOnly: true) != nil {
+                    onDidEnqueueSend()
+                }
             }.buttonStyle(.crewdenOutline)
         }
     }

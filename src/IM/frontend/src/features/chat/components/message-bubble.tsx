@@ -328,6 +328,7 @@ export const MessageBubble = React.memo(function MessageBubble({
         preview={topicPreview}
         participants={participants}
         expanded={Boolean(threadSelected)}
+        suppressUnread={Boolean(threadSelected)}
         onOpen={() => onOpenThreadEntry?.(message.id)}
       />
     ) : undefined);
@@ -435,14 +436,14 @@ export const MessageBubble = React.memo(function MessageBubble({
   );
 });
 
-export function ThreadEntry({rootId, thread, preview, participants, expanded, onOpen}: {
-  rootId: string; thread?: Message["thread"]; preview?: string; participants?: Conversation["participants"]; expanded: boolean; onOpen(): void;
+export function ThreadEntry({rootId, thread, preview, participants, expanded, suppressUnread = false, onOpen}: {
+  rootId: string; thread?: Message["thread"]; preview?: string; participants?: Conversation["participants"]; expanded: boolean; suppressUnread?: boolean; onOpen(): void;
 }) {
   const {t, i18n} = useTranslation();
   const pressAt = useRef<{x:number; y:number} | null>(null);
   const directory = useMentionDirectory();
   const names = mentionNameMap(participants);
-  const unreadCount = Math.max(0, thread?.unread_count ?? 0);
+  const unreadCount = suppressUnread ? 0 : Math.max(0, thread?.unread_count ?? 0);
   const hasUnread = unreadCount > 0;
   // If a thumbnail resizes during a stationary mouse press, WebKit may
   // otherwise deliver the click to the message bubble underneath the button.

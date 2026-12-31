@@ -37,6 +37,8 @@ export interface MessagePaneProps {
   threadMessageId?: string | null;
   threadVisitKey?: string;
   unreadThreads?: import("../chat-types").UnreadThreadSummary[];
+  /** Thread root ids whose read request is currently in flight (suppress transient pill flash on close). */
+  pendingReadThreadIds?: ReadonlySet<string>;
   onJumpToUnreadThread?(rootId: string): Promise<UnreadThreadJumpOutcome>;
   onOpenThread?(id: string): void;
   onCloseLocatedThread?(): void;
@@ -93,6 +95,8 @@ export interface MessagePaneProps {
   onOpenTasks?(): void;
   tasksOpen?: boolean;
   onThreadOpenChange?(open: boolean): void;
+  onOpenThreadIdChange?(rootId: string | null): void;
+  registerFlushThreadReadOnClose?(fn: (() => void) | null): void;
   onRename?(title: string): Promise<unknown>;
   /** Send mutation error message, shown as an in-app toast. */
   sendError?: string | null;
@@ -119,6 +123,7 @@ export interface MessagePaneProps {
   /** Test seam: overrides the real upload helper so vitest can stub uploads. */
   uploadAttachment?(file: File, options?: { signal?: AbortSignal }): Promise<Attachment>;
   onReadMessage?(messageId: string): void | Promise<boolean | void>;
+  onReadThreadMessage?(rootId: string, messageId: string): void | Promise<boolean | void>;
   configLabel?: string;
   onPreferenceChange?(patch: { is_pinned?: boolean; is_muted?: boolean }): Promise<unknown>;
   onHide?(): void;

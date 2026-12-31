@@ -133,3 +133,19 @@ it("reconciles an idempotent POST by original request ID without overwriting a p
     expect(screen.queryByText("Late local note")).toBeNull();
   } finally {post.mockRestore()}
 });
+
+it("keeps the live reading bookmark between consecutive approvals while browsing history", async () => {
+  const options = {firstUnreadMessageId:null, hasMoreHistory:false};
+  const {container, rerender} = render(pane(chat, {...options, messages:three.slice(0,2)}));
+  const scroller = container.querySelector<HTMLElement>(".chat-pane-messages")!;
+  Object.defineProperties(scroller, {clientHeight:{value:300}, scrollHeight:{value:900}});
+  fireEvent.wheel(scroller, {deltaY:-100});
+  rerender(pane(chat, {...options, messages:three}));
+  const divider = await screen.findByTestId("chat-unread-divider");
+  expect(summary()).toHaveTextContent("2");
+  expect(divider.nextElementSibling).toContainElement(screen.getByTestId("message-bubble-three"));
+  rerender(pane(chat, {...options, messages:[...three, approval("four")]}));
+  expect(screen.getAllByTestId("chat-unread-divider")).toHaveLength(1);
+  expect(divider.nextElementSibling).toHaveAttribute("data-message-id", "three");
+  expect(screen.getAllByTestId("approval-group-toggle")).toHaveLength(2);
+});
