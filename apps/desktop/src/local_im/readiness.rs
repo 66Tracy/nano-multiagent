@@ -65,9 +65,21 @@ pub(super) fn read_log_tail(path: &Path, start: u64, max_lines: usize) -> String
 
 pub(super) enum HealthOutcome {
     Ready,
+    #[cfg(target_os = "macos")]
+    LoopbackConflict,
     Cancelled,
     Exited { addr_in_use: bool, error: String },
     TimedOut,
+}
+
+// macOS permits a wildcard listener and an exact listener to coexist. With
+// address reuse, binding (not listening) on loopback succeeds over our wildcard
+// alone, but fails if a more specific listener would receive the bootstrap.
+#[cfg(target_os = "macos")]
+fn loopback_available_over_wildcard(port: u16) -> std::io::Result<()> {
+    let probe = tokio::net::TcpSocket::new_v4()?;
+    probe.set_reuseaddr(true)?;
+    probe.bind((std::net::Ipv4Addr::LOCALHOST, port).into())
 }
 
 pub(super) async fn wait_for_health(
@@ -116,6 +128,10 @@ pub(super) async fn wait_for_health(
                 .is_some_and(|output| output.lines().any(|line| line == listening));
         }
         if announced {
+            #[cfg(target_os = "macos")]
+            if proc.lan_enabled && loopback_available_over_wildcard(proc.port).is_err() {
+                return HealthOutcome::LoopbackConflict;
+            }
             let probe_timeout = remaining.min(Duration::from_millis(1200));
             let health_fut = desktop_http::HEALTH
                 .request(&state.http_client(), &proc.runtime_origin)
@@ -136,6 +152,11 @@ pub(super) async fn wait_for_health(
             };
             if let Some(Ok(resp)) = health_res {
                 if resp.status().is_success() && matches!(proc.child.try_wait(), Ok(None)) {
+                    // A more specific listener may have appeared during the HTTP round trip.
+                    #[cfg(target_os = "macos")]
+                    if proc.lan_enabled && loopback_available_over_wildcard(proc.port).is_err() {
+                        return HealthOutcome::LoopbackConflict;
+                    }
                     return HealthOutcome::Ready;
                 }
             }

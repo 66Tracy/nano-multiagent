@@ -697,7 +697,7 @@ setTimeout(() => {
     res.writeHead(404);
     res.end();
   });
-  srv.listen(port, '127.0.0.1', () => console.log('IM listening on ' + port));
+  srv.listen(port, args[args.indexOf('--host') + 1], () => console.log('IM listening on ' + port));
 }, 600);
 "#,
     )
@@ -728,6 +728,53 @@ setTimeout(() => {
     assert_eq!(preferred, retry_port);
     assert_ne!(host.state.host_config.read().unwrap().solo_im_port, retry_port);
     stop_active_solo_im(&host.state).await;
+
+    // On macOS an exact listener can claim loopback after preflight and the
+    // managed IM can still successfully listen on all interfaces.
+    #[cfg(target_os = "macos")]
+    {
+        let port = std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        {
+            let mut cfg = host.state.host_config.write().unwrap();
+            cfg.solo_lan_enabled = true;
+            cfg.solo_im_port = port;
+        }
+        let trace = tmp.path().join("shadowed-lan");
+        fs::write(&im_entry, format!(
+            r#"
+if (Number(process.argv[process.argv.indexOf('--port') + 1]) === {port}) {{
+  const http = require('node:http'), fs = require('node:fs');
+  const trace = {path:?};
+  const shadow = http.createServer((req, res) => {{
+    fs.appendFileSync(trace, req.url);
+    res.writeHead(200);
+    res.end();
+  }});
+  shadow.listen({port}, '127.0.0.1', () => {{
+    http.createServer().listen({port}, '0.0.0.0', () => {{
+      fs.writeFileSync(trace, 'both bound');
+      console.log('IM listening on {port}');
+    }});
+  }});
+  process.stdin.resume();
+  process.stdin.on('end', () => process.exit(0));
+}} else {{
+  {success}
+}}
+"#, path = trace.to_string_lossy()
+        )).unwrap();
+        let (session, _) = start_and_rebootstrap_solo_im_process_with_timeout(
+            &host.state, &bundle, None, Duration::from_secs(8),
+        ).await.unwrap();
+        assert_eq!(session["user"]["id"], json!("u1"));
+        assert_ne!(host.state.host_config.read().unwrap().solo_im_port, port);
+        assert_eq!(fs::read_to_string(trace).unwrap(), "both bound");
+        stop_active_solo_im(&host.state).await;
+    }
 
     // 3. An early-crashing child fails immediately without waiting for the 90s default timeout.
     fs::write(&im_entry, "process.exit(42);\n").unwrap();

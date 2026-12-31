@@ -280,6 +280,13 @@ pub(super) async fn start_and_rebootstrap_solo_im_process_with_timeout(
                 started_proc = Some(proc);
                 break;
             }
+            #[cfg(target_os = "macos")]
+            HealthOutcome::LoopbackConflict => {
+                last_err = format!("本机回环端口 {port} 已被其他服务占用。");
+                let paths = state.paths.clone();
+                let _ = tokio::task::spawn_blocking(move || stop_managed_solo_im_blocking(proc, &paths)).await;
+                continue;
+            }
             HealthOutcome::Cancelled => {
                 let paths = state.paths.clone();
                 let _ = tokio::task::spawn_blocking(move || stop_managed_solo_im_blocking(proc, &paths)).await;
