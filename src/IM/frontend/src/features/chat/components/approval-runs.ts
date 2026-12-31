@@ -49,6 +49,7 @@ export function approvalRuns(rows: ReadingItem[], times: ReadonlyMap<string, str
   const runs = new Map<string, Message[]>();
   const positions = new Map<string, number>();
   const deferred = new Set<string>();
+  let waitingFor: string | undefined;
   let current: Message[] = [];
   for (const row of rows) {
     const m = row.type === "message" ? row.message : null;
@@ -57,8 +58,11 @@ export function approvalRuns(rows: ReadingItem[], times: ReadonlyMap<string, str
     const prior = previous?.permission_requests?.[0];
     // A worker may request several permissions before the first receipt fades.
     // Keep their order, stopping at the first unrelated row or divider.
-    const handingOff = previous && (deferred.has(previous.id) ||
-      (held?.atTail && held.requestId === prior?.request_id && (held.confirmed || prior.status === "resolved")));
+    const clickedTail = held?.atTail && held.requestId === prior?.request_id;
+    const handingOff = previous && (deferred.has(previous.id) || clickedTail);
+    // The next request can arrive before the previous decision. Bound that wait
+    // from the arrival of the successor, not from the user's click.
+    if (m && previous && clickedTail && !held.confirmed && prior.status !== "resolved") waitingFor = previous.id;
     // The IM publishes message.created with a generated preview one frame before permission.request.
     // Only defer the new neighbour of a local confirmation. Never infer permission from that text.
     if (handingOff && m && !m.permission_requests?.length && m.sender.type === "agent"
@@ -80,5 +84,5 @@ export function approvalRuns(rows: ReadingItem[], times: ReadonlyMap<string, str
     current.push(m);
     runs.set(m.id, current);
   }
-  return {runs, positions, deferred};
+  return {runs, positions, deferred, waitingFor};
 }

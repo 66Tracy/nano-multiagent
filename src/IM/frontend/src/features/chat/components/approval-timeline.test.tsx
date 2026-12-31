@@ -275,3 +275,43 @@ it("keeps an entire new burst behind the local receipt and reveals it in order",
     expect(screen.getAllByTestId("permission-ordinal").map(e=>e.textContent)).toEqual(["Item 2","Item 3"]);
   } finally {post.mockRestore()}
 });
+
+it("keeps a newly delivered request behind a submitted card until its late result has been readable", async () => {
+  const post=vi.spyOn(globalThis,"fetch").mockResolvedValue(Response.json({
+    status:"submitted",request_id:"req-one",decision:"allow_once",
+  }));
+  try {
+    const {rerender}=render(pane(chat,{messages:[pending("one")]}));
+    fireEvent.click(screen.getByRole("button",{name:"Allow once"}));
+    await screen.findByTestId("permission-submitted-note");
+    const submitted=approval("one",{status:"submitted",decision:"allow_once"});
+    const next=pending("two");
+    const preview={...next,content:"[权限审批 · 等待确认] 申请写入文件",permission_requests:[]};
+    rerender(pane(chat,{messages:[submitted,preview]}));
+    expect(screen.queryByText(preview.content)).toBeNull();
+    rerender(pane(chat,{messages:[submitted,next]}));
+    expect(screen.queryByRole("button",{name:"Allow once"})).toBeNull();
+    expect(screen.queryByTestId("approval-receipt")).toBeNull();
+    rerender(pane(chat,{messages:[three[0]!,next]}));
+    expect(screen.getByTestId("approval-receipt").textContent).toBe("Allowed");
+    expect(screen.queryByRole("button",{name:"Allow once"})).toBeNull();
+    await screen.findByRole("button",{name:"Allow once"},{timeout:2000});
+  } finally {post.mockRestore()}
+});
+
+it("does not hide a subsequent request forever or pull it back when confirmation is very late", async () => {
+  const post=vi.spyOn(globalThis,"fetch").mockResolvedValue(Response.json({
+    status:"submitted",request_id:"req-one",decision:"allow_once",
+  }));
+  try {
+    const {rerender}=render(pane(chat,{messages:[pending("one")]}));
+    fireEvent.click(screen.getByRole("button",{name:"Allow once"}));
+    await screen.findByTestId("permission-submitted-note");
+    const next=pending("two");
+    rerender(pane(chat,{messages:[approval("one",{status:"submitted",decision:"allow_once"}),next]}));
+    await screen.findByRole("button",{name:"Allow once"},{timeout:3000});
+    expect(screen.queryByTestId("approval-receipt")).toBeNull();
+    rerender(pane(chat,{messages:[three[0]!,next]}));
+    expect(screen.getByRole("button",{name:"Allow once"})).toBeEnabled();
+  } finally {post.mockRestore()}
+});

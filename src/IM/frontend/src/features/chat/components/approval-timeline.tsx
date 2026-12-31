@@ -1,5 +1,5 @@
 import { CheckCircle2, ChevronDown, ChevronRight, ChevronUp } from "lucide-react";
-import { useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { useTranslation } from "../../../i18n";
 import { formatWorkerRuntimeName } from "../../settings/agents/agent-work-api";
@@ -20,8 +20,19 @@ export function useApprovalTimeline(enabled: boolean, rows: Parameters<typeof ap
   {focusMessageId: focusId, threadVisitKey, historyProcess, onApprovalConfirmed}: Pick<MessagePaneProps,
     "focusMessageId" | "threadVisitKey" | "historyProcess" | "onApprovalConfirmed">) {
   const [local, setLocal] = useState(new Map<string, LocalApproval>());
-  const {runs, positions, deferred} = useMemo(() => approvalRuns(enabled ? rows : [], times, topics, unread, local),
+  const {runs, positions, deferred, waitingFor} = useMemo(() => approvalRuns(enabled ? rows : [], times, topics, unread, local),
     [enabled, rows, times, topics, unread, local]);
+  useEffect(() => {
+    if (!waitingFor) return;
+    // An offline device must not block independent decisions indefinitely.
+    // Once exposed, a successor stays visible even if the original reply arrives late.
+    const timer = window.setTimeout(() => setLocal(prev => {
+      const entry = prev.get(waitingFor);
+      if (!entry || entry.confirmed) return prev;
+      return new Map(prev).set(waitingFor, {...entry, atTail:false});
+    }), 1500);
+    return () => window.clearTimeout(timer);
+  }, [waitingFor]);
   const release = useCallback((id: string, requestId: string) => {
     setLocal(prev => {
       if (prev.get(id)?.requestId !== requestId) return prev;
