@@ -281,27 +281,38 @@ def test_cli_register_sync_gitignore_and_tracked_only_behavior(
     # Add an untracked newly created unit before git add.
     _write_files(tmp_path, {"docs/changes/feat-302-new/spec.md": "# new\n"})
 
+    # register ignores leftover .gitignore evidence in old active path after archive.
+    reg_archived = change_unit_ids.register_unit_id(tmp_path, "feat-301-clean")
+    assert (tmp_path / reg_archived).read_bytes() == b"feat-301-clean\n"
+
     # register refuses out-of-bounds path and succeeds for valid new unit (LF line ending).
     with pytest.raises(ValueError, match="registry directory"):
         change_unit_ids.register_unit_id(tmp_path, "docs/changes/ids/feat-302.md")
     reg = change_unit_ids.register_unit_id(tmp_path, "feat-302-new")
     assert (tmp_path / reg).read_bytes() == b"feat-302-new\n"
 
-    # register refuses overwriting an existing ID with another slug.
+    # register refuses duplicate directories for the same ID.
     _write_files(tmp_path, {"docs/changes/feat-302-other/spec.md": "# dup\n"})
     with pytest.raises(ValueError, match="multiple locations"):
         change_unit_ids.register_unit_id(tmp_path, "feat-302-other")
     (tmp_path / "docs/changes/feat-302-other/spec.md").unlink()
     (tmp_path / "docs/changes/feat-302-other").rmdir()
 
-    # sync ignores .gitignore evidence & .DS_Store, creates feat-301, keeps feat-302, prunes feat-999.
+    # register refuses overwriting an existing registry entry pointing to another slug.
+    _write_files(tmp_path, {"docs/changes/feat-303-new/spec.md": "# single dir\n"})
+    _write_files(tmp_path, {"docs/changes/ids/feat-303.md": "feat-303-old\n"})
+    with pytest.raises(ValueError, match="refusing to overwrite"):
+        change_unit_ids.register_unit_id(tmp_path, "feat-303-new")
+    (tmp_path / "docs/changes/ids/feat-303.md").unlink()
+
+    # sync ignores .gitignore evidence & .DS_Store, keeps feat-301/302, creates feat-303, prunes feat-999.
     res = change_unit_ids.sync_unit_id_registry(tmp_path)
     assert res == change_unit_ids.SyncResult(
-        created=1, updated=0, removed=1, unchanged=1
+        created=1, updated=0, removed=1, unchanged=2
     )
     assert change_unit_ids.main(["--repo-root", str(tmp_path), "check"]) == 0
 
-    # --tracked-only catches the untracked feat-301 registry file (missing git add).
+    # --tracked-only catches untracked registry files (missing git add).
     assert (
         change_unit_ids.main(["--repo-root", str(tmp_path), "check", "--tracked-only"])
         == 1

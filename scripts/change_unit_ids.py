@@ -433,22 +433,28 @@ def register_unit_id(repo_root: Path, unit_ref: str) -> PurePosixPath:
         if (m := UNIT_DIR_RE.fullmatch(directory)) is not None
         and m.group("unit_id") == unit_id
     ]
-    # Also accept a freshly created empty unit directory before its first file is written.
-    for scope, parent in (
-        ("active", resolved / "docs/changes"),
-        ("archive", resolved / "docs/changes/archive"),
-        ("retired", resolved / "docs/changes/retired"),
-    ):
-        if not parent.is_dir():
-            continue
-        for child in sorted(parent.iterdir()):
-            if not child.is_dir() or child.name in NON_UNIT_TOP_DIRS:
+    # Only when no tracked/unignored unit files exist for this unit_id, accept a
+    # freshly created empty unit directory before its first file is written.
+    # Never treat a non-empty directory whose contents were filtered out by
+    # .gitignore (e.g. leftover archive evidence/*.png) as an active unit.
+    if not discovered:
+        for scope, parent in (
+            ("active", resolved / "docs/changes"),
+            ("archive", resolved / "docs/changes/archive"),
+            ("retired", resolved / "docs/changes/retired"),
+        ):
+            if not parent.is_dir():
                 continue
-            m = UNIT_DIR_RE.fullmatch(child.name)
-            if m is not None and m.group("unit_id") == unit_id:
-                pair = (scope, child.name)
-                if pair not in discovered:
-                    discovered.append(pair)
+            for child in sorted(parent.iterdir()):
+                if not child.is_dir() or child.name in NON_UNIT_TOP_DIRS:
+                    continue
+                if any(child.iterdir()):
+                    continue
+                m = UNIT_DIR_RE.fullmatch(child.name)
+                if m is not None and m.group("unit_id") == unit_id:
+                    pair = (scope, child.name)
+                    if pair not in discovered:
+                        discovered.append(pair)
 
     if not discovered:
         raise ValueError(

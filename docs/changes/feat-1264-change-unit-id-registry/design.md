@@ -64,7 +64,8 @@ flowchart LR
   end
 ```
 
-改造前：两条重号 PR 写入不同目录名（无 Git 冲突），先跑绿的后合 PR 可绕开合前校验直到合入后才把主干 `Develop tooling` 跑红。  
+改造前：两条重号 PR 写入不同目录名（无 Git 冲突），先跑绿的后合 PR 可绕开合前校验直到合入后才把主干 `Develop tooling` 跑红。
+
 改造后：每个逻辑编号 `<type>-<num>` 独占唯一路径 `docs/changes/ids/<type>-<num>.md` 且写入完整目录名；PR 阶段由现有 12s 快速检查确保目录与登记 1 对 1 匹配，合入阶段由 Git 原子 `add/add` 冲突拦截并发重号，无需强制所有无关 PR 同步主干重跑重型 CI。
 
 ## 关键决策
