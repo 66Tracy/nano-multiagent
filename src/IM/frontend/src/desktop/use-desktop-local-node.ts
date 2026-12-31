@@ -45,6 +45,7 @@ import {
   LOCAL_NODE_ONLINE_POLL_MS,
   localizeConfigSaveError,
   localNodePollIntervalMs,
+  shouldUpgradeStatusSnapshotToDetail,
 } from "./desktop-local-node-helpers";
 import { useDesktopUnsavedForm } from "./use-desktop-unsaved-form";
 
@@ -91,8 +92,8 @@ export function useDesktopLocalNode(
       );
       if (requestFullDetail) {
         nextFetchModeRef.current = "poll";
+        return next;
       }
-      if (requestFullDetail) return next;
       const prev = client.getQueryData<ScopedDesktopLocalInspect>(["desktop", "local-node", userId]);
       return mergeDesktopLocalInspect(prev, next);
     },
@@ -156,6 +157,17 @@ export function useDesktopLocalNode(
     rawInspect && (!rawInspect.inspectionScope || rawInspect.inspectionScope === inspectionScope),
   );
   const inspect = isDesktopClient() && scopeMatches ? rawInspect : undefined;
+  // Upgrade a fresh status-only snapshot reused by a detail mount once (workers/browser missing).
+  const { refetch: refetchInspect } = inspectQuery;
+  const detailUpgradeRequestedRef = useRef(false);
+  const detailUpgradeNeeded = scope === "detail" && !inspectQuery.isFetching &&
+    !detailUpgradeRequestedRef.current && shouldUpgradeStatusSnapshotToDetail(rawInspect);
+  useEffect(() => {
+    if (!detailUpgradeNeeded || detailUpgradeRequestedRef.current) return;
+    detailUpgradeRequestedRef.current = true;
+    nextFetchModeRef.current = "full";
+    void refetchInspect();
+  }, [detailUpgradeNeeded, refetchInspect]);
   const isManagedLocal = Boolean(
     inspect && (inspect.ownership === "managed_online" || inspect.ownership === "managed_stopped"),
   );
