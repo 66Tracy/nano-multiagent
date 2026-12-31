@@ -16,7 +16,7 @@ function fixture() {
     getCliHistory: async () => ({ rootId: root.id, entries, nextSeq: entries.length + 1 }),
   }, () => root);
   const summary = () => reader.summary(root, 'w');
-  const read = (itemId?: string) => reader.read(root, { workerId: 'w', view: 'activity', itemId });
+  const read = (itemId?: string, textOffset?: number) => reader.read(root, { workerId: 'w', view: 'activity', itemId, textOffset });
   return { add, read, summary, row };
 }
 
@@ -109,3 +109,17 @@ it('does not declare the newer assignment failed on late settlement of a previou
   expect((await summary()).latest_error).toBeUndefined();
   expect(await read('cli:3')).toMatchObject({ assignment_id: 'cli:1', turn_id: 'old-turn' });
 });
+
+it.each(['-----BEGIN PRIVATE KEY-----\nSENTINEL\npart', 'Bearer SENTINEL', 'api_key=SENTINEL'])(
+  'hides incomplete credential fragments in old capped records (%s)', async tail => {
+    const { add, read, summary } = fixture();
+    add({ role: 'parent' });
+    add({ role: 'worker', text: 'safe\n' + 'x'.repeat(15994 - tail.length) + '\n' + tail + '…' });
+    const page = await read();
+    const item = await read('cli:2');
+    expect(page.items).toContainEqual(expect.objectContaining({ item_id: 'cli:2', storage_truncated: true, redacted: true }));
+    expect(item).toMatchObject({ storage_truncated: true, redacted: true, text: expect.stringContaining('safe') });
+    const last = await read('cli:2', 15940);
+    expect(JSON.stringify([await summary(), page, item, last]).includes('SENTINEL')).toBe(false);
+  },
+);

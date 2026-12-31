@@ -273,6 +273,18 @@ function decodeCursor<T>(cursor: string): T {
   }
 }
 
+// Older DSH-hosted CLIs clipped at 16,000 code units and then appended an ellipsis.
+// A split token may be too short for the usual detectors, or lack a PEM end marker.
+function projectedText(entry: WorkerHistoryEntry) {
+  const raw = entry.text;
+  if (raw.length !== MAX_STORED_ENTRY_CHARS + 1 || !raw.endsWith('…')) return { text: raw };
+  const safe = redactSecrets(raw.slice(0, -1)).text;
+  const openKey = safe.search(/-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/);
+  let end = openKey < 0 ? safe.length : openKey;
+  if (openKey < 0) while (end && !/\s/.test(safe[end - 1]!)) end--;
+  return { text: safe.slice(0, end) + '[REDACTED]…', redacted: true, storageTruncated: true };
+}
+
 function projectCliHistory(record: WorkerHistoryRecord | undefined): {
   items: TraceItem[];
   historyTruncated: boolean;
@@ -293,7 +305,7 @@ function projectCliHistory(record: WorkerHistoryRecord | undefined): {
     ...(entry.toolName ? { tool_name: entry.toolName } : {}),
     ...(entry.status ? { status: entry.status } : {}),
     ...(entry.summary ? { summary: entry.summary } : {}),
-    text: entry.text,
+    ...projectedText(entry),
     ...(entry.evidence ? { evidence: entry.evidence } : {}),
     ...(entry.outputState ? { output_state: entry.outputState } : {}),
     ...(entry.exitCode !== undefined ? { exit_code: entry.exitCode } : {}),

@@ -56,7 +56,11 @@ export function currentWork(row: InspectionWorker, items: ReturnType<typeof visi
     && input && item.seq > input.seq) && !error;
   const state = lateFailure ? 'unknown' : failed ? row.state : waiting ? 'waiting_for_' + waiting
     : terminal ? 'result_available' : row.state === 'completed' ? 'unknown' : 'working';
-  return { input, scope, report, error, state, terminal, resultId: terminal ? report?.item_id : undefined };
+  // A bare acknowledgement adds no evidence. Keep distinct substantive answers
+  // addressable even when an earlier same-turn report was only a progress update.
+  const result = lastReply && report !== lastReply && /^(?:done|completed|已完成|完成)[.!。！]?$/i.test(lastReply.text.trim())
+    ? report : lastReply;
+  return { input, scope, report, error, state, terminal, resultId: terminal ? result?.item_id : undefined };
 }
 
 /** Track only live waits, never action details or a child's internal identifiers in the result. */
