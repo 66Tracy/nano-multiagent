@@ -29,7 +29,7 @@ python3 scripts/change_unit_ids.py sync
 python3 scripts/change_unit_ids.py check
 ```
 
-该 1 对 1 约束由 [`scripts/check_change_unit_archived.py`](../../scripts/check_change_unit_archived.py)（PR 阶段 `Change unit is archived` 快速检查）与 [`scripts/docs_check.py`](../../scripts/docs_check.py)（PR 与合入后 `Develop tooling`）共同执行。
+该 1 对 1 约束由独立 PR 快速检查 [`.github/workflows/change-unit-id-registry.yml`](../../.github/workflows/change-unit-id-registry.yml)（`Change unit ID registry`，不跳过任何 PR，用于切换期防旧绿灯并可独立设为必过）、[`scripts/check_change_unit_archived.py`](../../scripts/check_change_unit_archived.py)（`Change unit is archived`）与 [`scripts/docs_check.py`](../../scripts/docs_check.py)（PR 与合入后 `Develop tooling`）共同执行。
 
 ## 一次性部署提示词
 

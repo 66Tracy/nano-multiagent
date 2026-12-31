@@ -715,3 +715,39 @@ def test_ci_runs_archive_check_for_pull_requests() -> None:
         step["env"]["CHANGE_MANIFEST"] == "${{ runner.temp }}/pr-change-manifest.json"
     )
     assert step.get("continue-on-error", "false") == "false"
+
+
+def test_change_unit_id_registry_workflow_runs_unconditionally_on_all_prs() -> None:
+    """Standalone registry check keeps a distinct check identity and never skips PRs."""
+    workflow = yaml.load(
+        (REPO_ROOT / ".github/workflows/change-unit-id-registry.yml").read_text(
+            encoding="utf-8"
+        ),
+        Loader=yaml.BaseLoader,
+    )
+    triggers = workflow["on"]
+    assert "pull_request" in triggers
+    assert "merge_group" in triggers
+    pr_trigger = triggers["pull_request"] or {}
+    assert "paths" not in pr_trigger
+    assert "paths-ignore" not in pr_trigger
+    assert "branches" not in pr_trigger
+    assert "branches-ignore" not in pr_trigger
+
+    jobs = workflow["jobs"]
+    assert list(jobs.keys()) == ["registry"]
+    job = jobs["registry"]
+    assert job["name"] == "Change unit ID registry"
+    assert job["runs-on"] == "ubuntu-latest"
+    assert "if" not in job
+    steps = job["steps"]
+    assert len(steps) == 2
+    assert steps[0]["uses"] == "actions/checkout@v4"
+    assert steps[0]["with"]["fetch-depth"] == "1"
+    assert "if" not in steps[0]
+    assert (
+        steps[1]["run"].strip()
+        == "python3 scripts/change_unit_ids.py check --tracked-only"
+    )
+    assert "if" not in steps[1]
+    assert steps[1].get("continue-on-error", "false") == "false"

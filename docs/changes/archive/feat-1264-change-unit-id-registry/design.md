@@ -4,6 +4,7 @@
 
 ## Changelog
 
+- 2026-12-31 (M1): 新增独立轻量 workflow `.github/workflows/change-unit-id-registry.yml`（job 名 `Change unit ID registry`，无 `paths` 过滤与跳过条件，浅克隆并行校验 `python3 scripts/change_unit_ids.py check --tracked-only`），并将该 workflow 路径加入 `scripts/ci_change_scope.py` 的 `DOCS_AND_META_FILES`；不修改 `.github/workflows/ci.yml`，用于在启用分支保护切换窗口机械淘汰在途旧 PR 上的同名旧绿灯，且后续修改不扩大常规构建范围。
 - 2026-12-31 (M1): 补齐本仓一步式建 unit 并自动生成登记文件的 `scripts/change_unit_ids.py new <type> <slug>`（与外部 `next_unit_id.py` 共用 `<git-common-dir>/nano-multiagent/change-unit-ids` 锁与计数器），并同步更新本仓入口 `docs/changes/README.md` 与 `.agents/skills/feedback-triage-and-fix/SKILL.md`。
 
 ## 现状分析
