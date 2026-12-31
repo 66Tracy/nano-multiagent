@@ -166,3 +166,46 @@
 ### Recommendations
 
 无。
+
+## Round 5
+
+### Metadata
+
+- reviewer: Codex /root/approval_gate（独立复审）
+- target: PR #1069，unit/feat-1267-approval-fold，3ff1acee1..d32d84689（spec S8、design #1069 交互修订、IM tool-timeline 增量）
+- review_mode: delta
+- mode_reason: 新增的是主聊天本页点击后到交接下一项的反馈。复核 F 与 A–E 交界处，包括归组、序号、未决和错误、预览、展开状态与工具范围。未改审批权限、共享协议或里程碑拆分。
+- retained_from: Round 4。跨引擎取值与资料来源、既有折叠和回查、平台范围及隔离验收基线未变。此前结论不覆盖本次新增时序。
+- started_at: 2026-12-31T18:00:29+09:00
+- completed_at: 2026-12-31T18:02:26+09:00
+- duration: 117s
+
+### Verdict
+
+**Approved** · 0 CRITICAL / 0 WARNING。通过 S8 与 F 的设计审查。后续须按 F 验证受审产品及重录真实决策片段，本轮未验收实现。
+
+### Coverage 与证据
+
+**原问题与组装接线**　原片逐帧对照 seq34.40.png、seq38.91.png，原卡点击后曾闪现下一项的纯文字预览，接着相近位置又有同样的按钮。worker-permission-cards.ts:73–88 按创建、权限请求顺序发布。messaging.ts:1843 起广播时可附完整消息，但前端 chat-stream-reducer.ts:241–243 将新建帧的 permission_requests 置空，至 351–359 才按 request_id 更新。故需覆盖前端两帧之间的过渡，不能从预览文字构造可审批操作。
+
+**方案职责与影响**　主栏 message-pane.tsx:233、507–518、587 通过 useApprovalTimeline 和 approvalRuns 选择组及成员。当前已确认成员可能在外层直接归组，单靠按钮局部状态无法保证反馈留在原位。按本次决定，在展示层以原消息和请求追踪此次点击、暂缓该条入组，恢复时继续用原同源及分隔规则，符合临时状态归属。permission-card.tsx:185–228、310 起负责真实请求与状态，permission-timeline.tsx 统一承载文件、命令及未知工具的范围。保持范围和原展开内容，统一仅在操作区显示「已允许」可避免重复对象，也适用于没有文件名的请求。未确认、明确失败、非允许结果与别处确认分别处理。只暂缓紧随到达的新申请及预览，普通消息、已经在场的其他申请、直接定位不应被全局锁住。
+
+**原型实操与视觉判断**　独立 Chromium 打开 approval-feedback.html。以下截图在 `~/.codex/visualizations/2026/12/31/01a2ca58-fbf1-76f0-8ddc-be8883ed6443/feedback/`，独立取证以 `gate2-r5-` 开头。补充原型以原片与可交互方案并列区分变化，无标注开关。旧例中的确认文件名和过渡摘要已由设计修订明确覆盖。
+
+- 1368×840 及 1100×720，实点连续请求、快速双击、回看与重置。start.png、success.png、next.png、audit.png 显示原卡位置保留，米黄按钮原处先出现绿色勾与许可状态，随后才出现第 3 项，避免把相同位置的新按钮当成上次未生效。1100 宽一次双击观察到锁定后约 119 ms 进入确认态，停留约 623 ms 后仅推进一项。这是原型观测值。
+- 390×844，同名文件开启减少动态效果。只在浏览器当前文档临时将确认文字及归组摘要替换为最新设计文案，未修改原型文件或计时。short.png 与 nextshort.png 中，第 2 项的路径留在原卡，确认处只写「已允许」。随后摘要保留数量与引擎，下一张卡有「第 3 项」及不同目录，同名文件也能辨别交接。
+- 慢确认时展开技术详情，waittech.png、confirmedtech.png 中等待状态没有提前显示成功，原输入可持续核对。模拟提交失败并附拒绝说明，sending.png、error.png、refused.png 显示处理中、失败保留说明和重试后明确未执行。上述旧原型截图只评时序，最终状态文字遵循 S8。浏览器已关闭，未启动产品服务。
+
+**契约与后续验收**　delta 在原独立审批 Requirement 下补充一条场景，保留原五种终态与逐项回查。约束可见结果、顺序与防误触，未限定协议或精确计时。设计修订明确把 F 加到原 M1 的实施和独立审查，需核对真实连续点击、重投、同名及非文件请求、分隔与错误，沿用隔离现场的前端体验和产品旅程审查。旧原型和原 PR 录屏均不能替代修订后真实交接证据。无模型输入或迁移变化。
+
+### 历史问题闭环
+
+R1-R1、R2-W1 沿用 Round 4 closed，长组内回查和尾部收起未改。S8 是用户新增反馈。
+
+### Issues
+
+无。
+
+### Recommendations
+
+- R5-R1（可选）实施 F 时留意 permission-timeline.tsx 的 TechnicalDetails 当前以 request.status 作 key。提交状态变化会重建该组件。可用打开详情再确认的用例验证内容在等待和反馈期都保持展开。
