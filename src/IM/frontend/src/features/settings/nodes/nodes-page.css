@@ -5,8 +5,8 @@
   --node-ink: var(--im-text);
   --node-muted: var(--im-text-muted);
   --node-line: var(--im-border);
-  --node-accent: var(--im-accent);
-  --node-soft: var(--im-accent-soft);
+  --node-accent: var(--im-action);
+  --node-soft: var(--im-tint);
   color: var(--node-ink);
   font-size: 14px;
 }
@@ -16,7 +16,7 @@
   min-height: 0;
   min-width: 0;
   overflow-y: auto;
-  background: #f6f6f7;
+  background: var(--im-bg);
 }
 
 .nodes-frame {
@@ -154,15 +154,29 @@
 
 .nodes-btn.primary,
 .node-button.primary {
-  background: var(--node-accent);
-  border-color: var(--node-accent);
-  color: #fff;
+  background: var(--im-hero);
+  border-color: var(--im-hero-border);
+  color: var(--im-hero-fg);
+  box-shadow: 0 2px 8px -3px rgb(217 164 24 / 0.26);
 }
 
 .nodes-btn.primary:hover:not(:disabled),
 .node-button.primary:hover:not(:disabled) {
-  background: var(--im-accent-2);
-  border-color: var(--im-accent-2);
+  background: var(--im-hero-hover);
+  border-color: var(--im-hero-border);
+}
+
+/* Butter hero: the single page-level forward action (connect node / create assistant). */
+.nodes-btn.hero {
+  background: var(--im-hero);
+  border-color: var(--im-hero-border);
+  color: var(--im-hero-fg);
+  box-shadow: 0 3px 9px -3px rgb(217 164 24 / 0.28);
+}
+
+.nodes-btn.hero:hover:not(:disabled) {
+  background: var(--im-hero-hover);
+  border-color: var(--im-hero-border);
 }
 
 .nodes-btn.ghost {
@@ -1346,7 +1360,7 @@
 .node-modal-overlay {
   position: fixed;
   inset: 0;
-  background: rgba(34, 24, 54, 0.36);
+  background: rgb(20 18 26 / 0.36);
   backdrop-filter: blur(2px);
   z-index: 80;
 }

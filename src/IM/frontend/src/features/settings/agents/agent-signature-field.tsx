@@ -79,7 +79,7 @@ export function AgentSignatureField({ saved, intent, canGenerate, disabled, onCh
                 <span>{intent ? (zh ? "待开启自动更新" : "Automatic updates pending") :
                   !value && (!status || status === "empty") ? (zh ? "写下角色约定后自动生成。" : "Add a role to generate a signature.") :
                   (zh ? "自动更新已开启" : "Automatic updates are on")}</span>
-                <button type="button" disabled={disabled} className="text-im-accent"
+                <button type="button" disabled={disabled} className="text-im-action"
                   onClick={() => { manual(""); setOpen(null); trigger.current?.focus(); }}>
                   {zh ? "清空并关闭" : "Clear and turn off"}
                 </button>
@@ -88,7 +88,7 @@ export function AgentSignatureField({ saved, intent, canGenerate, disabled, onCh
           </div>
         </div>
         {canGenerate && (
-          <button type="button" className="inline-flex items-center gap-1 text-xs text-im-accent disabled:opacity-50"
+          <button type="button" className="inline-flex items-center gap-1 text-xs text-im-action disabled:opacity-50"
             disabled={disabled || intent?.mode === "auto"} onClick={() => onChange({ mode: "auto" })}>
             <Sparkles size={14} aria-hidden="true" />
             {zh ? "AI 生成" : "Generate with AI"}

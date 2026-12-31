@@ -56,7 +56,8 @@
 .settings-card {
   background: var(--im-surface);
   border: 1px solid var(--im-border);
-  border-radius: 14px;
+  border-radius: 16px;
+  box-shadow: 0 6px 20px -16px rgb(48 32 73 / 0.12);
   margin-bottom: 20px;
 }
 .settings-section {
@@ -107,14 +108,14 @@
   height: 22px;
   border-radius: 50%;
   background: var(--im-surface);
-  color: var(--im-accent);
+  color: var(--im-action);
   box-shadow: 0 0 0 1px var(--im-border);
 }
 .account-avatar-trigger:hover:not(:disabled) {
-  box-shadow: 0 0 0 3px var(--im-accent-soft);
+  box-shadow: 0 0 0 3px var(--im-tint);
 }
 .account-avatar-trigger:focus-visible {
-  outline: 2px solid var(--im-accent);
+  outline: 2px solid var(--im-action);
   outline-offset: 2px;
 }
 .account-avatar-trigger:disabled {
@@ -245,7 +246,7 @@
 }
 .im-avatar-crop-controls input[type="range"] {
   flex: 1;
-  accent-color: var(--im-accent);
+  accent-color: var(--im-action);
 }
 .im-avatar-crop-foot {
   display: flex;
@@ -416,7 +417,7 @@
   overflow-wrap: anywhere;
 }
 .settings-link {
-  color: var(--im-accent);
+  color: var(--im-action);
   font-size: 13px;
   text-decoration: none;
   display: inline-flex;
@@ -428,7 +429,7 @@
 }
 .settings-link:hover,
 .settings-back:hover {
-  color: var(--im-accent-2);
+  color: var(--im-action-hover);
   text-decoration: underline;
 }
 .settings-setup-link {
@@ -442,8 +443,8 @@
   font-size: 11px;
   line-height: 1.6;
   font-weight: 600;
-  color: var(--im-accent-2);
-  background: var(--im-accent-soft);
+  color: var(--im-action-hover);
+  background: var(--im-tint);
 }
 .settings-row h3 .settings-badge {
   margin-left: 8px;
@@ -577,7 +578,7 @@
   display: block;
   height: 100%;
   border-radius: inherit;
-  background: var(--im-accent);
+  background: var(--im-action);
 }
 .settings-capacity-meter.full > span {
   background: var(--im-warning);
@@ -613,7 +614,7 @@
 }
 .settings-surface a:focus-visible,
 .settings-surface summary:focus-visible {
-  outline: 2px solid var(--im-accent);
+  outline: 2px solid var(--im-action);
   outline-offset: 3px;
 }
 @media (max-width: 680px) {

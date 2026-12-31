@@ -140,7 +140,7 @@ export function RuntimeFeedback({check, intent, target, current}: {
       {intent === "switch" && text("通过后可能中断当前处理。", " This may interrupt work in progress.")}</>}
     {status?.phase === "passed" && <>{text("模型测试通过。", "Model test passed. ")}<strong>{target}</strong></>}
     {status?.phase === "checking" && <>{text("正在验证 ", "Checking ")}<strong>{target}</strong>…
-      <button type="button" className="ml-2 text-[var(--im-accent)] hover:underline" onClick={cancel}>{text("取消验证","Cancel verification")}</button></>}
+      <button type="button" className="ml-2 text-[var(--im-action)] hover:underline" onClick={cancel}>{text("取消验证","Cancel verification")}</button></>}
     {status?.phase === "applying" && <>{status.skipped ? text("未验证，","Unverified. ") : text("已验证，","Verified. ")}{action} {target}</>}
     {status?.phase === "failed" && <>
       <strong className="text-red-700">{target} · {status.message}</strong> {unchanged}
@@ -150,7 +150,7 @@ export function RuntimeFeedback({check, intent, target, current}: {
         <button type="button" className="ml-2 underline" onClick={status.proceed}>
           {creating ? text("仍然创建","Create anyway") : text("仍然切换","Switch anyway")}
         </button>
-        <button type="button" className="ml-2 text-[var(--im-accent)]" onClick={cancel}>{text("取消","Cancel")}</button>
+        <button type="button" className="ml-2 text-[var(--im-action)]" onClick={cancel}>{text("取消","Cancel")}</button>
       </div>}
     </>}
   </div>;

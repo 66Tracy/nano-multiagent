@@ -147,8 +147,8 @@ describe("AgentRow on desktop", () => {
 
     const row = screen.getByRole("button", { name: "Planner" });
     expect(row).toHaveClass("outline", "outline-1");
-    expect(row.style.background).toBe("var(--im-accent-soft)");
-    expect(row.style.outlineColor).toBe("var(--im-accent-border)");
+    expect(row.style.background).toBe("var(--im-tint)");
+    expect(row.style.outlineColor).toBe("var(--im-tint-border)");
   });
 
   it("invokes onSelect with the agent id", async () => {
