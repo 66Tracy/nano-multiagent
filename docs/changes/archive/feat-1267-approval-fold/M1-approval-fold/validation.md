@@ -1,0 +1,25 @@
+# M1 验证记录
+
+前端版本 73c493b50，集成上游话题与阅读书签后的受审版本 4979348bb。沿用范围见 [审查记录](../review.md)。本机证据根目录为 ~/.codex/visualizations/2026/12/31/01a2ca58-fbf1-76f0-8ddc-be8883ed6443/impl/，下文文件名均相对此处。截图、运行凭据、日志和临时数据未进入 Git。
+
+## 真实逐项决策
+
+在隔离 daily 主人私聊中向禅交办整理交付资料，打开话题侧栏，依次允许写入 check_release.py、README.md、CHANGELOG.md，拒绝 publish.md 并填写「先保留草稿，暂不发布。」。前端使用生产构建，IM、Node、DSH 真实运行，模型响应由本机固定返回。测试 ACP 仅在收到本次允许后写入隔离目录。
+
+- A、B。before.png、step0.png 至 step3.png、journey-closed.png、journey-group.png 记录旧版、逐项允许及回查。上游同步前重录对应 zen-final.json，四条消息各自经历创建、请求、提交、确认、完成。四项回执与文件存在性依次为允许并存在三次、拒绝且不存在一次。
+- B。独立审查 gate-ui/delta/ 下的 failed.png、submitted.png、step3.png 和 check.json 记录网络失败与重试、提交待确认和真实拒绝结果。独立浏览器控制一次发送失败及终态交付时间。
+- C。gate-ui/anchor/live.log 中翻历史时新增消息前后旧行位置不变。gate-ui/final/ 下 390、1368 两组 c_fldjasjump、collapse、repeat2、later 画面复核同一引用重复回查。repeat-before.log 和 repeat-after.log 记录浏览器滚动过程。修后窄屏两次目标纵坐标均为 356.30，宽屏均为 377.30。跨页见 gate-ui/1368-c_50asgejump.png。
+
+## 回放与范围
+
+- C、D、E。通过独立测试节点向隔离 IM 写入带有真实消息身份的历史样本，包含连续 30、65 项和 15 条操作范围样本。fixture/replay.json 给出字段与原消息 ID，独立审查的 gate-ui/ 下 scope、tech、boundary、five 和 delta 下同名截图可交叉核对。未运行样本命令。Antigravity、Claude Code、Codex 与自定义 ACP 采集边界见 [设计](../design.md)。
+- 浏览器中文 1368×840、英文 390×844，另查中等宽度。主聊天内核对逐项菜单、刷新、长路径、同名不同派工、历史与五终态。macOS 和 Windows 共享组件，无宿主交互修改。未在原生宿主实测。跨设备重复提交走组件与代码接线验证。
+
+## 自动检查
+
+- 在 src/IM/frontend 运行 npm run build。TypeScript 与 Vite 生产构建通过，存在构建体积警告。npm audit --audit-level=critical 无严重级别项，依赖树报告 8 高、5 中、4 低。本单未改依赖。
+- red2.log 的 4 项失败在修订后复跑通过，fix-tests.log 为 183 项。滚动回归修前 red-anchor.log 失败，修后 green-anchor.log 为 159 项通过。较早的全量 full-final.log 跨越修订，包含相同滚动回归失败，单独保留，最终以冻结版本的独立全量结果为准。
+- 73c493b50 的 npm run test -- --maxWorkers=4 结果见 frozen-full.log，323 文件、2761 项通过。Chromium + IM 成员流程通过，见 frozen-membership.log。
+- 组合树 4979348bb 重新运行审批、阅读锚点、打开话题与消息面板测试，共 161 项通过。新用例在浏览历史时连续收到两项同一派工的已允许记录，核对两组之间只出现一条书签。见 combined2.log 和生产构建 combined2-build.log。
+- 4979348bb 运行 npm run test -- --maxWorkers=5，324 文件、2768 项通过，见 combined-full.log。重新运行 tests/team-membership.browser.ts，Chromium 与 IM 验证通过，见 combined-membership.log。
+- 在新建的隔离 daily 环境中用组合版本生产构建复核侧栏打开时逐条审批。首次启动测试节点返回配置仍在确认，检查节点在线后从配置同步阶段继续并完成初始化。combined/precheck.json 再次核对四份回执与文件，三份存在，被拒绝的一份不存在。combined/ux/ 下 390 和 1368 的 c_1r1as0 截图为独立复验，收起再点第 18 项仍完整可见。
