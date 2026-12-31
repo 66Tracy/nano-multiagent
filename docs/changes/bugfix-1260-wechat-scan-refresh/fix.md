@@ -35,7 +35,7 @@
 | 平台 | 处置 | 说明 |
 |---|---|---|
 | Web | shared | 助手通道使用同一份页面代码 |
-| macOS Desktop | shared | 共用 Web 通道页 |
-| Windows Desktop | shared | 共用 Web 通道页 |
+| Desktop (macOS) | shared | 共用 Web 通道页 |
+| Desktop (Windows) | shared | 共用 Web 通道页 |
 | iOS | platform-exempt | 原生端引导去电脑扫码，无同一网页弹窗 |
-| 其他 | platform-exempt | IM、节点和外部通道不改协议或授权 |
+| Node (macOS / Windows / Linux) | platform-exempt | IM、节点和外部通道不改协议或授权 |

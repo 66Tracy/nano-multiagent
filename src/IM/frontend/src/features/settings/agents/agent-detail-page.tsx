@@ -644,6 +644,7 @@ export function CronCard({ agentId, operationReadOnly, arrange }: {
 
 type SkillsUsageView = "list" | "agent" | "health";
 type EditorProps = {
+  checkingChannelOwner?: boolean;
   personal?: boolean;
 };
 
@@ -1190,7 +1191,7 @@ export function AgentDetailPage(props: EditorProps = {}) {
   return <AgentDetailPageContent key={agentId} agentId={agentId} {...props} />;
 }
 
-function AgentDetailPageContent({agentId, personal=false}: EditorProps & {agentId: string}) {
+function AgentDetailPageContent({agentId, personal=false, checkingChannelOwner}: EditorProps & {agentId: string}) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { t, i18n } = useTranslation();
@@ -2291,7 +2292,7 @@ function AgentDetailPageContent({agentId, personal=false}: EditorProps & {agentI
             )}
           </AgentOverviewPanel>
         ) : activeSection === "channels" ? (
-          <AgentChannelsPanel nodeId={displayedNodeId} agentId={agentId} nodeStatus={displayedNodeStatusRaw} readOnly={settings.connectionReadOnly} />
+          <AgentChannelsPanel checkingOwner={checkingChannelOwner} nodeId={displayedNodeId} agentId={agentId} nodeStatus={displayedNodeStatusRaw} readOnly={settings.connectionReadOnly} />
         ) : activeSection === "events" && draft.work_mode === "global" ? (
           <AgentEventSourcesPanel agentId={agentId} agentName={detailQuery.data?.config.display_name || agentId} nodeStatus={displayedNodeStatusRaw} readOnly={settings.connectionReadOnly} />
         ) : activeSection === "sessions" ? (
