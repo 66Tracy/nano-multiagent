@@ -181,6 +181,14 @@ export function SidebarBrowserView({
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const liveInitializedTabRef = useRef<string | null>(null);
   const liveReadyTabRef = useRef<string | null>(null);
+  /** Tab whose explicit open is still waiting for layout/open; the ensureLive effect must not show it early. */
+  const pendingOpenTabRef = useRef<string | null>(null);
+  /** Last confirmed tab state captured before the first optimistic open so rejections restore it. */
+  const rollbackSnapshotRef = useRef<{
+    tabId: string;
+    source: Extract<ArtifactTab["source"], { kind: "browser" }> | null;
+    title: string;
+  } | null>(null);
   const navSeqRef = useRef(0);
   const activeTabIdRef = useRef(tabId);
   activeTabIdRef.current = tabId;
@@ -358,7 +366,10 @@ export function SidebarBrowserView({
 
       try {
         if (shouldOpen) {
-          liveInitializedTabRef.current = reqTabId;
+          if (pendingOpenTabRef.current !== reqTabId) {
+            rollbackSnapshotRef.current = { tabId: reqTabId, source: previousSource, title: previousTitle };
+          }
+          pendingOpenTabRef.current = reqTabId;
           // Enter live+loading first: blank tabs, lazy-restore and error cards do not render
           // `.sidebar-browser-viewport` until the tab flips to live, and measuring before it
           // exists used to fall back to placeholder bounds pinned to the window's top-left.
@@ -388,7 +399,10 @@ export function SidebarBrowserView({
             cb.onEvictedTabs(reply.evicted_tab_ids);
           }
           if (!isCurrentNavRequest(reqSeq, reqTabId)) return;
+          liveInitializedTabRef.current = reqTabId;
           liveReadyTabRef.current = reqTabId;
+          pendingOpenTabRef.current = null;
+          rollbackSnapshotRef.current = null;
           cb.eventsClient?.clearCachedBounds(reqTabId);
           window.requestAnimationFrame(() => syncBoundsRef.current());
         } else {
@@ -422,19 +436,24 @@ export function SidebarBrowserView({
           if (shouldOpen) {
             liveInitializedTabRef.current = null;
             liveReadyTabRef.current = null;
-            // Undo the optimistic live state so a rejected URL leaves the previous view intact.
+            const snapshot = rollbackSnapshotRef.current?.tabId === reqTabId ? rollbackSnapshotRef.current : null;
+            pendingOpenTabRef.current = null;
+            rollbackSnapshotRef.current = null;
+            const restoreSource = snapshot?.source ?? previousSource;
+            const restoreTitle = snapshot?.title ?? previousTitle;
+            // Undo the optimistic live state to the last confirmed state so rejected URLs leave the previous view intact.
             cb.onUpdateTab(prev => {
               if (prev.source.kind !== "browser") return prev;
               return {
                 ...prev,
                 isLoading: false,
-                title: previousTitle,
+                title: restoreTitle,
                 source: {
                   ...prev.source,
-                  url: previousSource?.url ?? null,
-                  runtimeState: previousSource?.runtimeState ?? "empty",
-                  errorMessage: previousSource?.errorMessage ?? null,
-                  isLoopbackError: previousSource?.isLoopbackError ?? false,
+                  url: restoreSource?.url ?? null,
+                  runtimeState: restoreSource?.runtimeState ?? "empty",
+                  errorMessage: restoreSource?.errorMessage ?? null,
+                  isLoopbackError: restoreSource?.isLoopbackError ?? false,
                 },
               };
             });
@@ -443,6 +462,8 @@ export function SidebarBrowserView({
           if (shouldOpen) {
             liveInitializedTabRef.current = null;
             liveReadyTabRef.current = null;
+            pendingOpenTabRef.current = null;
+            rollbackSnapshotRef.current = null;
           }
           cb.onUpdateTab(prev => {
             if (prev.source.kind !== "browser") return prev;
@@ -477,6 +498,8 @@ export function SidebarBrowserView({
 
     let disposed = false;
     const ensureLive = async () => {
+      // An explicit openOrNavigateUrl owns open/show for this tab until it settles with valid bounds.
+      if (pendingOpenTabRef.current === tabId) return;
       if (liveInitializedTabRef.current === tabId) {
         callbacksRef.current.eventsClient?.clearCachedBounds(tabId);
         window.requestAnimationFrame(() => syncBoundsRef.current());

@@ -162,6 +162,7 @@ export function DesktopSidebarHostPanel(panelProps: DesktopSidebarHostPanelProps
   useEffect(() => {
     if (!desktop) return;
     return registerTabCloseInterceptor(async tab => {
+      if (tab.source.kind === "browser") { eventsClient?.clearCachedBounds(tab.source.tabId); return true; }
       if (tab.source.kind !== "terminal") return true;
       let sessionId = tab.source.sessionId;
       if (!sessionId) {
@@ -189,7 +190,7 @@ export function DesktopSidebarHostPanel(panelProps: DesktopSidebarHostPanelProps
         return true;
       }
     });
-  }, [desktop, registerTabCloseInterceptor]);
+  }, [desktop, eventsClient, registerTabCloseInterceptor]);
 
   // Initial Desktop sidebar bootstrap per signed-in user session.
   useEffect(() => {
