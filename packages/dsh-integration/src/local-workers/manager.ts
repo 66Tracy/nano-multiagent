@@ -963,7 +963,8 @@ export class LocalWorkers {
     await this.serialize(this.changes, row.workerId, () => this.recordCliEndLocked(row, state, safe, turnId, eventId));
     await this.change(row, {
       state,
-      ...(state === 'completed' ? { latestReport: clipPreview(safe) } : { latestError: clipPreview(safe || state) }),
+      ...(state !== 'completed' ? { latestError: clipPreview(safe || state) }
+        : workerAnswer(safe) ? { latestReport: clipPreview(safe) } : {}),
     });
   }
 

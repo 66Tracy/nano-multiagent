@@ -18,7 +18,7 @@ export function internalWorkerTool(name: string | undefined): boolean {
 
 /** Exclude provider lifecycle receipts that carry no worker answer. */
 export function workerAnswer(text: string) {
-  return !!text.trim() && !/^(?:transport completed|.{1,80} turn (?:completed|end_turn|stop))\.?$/i.test(text.trim());
+  return !!text.trim() && !/^(?:transport completed|.{1,80} turn (?:completed|success|end_turn|stop|max_tokens|max_turn_requests))\.?$/i.test(text.trim());
 }
 
 /** Attach each turn to its original input, even if another arrives mid-turn. */

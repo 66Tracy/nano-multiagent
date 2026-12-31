@@ -28,7 +28,7 @@ beforeEach(() => {
 });
 afterEach(() => db.close());
 
-it.each(['progress', 'answer'])('retains the settled CLI response following a report of %s', async text => {
+function cliTurn() {
   const hot = new Map();
   const persistence = new CliWorkerPersistenceAdapter({
     rootSessionId: root.id, nowMs: Date.now, ledger: { cliWorkers: store } as never,
@@ -39,10 +39,20 @@ it.each(['progress', 'answer'])('retains the settled CLI response following a re
   const service = new CliWorkerInspection(root.id, hot, persistence, Date.now);
   service.assignment(worker, 'check');
   service.detail(worker, { turnId: 't', fact: { type: 'message', payload: { role: 'user', text: 'check', message_id: 'u' } } });
+  return {
+    service, worker,
+    finish: (text: string) => {
+      worker.state = 'completed';
+      persistence.persist(worker);
+      service.finish(worker, text);
+    },
+  };
+}
+
+it.each(['progress', 'answer'])('retains the settled CLI response following a report of %s', async text => {
+  const { service, worker, finish } = cliTurn();
   service.report(worker, 'm', text);
-  worker.state = 'completed';
-  persistence.persist(worker);
-  service.finish(worker, 'answer');
+  finish('answer');
   const id = text === 'answer' ? 'cli:2' : 'cli:3';
   expect(await service.read({ action: 'summary', worker_id: 'w' })).toMatchObject({
     result_available: true, latest_report: 'answer', result_item_id: id,
@@ -128,3 +138,14 @@ it('detects lost updates when only an old item has been evicted, and allows resu
   note(401);
   expect((await read({ since_cursor: reset.since_cursor })).items).toMatchObject([{ item_id: 'cli:402' }]);
 });
+
+it.each(['Claude turn success', 'Studio turn max_tokens', 'Studio turn max_turn_requests', 'Codex turn completed'])(
+  'keeps a prior milestone nonterminal on a driver-only receipt: %s', async receipt => {
+    const { service, worker, finish } = cliTurn();
+    service.report(worker, 'progress', 'checking');
+    finish(receipt);
+    expect(await service.read({ action: 'summary', worker_id: 'w' })).toMatchObject({
+      result_available: false, work_state: 'unknown', latest_report: 'checking',
+    });
+  },
+);
