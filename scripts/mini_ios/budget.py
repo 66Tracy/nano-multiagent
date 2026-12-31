@@ -32,16 +32,12 @@ def snapshot(samples):
     )
 
 
-def cpu_ticks():
+def cpu_ticks(lib, host):
     """Read Mach CPU ticks directly so mounting a DMG cannot shorten iostat samples."""
-    lib = ctypes.CDLL("/usr/lib/libSystem.B.dylib")
     counters = (ctypes.c_uint32 * 4)()
     count = ctypes.c_uint32(4)
     # HOST_CPU_LOAD_INFO, CPU_STATE_USER/SYSTEM/IDLE/NICE.
-    if (
-        lib.host_statistics(lib.mach_host_self(), 3, counters, ctypes.byref(count))
-        or count.value != 4
-    ):
+    if lib.host_statistics(host, 3, counters, ctypes.byref(count)) or count.value != 4:
         raise OSError("CPU tick sample failed")
     return tuple(counters)
 
@@ -59,10 +55,12 @@ def main():
     target = root / "budget.json"
     target.unlink(missing_ok=True)
     samples = deque(maxlen=13)
+    lib = ctypes.CDLL("/usr/lib/libSystem.B.dylib")
+    host = lib.mach_host_self()
     while True:
-        before = cpu_ticks()
+        before = cpu_ticks(lib, host)
         time.sleep(5)
-        idle = idle_percent(before, cpu_ticks())
+        idle = idle_percent(before, cpu_ticks(lib, host))
         swap = swap_bytes(
             subprocess.check_output(["/usr/bin/vm_stat"], text=True, timeout=3)
         )

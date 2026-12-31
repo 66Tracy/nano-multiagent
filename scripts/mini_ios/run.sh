@@ -100,9 +100,10 @@ MOUNT
       mark package
       bash "$script" package || exit 1
       mark verify
-      bash "$script" verify || exit 1
-      mark lifecycle
-      bash "$script" lifecycle || exit 1
+      # Use the release verifier's installed-app lifecycle path. Both smoke
+      # tests must run on the copy from the actual DMG, not a second app identity.
+      python3 packaging/desktop/macos/distribution.py verify dist/desktop-macos-release \
+        --mode "$MACOS_CHANNEL" --lifecycle || exit 1
       jq -e --arg sha "$1" '.source_commit == $sha' dist/desktop-macos-release/manifest.desktop-darwin-arm64.json
       COPYFILE_DISABLE=1 tar -cf ../candidate.tar -C dist/desktop-macos-release .
       mark done

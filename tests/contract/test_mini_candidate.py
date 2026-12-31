@@ -47,7 +47,9 @@ def test_job_is_distinct_from_wire_and_keeps_windows_parallel():
         assert capacity_retry.MACS[f"{name} / macos-arm64"] == "macos-26"
     assert set(jobs["mini-results"]["permissions"].values()) == {"read"}
     run = Path("scripts/mini_ios/run.sh").read_text()
-    for phase in ["build", "package", "verify", "lifecycle"]:
+    assert "distribution.py verify dist/desktop-macos-release" in run
+    assert '--mode "$MACOS_CHANNEL" --lifecycle || exit 1' in run
+    for phase in ["build", "package"]:
         assert f'bash "$script" {phase} || exit 1' in run
 
 
@@ -269,3 +271,30 @@ def test_clean_only_own_recorded_draft_after_completion(tmp_path, monkeypatch):
     capacity_retry.clean_candidates()
     delete.assert_called_once_with("releases/5", "--method", "DELETE", "--silent")
     assert not marker.exists()
+
+
+def test_guard_recovery_needs_confirmed_stop_and_no_real_verdict(tmp_path, monkeypatch):
+    from scripts.mini_ios import worker
+
+    for key in ("ROOT", "STATE", "OUT"):
+        monkeypatch.setattr(worker, key, tmp_path)
+    job = {"nonce": "a" * 32}
+    nonce = job["nonce"]
+    (tmp_path / (nonce + ".reason")).write_text("policy")
+    assert not worker.interrupted_by_guard(job)
+    (tmp_path / ("stop-" + nonce)).touch()
+    assert worker.interrupted_by_guard(job)
+    (tmp_path / "group").touch()
+    assert not worker.interrupted_by_guard(job)
+    (tmp_path / "group").unlink()
+    (tmp_path / nonce).write_text("fail")
+    assert not worker.interrupted_by_guard(job)
+
+
+def test_cpu_interval_uses_idle_ticks_and_handles_counter_wrap():
+    from scripts.mini_ios import budget
+
+    assert budget.idle_percent((0, 0, 0, 0), (1, 2, 6, 1)) == 60
+    assert budget.idle_percent((2**32 - 2, 0, 0, 0), (0, 0, 8, 0)) == 80
+    with pytest.raises(ValueError):
+        budget.idle_percent((5, 5, 5, 5), (5, 5, 5, 5))
