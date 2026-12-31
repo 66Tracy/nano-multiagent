@@ -5,6 +5,7 @@ import {
 } from '../worker-inspection.js';
 
 type Fact = Omit<WorkerHistoryEntry, 'seq'>;
+type StoredEntry = WorkerHistoryEntry & Pick<WorkerHistoryRecord, 'changeClock'>;
 type HistoryHead = {
   root_session_id: string;
   history_seq: number | null;
@@ -94,10 +95,11 @@ export function readHistory(db: DatabaseSync, workerId: string): WorkerHistoryRe
   if (head.history_seq === null) return legacyHistory(db, workerId, head);
   const rows = db.prepare('SELECT entry_json FROM cli_worker_history WHERE worker_id = ? ORDER BY seq')
     .all(workerId);
-  const entries = rows.map(row => JSON.parse(String(row.entry_json)) as WorkerHistoryEntry);
+  const entries = rows.map(row => JSON.parse(String(row.entry_json)) as StoredEntry);
   const truncatedBefore = head.history_seq - entries.length;
   return {
     rootId: head.root_session_id, nextSeq: head.history_seq + 1, entries,
+    changeClock: entries.at(-1)?.changeClock ?? { through: head.history_seq, evictedThrough: truncatedBefore || -1 },
     ...(truncatedBefore > 0 ? { truncatedBefore } : {}),
   };
 }
@@ -112,24 +114,50 @@ function insertEntries(db: DatabaseSync, workerId: string, entries: WorkerHistor
   }
 }
 
+// The last row carries the change clock independently of its own visible position.
+// A settlement can update an older row, even the one about to be evicted.
+function advanceClock(db: DatabaseSync, workerId: string, through: number, inserting: boolean) {
+  const bySeq = db.prepare('SELECT entry_json FROM cli_worker_history WHERE worker_id = ? AND seq = ?');
+  const lookup = (seq: number): StoredEntry | undefined => {
+    const row = bySeq.get(workerId, seq);
+    return row && JSON.parse(String(row.entry_json));
+  };
+  const prior = lookup(through)?.changeClock;
+  const dropped = inserting && through >= MAX_HISTORY_ENTRIES ? lookup(through + 1 - MAX_HISTORY_ENTRIES) : undefined;
+  return {
+    through: (prior?.through ?? through) + 1,
+    evictedThrough: Math.max(prior?.evictedThrough ?? -1, dropped?.changeSeq ?? dropped?.seq ?? -1),
+  };
+}
+
 function appendFact(db: DatabaseSync, workerId: string, entry: Fact, nextSeq: number) {
   const existing = db.prepare('SELECT entry_json FROM cli_worker_history WHERE worker_id = ? AND dedupe_key = ?')
     .get(workerId, entry.dedupeKey);
   if (!existing) {
-    insertEntries(db, workerId, [{ ...entry, seq: nextSeq }], nextSeq);
+    const changeClock = advanceClock(db, workerId, nextSeq - 1, true);
+    const stored: StoredEntry = { ...entry, seq: nextSeq, changeSeq: changeClock.through, changeClock };
+    insertEntries(db, workerId, [stored], nextSeq);
     return true;
   }
   // A replay must neither duplicate a message nor reopen an already settled tool.
   if (entry.kind !== 'tool' || entry.status === 'running') return false;
   const prior = JSON.parse(String(existing.entry_json)) as WorkerHistoryEntry;
   if (prior.kind !== 'tool' || prior.status !== 'running') return false;
-  const updated: WorkerHistoryEntry = {
+  const tail = nextSeq - 1;
+  const changeClock = advanceClock(db, workerId, tail, false);
+  const updated: StoredEntry = {
     ...prior, ...entry, seq: prior.seq, time: prior.time, summary: prior.summary ?? entry.summary,
     toolName: entry.toolName ?? prior.toolName, callId: entry.callId ?? prior.callId,
     text: entry.text || prior.text, redacted: prior.redacted || entry.redacted,
+    storageTruncated: prior.storageTruncated || entry.storageTruncated,
+    changeSeq: changeClock.through, ...(prior.seq === tail ? { changeClock } : {}),
   };
   db.prepare('UPDATE cli_worker_history SET entry_json = ? WHERE worker_id = ? AND seq = ?')
     .run(JSON.stringify(updated), workerId, prior.seq);
+  if (prior.seq !== tail) {
+    db.prepare(`UPDATE cli_worker_history SET entry_json = json_set(entry_json, '$.changeClock', json(?))
+      WHERE worker_id = ? AND seq = ?`).run(JSON.stringify(changeClock), workerId, tail);
+  }
   return true;
 }
 

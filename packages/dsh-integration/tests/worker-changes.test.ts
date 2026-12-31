@@ -1,0 +1,54 @@
+import type { Context } from '@deepseek-ai/cordis';
+import type { Agent } from '@deepseek-ai/dsh-agent';
+import { expect, it } from 'vitest';
+import { WorkerInspector } from '../src/local-workers/inspector.js';
+
+it('returns an earlier native tool once at the position of its settlement, even after another call', async () => {
+  const events: unknown[] = [];
+  const root = { id: 'r', session: { header: {} } } as unknown as Agent;
+  const ctx = { sessions: { get: () => ({ snapshotEvents: () => events, inheritedEventCount: 0 }) } } as unknown as Context;
+  const inspector = new WorkerInspector(ctx, {
+    getRecord: async (rootId, workerId) => ({ workerId, rootId, state: 'running', runtime: 'dsh', label: 'test' }),
+    listRecords: async () => [],
+    getCliHistory: async () => undefined,
+  }, () => true);
+  const add = (type: string, data: unknown) => events.push({ seq: events.length, time: 1, type, data: { turn: 1, ...(data as object) } });
+  add('tool/call', { name: 'bash', arguments: '{"command":"check"}', callId: '1' });
+  const queried: string[] = [];
+  inspector.presentCommand = async (session, event) => {
+    queried.push(session + ':' + event.seq);
+    return { ...event, data: { ...event.data, nanoToolView: { commandExitCode: 17 } } } as typeof event;
+  };
+  const checkpoint = await inspector.summary(root, 'worker');
+  add('tool/call', { name: 'read', arguments: '{}', callId: '2' });
+  add('tool/result', { message: { toolCallId: '1', content: [{ type: 'text', text: 'failed' }], isError: true } });
+  const delta = await inspector.read(root, { workerId: 'worker', view: 'activity', sinceCursor: checkpoint.activity_cursor });
+  expect(delta.items).toMatchObject([
+    { item_id: 'dsh:1', status: 'running' },
+    { item_id: 'dsh:0', status: 'error', text: 'failed' },
+  ]);
+
+  expect(queried).toEqual([]);
+  const selected = await inspector.read(root, { workerId: 'worker', itemId: 'dsh:0' });
+  expect(selected).toMatchObject({ evidence: { command_input: 'check' }, exit_code: 17 });
+  expect(queried).toEqual(['worker:2']);
+
+  const secret = [{ type: 'text', text: 'NESTED_SENTINEL' }];
+  add('user/message', { source: { kind: 'agent-message', senderSessionId: 'grandchild' }, content: secret });
+  add('user/message', { source: { kind: 'subagent-settled' }, content: secret });
+  add('tool/call', { turn: 2, name: 'wait_agent', arguments: '{"id":"NESTED_SENTINEL"}', callId: '2' });
+  add('tool/result', { turn: 2, message: { toolCallId: '2', content: secret } });
+  add('tool/call', { name: 'send_message', arguments: '{"agent_id":"r","message":"Direct result"}', callId: '4' });
+  const summary = await inspector.summary(root, 'worker');
+  expect(summary.latest_report).toBe('Direct result');
+  expect(JSON.stringify(summary)).not.toContain('NESTED_SENTINEL');
+  for (const view of ['activity', 'messages'] as const) {
+    const page = await inspector.read(root, { workerId: 'worker', view });
+    expect(JSON.stringify(page)).not.toContain('NESTED_SENTINEL');
+  }
+  const changes = await inspector.read(root, { workerId: 'worker', view: 'activity', sinceCursor: delta.since_cursor });
+  expect(changes.items).toMatchObject([{ via: 'report', text: 'Direct result' }]);
+  for (const itemId of ['dsh:3', 'dsh:4', 'dsh:5']) {
+    await expect(inspector.read(root, { workerId: 'worker', itemId })).rejects.toThrow(/not found/);
+  }
+});
