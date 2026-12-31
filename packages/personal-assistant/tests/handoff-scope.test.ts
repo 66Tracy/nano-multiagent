@@ -129,14 +129,14 @@ afterEach(() => {
 });
 
 for (const role of ['global', 'pa', 'single_thread'] as const) {
-  it.each(['timeout', 'budget', 'normal'])(
+  it.each(['timeout', 'budget', 'normal', 'scopeOnly'])(
     '%s preserves ' + role + ' manual history without consuming the trigger',
     async (fault) => {
       const { store, inbox, input, host, read, access, close } = setup(role);
       try {
         vi.useFakeTimers();
         if (fault === 'timeout') access.read.mockImplementationOnce(() => new Promise(() => {}));
-        const preparing = host.prepare({ ...input, ...(fault === 'budget' ? exhausted : {}) });
+        const preparing = host.prepare({ ...input, ...(fault === 'budget' ? exhausted : {}), scopeOnly: fault === 'scopeOnly' });
         if (fault === 'timeout') await vi.advanceTimersByTimeAsync(2001);
         const projection = await preparing;
         expect(!!projection.token).toBe(fault === 'normal');
@@ -217,4 +217,22 @@ it('does not grant SingleThread history from a different topic or a blocked trig
   } finally {
     close();
   }
+});
+
+it('keeps explicitly consumed Global targets after a new wake but rechecks cancellation on every lookup', async () => {
+  const { input, add, host, read, inbox, close } = setup('global');
+  try {
+    await host.prepare({ ...input, ...exhausted });
+    const page = inbox.read('a', input.sessionId, 'consume', { target: 'chat' });
+    expect(inbox.commitRead(input.sessionId, 'consume', [{ type: 'text', text: JSON.stringify(page) }], false, 1)).toBe(true);
+    const ref = (await read()).items!.find(i => i.kind === 'command')!.ref;
+    add(3, 'other');
+    await host.prepare({ ...input, inputIds: ['m3'], scopeOnly: true });
+    expect(await read()).toMatchObject({ target: 'other' });
+    expect((await read({ target: 'chat' })).items).toHaveLength(2);
+    expect(await read({ ref })).toMatchObject({ text: 'ERROR-17' });
+    inbox.handoffDb.prepare("INSERT INTO scope_cancelled VALUES('a','m2')").run();
+    expect(await read({ ref })).toEqual({ status: 'unavailable' });
+    expect(await read({ target: 'chat' })).toEqual({ status: 'unavailable' });
+  } finally { close(); }
 });

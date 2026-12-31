@@ -526,7 +526,7 @@ export class HandoffHistory {
           'INSERT INTO handoff_scope(root,input_ids) VALUES(?,?) ON CONFLICT(root) DO UPDATE SET input_ids=excluded.input_ids',
         ).run(root.sessionId, json(triggers.length ? p.inputIds : []));
       }
-      if (!triggers.length || budget <= 0) return empty;
+      if (p.scopeOnly || !triggers.length || budget <= 0) return empty;
       const refs = this.store.toolReferences;
       const groups: HandoffGroup[] = [];
       const targets: string[] = [];
