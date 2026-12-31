@@ -16,7 +16,7 @@ RUNS = f"actions/workflows/{CI}/runs"
 # the only downstream job is Mac CI coverage (permissions: {}). Never retry
 # node-release.yml, whose downstream jobs can sign or publish.
 WORKFLOWS = {
-    "ci.yml": "9c56885ede26946dd369b7eac4b0616e7eccfb01",
+    "ci.yml": "22491c23c891c5b56a0e06bd61dc9e303d15f957",
     "desktop-candidate.yml": "3ef904872d35f25645b12a97f339e49539f1dfee",
 }
 DAILY = "Desktop wire contracts (macos-15)"
@@ -28,6 +28,8 @@ MACS = {
     "fallback-desktop": "macos-26",
     DAILY: "macos-15",
     "Desktop wire contracts (macos-26)": "macos-26",
+    "candidate-host / macos-arm64": "macos-26",
+    "fallback-candidate / macos-arm64": "macos-26",
     "desktop-candidate / macos-arm64": "macos-26",
 }
 UNACQUIRED = (
@@ -221,6 +223,35 @@ def retry(run, pr_number, history, now):
     gh(f"actions/jobs/{target['id']}/rerun", "--method", "POST", "--silent")
 
 
+def clean_candidates():
+    """Retire only our own temporary PR drafts after the parent CI completes."""
+    pending = list(STATE.parent.glob("pr-mac-*-staging.pending"))
+    if not pending:
+        return
+    drafts = {
+        r["tag_name"]: r
+        for r in api("releases?per_page=100")
+        if r["draft"] and r["author"]["id"] == OWNER
+    }
+    for path in pending:
+        match = re.fullmatch(r"pr-mac-([0-9]+)-([0-9]+)-staging", path.stem)
+        if not match:
+            continue
+        run = api(f"actions/runs/{match[1]}")
+        if run["status"] != "completed" and run["run_attempt"] <= int(match[2]):
+            continue
+        draft = drafts.get(path.stem)
+        if (
+            draft
+            and draft["target_commitish"] == path.read_text()
+            and draft["name"] == path.stem
+        ):
+            gh(f"releases/{draft['id']}", "--method", "DELETE", "--silent")
+            path.unlink()
+        elif not draft and time.time() - path.stat().st_mtime > 86400:
+            path.unlink()
+
+
 def main():
     with STATE.with_suffix(".lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -246,6 +277,7 @@ def main():
                 StopIteration,
             ) as exc:
                 print("Skipping", branch, type(exc).__name__, flush=True)
+        clean_candidates()
 
 
 if __name__ == "__main__":

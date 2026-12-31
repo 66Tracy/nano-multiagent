@@ -24,6 +24,8 @@ const owners = {
     'src/IM/ios/NanoIM/Client/UserStream.swift',
   ],
   ipc: [
+    // Per-slot PR package transfer checked by test_mini_candidate.py.
+    'scripts/mini_ios/candidate.py', 'scripts/mini_ios/worker.py',
     'scripts/mini_ios/source_cache.py', // Per-job archive transfer checked by test_mini_source_cache.py.
     'scripts/mini_ios/release_worker.py', // Local release ticket verified by test_mini_release.py.
     'apps/node/src/local-bridge.ts', 'apps/node/src/logical-clock.ts', 'scripts/proactivity_evidence.py',
