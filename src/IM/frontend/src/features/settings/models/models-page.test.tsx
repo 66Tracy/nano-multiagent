@@ -435,17 +435,17 @@ it('keeps Model capabilities open while clearing and typing custom reasoning API
   mount();
   await userEvent.click(await screen.findByRole('button', { name: 'Edit Team service' }));
   const summary = screen.getByText('Model capabilities');
-  const details = summary.closest('details') as HTMLDetailsElement;
+  const toggle = summary.closest('button')!;
   await userEvent.click(summary);
-  expect(details.open).toBe(true);
+  expect(toggle).toHaveAttribute('aria-expanded', 'true');
 
-  // Clearing a non-off API value triggers inline error, then typing a custom value must NOT collapse <details>.
+  // Clearing a non-off API value triggers inline error, then typing a custom value must NOT collapse capabilities.
   const lowInput = screen.getByLabelText('low API value');
   await userEvent.clear(lowInput);
   expect(screen.getByRole('alert')).toHaveTextContent(/non-empty API value/i);
-  expect(details.open).toBe(true);
+  expect(toggle).toHaveAttribute('aria-expanded', 'true');
   await userEvent.type(lowInput, 'budget_low');
-  expect(details.open).toBe(true);
+  expect(toggle).toHaveAttribute('aria-expanded', 'true');
   expect(lowInput).toHaveValue('budget_low');
 
   // Toggling reasoning levels off sends explicit reasoning_efforts: null on save.
