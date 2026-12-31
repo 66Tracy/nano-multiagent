@@ -23,3 +23,13 @@
 - 组合树 4979348bb 重新运行审批、阅读锚点、打开话题与消息面板测试，共 161 项通过。新用例在浏览历史时连续收到两项同一派工的已允许记录，核对两组之间只出现一条书签。见 combined2.log 和生产构建 combined2-build.log。
 - 4979348bb 运行 npm run test -- --maxWorkers=5，324 文件、2768 项通过，见 combined-full.log。重新运行 tests/team-membership.browser.ts，Chromium 与 IM 验证通过，见 combined-membership.log。
 - 在新建的隔离 daily 环境中用组合版本生产构建复核侧栏打开时逐条审批。首次启动测试节点返回配置仍在确认，检查节点在线后从配置同步阶段继续并完成初始化。combined/precheck.json 再次核对四份回执与文件，三份存在，被拒绝的一份不存在。combined/ux/ 下 390 和 1368 的 c_1r1as0 截图为独立复验，收起再点第 18 项仍完整可见。
+
+## PR #1069 二次反馈 · F
+
+新增证据与上文 impl/ 同级，位于 handoff/。原 PR 3ff1acee1 上的 before.log 记录同一轮操作，从 2012 ms 的已提交到 2027 ms 的临时文字预览，再到 2043 ms 的下一项按钮。约 31 ms 内用户没有可辨的决定反馈。
+
+- red.log 记录修改前 5 个失败，覆盖三种动作、远端确认及 HTTP 先到。ceeae013a 的 dev.log、growth-verify.json 和 ux/ 为真实日常测试节点的独立审批与核验，原位反馈约 630 ms。双击、慢 POST、延迟浏览器接收真实终态、拒绝失败重试及刷新均有记录。窄屏复验时已打开的话题独占页面，重新进入原聊天完成同一轮后两项。
+- mixed3.log 在 390 宽的隔离浏览器通过协议测试节点逐项回放两份同名 README、run_command 与 archive_lookup。保留打开的技术详情，命令等待阶段没有提前提示允许。早先脚本的轮询未捕获短暂反馈，另一次等待脚本被页面内容安全策略拒绝。保留原日志，改用浏览器可见元素和逐帧观察核对。测试节点仅处理审批帧，未执行命令或查询。
+- red-order.log 复现 F6、F7。并发换项修订 3f1ab2eb1 的 order.log 覆盖 6 个文件 198 项。burst.log 为生产构建的同源并发回放，第 2 项确认后的 620 ms 内没有可点按钮，之后第 3 项命令和第 4 项查询按顺序显示，逐帧检查无临时预览。该次实操与文件回执见 video2.log 和 verified-burst.json，独立体验证据见 ux/。
+- 3f1ab2eb1 的 324 个文件、2777 项测试与 Chromium 成员流程通过。ux/closure/sequence.json 复现下一项先到时按钮曾提前出现约 45 ms。red-delay.log 两项修前失败，2f5df2e2d 的 order2.log 六文件 200 项通过。独立审查 ux/delay2/ 验证确认期间的可见范围及超时后保留后项。
+- 最终构建 release.log，真实审批主旅程 video3.log、verified.json。额外回放起初仅延迟浏览器 WS，无法排除其他回读，未作为慢确认依据。controlled.log 改由隔离测试节点在后项已发出后分别延迟 720 ms、2300 ms 返回前项终态。前者确认停留约 620 ms 再换项，后者约 1.5 秒后展示后项，迟到的结果不再收回按钮。仅回放，无命令执行。

@@ -2,11 +2,13 @@
 
 ## 范围与版本
 
-- [需求 S1–S7](spec.md) 与 [M1、验收 A–E](design.md)。仅限 Web 与共用该界面的桌面端私聊主栏。设计审查见 [Round 4](design-review.md)。
+- [需求 S1–S8](spec.md) 与 [M1、验收 A–F](design.md)。仅限 Web 与共用该界面的桌面端私聊主栏。设计审查见 [Round 5](design-review.md)。
 - 首轮 executed_base `5c9826a5b08018ed3bb7a20da59153163fbdca79`，validated_at `a729f2671547bfd2c4969960bf73377c9a97dbec`。第一次修订 `b506779ca2511d902959f49d890e201d25c57cf0`，再次定位修订 `d2b5e67217ea67a829e04e6f97b13c79502af52d`。
 - 重复定位复验 executed_base `3a270cc340ed6f5068f1b95de316a6151c4243f3`，validated_at `73c493b500a4b3c2c42398501a55bd5556227256`。
 - 最后集成审查 executed_base / effective_base：`db08dd31109a02a5059880db08bba08928132ac3`
-- validated_at / effective_through：`4979348bb840f8f8eb05d0e3bdd1a8c489d7bd77`。之后只有契约归并、实施确认记录和归档。
+- 上次集成审查 `4979348bb840f8f8eb05d0e3bdd1a8c489d7bd77`，交付版本 `3ff1acee11f7b13d7de9683ab1e5ecd18f557687`。用户观看录屏后在同一 PR 增补 S8。首轮实现 `ceeae013a75e452d414d04f15028d290f78af3cd`，基线不变。
+- 并发换项复验 `3f1ab2eb107d1537bfbabd7f0dab6e7318ab1cb7`。
+- validated_at / effective_through：`2f5df2e2df9734c7eb8df605f81f2b1adc7bff5a`。此后仅归并增量条款与审查记录。
 - 整体结论：Approved。代码和体验分别由独立审查者核验，作者汇总。
 
 ## 审查结果
@@ -22,13 +24,17 @@
 | S6 / E 跨引擎 | frontend-experience-review，review_ui 独立对照 | pass | 实际 IM 回放 Antigravity 脱敏历史、本机 Claude Code 受控采集、Codex 协议样本。多文件逐个显示，命令和说明分开。来源与采集限制见设计样本表。 |
 | S7 / E 未知输入 | frontend-experience-review + change-code-review，两位独立复验 | pass | 自定义 ACP 未知工具名加明确删除动作、通用查询和缺少实际命令均按已知信息展示。仅有工作目录时不推断文件。未进入 IM 的调用没有额外卡片来源。 |
 | 上游话题与书签 | change-code-review，review_code 独立集成审查 | pass | 92d042266 同步 #1067，保留 MessagePane 的话题滚动容器与审批映射。真实分界和聚合计算均消费 entryFirstUnreadId。新旧各两项，分隔前后各成一组。4979348bb 将 HTTP 回读合并移入 use-chat-history，保持会话、请求和上下文刷新语义。 |
-| 最终 delta | change-code-review，review_code 独立校对 | aligned | [条款增量](specs/im/tool-timeline.md) 仅补充主聊摘要与跨引擎回查，原五种结果、旧历史和逐项权限不变。 |
+| S8 / F 连续申请与原位确认 | frontend-experience-review + product-journey-review，review_ui 独立实操 | pass | 双击只发送一次决定，等待设备确认时不冒充许可。确认后按钮区只显示「已允许」，第 2、3、4 项序号清晰。慢确认、拒绝说明、失败重试和历史重进见补充验证。 |
+| S8 / F 终态与并行到达 | change-code-review，review_code 独立复验 | pass | 最终状态与决定同源，已提交的选择不会覆盖服务端取消。紧邻的多项申请在同一反馈期结束后按原顺序出现。 |
+| 最终 delta | change-code-review，review_code 独立校对 | aligned | [条款增量](specs/im/tool-timeline.md) 补充主聊摘要、跨引擎回查与原位反馈，原五种结果、旧历史和逐项权限不变。 |
 
 ## Findings 与关闭
 
 - F1 跨设备幂等返回可能混入后提交的拒绝说明。b506779ca 改为核对原消息与同一请求的已确认记录。代码复验检查 historyProcess.load 真实调用和回归测试，关闭。
 - F2 再次定位同一项。b506779ca 处理重复 URL 访问后，体验复验仍观察到原地引用已展开却停在末尾。d2b5e6721 让主动导航按展开后的高度重新记录锚点。修前模拟位置由 200 跳到 1800，修后保持 200。最终宽窄屏同一引用各连续定位两次，独立复验关闭。
 - F3–F5 仅工作目录误当文件、冲突路径误报文件数、缺命令时借用说明。b506779ca 将三者分别呈现为缺少目标、位置不一致、未提供命令文本。代码独立复验三项，体验复验后两项及窄屏英文标签和网络失败本地化。均关闭。
+- F6 早到的已提交允许可能覆盖较晚的已确认取消。F7 反馈期连续到达两条时后一条可能提前可点。两例均先在 ceeae013a 复现，3f1ab2eb1 改为终态与决定同源并沿同一连续段暂缓后续新申请。独立代码复验均关闭。
+- F8 当新申请先于上条终态到达，按钮曾提前显示再消失。2f5df2e2d 把交接等待前移至下一项到达，设 1.5 秒上限。超过上限后独立展示新申请，迟到确认不再撤回已显示的按钮。代码及窄屏真实主聊独立复验通过，关闭。
 - 无存活 findings。原实操脚本在重新进入聊天后仍要求单组 3 项，未考虑真实未读分隔。复核分隔位置与全部四项回执，另用连续同屏旅程验证单组 3 项，未删除分界断言。
 
 ## 流程收口
@@ -36,8 +42,8 @@
 - 重要目标和关键设计覆盖：M1 全部。复现入口、运行限制和证据见 [验证记录](M1-approval-fold/validation.md)。
 - 开放问题：无
 - 最终 delta 校对：aligned。归入 [IM 工具时间线](../../../specs/im/tool-timeline.md)，独立卡条款原场景保留，Requirement 数量不变。
-- 版本变化后保留 / 补验：5c9826a5b 到 3a270cc34 增加飞书、微信附件传输与节点退出管理，未改主人私聊审批消息、授权与状态更新。独立代码审查核对集成结果。3a270cc34 到 db08dd311 调整打开话题时的未读和阅读书签。保留原独立失败重试、跨端字段与范围核对。组合树重新构建并补验书签、逐项决策与重复定位。
+- 版本变化后保留 / 补验：5c9826a5b 到 3a270cc34 增加飞书、微信附件传输与节点退出管理，未改主人私聊审批消息、授权与状态更新。独立代码审查核对集成结果。3a270cc34 到 db08dd311 调整打开话题时的未读和阅读书签。保留原独立失败重试、跨端字段与范围核对。组合树重新构建并补验书签、逐项决策与重复定位。S8 沿用不变的历史身份、引擎范围和书签结论，补验本地原位确认、等待、并发到达与已确认结果。
 - 随包内置 Skill：用户问“连在一起是不是一次批准了三项？”现有 nanoassistant-docs/references/web-im-and-agents.md 第 45 行已明确仅允许本次或拒绝，外部 Worker 升级到主人内部私聊。入口和权限未改变，逐项回执验证，未修改模型输入。
-- 关键旅程录屏：4aec8465e 旧版对照，4979348bb 主聊逐项决策、长列表两次回查及跨引擎样本。仅向 owner 本机交付。
+- 关键旅程录屏：4aec8465e 旧版对照，2f5df2e2d 主聊逐项决策，3f1ab2eb1 长列表两次回查及跨引擎历史样本。仅向 owner 本机交付。
 - 测试资源回收结果：隔离服务与受控模型已停止，测试凭据、数据和工作区已清理。保留独立开发 worktree 至 PR 合入。
 - 交付范围与剩余事项：提 PR 至 develop，等待远端检查和人审。无一次性迁移，不含合入、部署或原生宿主验收。
