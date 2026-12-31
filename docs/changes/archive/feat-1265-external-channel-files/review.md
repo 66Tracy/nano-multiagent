@@ -4,7 +4,7 @@
 
 - 本次问题与需求/设计位置：`docs/changes/archive/feat-1265-external-channel-files/spec.md`、`docs/changes/archive/feat-1265-external-channel-files/design.md`、`docs/changes/archive/feat-1265-external-channel-files/design-review.md`、`docs/changes/archive/feat-1265-external-channel-files/specs/gateway/{external-channels,routing-delivery,personal-agent}.md`
 - 实际 `executed_base` / `validated_at`：`cea46e45e092780cc7040d65062be6cc317fa48a` / `d7714e82a62aef52bb2c045d37abb062e35719a5`（Round 1 `pre_fix_head=2c8d3d02653c5b20c72d8bd08ecb2b92437ebd23`，Round 2 修复与复验冻结提交 `d7714e82a62aef52bb2c045d37abb062e35719a5`）
-- 最终 `effective_base` / `effective_through` 与保留依据：`cea46e45e092780cc7040d65062be6cc317fa48a` / `HEAD`（远端 CI 收尾提交仅将 `apps/node/src/main.ts` 关机流程拆至独立模块 `apps/node/src/node-shutdown.ts` 补齐单测以满足 800 行源码上限，并运行 `scripts/generate-client-contracts.ts` 同步生成 `src/IM/ios/NanoIM/Resources/NativeHTTPValidation.js`；不改变任何已审外部通道、PA 或 Context 行为语义）
+- 最终 `effective_base` / `effective_through` 与保留依据：`cea46e45e092780cc7040d65062be6cc317fa48a` / `HEAD`（远端 CI 收尾提交仅将 `apps/node/src/main.ts` 关机流程拆至独立模块 `apps/node/src/node-shutdown.ts` 补齐单测以满足 800 行源码上限，运行 `scripts/generate-client-contracts.ts` 同步生成 `src/IM/ios/NanoIM/Resources/NativeHTTPValidation.js`，并在 `scripts/contract-inventory/external.ts` 登记 `im.v1.file.create`；不改变任何已审外部通道、PA 或 Context 行为语义）
 - 整体结论：Approved
 
 ## 审查结果
