@@ -38,14 +38,19 @@
   - `ScopedDesktopLocalInspect` 类型新增可选字段 `inspectRequestHasDetail?: boolean`。
 - `src/IM/frontend/src/desktop/desktop-local-node-helpers.ts`
   - 新增纯函数 `shouldUpgradeStatusSnapshotToDetail(data)`：仅当快照明确来自 status-only 请求（`inspectRequestHasDetail === false`）、ownership 为 `managed_online`/`managed_stopped` 且仍缺 `workers`/`browser` 时返回 true（防止对精简 mock 响应、未绑定/外部属主节点等场景误触发）。
+- `src/IM/frontend/src/desktop/use-desktop-local-detail-upgrade.ts`（第三轮新增）
+  - `useLocalDetailUpgradeController()`：持有 `requestedRef`、`fetchSeqRef`、`retryTick`；提供 `beginFetch()`（每次 inspect 请求递增 token）、`isStaleFetch(token, fetchStatus)`（token 变化或 `fetchStatus !== "fetching"` 视为取消/过期）与 `notifyCancelledDetailFetch()`（重置升级机会并 `retryTick+1` 触发一次补发）。
+  - `useLocalDetailUpgrade()`：渲染期计算 `needed = scope === "detail" && !fetching && !requestedRef.current && shouldUpgradeStatusSnapshotToDetail(data)`，effect 内再次检查 `requestedRef`（保证 StrictMode 仅发一次），触发时置 `nextFetchModeRef.current = "full"` 并 `refetch()`。
 - `src/IM/frontend/src/desktop/use-desktop-local-node.ts`
-  - `queryFn` 的 `requestFullDetail` 分支提前 `return next`（等价重构，便于阅读）。
-  - 新增 `detailUpgradeRequestedRef` + `detailUpgradeNeeded` + `useEffect`：仅在 `scope === "detail"`、非 `isFetching`、该 hook 挂载后尚未升级过、且 `shouldUpgradeStatusSnapshotToDetail(rawInspect)` 为真时，把 `nextFetchModeRef` 置回 `"full"` 并 `refetch()` 一次 detail；effect 执行时复查 `detailUpgradeRequestedRef.current`，React StrictMode 下 effect setup 连续执行两次也只发一次 detail（文件保持 800 行上限）。
+  - `queryFn`：每次请求先用 `detailUpgrade.beginFetch()` 取 token；返回后用 `client.getQueryState(...)?.fetchStatus` 判断是否已取消/过期（`isStaleFetch`）——过期响应**不推进** `nextFetchModeRef`，若原请求为 full 则调 `notifyCancelledDetailFetch()` 补发一次 detail；正常 full 成功才置 `nextFetchModeRef = "poll"` 并把 `requestedRef` 归零（升级状态绑定到已确认写入缓存的 detail 快照；失败时 mode 保持 `"full"`，由下一次轮询自然重试，不会立即循环）。
+  - 说明：取消检测**不读取** React Query `signal`——读取会让 Query 置 `abortSignalConsumed=true`，StrictMode 模拟卸载时 `removeObserver` 会 `cancel({ revert: true })` 取消在飞请求，导致 StrictMode 下重复 full 请求并破坏「单次请求」用例；改用 fetch token + `fetchStatus` 判定等价且无该副作用。
+  - 用 `useLocalDetailUpgrade(...)` 替换原内联 effect/ref；文件保持 800 行上限。
   - 后台轮询（`nextFetchModeRef === "poll"`）仍是轻量 status-only + `mergeDesktopLocalInspect` 保留已加载的 `workers`/`browser`，未改变既有轮询语义。
 - 测试：`src/IM/frontend/src/desktop/use-desktop-local-node-scope.test.tsx`
   - `makeInspectPayload` 支持可选 `customAcp`（带 `acp:codeagent` 探测项与 17 个模型）；提取 `mockDetailFlowFetch` 供两条集成用例共用。
   - 新增用例「列表 → 点击本机节点进入详情」：用生产默认 `staleTime: 5_000` 的 QueryClient，断言 mount 后立即发出 detail 请求（`include_workers=true`、`include_browser=true`）、自定义 ACP 行立即渲染（已发现 17 个模型），且随后的显式/后台轮询仍为 status-only 并保留该行。
   - 新增 StrictMode 用例：同一流程包在 `<StrictMode>` 下只发 1 次 status + 1 次 detail 请求（修复前会因 effect 二次 setup 重复发 detail 共 3 次）。
+  - 新增维护者要求的竞态回归「recovers detail after a cancelled full inspect resolves late following an explicit 422 save rejection」：详情 full 请求挂起时点 Codex 开关触发 PUT config 422 明确拒绝 → 放行迟到 full 响应 → 断言不推进 fetch mode 且自动补发一次 full（`include_workers=true`、`include_browser=true`）、自定义 ACP 行恢复，随后两次 `qc.refetchQueries` 均 status-only 并保留该行。
   - 新增 `shouldUpgradeStatusSnapshotToDetail` 直接单测：覆盖 managed_online/managed_stopped、unbound/takeover_available/foreign_owner、`inspectRequestHasDetail` 为 undefined/true/false、workers/browser 有无组合。
 
 ## 多端说明
@@ -55,11 +60,11 @@ Platform-Parity-Exempt: 仅修改共享前端中 Desktop 本机节点 inspect �
 ## 验证
 
 - 修前（仅回退 `use-desktop-local-node.ts` 的升级 effect）：新增用例失败 —— 从列表点进详情后只发出 1 次 status-only inspect（`include_workers=false`），未发 detail 请求，自定义 ACP 行不出现。
-- 修后：`use-desktop-local-node-scope.test.tsx`（7 用例）、`desktop-local-computer-card.test.tsx`（7 用例）、`runtime-concurrency-guards.test.tsx`（4 用例）共 18 passed。
-- 全量前端单测（`vitest run`）：321 个文件 / 2742 个用例中 320 文件 / 2741 通过；唯一失败为 `web-browser-pairing.test.tsx` 在并发负载下 5000ms 超时（该用例本身耗时约 3.7s，属已知并发超时），隔离复跑 8/8 通过；与本次改动无关。
+- 修后：`use-desktop-local-node-scope.test.tsx`（8 用例）、`desktop-local-computer-card.test.tsx`（7 用例）、`runtime-concurrency-guards.test.tsx`（4 用例）共 19 passed。
+- 全量前端单测（`vitest run`）：322 个文件 / 2751 个用例全部通过（第三轮修复后复跑）。
 - 前端 typecheck / 构建：`src/IM/frontend` 下用前端锁定版本 `tsc -b`（5.9.3）通过；`npx vite build` 通过（built in ~21s）。（注：仓库根目录的 pnpm 自带 tsc 6.0.3 会对已存在的前端测试文件 `artifact-utf8-and-pdf-windowing.test.tsx` 报 TS2420，与本次改动无关，CI 用前端目录的 5.9.3。）
 - `scripts/docs_check.py` 通过（259 maintained Markdown sources / 77 required routes）；`scripts/check_source_size.py` 阻断 0 份（`use-desktop-local-node.ts` 800 行，≤800）；`scripts/check_platform_parity.py --self-test` 7/7；`scripts/check_change_unit_archived.py` 校验 bugfix-lite 归档通过。
-- `git diff`：4 个源码文件 + 1 个测试文件 + 本 change unit 文档。
+- `git diff`：5 个源码文件 + 1 个测试文件 + 本 change unit 文档。
 
 ## 第二轮：独立审查修复
 
@@ -69,3 +74,15 @@ Platform-Parity-Exempt: 仅修改共享前端中 Desktop 本机节点 inspect �
 2. **Suggestion（已采纳）· 补边界单测**：为 `shouldUpgradeStatusSnapshotToDetail` 增加直接单测（managed/unbound/takeover/foreign、flag undefined/true/false、workers/browser 组合）；另用 `<StrictMode>` 用例覆盖「不重复请求」。
 3. **Suggestion（已采纳）· fix.md 内置引擎行数与名称**：按公开仓库 `builtinWorkerRuntimes = ['dsh','codex','claude','antigravity']`，将「5 个内置引擎行（含 CodeAgent CLI）」更正为 4 个内置引擎行，`CodeAgent` 为自定义 ACP 行。
 4. **Suggestion（已确认，无需改动）· `inspectRequestHasDetail` 对无参调用的语义**：无参 `inspectDesktopLocalNode()`（`model-proxy-dialog.tsx`，独立 query key、只读字段）会被标 `false`；该字段实际表示「本次调用是否显式请求了 detail」，而详情页升级判定另有 `workers/browser` 字段兜底且该调用方不共用缓存 key，保持现状无功能影响（类型注释已写明）。
+
+## 第三轮：维护者 PR review 竞态修复
+
+维护者在 PR #1071 评论（`2027-01-01T06:13:12Z`）指出本 PR 引入的**阻塞级竞态**：列表 status-only 完成 → 进入详情触发 early full inspect（响应挂起）→ 此时点击引擎开关，立即保存的 `cancelQueries` 取消在飞 full 请求，PUT 明确返回 422 拒绝 → 原 full 响应迟到完成。原实现中 queryFn 无取消检测，迟到响应仍执行 `nextFetchModeRef = "poll"`（其结果并不写入缓存），且 `detailUpgradeRequestedRef` 只在挂载时试一次——显式 422 拒绝分支不会触发核对，导致详情页后续一直 status-only 轮询，自定义 ACP 行不再恢复（请求序列 `[status-only, full(被取消), status-only, status-only]`）。
+
+修复（commit `13a6eb4758`）：
+
+1. 新增 `use-desktop-local-detail-upgrade.ts`：`useLocalDetailUpgradeController`（`requestedRef` / `fetchSeqRef` / `retryTick`；`beginFetch`、`isStaleFetch`、`notifyCancelledDetailFetch`）与 `useLocalDetailUpgrade` effect。
+2. `use-desktop-local-node.ts` queryFn：请求开始取 token；await 后以 `client.getQueryState(...)?.fetchStatus` + token 判定取消/过期（`isStaleFetch`）；过期响应不推进 fetch mode，full 过期时调 `notifyCancelledDetailFetch()` 重置升级机会并触发一次 detail 补发；正常 full 成功才推进 `"poll"` 并重置 `requestedRef`（绑定「已确认写入的 detail 快照」；缓存之后若再次变回 status-only 可再升级；失败时 mode 仍 `"full"`，下一次轮询重试，不立即循环）。
+3. 取消检测不读 React Query `signal`：读取会使 `abortSignalConsumed=true`，StrictMode 模拟卸载时 `removeObserver` 会取消在飞请求，造成 StrictMode 重复 full 请求；改用 token + `fetchStatus` 方案后 StrictMode 单次请求用例保持通过。
+4. 新增 422 竞态回归用例（见测试小节）；维护者复现的失败序列在修复后收敛为「补发一次 full → 恢复 ACP 行 → 之后保持 status-only」。
+5. 验证：scope 测试 8 passed；3 个测试文件 19 passed；全量前端 322/322 文件、2751/2751 用例通过；前端 `tsc -b`、`vite build`、`check_source_size`（阻断 0，`use-desktop-local-node.ts` 800 行）通过；独立审查者 `reviewer1264` delta 复审 `Approved`（无 blocking/warning；隔离副本回退 queryFn 可复现新用例失败）。
