@@ -1,6 +1,6 @@
 import { desktopWindowEvents } from "@nano/product-contracts/window-bridge";
 import { QueryClientProvider } from "@tanstack/react-query";
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import { StrictMode } from "react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
@@ -171,6 +171,14 @@ function mockDetailFlowFetch(inspectUrls: URL[]) {
     if (url.pathname === "/im/v1/onboarding") return Response.json({ nodes: [], agents: [] });
     return Response.json({});
   }) as typeof fetch;
+}
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((settle) => {
+    resolve = settle;
+  });
+  return { promise, resolve };
 }
 
 describe("Desktop local-node scoped inspect and idle poll backoff (perf-1223)", () => {
@@ -437,6 +445,87 @@ describe("Desktop local-node scoped inspect and idle poll backoff (perf-1223)", 
       await new Promise((resolve) => setTimeout(resolve, 250));
     });
     expect(inspectUrls).toHaveLength(2);
+    qc.clear();
+  });
+
+  it("recovers detail after a cancelled full inspect resolves late following an explicit 422 save rejection", async () => {
+    const user = userEvent.setup();
+    const inspectUrls: URL[] = [];
+    const heldDetail = deferred<Response>();
+    let heldOnce = false;
+    let configCalls = 0;
+    const baseFetch = mockDetailFlowFetch(inspectUrls);
+    globalThis.fetch = vi.fn(async (input, init) => {
+      const url = new URL(String(input), window.location.origin);
+      if (url.pathname === "/desktop/v1/local-node/config" && init?.method === "PUT") {
+        configCalls += 1;
+        return Response.json({ code: "invalid_worker_runtimes", detail: "Rejected worker runtime change" }, { status: 422 });
+      }
+      if (
+        url.pathname === "/desktop/v1/local-node/inspect" &&
+        url.searchParams.get("include_workers") === "true" &&
+        !heldOnce
+      ) {
+        heldOnce = true;
+        inspectUrls.push(url);
+        return heldDetail.promise;
+      }
+      return baseFetch(input as never, init as never);
+    }) as typeof fetch;
+
+    const qc = createTestQueryClient({ queries: { staleTime: 5_000 } });
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter initialEntries={["/settings/nodes"]}>
+          <Routes>
+            <Route path="/settings/nodes" element={<NodesPage />} />
+            <Route path="/settings/nodes/:nodeId" element={<NodeDetailPage />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByTestId("nodes-local-row")).toBeInTheDocument();
+    const row = screen.getByTestId("nodes-local-row").querySelector<HTMLElement>('[role="button"]');
+    await user.click(row!);
+    expect(await screen.findByTestId("desktop-local-node-detail")).toBeInTheDocument();
+    await waitFor(() => expect(inspectUrls).toHaveLength(2));
+    expect(inspectUrls[1]!.searchParams.get("include_workers")).toBe("true");
+
+    // Toggle an engine while the full detail request is still pending: the instant save cancels
+    // the in-flight inspect query and the PUT is explicitly rejected (422).
+    const codexSwitch = within(screen.getByTestId("desktop-worker-row-codex")).getByRole("switch");
+    await user.click(codexSwitch);
+    await waitFor(() => expect(configCalls).toBe(1));
+
+    // The cancelled full-detail response arrives late: it must not advance the fetch mode nor
+    // consume the upgrade, and the hook must request full detail once more to recover.
+    await act(async () => {
+      heldDetail.resolve(
+        Response.json(
+          makeInspectPayload(new URLSearchParams("include_workers=true&include_browser=true"), "managed_online", {
+            customAcp: true,
+          }),
+        ),
+      );
+    });
+
+    expect(await screen.findByTestId("desktop-worker-row-acp:codeagent")).toBeInTheDocument();
+    await waitFor(() => expect(inspectUrls).toHaveLength(3));
+    expect(inspectUrls[2]!.searchParams.get("include_workers")).toBe("true");
+    expect(inspectUrls[2]!.searchParams.get("include_browser")).toBe("true");
+
+    // Subsequent refetches stay lightweight status-only and keep the recovered ACP row.
+    await act(async () => {
+      await qc.refetchQueries({ queryKey: ["desktop", "local-node", TEST_AUTH_USER.id], exact: true });
+    });
+    await act(async () => {
+      await qc.refetchQueries({ queryKey: ["desktop", "local-node", TEST_AUTH_USER.id], exact: true });
+    });
+    for (const url of inspectUrls.slice(3)) {
+      expect(url.searchParams.get("include_workers")).toBe("false");
+    }
+    expect(screen.getByTestId("desktop-worker-row-acp:codeagent")).toBeInTheDocument();
     qc.clear();
   });
 
